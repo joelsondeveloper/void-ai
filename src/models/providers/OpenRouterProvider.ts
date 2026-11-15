@@ -264,9 +264,13 @@ export class OpenRouterProvider implements ModelProvider {
       const eligible = ["transport", "missing_content", "timeout"].includes(failure.category) ||
         ["free_price_unverified", "reasoning_unsupported", "tools_unsupported", "context_length_exceeded", "decision_json", "decision_schema"].includes(failure.code ?? "") ||
         failure.httpStatus === 404 || (failure.httpStatus !== undefined && failure.httpStatus >= 500);
+      // A request may name its own fallbacks (the researcher does, from its own measurement). Those apply even with an
+      // output cap: the caller chose them for that cap. The provider-wide list keeps its old rule.
+      const own = request.fallbackModels;
       if (!eligible || !this.freeCatalog || !isFreeOpenRouterRoute(request.model) ||
-          request.maxOutputTokens !== undefined) throw error;
-      for (const model of this.fallbackModels) {
+          (own === undefined && request.maxOutputTokens !== undefined)) throw error;
+      for (const model of own ?? this.fallbackModels) {
+        if (!isFreeOpenRouterRoute(model)) continue;
         if (model === request.model) continue;
         request.onText?.("");
         try {

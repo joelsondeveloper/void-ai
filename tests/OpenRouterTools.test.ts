@@ -129,6 +129,28 @@ test("a free model without catalog support for tools is refused before any reque
   assert.equal(fetchMock.mock.callCount(), 0);
 });
 
+test("a request's own fallbacks apply even with an output cap, skip non-free ids, and still pass the tools check", async (t) => {
+  const catalog = new OpenRouterFreeCatalog((async () => Response.json({ data: [
+    { id: "vendor/requested:free", pricing: { prompt: "0", completion: "0" }, context_length: 100_000, supported_parameters: ["response_format"] },
+    { id: "vendor/notools:free", pricing: { prompt: "0", completion: "0" }, context_length: 100_000, supported_parameters: [] },
+    { id: "vendor/second:free", pricing: { prompt: "0", completion: "0" }, context_length: 100_000, supported_parameters: ["tools"] },
+  ] })) as typeof fetch);
+  const sent: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)).model);
+    return Response.json(toolCompletion([call()]));
+  });
+  const capped = { ...request, maxOutputTokens: 500 };
+  // The provider-wide list keeps its rule: no fallback for a request with an output cap.
+  await assert.rejects(new OpenRouterProvider(key, undefined, catalog, ["vendor/second:free"]).generate(capped),
+    (error: unknown) => error instanceof ExecutionError && error.failure.code === "tools_unsupported");
+  assert.deepEqual(sent, []);
+  const response = await new OpenRouterProvider(key, undefined, catalog, ["vendor/requested:free"])
+    .generate({ ...capped, fallbackModels: ["vendor/paid-model", "vendor/notools:free", "vendor/second:free"] });
+  assert.equal(response.toolCalls?.length, 1);
+  assert.deepEqual(sent, ["vendor/second:free"]);
+});
+
 test("a free model that supports tools is called with required parameters", async (t) => {
   t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body));
