@@ -23,6 +23,17 @@ Void (conversa) ──ask_research(task)──► ResearchAgent
 5. **Volta ao Void.** O especialista devolve também um relatório (`ResearchReport`: buscas feitas, páginas lidas, fontes). Se a resposta do Void perder algum link, o host recoloca a lista. Se o Void disser "pesquisei", "busquei na web", "segundo as fontes" sem que tenha havido busca ou leitura no turno, a trava de honestidade troca a frase por "Não pesquisei na web nesta resposta."
 6. **Interface.** Durante o trabalho a linha de status mostra "Consultando Research Agent…", "Pesquisando…", "Lendo exemplo.com…". Os links das respostas são clicáveis e abrem em outra aba.
 7. **Data.** O prompt da conversa e o do pesquisador dizem a data de hoje, e o da conversa diz que o que está em Fontes foi lido hoje. Numa sessão real, sem isso, o modelo da conversa achou que era 2025, disse que o pesquisador não tinha acessado a página que ele leu e respondeu de memória.
+8. **Chamadas escritas como texto.** Vale para o Void e para o pesquisador, porque os dois usam `runToolLoop`. Quando o modelo escreve a chamada em vez de fazê-la, o loop a converte numa chamada real e a passa pela mesma validação (nome contra as ferramentas oferecidas, argumentos pela própria ferramenta). Formatos reconhecidos:
+   - `<tool_call>{"name":…,"arguments":…}</tool_call>`;
+   - `<tool_call><function=NOME><parameter=ARG>valor</parameter></function></tool_call>`, inclusive sem fechar;
+   - `<function=…>` solto;
+   - JSON `{"name":…,"arguments":…}` solto ou em bloco ```json, quando o nome é de uma ferramenta oferecida;
+   - eco entre colchetes, como `[remember "…"]`.
+
+   Na rodada final, ou quando a marcação não se deixa ler, o modelo recebe uma única nova tentativa. Se insistir, o usuário vê "Não consegui concluir esta resposta: o modelo escreveu uma chamada de ferramenta como texto em vez de executá-la. Tente de novo." Os marcadores nunca aparecem, nem no rascunho em streaming.
+9. **Resposta sem conteúdo.** O prompt diz que o usuário não vê o resultado das ferramentas. Se, depois de uma pesquisa, a resposta do Void for vazia ("Pronto.") ou só apontar para cima ("o resumo já está acima"), ela é regenerada uma vez. Sem orçamento para isso, ou se a nova versão também vier vazia, o usuário recebe a resposta do próprio pesquisador.
+10. **Fontes que sustentam a resposta.** As fontes citadas são renumeradas 1, 2, 3… na ordem em que aparecem no texto, e marcadores como 【2】, ［2］ ou [^2] viram [2]. Uma resposta que começa com "Não encontrei" lista no máximo três resultados, sob "O que a busca devolveu (sem relação)". Para "versão mais recente" de um software, o prompt pede a versão mais recente (Current) e a LTS, separadas, a partir da página oficial de releases.
+11. **Recusa com a causa real.** A guarda checa o endereço antes da porta, e toda recusa diz "Recusei por segurança: …" com o motivo (endereço local ou privado, nome da rede interna, porta fora do padrão). O pesquisador registra cada recusa, inclusive de URLs da tarefa, antes de qualquer chamada de modelo. O host põe o motivo no começo da resposta quando o Void o parafraseia. O prompt manda o Void passar URLs ao pesquisador em vez de recusá-las por conta própria.
 
 O comportamento antigo continua: sem `ResearchWeb` (MOCK, `VOID_WEB_RESEARCH=off`) ou quando a tarefa traz `researchNotes`, o agente faz a síntese de uma chamada, como antes.
 
@@ -87,9 +98,12 @@ Tudo o que o agente abre passa por `src/research/urlGuard.ts` e `src/research/pa
 | `TAVILY_API_KEY` | — | chave da Tavily |
 | `BRAVE_API_KEY` | — | chave da Brave Search |
 | `VOID_RESEARCH_MODEL` | ver [avaliação](research-model-eval.md) | modelo free do pesquisador (também `VOID_RESEARCH_MODEL_LOW` etc. por esforço) |
-| `VOID_DEBUG_RESEARCH` | — | `1` imprime o resumo por tarefa |
+| `VOID_DEBUG_RESEARCH` | — | `1` imprime o resumo por tarefa, inclusive `recusas=` (quantos endereços a guarda recusou) |
 
 ## Limites conhecidos
+
+- Só são abertas URLs que vieram da busca ou da tarefa. Numa sessão real ("compara Next.js e Remix"), o modelo tentou abrir nextjs.org, remix.run e reactrouter.com de memória, e as três foram recusadas (`not_offered`) porque não estavam nos resultados. É o custo da defesa contra exfiltração por links de páginas; o pesquisador seguiu com as fontes que a busca trouxe.
+- A pergunta literal e a separação Current/LTS dependem do modelo seguir o prompt. Numa sessão real, a resposta sobre a "versão mais recente do Node.js" trouxe as duas linhas e a numeração certa, mas ainda confundiu qual era a Current.
 
 - No esforço baixo o pesquisador tem 3 rodadas. Perguntas que pedem várias buscas encadeadas ficam melhores em esforço médio ou alto.
 - No modo coordenador JSON (`VOID_CONVERSATION_MODE=decision`), o passo de pesquisa entra no plano e a síntese final pode reescrever o texto e perder os links; o servidor LIVE usa o modo tools, onde a lista de fontes é garantida.
