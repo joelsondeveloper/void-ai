@@ -47,7 +47,8 @@ export class SourceRegistry {
 
 const markerPattern = /\[(\d{1,3}(?:\s*[,;–-]\s*\d{1,3})*)\](?!\()/g;
 const urlPattern = /https?:\/\/[^\s<>"'`\])]+/g;
-const sourcesHeading = /^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*|__)?[ \t]*(?:fontes(?:[ \t]+consultadas)?|refer[êe]ncias|sources|links)[ \t]*:?[ \t]*(?:\*\*|__)?[ \t]*:?[ \t]*$/im;
+// A heading on its own line ("Fontes:", "## Referências"), or a list written on the same line ("Fontes: [1] https://…").
+const sourcesHeading = /^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*|__)?[ \t]*(?:fontes(?:[ \t]+consultadas)?|refer[êe]ncias|sources|links)[ \t]*(?::?[ \t]*(?:\*\*|__)?[ \t]*:?[ \t]*$|(?:\*\*|__)?[ \t]*:[ \t]*(?:\*\*|__)?[ \t]*(?=\[\d|https?:\/\/|[-*•] |\d+\. ))/im;
 const nextHeading = /^[ \t]*(?:#{1,6}[ \t]*|\*\*|__)?[ \t]*(?:o que n[ãa]o consegui confirmar|lacunas|limita[çc][õo]es)\b/im;
 
 const trimUrl = (url: string) => url.replace(/[.,;:!?…]+$/, "");

@@ -394,6 +394,12 @@ test("stripSourcesSection removes the model's own list but keeps the gaps sectio
     "Resposta [1].\n\nO que não consegui confirmar: preço.");
   assert.equal(stripSourcesSection("Resposta.\n\n## Referências\n- a"), "Resposta.");
   assert.equal(stripSourcesSection("Sem lista."), "Sem lista.");
+  // Seen in a live run: the whole list on the heading's line.
+  assert.equal(stripSourcesSection("Python 3.15.2 [1].\n\nFontes: [1] https://www.python.org/downloads/"), "Python 3.15.2 [1].");
+  assert.equal(stripSourcesSection("Ok [1].\n**Fontes:** https://a.com, https://b.com"), "Ok [1].");
+  // Prose that merely starts with the word is kept.
+  assert.equal(stripSourcesSection("Fontes oficiais dizem que sim [1]."), "Fontes oficiais dizem que sim [1].");
+  assert.equal(stripSourcesSection("Fontes: a empresa e um analista divergem [1][2]."), "Fontes: a empresa e um analista divergem [1][2].");
 });
 
 test("the registry deduplicates by canonical URL and upgrades a snippet to a read page", () => {
