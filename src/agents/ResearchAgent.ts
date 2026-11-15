@@ -66,6 +66,7 @@ function researchPrompt(today: string, search: boolean, limits: ResearchLimits, 
     "",
     "Método:",
     "1. Se a tarefa já traz as evidências e pede só análise, ou é uma pergunta conceitual que não muda com o tempo, responda sem ferramentas.",
+    "   Se a tarefa traz URLs, abra essas URLs com fetch_page primeiro, antes de qualquer busca.",
     search
       ? "2. Senão, faça uma ou duas buscas curtas. Escolha de 2 a 4 fontes boas e diversas (oficiais e primárias primeiro) e abra-as com fetch_page, várias de uma vez quando forem independentes. Compare o que leu e responda."
       : "2. Se a tarefa traz URLs, abra-as com fetch_page, compare e responda.",
@@ -137,15 +138,17 @@ export class ResearchAgent implements ExecutableAgent {
    * Opens the best-ranked search results (one per domain, at most two) through the fetch_page tool itself, so every
    * check, limit, status line and trace applies. Failures come back as text, like any tool result.
    */
-  private async readTopResults(fetchTool: LoopTool, registry: SourceRegistry, signal: AbortSignal): Promise<string[]> {
+  private async readTopResults(fetchTool: LoopTool, registry: SourceRegistry, taskUrls: readonly string[], signal: AbortSignal): Promise<string[]> {
     const domains = new Set<string>();
-    const picks = registry.all().filter(({ read, url }) => {
+    // URLs the task names come first: the user pointed at them.
+    const candidates = [...taskUrls.filter((url) => !registry.find(url)?.read), ...registry.all().filter(({ read }) => !read).map(({ url }) => url)];
+    const picks = candidates.filter((url) => {
       const domain = new URL(url).hostname;
-      if (read || domains.has(domain) || domains.size >= autoReads) return false;
+      if (domains.has(domain) || domains.size >= autoReads) return false;
       domains.add(domain);
       return true;
     });
-    return Promise.all(picks.map(({ url }) => fetchTool.run({ url }, signal).catch((error: unknown) => {
+    return Promise.all(picks.map((url) => fetchTool.run({ url }, signal).catch((error: unknown) => {
       signal.throwIfAborted();
       return `Não consegui abrir ${url}: ${error instanceof Error ? error.message : "falha"}`;
     })));
@@ -156,8 +159,10 @@ export class ResearchAgent implements ExecutableAgent {
     const today = now.toLocaleDateString("sv-SE");
     const registry = new SourceRegistry(today);
     const state: ResearchToolState = { registry, searches: 0, pagesRead: 0, queries: [], domains: new Set(), allowed: new Set() };
+    const taskUrls: string[] = [];
     for (const url of urlsInText(task.objective)) {
-      try { state.allowed.add(canonicalUrl(checkUrl(url).toString())); } catch { /* fetch_page explains the refusal if asked. */ }
+      try { state.allowed.add(canonicalUrl(checkUrl(url).toString())); taskUrls.push(url); }
+      catch { /* fetch_page explains the refusal if asked. */ }
     }
     const signal = AbortSignal.any([context.signal, AbortSignal.timeout(researchTimeoutMs)]);
     const tools = researchTools({ state, search: web.search, pages: web.pages, limits: this.limits, status: context.onStatus,
@@ -209,7 +214,7 @@ export class ResearchAgent implements ExecutableAgent {
             // The final round. Measured: a free model that searched in every round reached it without reading
             // anything, and some write the next tool call as text when tools are off. So the host opens the best
             // search results itself (same checks and limits as fetch_page, no model call) and says it is the end.
-            const opened = fetchTool && state.pagesRead === 0 ? await this.readTopResults(fetchTool, registry, signal) : [];
+            const opened = fetchTool && state.pagesRead === 0 ? await this.readTopResults(fetchTool, registry, taskUrls, signal) : [];
             return ask([...turn.messages, { role: "user", content: [
               ...(opened.length ? ["Antes da rodada final, o sistema abriu as fontes mais bem colocadas da busca:", ...opened] : []),
               finalRound].join("\n\n") }], true, "none");

@@ -157,6 +157,18 @@ test("a final round with nothing read gets the top search results opened by the 
   assert.equal(budget.remaining, 1);
 });
 
+test("a URL written in the task is the first thing the host opens before the final round", async () => {
+  const pages = fakePages();
+  const budget = callBudget(5);
+  budget.take(); budget.take(1);
+  const { router, requests } = scripted((request) => request.toolChoice === "none" ? { content: "Resumo [1]." }
+    : { toolCalls: [call("web_search", { query: `q${requests.length}` })] });
+  await new ResearchAgent(router, route, web({ pages, search: fakeSearch([results[1] as SearchResult]) }))
+    .execute(task("Resuma https://oficial.example.com/precos em três linhas"), context({ calls: budget }) as never);
+  assert.deepEqual(pages.opened, ["https://oficial.example.com/precos", "https://noticias.example.org/plano"]);
+  assert.match(requests[0]?.messages[0]?.content ?? "", /Se a tarefa traz URLs, abra essas URLs com fetch_page primeiro/);
+});
+
 test("a tool call written as text in the final round is never passed off as the answer", async () => {
   const { router } = scripted((request) => request.toolChoice === "none"
     ? { content: "<tool_call>\n<function=web_search>\n<parameter=query>\nplano\n</parameter>\n</function>\n</tool_call>" }
