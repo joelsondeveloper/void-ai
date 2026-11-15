@@ -3,6 +3,7 @@ import type { ModelTool } from "../runtime/AgentOperation.js";
 import type { AgentRegistry } from "../runtime/AgentRegistry.js";
 import type { AgentContext } from "../types/context.js";
 import { ExecutionError, type ExecutionFailure } from "../types/failure.js";
+import type { ResearchReport } from "../types/research.js";
 import type { AgentResult, AgentTask } from "../types/task.js";
 import { isRecord } from "./mainDecision.js";
 import { asksToRemember, covers, exclusiveTopic, overlap } from "./memoryExtractor.js";
@@ -61,6 +62,8 @@ export function specialistTools(input: {
   budget: CallBudget;
   maxDelegations: number;
   actions: TurnAction[];
+  /** What researching specialists actually did in this turn, for the honesty lock and the source list. */
+  research?: ResearchReport[];
 }): LoopTool[] {
   const used = new Set<string>();
   const tools: LoopTool[] = [];
@@ -94,6 +97,7 @@ export function specialistTools(input: {
         if (result.status !== "completed") throw new ExecutionError(result.failure ?? fallbackFailure);
         const text = typeof result.result === "string" ? result.result : JSON.stringify(result.result ?? "");
         if (result.action) input.actions.push({ text, action: result.action });
+        if (result.research) input.research?.push(result.research);
         return text;
       },
     });

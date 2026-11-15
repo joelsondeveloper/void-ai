@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { ConversationStore, ConversationTurn } from "../conversation/ConversationStore.js";
 import { parseDecision, validateDelegations, type MainDecision } from "../conversation/mainDecision.js";
-import { claimsInterfaceChange, claimsMemoryChange, honestReply, honesty } from "../conversation/honesty.js";
+import { claimsInterfaceChange, claimsMemoryChange, claimsResearch, honestReply, honesty } from "../conversation/honesty.js";
+import { renderSources, stripSourcesSection } from "../research/citations.js";
+import type { ResearchReport } from "../types/research.js";
 import { memoryAgentInput, memoryAgentPrompt, parseMemoryOps, stageMemoryOps, type MemoryOp } from "../conversation/memoryAgent.js";
 import { asksToRemember, extractMemories, stageExtracted } from "../conversation/memoryExtractor.js";
 import { detectSecret } from "../conversation/secrets.js";
@@ -154,6 +156,17 @@ function clampSummary(content: string): string {
 
 function outputLimit(route: number | undefined, budget: number | undefined): number | undefined {
   return route === undefined ? budget : budget === undefined ? route : Math.min(route, budget);
+}
+
+/**
+ * The researcher's source list always reaches the user: when the reply dropped any of its links, the reply's own
+ * list (if it wrote one) is replaced by the one the code built from what was actually opened or returned.
+ */
+export function withResearchSources(reply: string, reports: readonly ResearchReport[]): string {
+  const withSources = reports.filter(({ sources }) => sources.length > 0);
+  if (!withSources.length || withSources.every(({ sources }) => sources.every(({ url }) => reply.includes(url)))) return reply;
+  const blocks = withSources.map(({ sources }, index) => renderSources(sources, index === 0 ? "Fontes:" : `Fontes (pesquisa ${index + 1}):`));
+  return [stripSourcesSection(reply), ...blocks].join("\n\n");
 }
 
 function directPreview(content: string): string {
@@ -458,8 +471,10 @@ export class MainAgent {
     const signal = AbortSignal.any([input.context.signal, AbortSignal.timeout(limits.pauseAfterMs ?? toolTurnTimeoutMs)]);
     const warning = input.stream ? setTimeout(() => emit({ type: "generation_warning",
       text: "A geração continua. Você pode interrompê-la pelo botão Parar." }), limits.warnAfterMs) : undefined;
-    const turnContext = (): AgentContext => ({ ...input.context, executionId, sessionId: input.sessionId, signal,
-      ...(routes ? { modelRoutes: routes } : {}) });
+    const research: ResearchReport[] = [];
+    // A specialist with its own loop (the researcher) draws from this turn's budget and reports what it is doing.
+    const turnContext = (): AgentContext => ({ ...input.context, executionId, sessionId: input.sessionId, signal, calls: budget,
+      onStatus: (text: string) => show(text), ...(routes ? { modelRoutes: routes } : {}) });
 
     const history: ModelMessage[] = this.conversations.history(input.sessionId, this.historyTurns)
       .map(({ role, content }) => ({ role, content: content.slice(0, 6_000) }));
@@ -477,7 +492,7 @@ export class MainAgent {
     const componentGeneration = this.componentGeneration(routes, trace, limits, planning, 0, 0);
     const tools = [
       ...(this.options.specialist ? specialistTools({ agents: this.agents, permissions: input.context.permissions,
-        run: this.options.specialist, context: turnContext, budget, maxDelegations: Math.min(limits.steps, 4), actions }) : []),
+        run: this.options.specialist, context: turnContext, budget, maxDelegations: Math.min(limits.steps, 4), actions, research }) : []),
       ...(runTool ? operationTools({ tools: this.agents.toolCatalog("main-agent", input.context.permissions), actions,
         invoke: (call) => runTool(call, { sessionId: input.sessionId,
           // Interface authoring spends model calls too, so it draws from the same per-turn budget.
@@ -548,7 +563,7 @@ export class MainAgent {
       if (voice && answered === ignoreSentinel) return { kind: "ignored" };
 
       const content = await this.closeTurn({ sessionId: input.sessionId, turnId: input.turnId, message, route: c.memoryRoute, limits, trace,
-        emit, reply: answered, acted: actions.length > 0, exhausted: budget.remaining <= 0, ...(memoryTurn ? { staged: memoryTurn } : {}) });
+        emit, reply: answered, acted: actions.length > 0, exhausted: budget.remaining <= 0, research, ...(memoryTurn ? { staged: memoryTurn } : {}) });
       try {
         this.conversations.recordDirect(input.sessionId, message, content, input.turnId, servedModel, actions.length > 0);
       } catch { this.issue("history"); }
@@ -944,8 +959,14 @@ export class MainAgent {
    * said, and makes the reply honest. Returns the reply, corrected when it claims something that did not happen.
    * Never called for a turn that failed or for a voice turn dismissed as noise.
    */
-  private async closeTurn(c: MemoryScope & { emit: Emit; reply: string; acted: boolean; staged?: MemoryTurn; exhausted?: boolean }): Promise<string> {
-    let reply = c.reply;
+  private async closeTurn(c: MemoryScope & { emit: Emit; reply: string; acted: boolean; staged?: MemoryTurn; exhausted?: boolean;
+    research?: readonly ResearchReport[] }): Promise<string> {
+    let reply = withResearchSources(c.reply, c.research ?? []);
+    // "Pesquisei" is true only when the researcher searched or read a page in this turn.
+    if (claimsResearch(reply) && !(c.research ?? []).some(({ searches, pagesRead }) => searches + pagesRead > 0)) {
+      reply = honestReply(reply, claimsResearch, honesty.research);
+      this.diagnose(`VOID [honesty] sessão=${c.sessionId} pesquisa: a resposta afirmou uma pesquisa que não aconteceu`);
+    }
     // An interface command the host recognizes never reaches this point (it ran before the model), so there is no
     // deterministic shortcut left to try: a claim with no action behind it is simply false.
     if (this.options.tool && !c.acted && claimsInterfaceChange(reply)) {

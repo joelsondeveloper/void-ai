@@ -35,6 +35,23 @@ export const claimsMemoryChange = (reply: string) => sentences(reply).some((sent
 export const claimsInterfaceChange = (reply: string) =>
   sentences(reply).some((sentence) => claims(interfaceVerb, sentence) && interfaceNoun.test(sentence));
 
+// "Pesquisei", "busquei na web", "segundo as fontes": claims that the web was consulted in this turn.
+const researchClaim = new RegExp(start + "(?:pesquisei|pesquisamos|fiz (?:uma|a) (?:pesquisa|busca)|" +
+  "(?:busquei|procurei|pesquisei|verifiquei|chequei|encontrei|vi)\\s+(?:na|pela|em|online|nas|nos)\\s*(?:web|internet|rede|google|online|fontes|sites)?|" +
+  "consultei (?:a web|a internet|fontes|as fontes|sites|os sites|o site|a página|as páginas)|li (?:a página|o site|as páginas|os sites|as fontes)|" +
+  "(?:segundo|conforme|de acordo com) (?:a|as|minha|minhas) (?:pesquisa|pesquisas|fontes|busca|buscas))" + boundary, "iu");
+const researchPlace = /(?:web|internet|rede|google|online|fontes|sites|site|página|páginas|pesquis|busca)/iu;
+
+/** True when the reply says the web was searched or read in this turn. */
+export const claimsResearch = (reply: string) => sentences(reply).some((sentence) => {
+  for (const match of sentence.matchAll(new RegExp(researchClaim.source, researchClaim.flags + "g"))) {
+    if (negated.test(sentence.slice(0, match.index))) continue;
+    // "busquei na memória" or "vi no seu histórico" are not web claims; the bare verbs "pesquisei" and "fiz uma pesquisa" are.
+    if (/^(?:pesquisei|pesquisamos|fiz)/iu.test(match[0]) || researchPlace.test(match[0])) return true;
+  }
+  return false;
+});
+
 /** The reply without the sentences that make the claim, opened by a short true statement of what happened. */
 export function honestReply(reply: string, claims: (sentence: string) => boolean, truth: string): string {
   const kept = sentences(reply).filter((sentence) => !claims(sentence)).join(" ").trim();
@@ -45,4 +62,5 @@ export const honesty = Object.freeze({
   memory: "Não consegui gravar isso na memória.",
   secret: "Não guardo esse tipo de dado na memória.",
   interface: "Não consegui fazer isso na interface.",
+  research: "Não pesquisei na web nesta resposta.",
 });
