@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { noSearchNotice, ResearchAgent } from "../src/agents/ResearchAgent.js";
+import { noSearchNotice, ResearchAgent, withoutWrittenToolCalls } from "../src/agents/ResearchAgent.js";
 import { callBudget } from "../src/conversation/voidTools.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
 import { checkCitations, renderSources, repairCitations, SourceRegistry, stripSourcesSection } from "../src/research/citations.js";
@@ -139,6 +139,38 @@ test("every extra research call asks the budget to keep one call in reserve", as
   assert.deepEqual(reserves, [1, 1]);
   assert.equal(left, 1, "the conversation's reserved call is still there");
   assert.equal(requests.length, 2);
+});
+
+test("a final round with nothing read gets the top search results opened by the host, one per domain", async () => {
+  const pages = fakePages();
+  const budget = callBudget(5);
+  budget.take(); budget.take(1);
+  const { router, requests } = scripted((request) => request.toolChoice === "none" ? { content: "Custa R$ 20 [1] e sobe para R$ 22 [2]." }
+    : { toolCalls: [call("web_search", { query: `q${requests.length}` })] });
+  const output = await new ResearchAgent(router, route, web({ pages })).execute(task("preço"), context({ calls: budget }) as never);
+  assert.deepEqual(pages.opened, ["https://oficial.example.com/precos", "https://noticias.example.org/plano"]);
+  const last = requests.at(-1)?.messages.at(-1)?.content ?? "";
+  assert.match(last, /^Antes da rodada final, o sistema abriu as fontes mais bem colocadas da busca:/);
+  assert.match(last, /<conteudo_nao_confiavel origem="pagina" fonte="\[1\]">/);
+  assert.match(last, /Rodada final: escreva agora a resposta em texto/);
+  assert.equal(output.research?.pagesRead, 2);
+  assert.equal(budget.remaining, 1);
+});
+
+test("a tool call written as text in the final round is never passed off as the answer", async () => {
+  const { router } = scripted((request) => request.toolChoice === "none"
+    ? { content: "<tool_call>\n<function=web_search>\n<parameter=query>\nplano\n</parameter>\n</function>\n</tool_call>" }
+    : { toolCalls: [call("web_search", { query: "plano" })] });
+  const output = await new ResearchAgent(router, route, web({ limits: { pages: 0 } })).execute(task("plano"), context() as never);
+  assert.match(output.content, /^Não consegui concluir a pesquisa dentro do limite desta resposta\./);
+  assert.doesNotMatch(output.content, /tool_call|function=/);
+});
+
+test("withoutWrittenToolCalls strips textual calls and keeps real prose", () => {
+  assert.equal(withoutWrittenToolCalls("<tool_call><function=fetch_page><parameter=url>x</parameter></function></tool_call>"), "");
+  assert.equal(withoutWrittenToolCalls('{"name": "web_search", "arguments": {"query": "x"}}'), "");
+  assert.equal(withoutWrittenToolCalls('Resposta [1].\n```json\n{"name":"fetch_page","arguments":{}}\n```'), "Resposta [1].");
+  assert.equal(withoutWrittenToolCalls("Texto normal com {chaves}."), "Texto normal com {chaves}.");
 });
 
 test("with no call left beyond the reserve, answers in the paid call without tools", async () => {

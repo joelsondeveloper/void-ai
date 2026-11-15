@@ -1,4 +1,4 @@
-import { runToolLoop } from "../conversation/toolLoop.js";
+import { runToolLoop, type LoopTool } from "../conversation/toolLoop.js";
 import { freeModelIds } from "../models/modelSelection.js";
 import type { ModelRouter } from "../models/ModelRouter.js";
 import { checkCitations, citationsOk, correctionPrompt, renderSources, repairCitations, SourceRegistry, stripSourcesSection } from "../research/citations.js";
@@ -32,11 +32,31 @@ const maxLoopCalls = 5;
 const researchTimeoutMs = 120_000;
 const defaultOutputTokens = 1_500;
 
-export const noSearchNotice = "Aviso: a pesquisa web não está configurada neste servidor (nenhum provedor de busca). Não fiz buscas.";
+const finalRound = "Rodada final: escreva agora a resposta em texto, sem chamar ferramentas e sem escrever chamadas de ferramenta, " +
+  "usando só o que as ferramentas já trouxeram e citando pelo número [n]. Se não encontrou a resposta, diga que não encontrou.";
+const autoReads = 2;
 
-function researchPrompt(today: string, search: boolean, limits: ResearchLimits): string {
+/** Removes tool calls the model wrote as text (`<tool_call>`, `<function=…>`, a bare JSON call). Returns what is left. */
+export function withoutWrittenToolCalls(text: string): string {
+  return text
+    .replace(/<tool_call>[\s\S]*?(?:<\/tool_call>|$)/gi, "")
+    .replace(/<function=[\s\S]*?(?:<\/function>|$)/gi, "")
+    .replace(/```(?:json)?\s*\{\s*"(?:name|tool)"\s*:\s*"(?:web_search|fetch_page)"[\s\S]*?```/gi, "")
+    .replace(/^\s*\{\s*"(?:name|tool)"\s*:\s*"(?:web_search|fetch_page)"[\s\S]*\}\s*$/i, "")
+    .trim();
+}
+
+export const noSearchNotice ="Aviso: a pesquisa web não está configurada neste servidor (nenhum provedor de busca). Não fiz buscas.";
+
+function researchPrompt(today: string, search: boolean, limits: ResearchLimits, rounds: number): string {
+  const plan = rounds <= 1 ? "Você só tem esta rodada: responda agora, sem ferramentas, dizendo o que não pôde verificar."
+    : rounds === 2 ? (search ? "Você tem 2 rodadas: na primeira, busque; na segunda, responda com os trechos da busca." : "Você tem 2 rodadas: abra as URLs da tarefa e depois responda.")
+      : search ? `Você tem ${rounds} rodadas. Use assim: 1) uma busca; 2) abra as melhores fontes, todas na mesma rodada; 3) responda. Não gaste rodada com uma segunda busca se a primeira trouxe algo útil.`
+        : `Você tem ${rounds} rodadas: abra as URLs da tarefa, todas na mesma rodada, e responda.`;
   return [
     `Você é o pesquisador do VOID. Hoje é ${today}. Responda em português do Brasil, a menos que a tarefa peça outro idioma.`,
+    "",
+    `Orçamento: cada rodada é uma resposta sua (com chamadas de ferramenta ou com o texto final). ${plan} A última rodada é sempre o texto final, sem ferramentas.`,
     "",
     "Ferramentas:",
     search
@@ -113,6 +133,24 @@ export class ResearchAgent implements ExecutableAgent {
     return generateAgentOutput(this.modelRouter, route, instructions, input, context.signal);
   }
 
+  /**
+   * Opens the best-ranked search results (one per domain, at most two) through the fetch_page tool itself, so every
+   * check, limit, status line and trace applies. Failures come back as text, like any tool result.
+   */
+  private async readTopResults(fetchTool: LoopTool, registry: SourceRegistry, signal: AbortSignal): Promise<string[]> {
+    const domains = new Set<string>();
+    const picks = registry.all().filter(({ read, url }) => {
+      const domain = new URL(url).hostname;
+      if (read || domains.has(domain) || domains.size >= autoReads) return false;
+      domains.add(domain);
+      return true;
+    });
+    return Promise.all(picks.map(({ url }) => fetchTool.run({ url }, signal).catch((error: unknown) => {
+      signal.throwIfAborted();
+      return `Não consegui abrir ${url}: ${error instanceof Error ? error.message : "falha"}`;
+    })));
+  }
+
   private async research(web: ResearchWeb, task: AgentTask, context: AgentContext, route: ModelRoute): Promise<AgentOutput> {
     const now = web.now?.() ?? new Date();
     const today = now.toLocaleDateString("sv-SE");
@@ -144,9 +182,20 @@ export class ResearchAgent implements ExecutableAgent {
     const searchAvailable = !!web.search;
     const report = (sources: ResearchReport["sources"]): ResearchReport =>
       ({ searches: state.searches, pagesRead: state.pagesRead, searchAvailable, sources });
+    const partial = (): AgentOutput => {
+      const read = registry.all().filter(({ read: opened }) => opened);
+      const listed = read.length ? read : registry.all().slice(0, 5);
+      return { content: [
+        ...(searchAvailable ? [] : [noSearchNotice]),
+        "Não consegui concluir a pesquisa dentro do limite desta resposta. Estas foram as fontes consultadas, sem análise:",
+        renderSources(listed, "Fontes consultadas:")].join("\n\n"), research: report(listed) };
+    };
+    const fetchTool = tools.find(({ spec }) => spec.name === "fetch_page");
     let outcome = "ok";
     try {
-      const system = researchPrompt(today, searchAvailable, this.limits);
+      // Rounds this task can make: the paid one, plus what the turn budget gives while keeping the conversation's reserve.
+      const rounds = calls ? Math.min(maxLoopCalls, 1 + Math.max(0, calls.remaining - 1)) : maxLoopCalls;
+      const system = researchPrompt(today, searchAvailable, this.limits, rounds);
       let result: Awaited<ReturnType<typeof runToolLoop>>;
       try {
         result = await runToolLoop({
@@ -155,7 +204,16 @@ export class ResearchAgent implements ExecutableAgent {
           // With the budget almost spent, the next call must be the answer: the call after it would not be allowed.
           forceFinal: (iteration) => !!calls && calls.remaining < (iteration === 0 ? 2 : 3),
           onToolStart: () => {},
-          generate: (turn) => ask(turn.messages, true, turn.toolChoice),
+          generate: async (turn) => {
+            if (turn.toolChoice !== "none" || turn.iteration === 0) return ask(turn.messages, true, turn.toolChoice);
+            // The final round. Measured: a free model that searched in every round reached it without reading
+            // anything, and some write the next tool call as text when tools are off. So the host opens the best
+            // search results itself (same checks and limits as fetch_page, no model call) and says it is the end.
+            const opened = fetchTool && state.pagesRead === 0 ? await this.readTopResults(fetchTool, registry, signal) : [];
+            return ask([...turn.messages, { role: "user", content: [
+              ...(opened.length ? ["Antes da rodada final, o sistema abriu as fontes mais bem colocadas da busca:", ...opened] : []),
+              finalRound].join("\n\n") }], true, "none");
+          },
         });
       } catch (error) {
         context.signal.throwIfAborted();
@@ -170,18 +228,21 @@ export class ResearchAgent implements ExecutableAgent {
         // Budget or loop limits after some reading: what was read still reaches the user, honestly labeled.
         if ((category === "budget_exceeded" || code === "tool_loop_exhausted") && registry.size > 0) {
           outcome = "partial:" + (code ?? category);
-          const read = registry.all().filter(({ read: opened }) => opened);
-          const listed = read.length ? read : registry.all().slice(0, 5);
-          return { content: [
-            ...(searchAvailable ? [] : [noSearchNotice]),
-            "Não consegui concluir a pesquisa dentro do limite desta resposta. Estas foram as fontes consultadas, sem análise:",
-            renderSources(listed, "Fontes consultadas:")].join("\n\n"), research: report(listed) };
+          return partial();
         }
         outcome = "failed:" + (code ?? category);
         throw error;
       }
 
-      let body = stripSourcesSection(result.content);
+      // A tool call written as text is not an answer.
+      const answer = withoutWrittenToolCalls(result.content);
+      if (!answer) {
+        outcome = "partial:written_tool_call";
+        if (registry.size > 0) return partial();
+        return { content: [...(searchAvailable ? [] : [noSearchNotice]), "Não consegui concluir a pesquisa: o modelo não produziu uma resposta."].join("\n\n"),
+          research: report([]) };
+      }
+      let body = stripSourcesSection(answer);
       let check = checkCitations(body, registry);
       const notes: string[] = [];
       if (!citationsOk(check) && (!calls || calls.remaining >= 2) && modelCalls < maxLoopCalls + 1) {

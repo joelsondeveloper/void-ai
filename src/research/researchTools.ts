@@ -110,7 +110,8 @@ export function researchTools(input: {
               `Trecho: ${defuse(result.snippet)}`].join("\n");
           });
           return [open("busca"), ...lines, close, reminder,
-            "Para ler uma fonte, chame fetch_page com a URL exata. Cite pelo número entre colchetes."].join("\n");
+            "Próximo passo: abra de 1 a 4 das melhores fontes com fetch_page (URL exata), todas na mesma rodada. " +
+            "Só busque de novo se nenhum resultado servir. Cite pelo número entre colchetes."].join("\n");
         } catch (error) {
           signal.throwIfAborted();
           const ms = Math.round(performance.now() - startedAt);
