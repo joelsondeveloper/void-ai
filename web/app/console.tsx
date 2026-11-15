@@ -42,6 +42,16 @@ function voicePreference(key: string, value?: string) {
 
 const sessionPath = (id: string) => "/api/sessions/" + encodeURIComponent(id);
 
+/** Plain text with its http(s) links clickable (the research sources). Nothing else becomes markup. */
+function Linked({ text }: { text: string }) {
+  return <>{text.split(/(https?:\/\/[^\s<>"'`)\]]+)/).map((part, index) => {
+    if (index % 2 === 0) return part;
+    const url = part.replace(/[.,;:!?…]+$/, "");
+    const rest = part.slice(url.length);
+    return <span key={index}><a href={url} target="_blank" rel="noopener noreferrer nofollow">{url}</a>{rest}</span>;
+  })}</>;
+}
+
 function DelegatedReply({ text }: { text: string }) {
   return text.split(/(\x60{3}[^\n]*\n[\s\S]*?\x60{3})/).map((part, index) => {
     if (part.startsWith("\x60\x60\x60") && part.endsWith("\x60\x60\x60")) {
@@ -50,7 +60,7 @@ function DelegatedReply({ text }: { text: string }) {
     return part.trim().split(/\n{2,}/).filter(Boolean).map((block, blockIndex) => {
       const key = index + ":" + blockIndex;
       if (/^#{1,3} [^\n]+$/.test(block)) return <h3 key={key}>{block.replace(/^#+ /, "")}</h3>;
-      return <p className="prewrap" key={key}>{block}</p>;
+      return <p className="prewrap" key={key}><Linked text={block}/></p>;
     });
   });
 }
@@ -673,7 +683,7 @@ export function Console() {
                       (notice.chatText || (notice.type === "generation_warning" && current.active?.turnId === turn.id))).map((notice) =>
                       <div className="notice progress" key={notice.id}><span className="signal"/><p>{notice.chatText ?? notice.text}</p></div>)}
                   {turn.response && <div className="assistant-message"><span className="kicker">VOID{turn.model ? " · " + turn.model : ""}</span>
-                    {turn.executionId ? <DelegatedReply text={turn.response}/> : <p className="prewrap">{turn.response}</p>}
+                    {turn.executionId ? <DelegatedReply text={turn.response}/> : <p className="prewrap"><Linked text={turn.response}/></p>}
                     {voiceState && reply && <button type="button" className="button reply-play"
                       disabled={!voiceState.enabled || voiceState.volume === 0 ||
                         (voiceState.provider === "local" && !voiceState.voices.length)}

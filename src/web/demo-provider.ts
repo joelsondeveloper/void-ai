@@ -57,7 +57,9 @@ export function demoProvider(delay: number): ModelProvider {
           mode: "direct",
           response: /concorr[êe]ncia/i.test(input) && /paralelismo/i.test(input)
             ? "Concorrência é fazer várias tarefas progredirem no mesmo período, por exemplo, alternando entre elas em um único núcleo. Paralelismo é executá-las de fato ao mesmo tempo, por exemplo, usando dois núcleos."
-            : "O modo simulado tem cenários fixos. Experimente perguntar sobre concorrência e paralelismo ou pedir uma análise com os especialistas.",
+            : /documenta[çc][ãa]o/i.test(input)
+              ? "A documentação simulada está em [1].\n\nFontes:\n[1] Documentação do VOID — https://github.com/joelsondeveloper/void-ai#readme (acesso em 2026-11-14)"
+              : "O modo simulado tem cenários fixos. Experimente perguntar sobre concorrência e paralelismo ou pedir uma análise com os especialistas.",
         });
       } else if (system.startsWith("VOID_SYNTHESIS")) {
         const { evidence }: { evidence: Record<string, string> } = JSON.parse(input);

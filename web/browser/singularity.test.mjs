@@ -408,6 +408,17 @@ test("Focus · the workspace opens by the control on the screen and by a plain s
   await page.locator(".focus-orbit .singularity").waitFor();
 });
 
+test("Workspace · source links in an answer are clickable and open in a new tab", { timeout: 40_000 }, async (t) => {
+  const page = await open(t, { width: 1280, height: 800 });
+  await enterWorkspace(page);
+  await command(page, "onde está a documentação?");
+  const link = page.locator(".assistant-message a[href='https://github.com/joelsondeveloper/void-ai#readme']");
+  await link.waitFor();
+  assert.equal(await link.getAttribute("target"), "_blank");
+  assert.match(await link.getAttribute("rel") ?? "", /noopener/);
+  assert.match(await page.locator(".assistant-message").first().innerText(), /\[1\] Documentação do VOID — https:\/\/github\.com/);
+});
+
 test("Workspace · what a turn saved to the memory stays visible under the answer", { timeout: 40_000 }, async (t) => {
   const page = await open(t, { width: 1280, height: 800 });
   await enterWorkspace(page);
