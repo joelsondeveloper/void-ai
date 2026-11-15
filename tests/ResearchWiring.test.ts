@@ -14,7 +14,7 @@ const key = ["tvly", "wiring", "y".repeat(20)].join("-");
 test("VOID_WEB_RESEARCH=off removes the web; without keys, page reading stays and search is reported missing", () => {
   for (const value of ["off", "OFF", "0", "false"]) assert.equal(researchWebFromEnv({ VOID_WEB_RESEARCH: value }), undefined);
   const plain = researchWebFromEnv({});
-  assert.ok(plain?.pages instanceof PageFetcher);
+  assert.ok(plain?.pages instanceof PageFetcher, "page reading stays on");
   assert.equal(plain?.search, undefined);
   assert.equal(plain?.searchUnavailable, "missing_key");
   assert.equal(researchWebFromEnv({ TAVILY_API_KEY: key })?.search?.id, "tavily");
