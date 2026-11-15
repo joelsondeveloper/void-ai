@@ -85,12 +85,25 @@ export const ignoreSentinel = "<ignore/>";
 export function withoutToolEcho(text: string, tools: readonly string[]): string {
   if (!tools.length) return text;
   const names = tools.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-  const cleaned = text
+  return text
+    .replace(/<\s*tool_call\s*>[\s\S]*?(?:<\s*\/\s*tool_call\s*>|$)/gi, "")
+    .replace(/<\s*function\s*=[\s\S]*?(?:<\s*\/\s*function\s*>|$)/gi, "")
+    .replace(/<\s*\/?\s*(?:tool_call|function\s*=[^>]*|parameter\s*=[^>]*|function|parameter)\s*>/gi, "")
     .replace(new RegExp(`\\[\\s*(?:${names})(?![\\p{L}\\p{N}_])[^\\]\\n]*\\]`, "giu"), "")
+    .replace(new RegExp(`^\\s*\\{\\s*"(?:name|tool)"\\s*:\\s*"(?:${names})"[\\s\\S]*\\}\\s*$`, "u"), "")
     .replace(/^[ \t]*A[çc][ãa]o:[^\n]*\n?/gimu, "")
+    // Never shown, not even an empty reply's worth: the caller says what happened instead.
     .replace(/[ \t]{2,}/g, " ").trim();
-  // A reply that was nothing but the echo is kept as it came: an empty answer would be worse.
-  return cleaned || text;
+}
+
+/** A streaming draft cut before any tool-call markup that is still being typed. */
+export function draftWithoutCalls(text: string, tools: readonly string[]): string {
+  return withoutToolEcho(text, tools)
+    .replace(/<\s*(?:tool_call|function\s*=|parameter\s*=)[\s\S]*$/i, "")
+    .replace(/<[a-z_=/\s]*$/i, "")
+    .replace(/^\s*\{\s*"(?:name|tool)?[\s\S]*$/, "")
+    .replace(/\[[^\]\n]*$/, "")
+    .trim();
 }
 
 export const memoryTag = "memoria_do_usuario";

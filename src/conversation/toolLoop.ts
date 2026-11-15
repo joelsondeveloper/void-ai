@@ -1,4 +1,5 @@
 import { describeFailure, ExecutionError } from "../types/failure.js";
+import { extractWrittenToolCalls } from "./writtenToolCalls.js";
 import type { ModelMessage, ModelResponse, ModelToolCall, ModelToolSpec, ModelUsage } from "../types/model.js";
 
 /** A tool the model may call. `run` receives already-parsed JSON arguments and returns text for the model. */
@@ -53,6 +54,20 @@ function describeToolError(error: unknown, signal: AbortSignal): string {
     ? error.message : describeFailure(error, signal).message;
 }
 
+const retryWithTools = "Sua última resposta escreveu uma chamada de ferramenta como texto: isso não executa nada e o usuário não pode ver. " +
+  "Use o mecanismo de chamada de ferramentas (tool calling) ou, se não precisar de ferramenta, responda em texto normal.";
+const retryInText = "Sua última resposta escreveu uma chamada de ferramenta como texto, mas nesta rodada não há mais ferramentas. " +
+  "Responda agora em texto normal, com o que já tem, sem escrever chamadas de ferramenta.";
+
+/** Shown to the user when the model keeps writing calls as text. Never the raw markup. */
+export const writtenCallMessage = "Não consegui concluir esta resposta: o modelo escreveu uma chamada de ferramenta como texto em vez de executá-la. Tente de novo.";
+
+function writtenFailure(cause?: unknown): ExecutionError {
+  const error = new ExecutionError({ category: "invalid_response", code: "written_tool_call", message: writtenCallMessage, retryable: true });
+  if (cause instanceof ExecutionError && cause.usage) error.usage = cause.usage;
+  return error;
+}
+
 export class ToolInputError extends Error {
   override readonly name = "ToolInputError";
 }
@@ -91,17 +106,43 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
     }
   };
 
+  const count = (response: ModelResponse) => {
+    if (!response.usage) return;
+    usage.inputTokens += response.usage.inputTokens;
+    usage.outputTokens += response.usage.outputTokens;
+    reasoning += response.usage.reasoningTokens ?? 0;
+  };
+  let retried = false;
+
   for (let iteration = 0; iteration < options.maxIterations; iteration++) {
     signal.throwIfAborted();
     const last = iteration >= options.maxIterations - 1 || !!options.forceFinal?.(iteration);
-    const response = await options.generate({
-      messages: [...messages], tools: specs, toolChoice: last || specs.length === 0 ? "none" : "auto", iteration,
-    });
+    const toolChoice = last || specs.length === 0 ? "none" : "auto";
+    let response = await options.generate({ messages: [...messages], tools: specs, toolChoice, iteration });
     signal.throwIfAborted();
-    if (response.usage) {
-      usage.inputTokens += response.usage.inputTokens;
-      usage.outputTokens += response.usage.outputTokens;
-      reasoning += response.usage.reasoningTokens ?? 0;
+    count(response);
+
+    // A call written as text is made for real when it can be read and tools are on this round. Otherwise the model
+    // gets one more chance, and the text is never shown: the user would see raw call markup.
+    for (let attempt = 0; specs.length && !response.toolCalls?.length; attempt++) {
+      const written = extractWrittenToolCalls(response.content, specs);
+      if (!written.calls.length && !written.malformed) break;
+      if (written.calls.length && !written.malformed && toolChoice === "auto") {
+        response = { ...response, content: written.rest,
+          toolCalls: written.calls.map((call, index) => ({ id: `written_${iteration}_${index}`, name: call.name, arguments: call.arguments })) };
+        break;
+      }
+      if (attempt > 0 || retried) throw writtenFailure();
+      retried = true;
+      try {
+        response = await options.generate({ iteration, tools: specs, toolChoice,
+          messages: [...messages, { role: "user", content: toolChoice === "auto" ? retryWithTools : retryInText }] });
+      } catch (error) {
+        signal.throwIfAborted();
+        throw writtenFailure(error);
+      }
+      signal.throwIfAborted();
+      count(response);
     }
 
     const requested = response.toolCalls;

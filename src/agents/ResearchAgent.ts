@@ -1,4 +1,5 @@
 import { runToolLoop, type LoopTool } from "../conversation/toolLoop.js";
+import { withoutToolEcho } from "../conversation/persona.js";
 import { researchFallbackModels, researchModel } from "../models/modelSelection.js";
 import type { ModelRouter } from "../models/ModelRouter.js";
 import { checkCitations, citationsOk, correctionPrompt, renderSources, repairCitations, SourceRegistry, stripSourcesSection } from "../research/citations.js";
@@ -237,16 +238,23 @@ export class ResearchAgent implements ExecutableAgent {
             research: report([]) };
         }
         // Budget or loop limits after some reading: what was read still reaches the user, honestly labeled.
-        if ((category === "budget_exceeded" || code === "tool_loop_exhausted") && registry.size > 0) {
+        const limited = category === "budget_exceeded" || code === "tool_loop_exhausted" || code === "written_tool_call";
+        if (limited && registry.size > 0) {
           outcome = "partial:" + (code ?? category);
           return partial();
+        }
+        // The model kept writing calls as text and nothing was found: say so, never the markup.
+        if (code === "written_tool_call") {
+          outcome = "failed:written_tool_call";
+          return { content: [...(searchAvailable ? [] : [searchNotice()]), "Não consegui concluir a pesquisa: o modelo não produziu uma resposta."]
+            .join("\n\n"), research: report([]) };
         }
         outcome = "failed:" + (code ?? category);
         throw error;
       }
 
       // A tool call written as text is not an answer.
-      const answer = withoutWrittenToolCalls(result.content);
+      const answer = withoutToolEcho(withoutWrittenToolCalls(result.content), tools.map(({ spec }) => spec.name));
       if (!answer) {
         outcome = "partial:written_tool_call";
         if (registry.size > 0) return partial();

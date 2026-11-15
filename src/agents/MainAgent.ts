@@ -8,10 +8,10 @@ import { memoryAgentInput, memoryAgentPrompt, parseMemoryOps, stageMemoryOps, ty
 import { asksToRemember, extractMemories, stageExtracted } from "../conversation/memoryExtractor.js";
 import { detectSecret } from "../conversation/secrets.js";
 import { memoryLimits, searchTerms, type MemoryStore } from "../conversation/MemoryStore.js";
-import { chatSystemPrompt, decisionMemoryPrompt, ignoreSentinel, memoryBlockFor, resolvePersona, withoutToolEcho,
+import { chatSystemPrompt, decisionMemoryPrompt, draftWithoutCalls, ignoreSentinel, memoryBlockFor, resolvePersona, withoutToolEcho,
   type MemoryBlock } from "../conversation/persona.js";
 import { parseSynthesis, renderResults } from "../conversation/synthesis.js";
-import { runToolLoop } from "../conversation/toolLoop.js";
+import { runToolLoop, writtenCallMessage } from "../conversation/toolLoop.js";
 import { callBudget, describeMemoryCommit, memoryTools, operationTools, specialistTools, type CallBudget, type MemoryCommit,
   type MemoryTurn, type SpecialistRunner, type TurnAction } from "../conversation/voidTools.js";
 import type { ExecutionGovernance, PlanningUsage } from "../governance/ExecutionGovernance.js";
@@ -521,7 +521,7 @@ export class MainAgent {
       if (voice && ignoreSentinel.startsWith(content.trim())) return;
       if (content && draft && performance.now() - lastPreviewAt < 100) return;
       // A call written out as text is dropped from the preview too, while it is still being typed.
-      show(withoutToolEcho(content, toolNames).replace(/\[[^\]\n]*$/, ""));
+      show(draftWithoutCalls(content, toolNames));
     };
 
     try {
@@ -558,7 +558,8 @@ export class MainAgent {
       this.reportDecision({ trace, requestedModel: route.model, ...(returnedModel ? { returnedModel } : {}),
         outcome: result.toolCalls > 0 ? "tool" : "direct" });
       // The model sometimes writes a call as text ("[remember \"x\"] Anotei.") instead of making it. The user never sees that.
-      const answered = withoutToolEcho(result.content, toolNames);
+      // The loop already ran or refused written calls; a reply that is nothing but one never reaches the user.
+      const answered = withoutToolEcho(result.content, toolNames) || writtenCallMessage;
       // Background noise leaves no trace: no history and nothing the memory tools staged.
       if (voice && answered === ignoreSentinel) return { kind: "ignored" };
 
