@@ -21,6 +21,8 @@ export interface ResearchReport {
   readonly heading?: string;
   /** The specialist's full answer, kept by the host for when the conversation's reply carries no content. */
   readonly answer?: string;
+  /** What the network guard refused, as the user must read it ("Recusei por segurança: …"). */
+  readonly refusals?: readonly string[];
 }
 
 export function isResearchReport(value: unknown): value is ResearchReport {

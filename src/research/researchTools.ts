@@ -29,6 +29,8 @@ export interface ResearchToolState {
   readonly domains: Set<string>;
   /** URLs the agent may open: those written in the task, and those the search returned. */
   readonly allowed: Set<string>;
+  /** Addresses the network guard refused, with the reason the user reads. */
+  readonly refused: { url: string; reason: string }[];
 }
 
 const open = (origin: string, extra = "") => `<conteudo_nao_confiavel origem="${origin}"${extra}>`;
@@ -42,7 +44,8 @@ export function defuse(text: string): string {
 
 /** URLs written in a task, so fetch_page can open what the user (or the orchestrator) pointed at. */
 export function urlsInText(text: string): string[] {
-  return [...text.matchAll(/https?:\/\/[^\s<>"'`\])]+/g)].map(([url]) => url.replace(/[.,;:!?…]+$/, ""));
+  // A bracketed IPv6 host ("http://[::1]:3030/") keeps its brackets; elsewhere "]" ends the URL, as in "[1]".
+  return [...text.matchAll(/https?:\/\/(?:\[[0-9a-fA-F:.]+\])?[^\s<>"'`\])]*/g)].map(([url]) => url.replace(/[.,;:!?…]+$/, ""));
 }
 
 export function researchTools(input: {
@@ -153,8 +156,10 @@ export function researchTools(input: {
       // The same network check as the fetcher, before anything else, so a refused address costs nothing.
       try { checkUrl(url); }
       catch (error) {
+        const reason = error instanceof Error ? error.message : "Recusei por segurança.";
+        state.refused.push({ url, reason });
         input.trace({ type: "page", domain, outcome: "refused", bytes: 0, ms: 0, code: "blocked" });
-        throw new ToolInputError((error instanceof Error ? error.message : "URL recusada.") + " Não tente outro endereço interno.");
+        throw new ToolInputError(reason + " Não tente outro endereço interno.");
       }
       // A link that only appeared inside a page's text is never opened: that is how injected pages exfiltrate data.
       if (!state.allowed.has(canonicalUrl(url)) && !state.registry.find(url)) {
@@ -189,6 +194,8 @@ export function researchTools(input: {
         signal.throwIfAborted();
         if (isNew) state.pagesRead--;
         const code = error instanceof PageError ? error.code : "failed";
+        // Refused after resolving or redirecting (a public name that points inside, a redirect to the router).
+        if (code === "blocked" && error instanceof PageError) state.refused.push({ url, reason: error.message });
         input.trace({ type: "page", domain, outcome: code === "blocked" || code === "robots" ? "refused" : "failed", bytes: 0, ms: 0, code,
           ...(error instanceof PageError && error.status !== undefined ? { status: error.status } : {}) });
         throw new ToolInputError(error instanceof PageError ? error.message : "Não consegui abrir a página.");

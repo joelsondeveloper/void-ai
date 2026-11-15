@@ -184,6 +184,15 @@ export function pointsAtToolOutput(reply: string): boolean {
   return empty || (body.length < 400 && pointsUp.test(body));
 }
 
+/**
+ * When the network guard refused an address in this turn, the user reads the real cause ("Recusei por segurança:
+ * endereço local ou privado…"), written by the code, even if the reply paraphrased it ("só existe na sua máquina").
+ */
+export function withRefusals(reply: string, reports: readonly ResearchReport[]): string {
+  const missing = [...new Set(reports.flatMap(({ refusals }) => refusals ?? []))].filter((reason) => !reply.includes(reason));
+  return missing.length ? [...missing, reply].join("\n\n") : reply;
+}
+
 function directPreview(content: string): string {
   // Preview only the response field. Persist only the fully validated decision.
   const prefix = /^\s*\{\s*"mode"\s*:\s*"direct"\s*,\s*"response"\s*:\s*"((?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*)/u.exec(content);
@@ -995,7 +1004,7 @@ export class MainAgent {
    */
   private async closeTurn(c: MemoryScope & { emit: Emit; reply: string; acted: boolean; staged?: MemoryTurn; exhausted?: boolean;
     research?: readonly ResearchReport[] }): Promise<string> {
-    let reply = withResearchSources(c.reply, c.research ?? []);
+    let reply = withRefusals(withResearchSources(c.reply, c.research ?? []), c.research ?? []);
     // "Pesquisei" is true only when the researcher searched or read a page in this turn.
     if (claimsResearch(reply) && !(c.research ?? []).some(({ searches, pagesRead }) => searches + pagesRead > 0)) {
       reply = honestReply(reply, claimsResearch, honesty.research);

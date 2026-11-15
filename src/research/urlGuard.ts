@@ -107,21 +107,32 @@ export const strictPolicy: NetworkPolicy = Object.freeze({
   allowPort: (port: string, protocol: string) => port === "" || (protocol === "http:" ? port === "80" : port === "443"),
 });
 
+/** What the user reads when the guard refuses: the real cause, in Portuguese. */
+export const blockedMessages = Object.freeze({
+  scheme: "Recusei por segurança: só abro endereços http ou https.",
+  credentials: "Recusei por segurança: a URL traz usuário ou senha embutidos.",
+  address: "Recusei por segurança: endereço local ou privado (esta máquina, a rede interna ou os metadados da nuvem).",
+  host: "Recusei por segurança: endereço local ou privado (um nome que só existe na rede interna).",
+  resolved: "Recusei por segurança: o nome aponta para um endereço local ou privado.",
+  port: "Recusei por segurança: porta fora do padrão (só abro as portas 80 e 443).",
+});
+
 /** Parses and checks a URL without touching the network. Throws BlockedUrlError with a Portuguese message. */
 export function checkUrl(raw: string, policy: NetworkPolicy = strictPolicy): URL {
   if (typeof raw !== "string" || raw.length > maxUrlLength) throw new BlockedUrlError("length", "URL ausente ou longa demais.");
   let url: URL;
   try { url = new URL(raw.trim()); }
   catch { throw new BlockedUrlError("malformed", "URL inválida."); }
-  if (url.protocol !== "http:" && url.protocol !== "https:") throw new BlockedUrlError("scheme", "Só abro endereços http ou https.");
-  if (url.username || url.password) throw new BlockedUrlError("credentials", "URL com usuário ou senha embutidos foi recusada.");
-  if (!policy.allowPort(url.port, url.protocol)) throw new BlockedUrlError("port", "Porta não permitida: só abro as portas padrão 80 e 443.");
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new BlockedUrlError("scheme", blockedMessages.scheme);
+  if (url.username || url.password) throw new BlockedUrlError("credentials", blockedMessages.credentials);
+  // The address before the port: "http://localhost:3030" is refused for being local, which is the real reason.
   const host = url.hostname.replace(/^\[|\]$/g, "");
   if (isIP(host)) {
-    if (!policy.allowAddress(host)) throw new BlockedUrlError("address", "Endereço de rede privado ou reservado foi recusado.");
+    if (!policy.allowAddress(host)) throw new BlockedUrlError("address", blockedMessages.address);
   } else if (!policy.allowHost(url.hostname)) {
-    throw new BlockedUrlError("host", "Nome de host interno ou reservado foi recusado.");
+    throw new BlockedUrlError("host", blockedMessages.host);
   }
+  if (!policy.allowPort(url.port, url.protocol)) throw new BlockedUrlError("port", blockedMessages.port);
   url.hash = "";
   return url;
 }
@@ -130,7 +141,7 @@ export function checkUrl(raw: string, policy: NetworkPolicy = strictPolicy): URL
 export function checkAddresses(addresses: readonly { address: string }[], policy: NetworkPolicy = strictPolicy): void {
   if (!addresses.length) throw new BlockedUrlError("address", "O nome não resolveu para nenhum endereço.");
   if (addresses.some(({ address }) => !policy.allowAddress(address))) {
-    throw new BlockedUrlError("address", "O nome resolve para um endereço privado ou reservado; recusado.");
+    throw new BlockedUrlError("address", blockedMessages.resolved);
   }
 }
 

@@ -166,11 +166,12 @@ export class ResearchAgent implements ExecutableAgent {
     const now = web.now?.() ?? new Date();
     const today = now.toLocaleDateString("sv-SE");
     const registry = new SourceRegistry(today);
-    const state: ResearchToolState = { registry, searches: 0, pagesRead: 0, queries: [], domains: new Set(), allowed: new Set() };
+    const state: ResearchToolState = { registry, searches: 0, pagesRead: 0, queries: [], domains: new Set(), allowed: new Set(), refused: [] };
     const taskUrls: string[] = [];
     for (const url of urlsInText(task.objective)) {
       try { state.allowed.add(canonicalUrl(checkUrl(url).toString())); taskUrls.push(url); }
-      catch { /* fetch_page explains the refusal if asked. */ }
+      // Refused before any model call: the answer says why even if the model never tries to open it.
+      catch (error) { state.refused.push({ url, reason: error instanceof Error ? error.message : "Recusei por segurança." }); }
     }
     const signal = AbortSignal.any([context.signal, AbortSignal.timeout(researchTimeoutMs)]);
     const tools = researchTools({ state, search: web.search, pages: web.pages, limits: this.limits, status: context.onStatus,
@@ -196,13 +197,19 @@ export class ResearchAgent implements ExecutableAgent {
     };
     const searchAvailable = !!web.search;
     const searchNotice = () => state.pagesRead > 0 ? noSearchReadNotice : noSearchNotice;
+    /** The real causes, written by the code: what the guard refused, then whether search exists. */
+    const notices = () => [
+      ...[...new Map(state.refused.map(({ url, reason }) => [url, `${reason} Não abri ${url}.`])).values()],
+      ...(searchAvailable ? [] : [searchNotice()]),
+    ];
     const report = (sources: ResearchReport["sources"], heading?: string): ResearchReport =>
-      ({ searches: state.searches, pagesRead: state.pagesRead, searchAvailable, sources, ...(heading && heading !== "Fontes:" ? { heading } : {}) });
+      ({ searches: state.searches, pagesRead: state.pagesRead, searchAvailable, sources, ...(heading && heading !== "Fontes:" ? { heading } : {}),
+        ...(state.refused.length ? { refusals: [...new Set(state.refused.map(({ reason }) => reason))] } : {}) });
     const partial = (): AgentOutput => {
       const read = registry.all().filter(({ read: opened }) => opened);
       const { sources: listed } = renumberSources("", read.length ? read : registry.all().slice(0, 5));
       return { content: [
-        ...(searchAvailable ? [] : [searchNotice()]),
+        ...notices(),
         "Não consegui concluir a pesquisa dentro do limite desta resposta. Estas foram as fontes consultadas, sem análise:",
         renderSources(listed, "Fontes consultadas:")].join("\n\n"), research: report(listed, "Fontes consultadas:") };
     };
@@ -250,7 +257,7 @@ export class ResearchAgent implements ExecutableAgent {
         // The model kept writing calls as text and nothing was found: say so, never the markup.
         if (code === "written_tool_call") {
           outcome = "failed:written_tool_call";
-          return { content: [...(searchAvailable ? [] : [searchNotice()]), "Não consegui concluir a pesquisa: o modelo não produziu uma resposta."]
+          return { content: [...notices(), "Não consegui concluir a pesquisa: o modelo não produziu uma resposta."]
             .join("\n\n"), research: report([]) };
         }
         outcome = "failed:" + (code ?? category);
@@ -262,7 +269,7 @@ export class ResearchAgent implements ExecutableAgent {
       if (!answer) {
         outcome = "partial:written_tool_call";
         if (registry.size > 0) return partial();
-        return { content: [...(searchAvailable ? [] : [searchNotice()]), "Não consegui concluir a pesquisa: o modelo não produziu uma resposta."].join("\n\n"),
+        return { content: [...notices(), "Não consegui concluir a pesquisa: o modelo não produziu uma resposta."].join("\n\n"),
           research: report([]) };
       }
       let body = stripSourcesSection(normalizeMarkers(answer));
@@ -306,7 +313,7 @@ export class ResearchAgent implements ExecutableAgent {
       }
       const numbered = renumberSources(body, listed);
       const content = [
-        ...(searchAvailable ? [] : [searchNotice()]),
+        ...notices(),
         numbered.text,
         ...(notes.length ? [notes.join(" ")] : []),
         renderSources(numbered.sources, heading),
@@ -315,7 +322,7 @@ export class ResearchAgent implements ExecutableAgent {
     } finally {
       if (web.debug) {
         console.error(`VOID [research] tarefa=${task.id} resultado=${outcome} chamadas_modelo=${modelCalls} buscas=${state.searches} ` +
-          `páginas=${state.pagesRead} fontes=${registry.size} domínios=${[...state.domains].join(",") || "-"} ` +
+          `páginas=${state.pagesRead} recusas=${state.refused.length} fontes=${registry.size} domínios=${[...state.domains].join(",") || "-"} ` +
           `consultas=${JSON.stringify(state.queries)}`);
       }
     }
