@@ -46,7 +46,10 @@ export function withoutWrittenToolCalls(text: string): string {
     .trim();
 }
 
-export const noSearchNotice ="Aviso: a pesquisa web não está configurada neste servidor (nenhum provedor de busca). Não fiz buscas.";
+export const noSearchNotice = "Aviso: a busca na web não está configurada neste servidor (nenhum provedor de busca). Não fiz buscas.";
+/** Measured live: "não fiz buscas" alone made the orchestrator say the researcher could not reach the page it had read. */
+export const noSearchReadNotice = "Aviso: a busca na web não está configurada neste servidor, então não fiz buscas. " +
+  "Li as páginas indicadas na tarefa; o que está em Fontes foi lido hoje.";
 
 function researchPrompt(today: string, search: boolean, limits: ResearchLimits, rounds: number): string {
   const plan = rounds <= 1 ? "Você só tem esta rodada: responda agora, sem ferramentas, dizendo o que não pôde verificar."
@@ -187,13 +190,14 @@ export class ResearchAgent implements ExecutableAgent {
       });
     };
     const searchAvailable = !!web.search;
+    const searchNotice = () => state.pagesRead > 0 ? noSearchReadNotice : noSearchNotice;
     const report = (sources: ResearchReport["sources"]): ResearchReport =>
       ({ searches: state.searches, pagesRead: state.pagesRead, searchAvailable, sources });
     const partial = (): AgentOutput => {
       const read = registry.all().filter(({ read: opened }) => opened);
       const listed = read.length ? read : registry.all().slice(0, 5);
       return { content: [
-        ...(searchAvailable ? [] : [noSearchNotice]),
+        ...(searchAvailable ? [] : [searchNotice()]),
         "Não consegui concluir a pesquisa dentro do limite desta resposta. Estas foram as fontes consultadas, sem análise:",
         renderSources(listed, "Fontes consultadas:")].join("\n\n"), research: report(listed) };
     };
@@ -246,7 +250,7 @@ export class ResearchAgent implements ExecutableAgent {
       if (!answer) {
         outcome = "partial:written_tool_call";
         if (registry.size > 0) return partial();
-        return { content: [...(searchAvailable ? [] : [noSearchNotice]), "Não consegui concluir a pesquisa: o modelo não produziu uma resposta."].join("\n\n"),
+        return { content: [...(searchAvailable ? [] : [searchNotice()]), "Não consegui concluir a pesquisa: o modelo não produziu uma resposta."].join("\n\n"),
           research: report([]) };
       }
       let body = stripSourcesSection(answer);
@@ -275,7 +279,7 @@ export class ResearchAgent implements ExecutableAgent {
       // Read but never cited: still listed, so the reader can check what the answer rests on.
       const listed = cited.length ? cited.sort((a, b) => a.n - b.n) : registry.all().filter(({ read }) => read);
       const content = [
-        ...(searchAvailable ? [] : [noSearchNotice]),
+        ...(searchAvailable ? [] : [searchNotice()]),
         body,
         ...(notes.length ? [notes.join(" ")] : []),
         renderSources(listed, cited.length ? "Fontes:" : "Fontes consultadas:"),

@@ -505,7 +505,7 @@ export class MainAgent {
     ];
 
     const toolNames = tools.map(({ spec }) => spec.name);
-    const system = chatSystemPrompt(this.persona, { voice, tools: toolNames,
+    const system = chatSystemPrompt(this.persona, { voice, tools: toolNames, today: new Date().toLocaleDateString("sv-SE"),
       ...(memory ? { memory: { block: memoryPrompt, tools: !!memoryTurn } } : {}) });
 
     let draft = "";

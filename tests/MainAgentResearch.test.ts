@@ -103,6 +103,9 @@ test("the tool description tells the Void when to use the researcher and the pro
   assert.match(spec?.description ?? "", /web-research/);
   assert.match(requests[0]?.messages[0]?.content ?? "", /mantenha os números \[n\] e a lista Fontes/);
   assert.match(requests[0]?.messages[0]?.content ?? "", /Nunca diga que pesquisou/);
+  // Measured live: without today's date the conversation model replaced fresh sources with what it remembered.
+  assert.match(requests[0]?.messages[0]?.content ?? "", new RegExp(`Hoje é ${new Date().toLocaleDateString("sv-SE")}\\.`));
+  assert.match(requests[0]?.messages[0]?.content ?? "", /Tudo o que está em Fontes foi lido hoje pelo pesquisador/);
 });
 
 test("while streaming, the interface sees the researcher's own status lines", async (t) => {

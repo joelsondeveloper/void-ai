@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { noSearchNotice, ResearchAgent, withoutWrittenToolCalls } from "../src/agents/ResearchAgent.js";
+import { noSearchNotice, noSearchReadNotice, ResearchAgent, withoutWrittenToolCalls } from "../src/agents/ResearchAgent.js";
 import { callBudget } from "../src/conversation/voidTools.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
 import { checkCitations, renderSources, repairCitations, SourceRegistry, stripSourcesSection } from "../src/research/citations.js";
@@ -263,7 +263,9 @@ test("without a search provider, offers only fetch_page, opens URLs from the tas
     .execute(task("Leia https://oficial.example.com/precos e diga o preço."), context() as never);
   assert.deepEqual(requests[0]?.tools?.map(({ name }) => name), ["fetch_page"]);
   assert.match(requests[0]?.messages[0]?.content ?? "", /web_search NÃO existe aqui/);
-  assert.ok(output.content.startsWith(noSearchNotice));
+  // It read the page: the notice says so, so the conversation does not take "no search" for "could not reach it".
+  assert.ok(output.content.startsWith(noSearchReadNotice));
+  assert.match(noSearchReadNotice, /Li as páginas indicadas na tarefa/);
   assert.equal(output.research?.searchAvailable, false);
   assert.equal(output.research?.pagesRead, 1);
 });
