@@ -146,13 +146,16 @@ test("cancelling the turn aborts the researcher's page read in progress", async 
 // ---------- the honesty patterns and the source guard ----------
 
 test("claimsResearch recognizes web claims and leaves recalls, negations and plans alone", () => {
-  for (const reply of ["Pesquisei e o preço é R$ 20.", "Busquei na web: custa R$ 20.", "Segundo as fontes, custa R$ 20.",
-    "Consultei a internet e achei isso.", "Fiz uma pesquisa rápida.", "Li a página oficial.", "De acordo com minha pesquisa, sim.",
-    "Vi na internet que sim.", "Encontrei online a resposta."]) {
+  for (const reply of ["Pesquisei e o preço é R$ 20.", "Busquei na web: custa R$ 20.", "Segundo a pesquisa, custa R$ 20.",
+    "Consultei a internet e achei isso.", "Fiz uma pesquisa rápida.", "Procurei em sites oficiais.", "De acordo com minha pesquisa, sim.",
+    "Vi na internet que sim.", "Encontrei online a resposta.", "Conforme as buscas, não há data."]) {
     assert.equal(claimsResearch(reply), true, reply);
   }
+  // The user may paste sources or a page: talking about them is not a claim of research.
   for (const reply of ["Não pesquisei isso.", "Busquei na memória e você trabalha na Florarte.", "Posso pesquisar se quiser.",
-    "Quer que eu pesquise?", "Você pesquisou bem.", "Vi no histórico que você perguntou isso.", "Nunca pesquisei esse tema."]) {
+    "Quer que eu pesquise?", "Você pesquisou bem.", "Vi no histórico que você perguntou isso.", "Nunca pesquisei esse tema.",
+    "Segundo as fontes que você mandou, custa R$ 20.", "Li a página que você colou.", "Segundo a pesquisa que você citou, sim.",
+    "Encontrei nas fontes que você passou."]) {
     assert.equal(claimsResearch(reply), false, reply);
   }
 });
