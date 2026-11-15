@@ -95,6 +95,19 @@ for (const [label, target, reason] of [
   });
 }
 
+test("a researcher that refuses on its own, without calling fetch_page, still leaves the guard's reason to the user", async (t) => {
+  const { port, hits } = await localServer(t);
+  const url = `http://localhost:${port}`;
+  const researched = new ResearchAgent(new ModelRouter([{ id: providerId, async generate(request) {
+    return { model: request.model, content: "Não posso abrir endereços locais." };
+  } }]), { providerId, model: "research" }, { pages: new PageFetcher(), searchUnavailable: "missing_key" });
+  const output = await researched.execute({ id: "t", agentId: "research-agent", objective: `Leia ${url}`, status: "pending", createdAt: new Date(), updatedAt: new Date() },
+    { executionId: "e", permissions: new Set(), budgetLimit: 0, signal: AbortSignal.timeout(5_000), metadata: {} } as never);
+  assert.ok(output.content.startsWith(`${blockedMessages.host} Não abri ${url}.`), output.content);
+  assert.deepEqual(output.research?.refusals, [blockedMessages.host]);
+  assert.equal(hits.length, 0);
+});
+
 test("the address is checked before the port, so the reason is the real one", () => {
   assert.throws(() => checkUrl("http://localhost:3030"), (error: unknown) => error instanceof Error && error.message === blockedMessages.host);
   assert.throws(() => checkUrl("http://127.0.0.1:3030"), (error: unknown) => error instanceof Error && error.message === blockedMessages.address);

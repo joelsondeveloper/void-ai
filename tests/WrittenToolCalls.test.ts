@@ -77,6 +77,13 @@ test("the streaming draft never shows markup, even half typed", () => {
     assert.doesNotMatch(draftWithoutCalls(partial, tools), /<|\{"/, partial);
   }
   assert.equal(draftWithoutCalls("Certo, vou ver. <tool_call>", tools), "Certo, vou ver.");
+  // A parameter value must not leak either, even without the wrapper around it.
+  assert.equal(draftWithoutCalls("Vou buscar <parameter=query>next.js 16", tools), "Vou buscar");
+});
+
+test("the final text loses a whole <tool_call> JSON block, not just its tags", async () => {
+  const { withoutToolEcho } = await import("../src/conversation/persona.js");
+  assert.equal(withoutToolEcho('<tool_call>{"name": "remember", "arguments": {"text": "x"}}</tool_call> Anotei.', ["remember"]), "Anotei.");
 });
 
 // ---------- the tool loop ----------

@@ -99,8 +99,8 @@ export function withoutToolEcho(text: string, tools: readonly string[]): string 
 
 /** A streaming draft cut before any tool-call markup that is still being typed. */
 export function draftWithoutCalls(text: string, tools: readonly string[]): string {
-  return withoutToolEcho(text, tools)
-    .replace(/<\s*(?:tool_call|function\s*=|parameter\s*=)[\s\S]*$/i, "")
+  // Cut first: stripping the tags first would leave a parameter's value on screen.
+  return withoutToolEcho(text.replace(/<\s*(?:tool_call|function\s*=|parameter\s*=)[\s\S]*$/i, ""), tools)
     .replace(/<[a-z_=/\s]*$/i, "")
     .replace(/^\s*\{\s*"(?:name|tool)?[\s\S]*$/, "")
     .replace(/\[[^\]\n]*$/, "")
