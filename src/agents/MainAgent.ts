@@ -590,7 +590,7 @@ export class MainAgent {
       // is regenerated once; without budget for that, the researcher's own answer is shown.
       const researched = research.filter(({ answer }) => !!answer?.trim());
       if (researched.length && pointsAtToolOutput(answered)) {
-        this.diagnose(`VOID [research-reply] sessão=${input.sessionId} resposta sem conteúdo depois da pesquisa; regenerando`);
+        if (process.env.VOID_DEBUG_RESEARCH === "1") console.error(`VOID [research-reply] sessão=${input.sessionId} resposta sem conteúdo depois da pesquisa; regenerando`);
         let regenerated = "";
         try {
           const response = await withGenerationTrace(trace, () => generateTurn({ tools: [], toolChoice: "none", messages: [...result.messages,
