@@ -80,7 +80,9 @@ The default databases are `void-chat.sqlite` for MOCK and `void-chat-live.sqlite
 
 `npm run chat:void:live` loads `OPENROUTER_API_KEY` from the environment or `.env`. Use `npm.cmd run chat:void:live` on Windows PowerShell if its npm wrapper causes problems. Keep personal and confidential data out of the free endpoints. See the [model matrix, overrides and live benchmark](docs/model-routing.md). The automated tests and default demo run locally.
 
-The ResearchAgent preset uses Ultra with an explicit supported reasoning setting. `npm.cmd run benchmark:research:live` compares two verified free routes on identical synthetic evidence, with a two-call ceiling. Model selection, zero-cost authorization and execution limits are separate. [Research benchmark and configuration](docs/model-routing.md#phase-32-research-benchmark)
+**Pesquisa na web.** No LIVE, o ResearchAgent (`ask_research`) pesquisa de verdade: busca (Tavily com `TAVILY_API_KEY` ou Brave com `BRAVE_API_KEY`, escolha por `VOID_SEARCH_PROVIDER`), lê páginas públicas, compara as fontes e responde com citações `[n]` e um bloco **Fontes** montado pelo código, com título, link e data de acesso. A guarda de rede recusa localhost, redes privadas e reservadas (IPv4 e IPv6), metadados de nuvem, credenciais na URL e portas fora do padrão, valida o DNS e cada redirecionamento, corta páginas em 2 MB e 10 s e respeita o robots.txt. Conteúdo de página entra como dado não confiável, sem texto oculto, e links de dentro das páginas nunca são abertos. Sem chave de busca, ele avisa que a pesquisa não está configurada e ainda lê URLs dadas na mensagem. `VOID_WEB_RESEARCH=off` desliga; `VOID_DEBUG_RESEARCH=1` mostra um resumo por tarefa. A consulta sai da máquina para o provedor de busca. [Como funciona](docs/research-agent.md) · [Escolha do modelo](docs/research-model-eval.md) · [Teste manual](docs/manual-test-research.md)
+
+The ResearchAgent model is chosen by `npm.cmd run eval:research` (fixture-based, deterministic, no search quota) and can be overridden with `VOID_RESEARCH_MODEL`. `npm.cmd run benchmark:research:live` still compares two free routes on the old evidence-synthesis task. Model selection, zero-cost authorization and execution limits are separate. [Research benchmark and configuration](docs/model-routing.md#phase-32-research-benchmark)
 
 ## Vision
 
@@ -178,6 +180,7 @@ npm.cmd run build:web
 npm.cmd run test:web:browser
 npm.cmd run start:web
 npm.cmd run eval:orchestrator   # LIVE: compara modelos gratuitos como orquestrador
+npm.cmd run eval:research       # LIVE: compara modelos gratuitos como pesquisador (busca e páginas gravadas)
 ```
 
 Os testes da API usam um transporte em memória e provedores simulados. Os testes do navegador iniciam o build em um servidor local temporário e usam Edge no Windows por padrão. Defina `VOID_BROWSER_EXECUTABLE` para outro Chromium ou `VOID_WEB_SCREENSHOTS` para uma pasta de capturas. A variante de produção LIVE é `npm.cmd run start:web:live`. Os comandos web requerem o processo Node persistente, inclusive em produção local.
