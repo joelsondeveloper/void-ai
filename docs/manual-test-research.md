@@ -7,7 +7,7 @@ Roteiro para conferir o ResearchAgent com modelos reais. Leva uns 15 minutos. De
 1. No `.env`, além de `OPENROUTER_API_KEY`, coloque uma chave de busca:
    - `TAVILY_API_KEY=...` (plano gratuito de 1.000 créditos por mês, sem cartão), ou
    - `BRAVE_API_KEY=...` com `VOID_SEARCH_PROVIDER=brave`.
-   Sem chave o teste ainda serve: os passos 1 a 3 devem responder com o aviso "a pesquisa web não está configurada".
+   Sem chave o teste ainda serve: os passos 1 a 3 devem dizer que a busca na web não está configurada, sem inventar resultado.
 2. Ligue o resumo por tarefa: no PowerShell, `$env:VOID_DEBUG_RESEARCH = "1"` (e, se quiser os eventos de cada busca e página, `$env:VOID_GENERATION_DIAGNOSTICS = "1"`).
 3. Inicie o servidor:
 

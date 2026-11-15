@@ -21,7 +21,8 @@ Void (conversa) ──ask_research(task)──► ResearchAgent
 3. **Rodada final.** Se ele chegou à última rodada sem ter lido nenhuma página, o próprio host abre os dois resultados mais bem colocados da busca (um por domínio), pela mesma `fetch_page`, com as mesmas checagens e limites e sem gastar chamada de modelo. Isso foi medido: modelos free buscavam em toda rodada e terminavam sem ler nada. Uma chamada de ferramenta escrita como texto (`<tool_call>…`) nunca vira resposta.
 4. **Citações.** As fontes são numeradas pelo código na ordem em que as ferramentas as devolvem. O modelo cita só pelo número e não escreve URLs. O código valida cada `[n]` e cada URL do texto; se falhar, há uma chamada de correção (quando o orçamento deixa); se ainda falhar, as citações e links inválidos saem e a resposta diz isso. O bloco **Fontes** (título, URL, data de publicação quando houver, data de acesso, e "só o trecho da busca" quando a página não foi aberta) é escrito pelo código, então uma URL inventada não chega ao usuário por ali.
 5. **Volta ao Void.** O especialista devolve também um relatório (`ResearchReport`: buscas feitas, páginas lidas, fontes). Se a resposta do Void perder algum link, o host recoloca a lista. Se o Void disser "pesquisei", "busquei na web", "segundo as fontes" sem que tenha havido busca ou leitura no turno, a trava de honestidade troca a frase por "Não pesquisei na web nesta resposta."
-6. **Interface.** Durante o trabalho a linha de status mostra "Consultando Research Agent…", "Pesquisando…", "Lendo exemplo.com…".
+6. **Interface.** Durante o trabalho a linha de status mostra "Consultando Research Agent…", "Pesquisando…", "Lendo exemplo.com…". Os links das respostas são clicáveis e abrem em outra aba.
+7. **Data.** O prompt da conversa e o do pesquisador dizem a data de hoje, e o da conversa diz que o que está em Fontes foi lido hoje. Numa sessão real, sem isso, o modelo da conversa achou que era 2025, disse que o pesquisador não tinha acessado a página que ele leu e respondeu de memória.
 
 O comportamento antigo continua: sem `ResearchWeb` (MOCK, `VOID_WEB_RESEARCH=off`) ou quando a tarefa traz `researchNotes`, o agente faz a síntese de uma chamada, como antes.
 
@@ -36,7 +37,7 @@ Verificado em 14/11/2026 na documentação oficial:
 
 Decisão: **Tavily é o padrão automático** quando as duas chaves existem, porque o plano gratuito não pede cartão e não gera cobrança por excesso. Brave é a alternativa (`VOID_SEARCH_PROVIDER=brave`). O agente pede no máximo 8 resultados por busca e 4 buscas por tarefa; resultados ficam 15 minutos em cache, então a mesma pergunta não gasta cota de novo.
 
-Sem nenhuma chave, `web_search` não existe: a resposta do pesquisador começa com "Aviso: a pesquisa web não está configurada neste servidor", e `fetch_page` continua funcionando para URLs escritas na tarefa.
+Sem nenhuma chave, `web_search` não existe: a resposta do pesquisador começa com "Aviso: a busca na web não está configurada neste servidor" (e, quando ele leu as páginas dadas na tarefa, diz isso no mesmo aviso), e `fetch_page` continua funcionando para URLs escritas na tarefa.
 
 Fontes da verificação: [Tavily Search API](https://docs.tavily.com/documentation/api-reference/endpoint/search), [Tavily API credits](https://docs.tavily.com/documentation/api-credits), [Brave Web Search API](https://api-dashboard.search.brave.com/app/documentation/web-search/query). As informações de preço da Brave vieram de páginas de terceiros que se contradizem; confira em brave.com/search/api antes de cadastrar cartão.
 
