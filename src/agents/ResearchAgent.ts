@@ -1,5 +1,5 @@
 import { runToolLoop, type LoopTool } from "../conversation/toolLoop.js";
-import { freeModelIds } from "../models/modelSelection.js";
+import { researchFallbackModels, researchModel } from "../models/modelSelection.js";
 import type { ModelRouter } from "../models/ModelRouter.js";
 import { checkCitations, citationsOk, correctionPrompt, renderSources, repairCitations, SourceRegistry, stripSourcesSection } from "../research/citations.js";
 import { defaultResearchLimits, researchTools, urlsInText, type ResearchLimits, type ResearchToolState } from "../research/researchTools.js";
@@ -107,7 +107,7 @@ export class ResearchAgent implements ExecutableAgent {
     this.definition = {
       id: "research-agent",
       name: "Research Agent",
-      model: { configKey: "RESEARCH", fallback: freeModelIds.ultra },
+      model: { configKey: "RESEARCH", fallback: researchModel },
       description: web
         ? "Pesquisador com acesso à web" + (web.search ? "" : " (só leitura de URLs: a busca não está configurada)") +
           ". Use para fatos atuais, preços, versões, notícias, \"o que há de novo\", comparações entre opções e qualquer coisa que dependa de informação de fora do seu conhecimento. " +
@@ -179,6 +179,8 @@ export class ResearchAgent implements ExecutableAgent {
       modelCalls++;
       return this.modelRouter.generate(route.providerId, {
         model: route.model, messages, maxOutputTokens, signal,
+        // The researcher's own measured chain (second and third place), never the route's own model again.
+        ...(route.providerId === "openrouter" ? { fallbackModels: researchFallbackModels.filter((model) => model !== route.model) } : {}),
         ...(offerTools ? { tools: tools.map(({ spec }) => spec), toolChoice } : {}),
         ...(route.temperature === undefined ? {} : { temperature: route.temperature }),
         ...(route.reasoning === undefined ? {} : { reasoning: route.reasoning }),
