@@ -3,6 +3,7 @@ import { MainAgent } from "../agents/MainAgent.js";
 import { AgentRenderer } from "../agents/AgentRenderer.js";
 import { DevAgent } from "../agents/DevAgent.js";
 import { ResearchAgent } from "../agents/ResearchAgent.js";
+import { SQLiteResearchVault, vaultOptions } from "../research/ResearchVault.js";
 import { researchWebFromEnv, type ResearchWeb } from "../research/web.js";
 import { SQLiteConversationStore } from "../conversation/ConversationStore.js";
 import { SQLiteMemoryStore } from "../conversation/MemoryStore.js";
@@ -82,8 +83,15 @@ export function createWebRuntime(options: {
   renderer.register(registry);
   // LIVE researches on the web (VOID_WEB_RESEARCH=off turns it off). MOCK keeps the evidence synthesizer: its scripted
   // provider has no tool calls and there is nothing to search.
-  const researchWeb = options.researchWeb !== undefined ? options.researchWeb ?? undefined
+  const configuredWeb = options.researchWeb !== undefined ? options.researchWeb ?? undefined
     : options.live ? researchWebFromEnv(process.env, { onSearchCall: (event) => providerUsage.search(event) }) : undefined;
+  // The research vault: what each web research found, kept for a short time in its own tables of the same file.
+  // It is not the user's memory and never reaches it. Expired notes go at startup and every few hours.
+  const research = new SQLiteResearchVault(options.filename, vaultOptions(process.env));
+  research.purgeExpired();
+  const purge = setInterval(() => { try { research.purgeExpired(); } catch { /* The next round tries again. */ } }, 6 * 3_600_000);
+  purge.unref();
+  const researchWeb = configuredWeb ? { ...configuredWeb, vault: configuredWeb.vault ?? research } : undefined;
   registry.register(new ResearchAgent(router, defaults, researchWeb));
   const agentRuntime = new AgentRuntime(registry, (event) => components.trace(event));
   const permissions = registry.capabilities();
@@ -138,7 +146,7 @@ export function createWebRuntime(options: {
     };
   }
   return {
-    main, ui, conversations, memory, components, permissions, limits, live: !!options.live, available: !!provider,
+    main, ui, conversations, memory, research, components, permissions, limits, live: !!options.live, available: !!provider,
     usage: () => ({ mode: "observe", windows: usage?.snapshot() ?? [] }),
     voice,
     providerDashboard,
@@ -161,7 +169,10 @@ export function createWebRuntime(options: {
           models: null, effort, demoCap: null };
       }
     },
-    close() { conversations.close(); memory.close(); checkpoints.close(); usage?.close(); providerUsage.close(); components.close(); },
+    close() {
+      clearInterval(purge);
+      conversations.close(); memory.close(); research.close(); checkpoints.close(); usage?.close(); providerUsage.close(); components.close();
+    },
   };
 }
 

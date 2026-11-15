@@ -128,6 +128,11 @@ export class SQLiteResearchVault {
 
   close(): void { this.db.close(); }
 
+  /** What the interface shows next to the list. */
+  get limits(): { notes: number; ttlDays: number } {
+    return { notes: this.maxNotes, ttlDays: Math.round(this.ttlMs / day) };
+  }
+
   private transaction<T>(run: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
     try {

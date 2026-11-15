@@ -1,6 +1,7 @@
 import { logGeneration } from "../models/generationTrace.js";
 import { PageFetcher, type PageReader } from "./pageFetcher.js";
 import type { ResearchLimits, ResearchTraceEvent, SearchCallEvent } from "./researchTools.js";
+import type { ResearchVault } from "./ResearchVault.js";
 import { selectSearchProvider, type SearchProvider, type SearchSelection } from "./searchProviders.js";
 
 /** What the research agent needs to reach the web. Without it the agent only synthesizes what the task brings. */
@@ -15,6 +16,8 @@ export interface ResearchWeb {
   readonly now?: () => Date;
   /** VOID_DEBUG_RESEARCH=1: one summary line per task on stderr (queries, domains, counts; never keys). */
   readonly debug?: boolean;
+  /** Where each research is stored before its summary is handed back. Without it nothing is kept. */
+  readonly vault?: ResearchVault | undefined;
 }
 
 /**
