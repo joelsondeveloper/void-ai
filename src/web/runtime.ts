@@ -3,6 +3,7 @@ import { MainAgent } from "../agents/MainAgent.js";
 import { AgentRenderer } from "../agents/AgentRenderer.js";
 import { DevAgent } from "../agents/DevAgent.js";
 import { ResearchAgent } from "../agents/ResearchAgent.js";
+import { researchWebFromEnv, type ResearchWeb } from "../research/web.js";
 import { SQLiteConversationStore } from "../conversation/ConversationStore.js";
 import { SQLiteMemoryStore } from "../conversation/MemoryStore.js";
 import { SQLiteCheckpointStore } from "../governance/CheckpointStore.js";
@@ -33,6 +34,8 @@ export { mockProviderId } from "./demo-provider.js";
 export function createWebRuntime(options: {
   filename: string; live?: boolean; key?: string; maxCalls?: number; mockDelay?: number; mock?: ModelProvider;
   voiceEnv?: NodeJS.ProcessEnv; accountFetch?: typeof fetch;
+  /** Overrides the research web (tests). null turns web research off. */
+  researchWeb?: ResearchWeb | null;
 }) {
   const mode: SystemInfo["mode"] = options.live ? "LIVE" : "MOCK";
   const local = options.mock ?? demoProvider(options.mockDelay ?? 850);
@@ -77,7 +80,11 @@ export function createWebRuntime(options: {
   const renderer = new AgentRenderer(router, components, ui, defaults);
   registry.register(renderer);
   renderer.register(registry);
-  registry.register(new ResearchAgent(router, defaults));
+  // LIVE researches on the web (VOID_WEB_RESEARCH=off turns it off). MOCK keeps the evidence synthesizer: its scripted
+  // provider has no tool calls and there is nothing to search.
+  const researchWeb = options.researchWeb !== undefined ? options.researchWeb ?? undefined
+    : options.live ? researchWebFromEnv(process.env, { onSearchCall: (event) => providerUsage.search(event) }) : undefined;
+  registry.register(new ResearchAgent(router, defaults, researchWeb));
   const agentRuntime = new AgentRuntime(registry, (event) => components.trace(event));
   const permissions = registry.capabilities();
   permissions.add(previewPermission);
