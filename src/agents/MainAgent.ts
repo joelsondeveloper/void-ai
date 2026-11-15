@@ -165,7 +165,7 @@ function outputLimit(route: number | undefined, budget: number | undefined): num
 export function withResearchSources(reply: string, reports: readonly ResearchReport[]): string {
   const withSources = reports.filter(({ sources }) => sources.length > 0);
   if (!withSources.length || withSources.every(({ sources }) => sources.every(({ url }) => reply.includes(url)))) return reply;
-  const blocks = withSources.map(({ sources }, index) => renderSources(sources, index === 0 ? "Fontes:" : `Fontes (pesquisa ${index + 1}):`));
+  const blocks = withSources.map(({ sources, heading }, index) => renderSources(sources, heading ?? (index === 0 ? "Fontes:" : `Fontes (pesquisa ${index + 1}):`)));
   return [stripSourcesSection(reply), ...blocks].join("\n\n");
 }
 

@@ -3,7 +3,8 @@ import test from "node:test";
 import { noSearchNotice, noSearchReadNotice, ResearchAgent, withoutWrittenToolCalls } from "../src/agents/ResearchAgent.js";
 import { callBudget } from "../src/conversation/voidTools.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
-import { checkCitations, renderSources, repairCitations, SourceRegistry, stripSourcesSection } from "../src/research/citations.js";
+import { checkCitations, concludesNotFound, normalizeMarkers, renderSources, renumberSources, repairCitations, SourceRegistry, stripSourcesSection,
+  unrelatedHeading } from "../src/research/citations.js";
 import { PageError, type FetchedPage, type PageReader } from "../src/research/pageFetcher.js";
 import { defuse } from "../src/research/researchTools.js";
 import type { SearchProvider, SearchResult } from "../src/research/searchProviders.js";
@@ -369,6 +370,78 @@ test("trace events carry domain, status, bytes and duration, never page text or 
 });
 
 // ---------- citation helpers ----------
+
+// ---------- problem 3: the literal question, contiguous [1], one marker shape ----------
+
+const releases: SearchResult[] = [
+  { title: "Node.js — Download", url: "https://nodejs.org/en/download", snippet: "Download Node.js" },
+  { title: "Node.js — Releases", url: "https://nodejs.org/en/about/previous-releases", snippet: "Current and LTS" },
+  { title: "Node.js blog", url: "https://nodejs.org/en/blog", snippet: "News" },
+];
+
+test("'versão mais recente': the answer cites [2] and 【3】 only, and the user reads [1] and [2] with matching sources", async () => {
+  const { router, requests } = scripted((_request, index) => index === 0 ? { toolCalls: [call("web_search", { query: "node.js latest version" })] }
+    : index === 1 ? { toolCalls: [call("fetch_page", { url: "https://nodejs.org/en/about/previous-releases" })] }
+      : { content: "A versão mais recente (Current) é a v27.1.0 [2] e a LTS ativa é a v26.13.1 【2】. O blog confirma a v27 【3】." });
+  const pages: PageReader = { async fetch(url) {
+    return { url, finalUrl: url, status: 200, contentType: "text/html", title: "Node.js Releases", text: "v27.1.0 Current; v26.13.1 Active LTS.",
+      bytes: 1, truncated: false, redirects: 0, ms: 1 };
+  } };
+  const output = await new ResearchAgent(router, route, web({ search: fakeSearch(releases), pages }))
+    .execute(task("pesquisa qual a versão mais recente do Node.js"), context() as never);
+  const system = requests[0]?.messages[0]?.content ?? "";
+  assert.match(system, /Responda primeiro, na primeira frase, exatamente o que foi perguntado/);
+  assert.match(system, /informe separadamente a versão mais recente \(Current\) e a LTS/);
+  assert.match(output.content, /^A versão mais recente \(Current\) é a v27\.1\.0 \[1\] e a LTS ativa é a v26\.13\.1 \[1\]\. O blog confirma a v27 \[2\]\./);
+  assert.doesNotMatch(output.content, /【|\[3\]/);
+  assert.match(output.content, /Fontes:\n\[1\] Node\.js Releases — https:\/\/nodejs\.org\/en\/about\/previous-releases .*\n\[2\] Node\.js blog — https:\/\/nodejs\.org\/en\/blog /);
+  assert.deepEqual(output.research?.sources.map(({ n }) => n), [1, 2]);
+});
+
+test("normalizeMarkers and renumberSources", () => {
+  assert.equal(normalizeMarkers("a 【2】 b ［3］ c 〔1, 2〕 d [^4]"), "a [2] b [3] c [1, 2] d [4]");
+  const registry = new SourceRegistry("2026-11-15");
+  for (const url of ["https://a.com", "https://b.com", "https://c.com"]) registry.add({ title: url, url }, true);
+  const [, second, third] = registry.all();
+  const { text, sources } = renumberSources("X [3] e Y [2, 3] e Z [1].", [third!, second!]);
+  assert.equal(text, "X [1] e Y [2, 1] e Z.");
+  assert.deepEqual(sources.map(({ n, url }) => [n, url]), [[1, "https://c.com"], [2, "https://b.com"]]);
+});
+
+// ---------- problem 4: "não encontrei" lists at most three, under a heading that says they are unrelated ----------
+
+const zorbex: SearchResult[] = Array.from({ length: 11 }, (_, index) =>
+  ({ title: `Resultado sem relação ${index + 1}`, url: `https://ruido${index + 1}.example.com/`, snippet: "outra coisa" }));
+
+test("a 'não encontrei' answer citing eleven unrelated results lists three under 'sem relação'", async () => {
+  const { router } = scripted((_request, index) => index === 0 ? { toolCalls: [call("web_search", { query: "Zorbex Cloud Pro 9000" })] }
+    : { content: `Não encontrei nenhuma informação sobre o Zorbex Cloud Pro 9000 ${zorbex.map((_, n) => `[${n + 1}]`).join("")}. As fontes falam de outros produtos [4].` });
+  const output = await new ResearchAgent(router, route, web({ search: fakeSearch(zorbex), limits: { maxResults: 8 } }))
+    .execute(task("pesquisa o Zorbex Cloud Pro 9000"), context() as never);
+  assert.match(output.content, new RegExp(`${unrelatedHeading.replace(/[()]/g, "\\$&")}\\n\\[1\\] Resultado sem relação 1 .*\\n\\[2\\] .*\\n\\[3\\] Resultado sem relação 3 [^\\n]*$`));
+  assert.equal(output.research?.sources.length, 3);
+  assert.equal(output.research?.heading, unrelatedHeading);
+  assert.doesNotMatch(output.content, /^Fontes:/m);
+  assert.doesNotMatch(output.content, /\[4\]|\[8\]/);
+});
+
+test("a 'não encontrei' answer without citations still lists at most three", async () => {
+  const { router } = scripted((_request, index) => index === 0 ? { toolCalls: [call("web_search", { query: "Zorbex" })] }
+    : { content: "Não encontrei nada sobre o Zorbex Cloud Pro 9000." });
+  const output = await new ResearchAgent(router, route, web({ search: fakeSearch(zorbex) })).execute(task("Zorbex"), context() as never);
+  assert.equal(output.research?.sources.length, 3);
+  assert.match(output.content, /^Não encontrei nada sobre o Zorbex Cloud Pro 9000\.\n\nO que a busca devolveu \(sem relação\):\n\[1\]/);
+});
+
+test("concludesNotFound reads only a first sentence that finds nothing", () => {
+  for (const text of ["Não encontrei nada sobre isso.", "**Não encontrei** informação.", "Nenhuma das fontes fala do Zorbex [1]."]) {
+    assert.equal(concludesNotFound(text), true, text);
+  }
+  for (const text of ["Não encontrei a data exata, mas o preço é R$ 20 [1].", "O preço é R$ 20 [1]. Não encontrei a data.",
+    "Só não encontrei a data [1].", "Não encontrei só a data; o resto está confirmado [1]."]) {
+    assert.equal(concludesNotFound(text), false, text);
+  }
+});
 
 test("checkCitations finds invalid numbers, foreign URLs and uncited answers", () => {
   const registry = new SourceRegistry("2026-11-14");

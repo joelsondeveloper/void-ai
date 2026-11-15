@@ -133,6 +133,38 @@ export function repairCitations(text: string, check: CitationCheck): { text: str
   return { text: repaired.trim(), notes };
 }
 
+/** 【2】, ［2］, 〔2〕, ⟦2⟧ and [^2] become [2]: the one marker the checks, the renumbering and the reader know. */
+export function normalizeMarkers(text: string): string {
+  return text
+    .replace(/[【［〔⟦〖]\s*(\d{1,3}(?:\s*[,;–-]\s*\d{1,3})*)\s*[】］〕⟧〗]/g, "[$1]")
+    .replace(/\[\^(\d{1,3})\]/g, "[$1]");
+}
+
+/**
+ * Renumbers the listed sources 1, 2, 3… in the order given and rewrites the markers to match. Markers that point
+ * to a source left out of the list are removed, so every [n] in the text has its line under Fontes.
+ */
+export function renumberSources(text: string, listed: readonly ResearchSource[]): { text: string; sources: ResearchSource[] } {
+  const next = new Map(listed.map((source, index) => [source.n, index + 1]));
+  const rewritten = text.replace(markerPattern, (_whole, group: string) => {
+    const kept = [...new Set(numbers(group).flatMap((n) => next.has(n) ? [next.get(n) as number] : []))];
+    return kept.length ? `[${kept.join(", ")}]` : "";
+  }).replace(/ +([.,;:!?])/g, "$1").replace(/[ \t]{2,}/g, " ");
+  return { text: rewritten.trim(), sources: listed.map((source, index) => ({ ...source, n: index + 1 })) };
+}
+
+/** The answer's own conclusion is that nothing was found (the prompt asks it to open with "Não encontrei"). */
+export function concludesNotFound(text: string): boolean {
+  const first = text.trim().split(/(?<=[.!?…])\s+|\n/)[0] ?? "";
+  if (!/^[\s*_#>"“-]*(?:n[ãa]o (?:encontrei|localizei|achei)|nenhuma (?:das )?fontes?\b|nenhum (?:dos )?resultados?\b)/iu.test(first)) return false;
+  // "Não encontrei a data, mas o preço é R$ 20 [1]": something was found.
+  // JavaScript's \b is ASCII-only even with the u flag ("só" would never match), hence the letter lookarounds.
+  return !/(?<!\p{L})(?:mas|por[ée]m|contudo|entretanto|todavia|s[óo]|apenas|exceto)(?!\p{L})/iu.test(first);
+}
+
+export const unrelatedHeading = "O que a busca devolveu (sem relação):";
+export const maxUnrelated = 3;
+
 export function sourceLine(source: ResearchSource): string {
   const details = [source.published ? `publicado em ${source.published}` : undefined,
     source.read ? undefined : "só o trecho da busca", `acesso em ${source.accessed}`].filter(Boolean).join("; ");

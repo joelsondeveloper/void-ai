@@ -2,7 +2,8 @@ import { runToolLoop, type LoopTool } from "../conversation/toolLoop.js";
 import { withoutToolEcho } from "../conversation/persona.js";
 import { researchFallbackModels, researchModel } from "../models/modelSelection.js";
 import type { ModelRouter } from "../models/ModelRouter.js";
-import { checkCitations, citationsOk, correctionPrompt, renderSources, repairCitations, SourceRegistry, stripSourcesSection } from "../research/citations.js";
+import { checkCitations, citationsOk, concludesNotFound, correctionPrompt, maxUnrelated, normalizeMarkers, renderSources, renumberSources, repairCitations,
+  SourceRegistry, stripSourcesSection, unrelatedHeading } from "../research/citations.js";
 import { defaultResearchLimits, researchTools, urlsInText, type ResearchLimits, type ResearchToolState } from "../research/researchTools.js";
 import type { ResearchWeb } from "../research/web.js";
 import { canonicalUrl, checkUrl } from "../research/urlGuard.js";
@@ -10,7 +11,7 @@ import type { AgentDefinition, AgentOutput, ExecutableAgent } from "../types/age
 import type { AgentContext } from "../types/context.js";
 import { describeFailure, ExecutionError } from "../types/failure.js";
 import type { ModelMessage, ModelRoute } from "../types/model.js";
-import type { ResearchReport } from "../types/research.js";
+import type { ResearchReport, ResearchSource } from "../types/research.js";
 import type { AgentTask } from "../types/task.js";
 
 import {
@@ -76,12 +77,15 @@ function researchPrompt(today: string, search: boolean, limits: ResearchLimits, 
       : "2. Se a tarefa traz URLs, abra-as com fetch_page, compare e responda.",
     "3. Para o que muda com o tempo (preços, versões, leis, notícias, \"o que há de novo\"), prefira fontes recentes" + (search ? ", use recency na busca" : "") + " e diga a data da fonte quando houver.",
     "",
+    "4. Responda primeiro, na primeira frase, exatamente o que foi perguntado, com as palavras da pergunta.",
+    "5. \"Versão mais recente\", \"última versão\" ou \"versão atual\" de um software: abra a página oficial de releases ou downloads e informe separadamente a versão mais recente (Current) e a LTS, quando o projeto tiver as duas, cada uma com a data. Se não achar uma delas, diga qual falta.",
+    "",
     "Citações (obrigatório):",
     "- Toda afirmação factual relevante leva o número da fonte entre colchetes, como [1] ou [2], com os números exatos que as ferramentas mostram.",
     "- Não escreva URLs nem a lista de fontes: o sistema monta o bloco Fontes a partir das ferramentas.",
     "- Sem fonte, sem afirmação. Se precisar dizer algo sem fonte, marque como suposição.",
     "- Se as fontes divergem, diga que divergem e cite cada lado.",
-    "- Se não encontrou a resposta, diga claramente que não encontrou. Nunca invente.",
+    "- Se não encontrou a resposta, comece a resposta com \"Não encontrei\" e diga o que procurou. Nunca invente. Não cite fontes que não falam do assunto.",
     "- Quando houver lacuna, termine com uma seção curta \"O que não consegui confirmar:\".",
     "",
     "Segurança:",
@@ -192,15 +196,15 @@ export class ResearchAgent implements ExecutableAgent {
     };
     const searchAvailable = !!web.search;
     const searchNotice = () => state.pagesRead > 0 ? noSearchReadNotice : noSearchNotice;
-    const report = (sources: ResearchReport["sources"]): ResearchReport =>
-      ({ searches: state.searches, pagesRead: state.pagesRead, searchAvailable, sources });
+    const report = (sources: ResearchReport["sources"], heading?: string): ResearchReport =>
+      ({ searches: state.searches, pagesRead: state.pagesRead, searchAvailable, sources, ...(heading && heading !== "Fontes:" ? { heading } : {}) });
     const partial = (): AgentOutput => {
       const read = registry.all().filter(({ read: opened }) => opened);
-      const listed = read.length ? read : registry.all().slice(0, 5);
+      const { sources: listed } = renumberSources("", read.length ? read : registry.all().slice(0, 5));
       return { content: [
         ...(searchAvailable ? [] : [searchNotice()]),
         "Não consegui concluir a pesquisa dentro do limite desta resposta. Estas foram as fontes consultadas, sem análise:",
-        renderSources(listed, "Fontes consultadas:")].join("\n\n"), research: report(listed) };
+        renderSources(listed, "Fontes consultadas:")].join("\n\n"), research: report(listed, "Fontes consultadas:") };
     };
     const fetchTool = tools.find(({ spec }) => spec.name === "fetch_page");
     let outcome = "ok";
@@ -261,7 +265,7 @@ export class ResearchAgent implements ExecutableAgent {
         return { content: [...(searchAvailable ? [] : [searchNotice()]), "Não consegui concluir a pesquisa: o modelo não produziu uma resposta."].join("\n\n"),
           research: report([]) };
       }
-      let body = stripSourcesSection(answer);
+      let body = stripSourcesSection(normalizeMarkers(answer));
       let check = checkCitations(body, registry);
       const notes: string[] = [];
       if (!citationsOk(check) && (!calls || calls.remaining >= 2) && modelCalls < maxLoopCalls + 1) {
@@ -269,7 +273,7 @@ export class ResearchAgent implements ExecutableAgent {
         try {
           const corrected = await ask([...result.messages, { role: "assistant", content: result.content },
             { role: "user", content: correctionPrompt(check, registry) }], false, "none");
-          const text = stripSourcesSection(corrected.content.trim());
+          const text = stripSourcesSection(normalizeMarkers(corrected.content.trim()));
           if (text) { body = text; check = checkCitations(body, registry); }
         } catch (error) {
           context.signal.throwIfAborted();
@@ -283,16 +287,31 @@ export class ResearchAgent implements ExecutableAgent {
         notes.push(...repaired.notes);
         check = checkCitations(body, registry);
       }
+      // In the order the answer first cites them, so the reader meets [1], [2], [3]… and never starts at [2].
       const cited = check.cited.map((n) => registry.get(n)).filter((source) => source !== undefined);
-      // Read but never cited: still listed, so the reader can check what the answer rests on.
-      const listed = cited.length ? cited.sort((a, b) => a.n - b.n) : registry.all().filter(({ read }) => read);
+      let listed: ResearchSource[];
+      let heading: string;
+      if (concludesNotFound(body)) {
+        // Nothing found: what the search returned supports no claim. At most three, under a heading that says so.
+        outcome = outcome === "ok" ? "not_found" : outcome;
+        listed = (cited.length ? cited : [...registry.all()]).slice(0, maxUnrelated);
+        heading = unrelatedHeading;
+      } else if (cited.length) {
+        listed = cited;
+        heading = "Fontes:";
+      } else {
+        // Read but never cited: still listed, so the reader can check what the answer rests on.
+        listed = registry.all().filter(({ read }) => read);
+        heading = "Fontes consultadas:";
+      }
+      const numbered = renumberSources(body, listed);
       const content = [
         ...(searchAvailable ? [] : [searchNotice()]),
-        body,
+        numbered.text,
         ...(notes.length ? [notes.join(" ")] : []),
-        renderSources(listed, cited.length ? "Fontes:" : "Fontes consultadas:"),
+        renderSources(numbered.sources, heading),
       ].filter(Boolean).join("\n\n");
-      return { content, research: report(listed) };
+      return { content, research: report(numbered.sources, heading) };
     } finally {
       if (web.debug) {
         console.error(`VOID [research] tarefa=${task.id} resultado=${outcome} chamadas_modelo=${modelCalls} buscas=${state.searches} ` +
