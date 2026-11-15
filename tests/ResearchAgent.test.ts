@@ -125,6 +125,22 @@ test("draws extra model calls from the turn budget and always leaves one for the
   assert.match(output.content, /Achei isto \[1\]/);
 });
 
+test("every extra research call asks the budget to keep one call in reserve", async () => {
+  const reserves: (number | undefined)[] = [];
+  let left = 2;
+  // A budget that reports plenty (so forceFinal never triggers) but enforces the reserve itself, like a shared pool
+  // drained by another tool running in parallel.
+  const calls = { remaining: 99, take(reserve?: number) { reserves.push(reserve); if (left - 1 < (reserve ?? 0)) return false; left--; return true; } };
+  const { router, requests } = scripted(() => ({ toolCalls: [call("web_search", { query: `q${requests.length}` })] }));
+  const output = await new ResearchAgent(router, route, web()).execute(task("pesquise"), context({ calls }) as never);
+  // What was found still reaches the conversation, labeled as unfinished.
+  assert.match(output.content, /^Não consegui concluir a pesquisa dentro do limite desta resposta\./);
+  assert.match(output.content, /Fontes consultadas:\n\[1\] Preço oficial do plano/);
+  assert.deepEqual(reserves, [1, 1]);
+  assert.equal(left, 1, "the conversation's reserved call is still there");
+  assert.equal(requests.length, 2);
+});
+
 test("with no call left beyond the reserve, answers in the paid call without tools", async () => {
   const budget = callBudget(3);
   budget.take();
