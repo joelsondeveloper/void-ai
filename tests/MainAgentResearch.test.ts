@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { MainAgent, withResearchSources, type MainMessage } from "../src/agents/MainAgent.js";
+import { MainAgent, pointsAtToolOutput, withResearchSources, type MainMessage } from "../src/agents/MainAgent.js";
 import { ResearchAgent } from "../src/agents/ResearchAgent.js";
 import { SQLiteConversationStore } from "../src/conversation/ConversationStore.js";
 import { claimsResearch, honesty } from "../src/conversation/honesty.js";
@@ -64,9 +64,9 @@ function fixture(t: TestContext, handle: (request: ModelRequest) => Reply, reade
   return { main, requests, permissions: registry.capabilities() };
 }
 
-async function ask(main: MainAgent, permissions: ReadonlySet<string>, message: string, options: { stream?: boolean; signal?: AbortSignal } = {}) {
+async function ask(main: MainAgent, permissions: ReadonlySet<string>, message: string, options: { stream?: boolean; signal?: AbortSignal; effort?: "low" | "medium" } = {}) {
   const messages: MainMessage[] = [];
-  const result = await main.run({ sessionId: "s", message, ...(options.stream ? { stream: true } : {}),
+  const result = await main.run({ sessionId: "s", message, ...(options.stream ? { stream: true } : {}), ...(options.effort ? { effort: options.effort } : {}),
     context: { executionId: "x", signal: options.signal ?? new AbortController().signal, permissions, budgetLimit: 0, metadata: {} } },
   (m) => { messages.push(m); });
   return { result, messages, final: messages.find(({ type }) => type === "final")?.text ?? "" };
@@ -118,13 +118,57 @@ test("while streaming, the interface sees the researcher's own status lines", as
 test("the research loop respects the turn budget: at low effort the whole turn makes at most five calls", async (t) => {
   const { main, requests, permissions } = fixture(t, (request) => {
     if (isResearch(request)) return request.toolChoice === "none" ? "Encontrei isto [1]." : { toolCalls: [call("web_search", { query: `q${requests.length}` })] };
-    return toolResults(request) ? "Resposta final." : { toolCalls: [call("ask_research", { task: "pesquise tudo" })] };
+    return toolResults(request) ? "A pesquisa achou isto [1]." : { toolCalls: [call("ask_research", { task: "pesquise tudo" })] };
   });
   const { final } = await ask(main, permissions, "pesquisa a fundo");
   assert.equal(requests.length, 5);
   assert.equal(requests.at(-1)?.model, "main");
   assert.equal(requests.filter(isResearch).at(-1)?.toolChoice, "none");
-  assert.match(final, /^Resposta final\./);
+  assert.match(final, /^A pesquisa achou isto \[1\]\./);
+});
+
+// ---------- problem 2: "Pronto. O resumo já está acima." ----------
+
+const rewriteAsked = (request: ModelRequest) => /^O usuário NÃO vê o resultado das ferramentas/.test(request.messages.at(-1)?.content ?? "");
+
+test("a reply that only points 'acima' after research is regenerated once with the content", async (t) => {
+  const summary = "O plano custa R$ 20 por mês [1], segundo a tabela oficial lida hoje.";
+  const script = researchScript("Pronto. O resumo já está acima.");
+  const { main, requests, permissions } = fixture(t, (request) => !isResearch(request) && rewriteAsked(request) ? summary : script(request));
+  // Medium effort: the low budget (5 calls) is spent by the turn itself; that case is the next test.
+  const { final } = await ask(main, permissions, "lê esta página e resume", { effort: "medium" });
+  assert.equal(requests.filter(rewriteAsked).length, 1);
+  assert.equal(requests.filter(rewriteAsked)[0]?.tools, undefined, "the rewrite offers no tools");
+  assert.match(final, /^O plano custa R\$ 20 por mês \[1\], segundo a tabela oficial lida hoje\.\n\nFontes:\n\[1\] Preços oficiais/);
+  assert.doesNotMatch(final, /acima/);
+});
+
+test("when the rewrite is empty too, or there is no call left for it, the researcher's own answer is what the user gets", async (t) => {
+  for (const effort of ["medium", "low"] as const) {
+    const { main, permissions } = fixture(t, researchScript("Feito, veja acima."));
+    const { final } = await ask(main, permissions, "lê esta página e resume", { effort });
+    assert.match(final, /^O plano custa R\$ 20 por mês \[1\]\.\n\nFontes:\n\[1\] Preços oficiais — https:\/\/oficial\.example\.com\/precos/, effort);
+    assert.doesNotMatch(final, /acima/);
+  }
+});
+
+test("the tools-mode prompt says the user does not see tool results", async (t) => {
+  const { main, requests, permissions } = fixture(t, () => "Oi.");
+  await ask(main, permissions, "oi");
+  const system = requests[0]?.messages[0]?.content ?? "";
+  assert.match(system, /O usuário NÃO vê o resultado das ferramentas, só a sua resposta/);
+  assert.doesNotMatch(system, /Nunca cole a saída crua/);
+});
+
+test("pointsAtToolOutput tells a pointer from a real answer", () => {
+  for (const reply of ["Pronto. O resumo já está acima.", "Feito, veja acima.\n\nFontes:\n[1] A — https://a.com (acesso em 2026-11-15)",
+    "Pronto.", "Conforme acima, é isso. Quer mais alguma coisa?", "A resposta está acima, com as fontes."]) {
+    assert.equal(pointsAtToolOutput(reply), true, reply);
+  }
+  for (const reply of ["O Node.js é um runtime JavaScript assíncrono orientado a eventos, mantido pela OpenJS Foundation [1].",
+    "O preço subiu para R$ 22 em dezembro, acima dos R$ 20 anteriores [1]. Vale assinar o anual se for usar o ano todo."]) {
+    assert.equal(pointsAtToolOutput(reply), false, reply);
+  }
 });
 
 test("a reply that claims research that never happened is corrected by the honesty lock", async (t) => {

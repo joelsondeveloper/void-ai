@@ -11,7 +11,7 @@ import { memoryLimits, searchTerms, type MemoryStore } from "../conversation/Mem
 import { chatSystemPrompt, decisionMemoryPrompt, draftWithoutCalls, ignoreSentinel, memoryBlockFor, resolvePersona, withoutToolEcho,
   type MemoryBlock } from "../conversation/persona.js";
 import { parseSynthesis, renderResults } from "../conversation/synthesis.js";
-import { runToolLoop, writtenCallMessage } from "../conversation/toolLoop.js";
+import { runToolLoop, writtenCallMessage, type ToolLoopTurn } from "../conversation/toolLoop.js";
 import { callBudget, describeMemoryCommit, memoryTools, operationTools, specialistTools, type CallBudget, type MemoryCommit,
   type MemoryTurn, type SpecialistRunner, type TurnAction } from "../conversation/voidTools.js";
 import type { ExecutionGovernance, PlanningUsage } from "../governance/ExecutionGovernance.js";
@@ -167,6 +167,21 @@ export function withResearchSources(reply: string, reports: readonly ResearchRep
   if (!withSources.length || withSources.every(({ sources }) => sources.every(({ url }) => reply.includes(url)))) return reply;
   const blocks = withSources.map(({ sources }, index) => renderSources(sources, index === 0 ? "Fontes:" : `Fontes (pesquisa ${index + 1}):`));
   return [stripSourcesSection(reply), ...blocks].join("\n\n");
+}
+
+const rewriteWithContent = "O usuário NÃO vê o resultado das ferramentas, só a sua resposta. Reescreva a resposta inteira trazendo você mesmo " +
+  "o conteúdo que importa (o resumo, os números, as conclusões), com os números [n] das fontes. Não diga que algo está acima.";
+const pointsUp = /\b(?:j[áa]\s+)?(?:est[áa]|ficou|veja|vide|confira|conforme|como|segue|leia|mostrei|mostrado|exibido)\s+(?:logo\s+|aqui\s+)?acima\b|\b(?:resumo|resposta|resultado|conte[úu]do|tabela|lista)\s+(?:est[áa]\s+|que\s+est[áa]\s+)?acima\b/iu;
+
+/**
+ * True when a reply written after research carries no content of its own: nearly empty once the source list and
+ * the honesty prefix are set aside, or short and pointing "acima" at tool output the user never sees.
+ */
+export function pointsAtToolOutput(reply: string): boolean {
+  const body = stripSourcesSection(reply).replace(/^Não pesquisei na web nesta resposta\.\s*/u, "").replace(/\s+/g, " ").trim();
+  // "Pronto.", "Feito!": too short to carry anything. A short reply with a number or a citation is an answer.
+  const empty = body.length < 30 && !/\d|\[\d+\]/.test(body);
+  return empty || (body.length < 400 && pointsUp.test(body));
 }
 
 function directPreview(content: string): string {
@@ -524,13 +539,7 @@ export class MainAgent {
       show(draftWithoutCalls(content, toolNames));
     };
 
-    try {
-      const result = await withGenerationTrace(trace, () => runToolLoop({
-        messages: [{ role: "system", content: system }, ...history, { role: "user", content: message }],
-        tools, signal, maxIterations: Math.min(this.options.maxToolIterations ?? 6, limits.calls),
-        forceFinal: () => budget.remaining <= 1,
-        onToolStart: (tool) => show(tool.status ?? `Usando ${tool.label}…`),
-        generate: async (turn) => {
+    const generateTurn = async (turn: Pick<ToolLoopTurn, "messages" | "tools" | "toolChoice">) => {
           if (!budget.take()) throw new ExecutionError({ category: "budget_exceeded", retryable: false,
             message: "O limite de chamadas deste turno foi atingido." });
           const maxOutputTokens = outputLimit(route.maxOutputTokens,
@@ -553,13 +562,37 @@ export class MainAgent {
           servedModel = used.servedModel ?? servedModel;
           if (isModelLabel(response.model)) returnedModel = response.model;
           return response;
-        },
+    };
+
+    try {
+      const result = await withGenerationTrace(trace, () => runToolLoop({
+        messages: [{ role: "system", content: system }, ...history, { role: "user", content: message }],
+        tools, signal, maxIterations: Math.min(this.options.maxToolIterations ?? 6, limits.calls),
+        forceFinal: () => budget.remaining <= 1,
+        onToolStart: (tool) => show(tool.status ?? `Usando ${tool.label}…`),
+        generate: generateTurn,
       }));
       this.reportDecision({ trace, requestedModel: route.model, ...(returnedModel ? { returnedModel } : {}),
         outcome: result.toolCalls > 0 ? "tool" : "direct" });
       // The model sometimes writes a call as text ("[remember \"x\"] Anotei.") instead of making it. The user never sees that.
       // The loop already ran or refused written calls; a reply that is nothing but one never reaches the user.
-      const answered = withoutToolEcho(result.content, toolNames) || writtenCallMessage;
+      let answered = withoutToolEcho(result.content, toolNames) || writtenCallMessage;
+      // The user never sees tool results. A reply after research that only points at them ("o resumo já está acima")
+      // is regenerated once; without budget for that, the researcher's own answer is shown.
+      const researched = research.filter(({ answer }) => !!answer?.trim());
+      if (researched.length && pointsAtToolOutput(answered)) {
+        this.diagnose(`VOID [research-reply] sessão=${input.sessionId} resposta sem conteúdo depois da pesquisa; regenerando`);
+        let regenerated = "";
+        try {
+          const response = await withGenerationTrace(trace, () => generateTurn({ tools: [], toolChoice: "none", messages: [...result.messages,
+            { role: "assistant", content: result.content }, { role: "user", content: rewriteWithContent }] }));
+          regenerated = withoutToolEcho(response.content, toolNames);
+        } catch (error) {
+          signal.throwIfAborted();
+          if (describeFailure(error).category !== "budget_exceeded") this.issue("synthesis");
+        }
+        answered = regenerated && !pointsAtToolOutput(regenerated) ? regenerated : researched.map(({ answer }) => answer).join("\n\n");
+      }
       // Background noise leaves no trace: no history and nothing the memory tools staged.
       if (voice && answered === ignoreSentinel) return { kind: "ignored" };
 

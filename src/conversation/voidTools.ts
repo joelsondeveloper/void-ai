@@ -97,7 +97,7 @@ export function specialistTools(input: {
         if (result.status !== "completed") throw new ExecutionError(result.failure ?? fallbackFailure);
         const text = typeof result.result === "string" ? result.result : JSON.stringify(result.result ?? "");
         if (result.action) input.actions.push({ text, action: result.action });
-        if (result.research) input.research?.push(result.research);
+        if (result.research) input.research?.push({ ...result.research, answer: text });
         return text;
       },
     });

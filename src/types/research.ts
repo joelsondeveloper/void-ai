@@ -17,6 +17,10 @@ export interface ResearchReport {
   readonly searchAvailable: boolean;
   /** The sources listed under "Fontes" in the agent's answer. */
   readonly sources: readonly ResearchSource[];
+  /** Heading of that list when it is not "Fontes:" (for example when nothing related was found). */
+  readonly heading?: string;
+  /** The specialist's full answer, kept by the host for when the conversation's reply carries no content. */
+  readonly answer?: string;
 }
 
 export function isResearchReport(value: unknown): value is ResearchReport {
