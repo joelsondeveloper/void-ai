@@ -27,6 +27,8 @@ export interface CompactInput {
   readonly sourceCount: number;
   /** Set when a stored note answered and nothing was searched now. */
   readonly reusedAt?: number;
+  /** True when there is a vault and the write failed (not when there is no vault at all). */
+  readonly storeFailed?: boolean;
 }
 
 /** The short result the conversation model gets instead of the full text: never the essay. */
@@ -39,7 +41,7 @@ export function compactResult(input: CompactInput): string {
   const head = input.reusedAt !== undefined
     ? `Pesquisa já guardada (nota ${input.noteId}), feita em ${date}${age >= 1 ? `, há ${age} dia${age > 1 ? "s" : ""}` : ""}; ${theme}. Nada foi pesquisado agora: não diga que pesquisou agora.`
     : input.noteId ? `Pesquisa concluída e guardada (nota ${input.noteId}, ${date}; ${theme}).`
-      : `Pesquisa concluída em ${date} (${theme}). Não foi possível guardar os detalhes.`;
+      : `Pesquisa concluída em ${date} (${theme}).${input.storeFailed ? " Não foi possível guardar os detalhes." : ""}`;
   return [head, "RESUMO:", input.summary,
     ...(facts.length ? ["Fatos-chave:", ...facts.map((fact) => "- " + fact)] : []),
     ...(gaps ? ["Lacunas: " + gaps] : []),

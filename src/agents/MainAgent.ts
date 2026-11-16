@@ -3,6 +3,10 @@ import type { ConversationStore, ConversationTurn } from "../conversation/Conver
 import { parseDecision, validateDelegations, type MainDecision } from "../conversation/mainDecision.js";
 import { claimsInterfaceChange, claimsMemoryChange, claimsResearch, honestReply, honesty } from "../conversation/honesty.js";
 import { renderSources, stripSourcesSection } from "../research/citations.js";
+import { ageNotice, compactResult, consultTool, evidenceOf, inventedMethod, methodCorrection, noResearchYet, noteEvidence, renderMethod,
+  renderNoteDetails, renderNoteSources, shortenPrompt, sourcesLine, sourcesLinePattern, tooLong, withoutInventedMethod } from "../research/desk.js";
+import { freshnessOf, researchRequest, reuseWindows, vaultCommand, type ResearchRequest, type ReuseWindows, type VaultCommand } from "../research/researchIntent.js";
+import type { ResearchNote, ResearchVault } from "../research/ResearchVault.js";
 import type { ResearchReport } from "../types/research.js";
 import { memoryAgentInput, memoryAgentPrompt, parseMemoryOps, stageMemoryOps, type MemoryOp } from "../conversation/memoryAgent.js";
 import { asksToRemember, extractMemories, stageExtracted } from "../conversation/memoryExtractor.js";
@@ -98,6 +102,16 @@ export interface MainAgentOptions {
    */
   shortcut?: (message: string) => { name: string; arguments: unknown } | undefined;
   routesForEffort?: (effort: ExplicitEffort) => ModelRoutes;
+  /**
+   * The research vault. With it, every web research is stored, the conversation answers from a short summary, a
+   * fixed sources line closes the reply, follow-ups ("mostra as fontes", "detalha", "como você pesquisou") are
+   * answered from the vault without a model, and consultar_pesquisa reads it.
+   */
+  research?: ResearchVault;
+  /** How long a stored research is reused instead of researching again. Defaults to reuseWindows(process.env). */
+  reuse?: ReuseWindows;
+  /** Clock for reuse and age notices (tests). */
+  now?: () => number;
   formatProgress?: (event: ProgressEvent, fallback: string) => string;
   onCommunicationIssue?: (kind: "subscriber" | "progress" | "synthesis" | "history" | "memory", executionId?: string) => void | Promise<void>;
 }
@@ -163,7 +177,7 @@ function outputLimit(route: number | undefined, budget: number | undefined): num
  * list (if it wrote one) is replaced by the one the code built from what was actually opened or returned.
  */
 export function withResearchSources(reply: string, reports: readonly ResearchReport[]): string {
-  const withSources = reports.filter(({ sources }) => sources.length > 0);
+  const withSources = reports.filter(({ sources, noteId, reused }) => sources.length > 0 && !noteId && !reused);
   if (!withSources.length || withSources.every(({ sources }) => sources.every(({ url }) => reply.includes(url)))) return reply;
   const blocks = withSources.map(({ sources, heading }, index) => renderSources(sources, heading ?? (index === 0 ? "Fontes:" : `Fontes (pesquisa ${index + 1}):`)));
   return [stripSourcesSection(reply), ...blocks].join("\n\n");
@@ -192,6 +206,23 @@ export function withRefusals(reply: string, reports: readonly ResearchReport[]):
   const missing = [...new Set(reports.flatMap(({ refusals }) => refusals ?? []))].filter((reason) => !reply.includes(reason));
   return missing.length ? [...missing, reply].join("\n\n") : reply;
 }
+
+/** [n] markers and a source list never stay in the body of a reply that rests on a stored research. */
+function withoutSourcesInBody(reply: string): string {
+  return stripSourcesSection(reply).replace(/\s*(?:\[\d{1,3}(?:\s*[,;–-]\s*\d{1,3})*\](?!\()|【\d{1,3}】)/g, "")
+    .replace(/[ \t]+([.,;:!?])/g, "$1").replace(/[ \t]{2,}/g, " ").trim();
+}
+
+/** What a stored note looks like as a turn's research report (reused, or read by consultar_pesquisa). */
+function reportFromNote(note: ResearchNote): ResearchReport {
+  return { searches: 0, pagesRead: 0, searchAvailable: note.events.searchAvailable, sources: note.sources, noteId: note.id,
+    summary: note.summary, details: note.details, researchedAt: note.createdAt, sourceCount: note.sources.length, reused: true,
+    evidence: noteEvidence(note) };
+}
+
+/** The short text a reply falls back to: the researcher's summary, never its compact block. */
+const researchFallback = (reports: readonly ResearchReport[]) =>
+  [...new Set(reports.map(({ summary, answer }) => summary ?? answer ?? "").filter(Boolean))].join("\n\n");
 
 function directPreview(content: string): string {
   // Preview only the response field. Persist only the fully validated decision.
@@ -262,9 +293,19 @@ export class MainAgent {
       // The call still goes through the registry, so only what this channel may run executes.
       const candidate = this.options.tool && tools.length ? this.options.shortcut?.(message) : undefined;
       if (candidate && acceptsTool(candidate)) return this.runShortcut(input, message, candidate, limits, emit);
+      // Follow-ups about the stored research ("mostra as fontes", "detalha", "como você pesquisou") are answered
+      // from the vault by the code, before and instead of any model. "pesquisa de novo" forces a new research.
+      const followUp = this.options.research ? vaultCommand(message) : undefined;
+      let forced: ResearchRequest | undefined;
+      if (followUp && this.options.research) {
+        const handled = this.vaultReply(input, message, followUp, this.options.research, emit);
+        if (handled && "kind" in handled) return handled;
+        forced = handled?.redo;
+      }
       if (this.mode === "tools") {
         try {
-          return await this.converse({ input, message, emit, effort, limits, routes, route: conversationRoute, memoryRoute });
+          return await this.converse({ input, message, emit, effort, limits, routes, route: conversationRoute, memoryRoute,
+            ...(forced ? { forced } : {}) });
         } catch (error) {
           // The conversation model cannot take tools, or the catalog no longer lists it as free (free routes come
           // and go). Nothing was shown yet, so the strict-JSON path can still answer, on the coordinator's own model.
@@ -484,8 +525,16 @@ export class MainAgent {
    * operations) only when they help; results come back to the same conversation, so the final reply keeps its voice.
    */
   private async converse(c: { input: MainRequest; message: string; emit: Emit; effort: ExplicitEffort;
-    limits: ExecutionLimits; routes: ModelRoutes | undefined; route: ModelRoute; memoryRoute: ModelRoute }): Promise<MainResult> {
+    limits: ExecutionLimits; routes: ModelRoutes | undefined; route: ModelRoute; memoryRoute: ModelRoute;
+    /** A research the user asked for in words ("pesquisa de novo", or a request the detector forced). */
+    forced?: ResearchRequest }): Promise<MainResult> {
     const { input, message, emit, effort, limits, routes, route } = c;
+    const vault = this.options.research;
+    const now = this.options.now ?? Date.now;
+    const windows = this.options.reuse ?? reuseWindows();
+    // An explicit research request, by the user's words: the host runs the research itself, before the first model.
+    const explicit = c.forced ?? (input.source === "voice" && message.length > 400 ? undefined : researchRequest(message));
+    const usedNotes: ResearchNote[] = [];
     const executionId = randomUUID();
     const trace: GenerationTrace = { sessionId: input.sessionId, executionId, effort, role: "decision" };
     const voice = input.source === "voice";
@@ -497,8 +546,9 @@ export class MainAgent {
       text: "A geração continua. Você pode interrompê-la pelo botão Parar." }), limits.warnAfterMs) : undefined;
     const research: ResearchReport[] = [];
     // A specialist with its own loop (the researcher) draws from this turn's budget and reports what it is doing.
+    const researchQuery = explicit?.query ?? message;
     const turnContext = (): AgentContext => ({ ...input.context, executionId, sessionId: input.sessionId, signal, calls: budget,
-      onStatus: (text: string) => show(text), ...(routes ? { modelRoutes: routes } : {}) });
+      metadata: { ...input.context.metadata, researchQuery }, onStatus: (text: string) => show(text), ...(routes ? { modelRoutes: routes } : {}) });
 
     const history: ModelMessage[] = this.conversations.history(input.sessionId, this.historyTurns)
       .map(({ role, content }) => ({ role, content: content.slice(0, 6_000) }));
@@ -526,7 +576,25 @@ export class MainAgent {
             return componentGeneration(...args);
           } }, turnContext(), limits.steps) }) : []),
       ...(memoryTurn?.tools ?? []),
+      ...(vault ? [consultTool({ vault, sessionId: input.sessionId, onUse: (note) => { usedNotes.push(note); } })] : []),
     ];
+    // A research the model asks for is answered from the vault when the same question was researched recently
+    // enough for its subject (a day for prices and versions, a week for stable subjects). An explicit request only
+    // reuses a note of the last 15 minutes.
+    const askIndex = tools.findIndex(({ spec }) => spec.name === "ask_research");
+    const ask = askIndex >= 0 ? tools[askIndex] : undefined;
+    const reusable = (maxAgeMs: number) => vault?.findReusable(researchQuery, maxAgeMs);
+    const reuse = (note: ResearchNote): string => {
+      research.push(reportFromNote(note));
+      return compactResult({ noteId: note.id, researchedAt: note.createdAt, freshness: note.freshness, summary: note.summary, details: note.details,
+        sourceCount: note.sources.length, reusedAt: now() });
+    };
+    if (ask && vault) {
+      tools[askIndex] = { ...ask, async run(args, signal) {
+        const note = explicit ? undefined : reusable(freshnessOf(researchQuery) === "volatile" ? windows.volatileMs : windows.stableMs);
+        return note ? reuse(note) : ask.run(args, signal);
+      } };
+    }
 
     const toolNames = tools.map(({ spec }) => spec.name);
     const system = chatSystemPrompt(this.persona, { voice, tools: toolNames, today: new Date().toLocaleDateString("sv-SE"),
@@ -573,9 +641,28 @@ export class MainAgent {
           return response;
     };
 
+    // The explicit request: the research result is already in the conversation when the model first speaks.
+    const opening: ModelMessage[] = [];
+    if (explicit && ask) {
+      const recent = explicit.needsContext ? history.slice(-4).map(({ role, content }) => (role === "user" ? "Usuário: " : "VOID: ") + content.slice(0, 600)).join("\n") : "";
+      const taskText = (explicit.query + (recent ? "\n\nContexto recente da conversa (para entender a que o pedido se refere):\n" + recent : "")).slice(0, 5_900);
+      const note = c.forced ? undefined : reusable(windows.explicitMs);
+      let result: string;
+      show(note ? "Lendo a pesquisa guardada…" : ask.status ?? "Consultando Research Agent…");
+      try { result = note ? reuse(note) : await ask.run({ task: taskText }, signal); }
+      catch (error) {
+        signal.throwIfAborted();
+        result = "Erro: " + (error instanceof Error && (error.name === "ToolInputError" || error instanceof ExecutionError) ? error.message : "a pesquisa falhou.");
+      }
+      const id = "forced_research";
+      opening.push({ role: "assistant", content: "", toolCalls: [{ id, name: "ask_research", arguments: JSON.stringify({ task: taskText }) }] },
+        { role: "tool", toolCallId: id, content: result });
+      this.diagnoseResearch(`VOID [research-route] sessão=${input.sessionId} pedido explícito: ${note ? "nota reaproveitada " + note.id : "pesquisa executada antes do modelo"}`);
+    }
+
     try {
       const result = await withGenerationTrace(trace, () => runToolLoop({
-        messages: [{ role: "system", content: system }, ...history, { role: "user", content: message }],
+        messages: [{ role: "system", content: system }, ...history, { role: "user", content: message }, ...opening],
         tools, signal, maxIterations: Math.min(this.options.maxToolIterations ?? 6, limits.calls),
         forceFinal: () => budget.remaining <= 1,
         onToolStart: (tool) => show(tool.status ?? `Usando ${tool.label}…`),
@@ -600,13 +687,42 @@ export class MainAgent {
           signal.throwIfAborted();
           if (describeFailure(error).category !== "budget_exceeded") this.issue("synthesis");
         }
-        answered = regenerated && !pointsAtToolOutput(regenerated) ? regenerated : researched.map(({ answer }) => answer).join("\n\n");
+        answered = regenerated && !pointsAtToolOutput(regenerated) ? regenerated : researchFallback(researched);
       }
+      const notes = [...research.flatMap(({ noteId }) => noteId && vault ? [vault.get(noteId)].filter((note) => !!note) : []), ...usedNotes];
+      // A note the model read back with consultar_pesquisa may be the one this turn just created: count it once.
+      const reports = [...research, ...usedNotes.filter(({ id }) => !research.some(({ noteId }) => noteId === id)).map(reportFromNote)];
+      // A reply never describes a search that left no event: Google, WHOIS, patents, GitHub... One rewrite, then cut.
+      const evidence = evidenceOf(reports);
+      const invented = inventedMethod(answered, evidence);
+      if (invented.length) {
+        this.diagnoseResearch(`VOID [research-method] sessão=${input.sessionId} método inventado: ${invented.join(", ")}`);
+        const rewritten = await this.rewrite(generateTurn, result.messages, result.content, methodCorrection(invented, reports), toolNames, signal);
+        answered = rewritten && !inventedMethod(rewritten, evidence).length ? rewritten
+          : withoutInventedMethod(answered, evidence) || researchFallback(reports) || honesty.research;
+      }
+      // After a research, the reply stays short unless the user asked for detail. One rewrite, then the summary.
+      if (reports.some(({ summary }) => !!summary) && tooLong(withoutSourcesInBody(answered), message) && !voice) {
+        this.diagnoseResearch(`VOID [research-brevity] sessão=${input.sessionId} resposta de ${answered.length} caracteres; resumindo`);
+        const rewritten = await this.rewrite(generateTurn, result.messages, result.content, shortenPrompt, toolNames, signal);
+        const shortened = rewritten && withoutSourcesInBody(rewritten);
+        answered = shortened && !tooLong(shortened, message) && !inventedMethod(shortened, evidence).length ? rewritten : researchFallback(reports);
+      }
+      const note = notes.at(-1);
+      if (note) answered = withoutSourcesInBody(answered);
       // Background noise leaves no trace: no history and nothing the memory tools staged.
       if (voice && answered === ignoreSentinel) return { kind: "ignored" };
 
-      const content = await this.closeTurn({ sessionId: input.sessionId, turnId: input.turnId, message, route: c.memoryRoute, limits, trace,
-        emit, reply: answered, acted: actions.length > 0, exhausted: budget.remaining <= 0, research, ...(memoryTurn ? { staged: memoryTurn } : {}) });
+      let content = await this.closeTurn({ sessionId: input.sessionId, turnId: input.turnId, message, route: c.memoryRoute, limits, trace,
+        emit, reply: answered, acted: actions.length > 0, exhausted: budget.remaining <= 0, research: reports, ...(memoryTurn ? { staged: memoryTurn } : {}) });
+      // The last line is the code's: how many sources and from when. The interface makes it a link to the note.
+      if (note && vault) {
+        const age = ageNotice(note.createdAt, now());
+        content = [content, ...(age ? [age] : []), sourcesLine(note.sources.length, note.createdAt)].join("\n\n");
+        if (input.turnId) {
+          try { vault.linkTurn(input.turnId, input.sessionId, note.id); } catch { this.issue("history"); }
+        }
+      }
       try {
         this.conversations.recordDirect(input.sessionId, message, content, input.turnId, servedModel, actions.length > 0);
       } catch { this.issue("history"); }
@@ -974,6 +1090,58 @@ export class MainAgent {
     } finally {
       if (acquired) this.activeSessions.delete(sessionId);
     }
+  }
+
+  /**
+   * Answers a follow-up about the stored research from the vault, written by the code. Returns the turn result, the
+   * research to force for "pesquisa de novo", or undefined when the message should go to the model after all (a
+   * generic follow-up such as "detalha" when the last reply was not about a research).
+   */
+  private vaultReply(input: MainRequest, message: string, command: VaultCommand, vault: ResearchVault, emit: Emit):
+    MainResult | { redo: ResearchRequest } | undefined {
+    const previous = this.conversations.history(input.sessionId, 1).at(-1);
+    const afterResearch = previous?.role === "assistant" && sourcesLinePattern.test(previous.content);
+    if (command.generic && !afterResearch) return undefined;
+    const note = vault.latest(input.sessionId);
+    if (command.kind === "redo") {
+      const query = command.query ?? note?.query;
+      if (query) return { redo: { query, needsContext: false } };
+    }
+    const now = this.options.now ?? Date.now;
+    let text: string;
+    if (!note) text = noResearchYet;
+    else {
+      const age = command.kind === "method" ? undefined : ageNotice(note.createdAt, now());
+      const body = command.kind === "sources" ? renderNoteSources(note) : command.kind === "details" ? renderNoteDetails(note) : renderMethod(note);
+      text = [body, ...(age ? [age] : []), sourcesLine(note.sources.length, note.createdAt)].join("\n\n");
+    }
+    try { this.conversations.recordDirect(input.sessionId, message, text, input.turnId); }
+    catch { this.issue("history"); }
+    if (note && input.turnId) {
+      try { vault.linkTurn(input.turnId, input.sessionId, note.id); } catch { this.issue("history"); }
+    }
+    this.diagnoseResearch(`VOID [research-vault] sessão=${input.sessionId} atalho=${command.kind} nota=${note?.id ?? "-"}`);
+    emit({ type: "final", text });
+    return { kind: "direct" };
+  }
+
+  /** One extra model call that rewrites the reply under a correction. Undefined when there is no budget or it fails. */
+  private async rewrite(generate: (turn: Pick<ToolLoopTurn, "messages" | "tools" | "toolChoice">) => Promise<{ content: string }>,
+    messages: ModelMessage[], reply: string, correction: string, toolNames: readonly string[], signal: AbortSignal): Promise<string | undefined> {
+    try {
+      const response = await generate({ tools: [], toolChoice: "none",
+        messages: [...messages, { role: "assistant", content: reply }, { role: "user", content: correction }] });
+      return withoutToolEcho(response.content, toolNames) || undefined;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (describeFailure(error).category !== "budget_exceeded") this.issue("synthesis");
+      return undefined;
+    }
+  }
+
+  /** Diagnostics for VOID_DEBUG_RESEARCH=1: routes taken, never stored text or keys. */
+  private diagnoseResearch(line: string): void {
+    if (process.env.VOID_DEBUG_RESEARCH === "1") console.error(line);
   }
 
   /**

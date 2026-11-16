@@ -83,29 +83,32 @@ const researchScript = (mainFinal: string) => (request: ModelRequest): Reply => 
   return toolResults(request) ? mainFinal : { toolCalls: [call("ask_research", { task: "Quanto custa o plano hoje?" })] };
 };
 
-test("the Void delegates to ask_research, gets cited sources back, and the links reach the user", async (t) => {
+test("the Void delegates to ask_research, gets a short result back, and without a vault the source list still reaches the user", async (t) => {
   const { main, requests, permissions } = fixture(t, researchScript("Pesquisei: o plano custa R$ 20 por mês [1]."));
   const { result, final } = await ask(main, permissions, "quanto custa o plano hoje?");
   assert.equal(result.kind, "direct");
   assert.deepEqual(requests.map(({ model }) => model), ["main", "research", "research", "research", "main"]);
-  // The specialist's answer, with the code-written source list, is what the conversation read.
+  // The conversation reads the compact result: summary and key facts, never the essay, no links.
   const delivered = requests[4]?.messages.at(-1)?.content ?? "";
-  assert.match(delivered, /Fontes:\n\[1\] Preços oficiais — https:\/\/oficial\.example\.com\/precos/);
-  // The reply dropped the list; the host put it back. "Pesquisei" stays: the research did happen.
+  assert.match(delivered, /RESUMO:\nO plano custa R\$ 20 por mês\.\nFatos-chave:\n- O plano custa R\$ 20 por mês\.\nFontes guardadas: 1\./);
+  assert.doesNotMatch(delivered, /https?:\/\/|\[1\]/);
+  // No vault here (nowhere to fetch the sources later): the host still appends the code-built list. "Pesquisei" stays.
   assert.match(final, /^Pesquisei: o plano custa R\$ 20 por mês \[1\]\.\n\nFontes:\n\[1\] Preços oficiais — https:\/\/oficial\.example\.com\/precos \(publicado em 2026-11-01; acesso em 2026-11-14\)$/);
 });
 
-test("the tool description tells the Void when to use the researcher and the prompt asks to keep the sources", async (t) => {
+test("the tool description tells the Void when to use the researcher and the prompt asks for a short answer without sources", async (t) => {
   const { main, requests, permissions } = fixture(t, () => "Oi.");
   await ask(main, permissions, "oi");
   const spec = requests[0]?.tools?.find(({ name }) => name === "ask_research");
   assert.match(spec?.description ?? "", /fatos atuais, preços, versões, notícias/);
   assert.match(spec?.description ?? "", /web-research/);
-  assert.match(requests[0]?.messages[0]?.content ?? "", /mantenha os números \[n\] e a lista Fontes/);
+  assert.match(requests[0]?.messages[0]?.content ?? "", /Responda com isso em 2 a 5 frases, na sua voz\. Não liste fontes, não escreva \[n\] nem links/);
+  assert.match(requests[0]?.messages[0]?.content ?? "", /Nunca descreva como a pesquisa foi feita/);
+  assert.match(requests[0]?.messages[0]?.content ?? "", /Resposta curta por padrão: de 2 a 5 frases/);
   assert.match(requests[0]?.messages[0]?.content ?? "", /Nunca diga que pesquisou/);
   // Measured live: without today's date the conversation model replaced fresh sources with what it remembered.
   assert.match(requests[0]?.messages[0]?.content ?? "", new RegExp(`Hoje é ${new Date().toLocaleDateString("sv-SE")}\\.`));
-  assert.match(requests[0]?.messages[0]?.content ?? "", /Tudo o que está em Fontes foi lido hoje pelo pesquisador/);
+  assert.match(requests[0]?.messages[0]?.content ?? "", /O que o pesquisador trouxe foi lido na data indicada/);
 });
 
 test("while streaming, the interface sees the researcher's own status lines", async (t) => {
@@ -143,11 +146,12 @@ test("a reply that only points 'acima' after research is regenerated once with t
   assert.doesNotMatch(final, /acima/);
 });
 
-test("when the rewrite is empty too, or there is no call left for it, the researcher's own answer is what the user gets", async (t) => {
+test("when the rewrite is empty too, or there is no call left for it, the researcher's summary is what the user gets", async (t) => {
   for (const effort of ["medium", "low"] as const) {
     const { main, permissions } = fixture(t, researchScript("Feito, veja acima."));
     const { final } = await ask(main, permissions, "lê esta página e resume", { effort });
-    assert.match(final, /^O plano custa R\$ 20 por mês \[1\]\.\n\nFontes:\n\[1\] Preços oficiais — https:\/\/oficial\.example\.com\/precos/, effort);
+    assert.match(final, /^O plano custa R\$ 20 por mês\.\n\nFontes:\n\[1\] Preços oficiais — https:\/\/oficial\.example\.com\/precos/, effort);
+    assert.doesNotMatch(final, /RESUMO:|Pesquisa concluída/, "never the compact block meant for the model");
     assert.doesNotMatch(final, /acima/);
   }
 });

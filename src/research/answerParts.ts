@@ -42,6 +42,7 @@ export function splitAnswer(text: string): AnswerParts {
 }
 
 const gapsHeading = /^[ \t]*(?:#{1,6}[ \t]*|\*\*|__)?[ \t]*(?:o que n[ãa]o consegui confirmar|o que a pesquisa n[ãa]o confirmou|lacunas|limita[çc][õo]es)[^\n]*$/imu;
+const sourceListHeading = /^[ \t]*(?:fontes(?: consultadas)?|o que a busca devolveu[^\n:]*):[ \t]*$/imu;
 const markers = /\s*(?:\[\d{1,3}(?:\s*[,;–-]\s*\d{1,3})*\]|【[^】\n]{0,12}】)/g;
 const urls = /\(?https?:\/\/[^\s<>"'`\])]+\)?/g;
 
@@ -84,10 +85,11 @@ function cut(text: string, max: number): string {
 
 /** Up to five statements of the details that carry a citation, without the markers. */
 export function keyFacts(details: string, max = 5): string[] {
-  const body = details.split(gapsHeading)[0] ?? "";
+  // The answer only: not the gaps section, not the code-written source list under it.
+  const body = (details.split(gapsHeading)[0] ?? "").split(sourceListHeading)[0] ?? "";
   const facts: string[] = [];
   for (const raw of body.split("\n")) {
-    if (isTable(raw)) continue;
+    if (isTable(raw) || /^\s*\[\d{1,3}\]\s/.test(raw)) continue;
     for (const sentence of raw.split(/(?<=[.!?…])\s+(?=[\p{Lu}\p{N}*"“(])/u)) {
       if (!/\[\d{1,3}/.test(sentence)) continue;
       const fact = cut(withoutMarkers(plain(sentence)), 220);

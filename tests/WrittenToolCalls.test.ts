@@ -217,7 +217,8 @@ test("the Void: the live 'compara Next.js e Remix' echo runs ask_research, and n
     }
     return hasTool(request) ? "Pesquisei: Next.js 16 e Remix 3 saíram [1]." : liveEcho;
   });
-  const messages = await ask(main, permissions, "compara Next.js e Remix hoje, com fontes");
+  // Not an explicit request (those run the research before the model): the model decides, and writes the call as text.
+  const messages = await ask(main, permissions, "me ajuda a escolher entre Next.js e Remix");
   assert.deepEqual([...new Set(requests.map(({ model }) => model))], ["main", "research"]);
   const final = messages.find(({ type }) => type === "final")?.text ?? "";
   assert.match(final, /^Pesquisei: Next\.js 16 e Remix 3 saíram \[1\]\./);

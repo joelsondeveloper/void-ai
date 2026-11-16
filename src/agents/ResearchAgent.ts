@@ -360,7 +360,7 @@ export class ResearchAgent implements ExecutableAgent {
           if (web.debug) console.error(`VOID [research-vault] tarefa=${task.id} a nota não pôde ser gravada; a pesquisa foi entregue sem id`);
         }
       }
-      const content = [...notices(), compactResult({ noteId, researchedAt, freshness, summary, details, sourceCount: backing.length })].join("\n\n");
+      const content = [...notices(), compactResult({ noteId, researchedAt, freshness, summary, details, sourceCount: backing.length, storeFailed: !!web.vault && !noteId })].join("\n\n");
       return { content, research: { ...report(numbered.sources, heading), summary, details, researchedAt, sourceCount: backing.length, evidence,
         ...(noteId ? { noteId } : {}) } };
     } finally {
