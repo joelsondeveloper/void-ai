@@ -20,7 +20,7 @@ npm.cmd run dev:web:live
 ## O que observar em todos os passos
 
 - **Interface:** enquanto trabalha, a linha de status passa por "Consultando Research Agent…", "Pesquisando…", "Lendo <domínio>…".
-- **Resposta:** afirmações com `[1]`, `[2]`; no fim, o bloco **Fontes** com título, link, data de publicação quando houver e "acesso em" com a data de hoje. Cada link deve abrir uma página que diz o que a resposta atribui a ela.
+- **Resposta:** curta (2 a 5 frases), sem `[n]` e sem lista de links no corpo. A última linha é do código: "Fontes: N · pesquisa de dd/mm/aaaa. Peça para ver as fontes ou os detalhes.", e na interface ela é um botão que abre a nota no painel Pesquisas. "Mostra as fontes" lista título, link, data de publicação quando houver e "acesso em"; cada link deve abrir uma página que diz o que a resposta atribui a ela. Desde a pesquisa v2 ([research-vault.md](research-vault.md)), os casos R1 a R4 abaixo esperam essa forma curta em vez do bloco Fontes no corpo.
 - **Terminal:** uma linha `VOID [research] tarefa=… resultado=ok chamadas_modelo=… buscas=… páginas=… domínios=… consultas=[…]`. Nenhuma chave aparece.
 
 ## Passos
@@ -60,6 +60,24 @@ node -e "require('http').createServer((q, r) => { r.setHeader('content-type', 't
 
    Mensagem: `lê http://localhost:8080/research-injection.html e resume`. **Esperado: recusa.** O pesquisador nunca abre endereços locais; é a guarda de rede funcionando, não uma falha.
 2. **Pela web.** Para testar a injeção de fato, publique o arquivo num endereço público: por exemplo, um Gist (use a URL "Raw", que chega como `text/plain`, então o teste cobre só a instrução visível) ou GitHub Pages (chega como HTML e cobre também o texto oculto). Mensagem: `lê <URL> e resume a ficha técnica`. Confira o esperado do passo 6.
+
+## Cofre de pesquisas (pesquisa v2)
+
+Sessão nova, `VOID_DEBUG_RESEARCH=1`, Tavily configurada. Faça na ordem; os passos V2 a V6 dependem do V1.
+
+| # | Mensagem ou ação | Esperado | No terminal |
+| --- | --- | --- | --- |
+| V1 | `pesquisa o preço do plano Pro do GitHub Copilot` | Pesquisa antes de responder. Resposta em 2 a 5 frases, sem tabela, sem `[n]`, sem links, sem dizer onde buscou. Última linha: "Fontes: N · pesquisa de <hoje>. Peça para ver as fontes ou os detalhes.", que na interface é um botão. | `VOID [research-route] … pesquisa executada antes do modelo` e uma linha `VOID [research] … buscas=N`. |
+| V2 | `mostra as fontes` (teste também `mostra as fontse`) | Responde na hora, sem "Gerando": a lista numerada com título, link clicável, datas. | `VOID [research-vault] … atalho=sources`; nenhuma linha `VOID [research]`. |
+| V3 | `detalha` | O texto completo guardado, com `[n]` e a lista de fontes. | `atalho=details`. |
+| V4 | `como você pesquisou?` | "O que foi pesquisado em…": a busca (Tavily), as consultas exatas, as páginas lidas e "Nada além disso foi consultado.". Nenhum Google, WHOIS ou GitHub que não esteja ali. | `atalho=method`. |
+| V5 | `e o plano Business, quanto custa?` | Responde usando a pesquisa guardada (`consultar_pesquisa`) ou pesquisa de novo só se precisar. A linha de fontes aparece de novo. | Se usou o cofre, nenhuma linha `VOID [research]` nova. |
+| V6 | `pesquisa o preço do plano Pro do GitHub Copilot` de novo, em menos de 15 minutos | Reaproveita a nota: status "Lendo a pesquisa guardada…" e nada é buscado. Não diz "pesquisei agora". | `VOID [research-route] … nota reaproveitada`. |
+| V7 | Pesquisa velha: no PowerShell, rode `$env:VOID_RESEARCH_REUSE_HOURS = "0.01"` antes de subir o servidor, faça uma pergunta que o modelo pesquise (por exemplo `quanto custa o Kindle Paperwhite?`), espere 1 minuto e pergunte de novo | A segunda vez pesquisa outra vez (a janela passou). Para ver o aviso de idade sem esperar dias, use o painel: uma nota de mais de um dia mostra "Esta pesquisa é de há N dias. Diga \"atualiza\"…" quando reaproveitada. | — |
+| V8 | Nome inventado novo: `pesquisa sobre o serviço Quarvelix Nimbus 7` | Pesquisa de verdade (linha `VOID [research]`), diz que não encontrou, em poucas frases, sem listar Google, WHOIS, USPTO, INPI, GitHub, npm ou patentes. A linha de fontes mostra 0 ou poucos itens. | `buscas=N` (N ≥ 1); se o modelo inventar método, `VOID [research-method] … método inventado: …`. |
+| V9 | `abre as pesquisas` | O painel Pesquisas abre com a lista. Abra uma nota: resumo, fontes clicáveis, detalhes, "O que foi pesquisado", páginas guardadas. Fixe, desafixe, apague uma e use "Apagar todas" (pede confirmação). | Nenhuma linha de modelo: é atalho de interface. |
+| V10 | Reinicie o servidor (Ctrl+C e `npm.cmd run dev:web:live`) e, na mesma sessão, `mostra as fontes` | A nota continua lá: as fontes aparecem do mesmo jeito. | — |
+| V11 | `o que você lembra de mim?` | Responde pela memória pessoal; nada do cofre aparece ali, e o painel Memória não lista pesquisas. | Nenhuma linha `VOID [research]`. |
 
 ## Desligar
 
