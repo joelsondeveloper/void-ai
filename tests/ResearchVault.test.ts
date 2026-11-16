@@ -103,8 +103,8 @@ test("the byte ceiling removes the oldest unpinned notes but never the one just 
   clock.at += 1_000;
   const third = vault.save(note("tres", { details: big }));
   assert.equal(vault.get(first.id), undefined);
-  assert.ok(vault.get(second.id) && vault.get(third.id));
-  assert.ok(vault.totalBytes() <= 10_000);
+  assert.ok(vault.get(second.id) && vault.get(third.id), "the two newest stay");
+  assert.ok(vault.totalBytes() <= 10_000, "under the byte ceiling");
   const huge = vault.save(note("enorme", { details: "y".repeat(20_000) }));
   assert.ok(vault.get(huge.id), "a note larger than the ceiling still stays until the next one");
   assert.deepEqual(vault.list().map(({ id }) => id), [huge.id]);
@@ -116,7 +116,7 @@ test("pages are capped in size and number, and duplicates are dropped", (t) => {
   const saved = vault.save(note("muitas páginas", { pages }));
   const stored = vault.pages(saved.id);
   assert.equal(stored.length, vaultLimits.pagesPerNote);
-  assert.ok(stored.every(({ text }) => text.length === vaultLimits.pageChars));
+  assert.ok(stored.every(({ text }) => text.length === vaultLimits.pageChars), "each page is cut at the limit");
 });
 
 test("text fields are data: SQL in a query, a summary or a URL changes nothing else", (t) => {

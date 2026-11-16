@@ -15,11 +15,25 @@ export interface ResearchReport {
   readonly searches: number;
   readonly pagesRead: number;
   readonly searchAvailable: boolean;
-  /** The sources listed under "Fontes" in the agent's answer. */
+  /** The sources listed under "Fontes" in the agent's full answer. */
   readonly sources: readonly ResearchSource[];
   /** Heading of that list when it is not "Fontes:" (for example when nothing related was found). */
   readonly heading?: string;
-  /** The specialist's full answer, kept by the host for when the conversation's reply carries no content. */
+  /** The short answer: at most five lines, no citations. This is what the conversation works from. */
+  readonly summary?: string;
+  /** The full answer with [n] citations and the code-written source list. Stored in the vault, never sent whole. */
+  readonly details?: string;
+  /** The vault note that holds this research, when it could be stored. */
+  readonly noteId?: string;
+  /** ISO time of the research (the note's, when a stored note was reused). */
+  readonly researchedAt?: string;
+  /** Sources that back the answer (0 when nothing was found). */
+  readonly sourceCount?: number;
+  /** True when a stored note answered and nothing was searched now. */
+  readonly reused?: boolean;
+  /** Where searches and reads really went, for the method check: provider, queries, opened and listed domains. */
+  readonly evidence?: { readonly provider?: string; readonly queries: readonly string[]; readonly domains: readonly string[] };
+  /** The specialist's reply as the conversation received it. */
   readonly answer?: string;
   /** What the network guard refused, as the user must read it ("Recusei por segurança: …"). */
   readonly refusals?: readonly string[];

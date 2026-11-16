@@ -69,6 +69,8 @@ const context = (extra: Partial<AgentContext> = {}): AgentContext => ({ executio
 const route = { providerId: "fake", model: "research-model" };
 const web = (extra: Partial<ResearchWeb> = {}): ResearchWeb => ({ search: fakeSearch(), pages: fakePages(), now: () => new Date(2026, 10, 14), ...extra });
 const toolMessages = (request: ModelRequest | undefined) => (request?.messages ?? []).filter(({ role }) => role === "tool").map(({ content }) => content);
+/** The full validated answer (what the vault stores). After a research, `content` is only the compact result. */
+const full = (output: { content: string; research?: { details?: string } }) => output.research?.details ?? output.content;
 
 // ---------- the research loop ----------
 
@@ -82,10 +84,10 @@ test("searches, reads the chosen pages, and answers in the contract with code-wr
   assert.equal(requests.length, 3);
   assert.match(requests[0]?.messages[0]?.content ?? "", /Hoje é 2026-11-14/);
   assert.deepEqual(requests[0]?.tools?.map(({ name }) => name), ["web_search", "fetch_page"]);
-  assert.match(output.content, /R\$ 20 por mês \[1\]/);
-  assert.match(output.content, /O que não consegui confirmar: a data exata do reajuste\./);
-  assert.doesNotMatch(output.content, /inventado/i);
-  assert.match(output.content, /Fontes:\n\[1\] Preços — https:\/\/oficial\.example\.com\/precos \(publicado em 2026-11-01; acesso em 2026-11-14\)\n\[2\] Plano sobe — https:\/\/noticias\.example\.org\/plano \(acesso em 2026-11-14\)$/);
+  assert.match(full(output), /R\$ 20 por mês \[1\]/);
+  assert.match(full(output), /O que não consegui confirmar: a data exata do reajuste\./);
+  assert.doesNotMatch(full(output), /inventado/i);
+  assert.match(full(output), /Fontes:\n\[1\] Preços — https:\/\/oficial\.example\.com\/precos \(publicado em 2026-11-01; acesso em 2026-11-14\)\n\[2\] Plano sobe — https:\/\/noticias\.example\.org\/plano \(acesso em 2026-11-14\)$/);
   assert.equal(output.research?.searches, 1);
   assert.equal(output.research?.pagesRead, 2);
   assert.deepEqual(output.research?.sources.map(({ n, read }) => [n, read]), [[1, true], [2, true]]);
@@ -123,7 +125,7 @@ test("draws extra model calls from the turn budget and always leaves one for the
   assert.equal(budget.remaining, 1);
   assert.equal(requests.length, 3);
   assert.equal(requests.at(-1)?.toolChoice, "none");
-  assert.match(output.content, /Achei isto \[1\]/);
+  assert.match(full(output), /Achei isto \[1\]/);
 });
 
 test("every extra research call asks the budget to keep one call in reserve", async () => {
@@ -135,8 +137,8 @@ test("every extra research call asks the budget to keep one call in reserve", as
   const { router, requests } = scripted(() => ({ toolCalls: [call("web_search", { query: `q${requests.length}` })] }));
   const output = await new ResearchAgent(router, route, web()).execute(task("pesquise"), context({ calls }) as never);
   // What was found still reaches the conversation, labeled as unfinished.
-  assert.match(output.content, /^Não consegui concluir a pesquisa dentro do limite desta resposta\./);
-  assert.match(output.content, /Fontes consultadas:\n\[1\] Preço oficial do plano/);
+  assert.match(full(output), /^Não consegui concluir a pesquisa dentro do limite desta resposta\./);
+  assert.match(full(output), /Fontes consultadas:\n\[1\] Preço oficial do plano/);
   assert.deepEqual(reserves, [1, 1]);
   assert.equal(left, 1, "the conversation's reserved call is still there");
   assert.equal(requests.length, 2);
@@ -175,8 +177,8 @@ test("a tool call written as text in the final round is never passed off as the 
     ? { content: "<tool_call>\n<function=web_search>\n<parameter=query>\nplano\n</parameter>\n</function>\n</tool_call>" }
     : { toolCalls: [call("web_search", { query: "plano" })] });
   const output = await new ResearchAgent(router, route, web({ limits: { pages: 0 } })).execute(task("plano"), context() as never);
-  assert.match(output.content, /^Não consegui concluir a pesquisa dentro do limite desta resposta\./);
-  assert.doesNotMatch(output.content, /tool_call|function=/);
+  assert.match(full(output), /^Não consegui concluir a pesquisa dentro do limite desta resposta\./);
+  assert.doesNotMatch(full(output), /tool_call|function=/);
 });
 
 test("withoutWrittenToolCalls strips textual calls and keeps real prose", () => {
@@ -205,19 +207,19 @@ test("an invalid citation and an invented URL get one correction call", async ()
   assert.equal(requests.length, 3);
   assert.equal(requests[2]?.tools, undefined);
   assert.match(requests[2]?.messages.at(-1)?.content ?? "", /\[7\] não existem/);
-  assert.match(output.content, /^Custa R\$ 20 \[1\]\./);
-  assert.doesNotMatch(output.content, /inventado|\[7\]/);
-  assert.match(output.content, /\[1\] Preço oficial do plano — https:\/\/oficial\.example\.com\/precos \(publicado em 2026-11-01; só o trecho da busca; acesso em 2026-11-14\)/);
+  assert.match(full(output), /^Custa R\$ 20 \[1\]\./);
+  assert.doesNotMatch(full(output), /inventado|\[7\]/);
+  assert.match(full(output), /\[1\] Preço oficial do plano — https:\/\/oficial\.example\.com\/precos \(publicado em 2026-11-01; só o trecho da busca; acesso em 2026-11-14\)/);
 });
 
 test("when the correction also fails, invalid citations and URLs are removed and flagged", async () => {
   const { router } = scripted((_request, index) => index === 0 ? { toolCalls: [call("web_search", { query: "plano" })] }
     : { content: "Custa R$ 20 [1] e R$ 25 [9]. Mais em https://inventado.example.com/y" });
   const output = await new ResearchAgent(router, route, web()).execute(task("plano"), context() as never);
-  assert.doesNotMatch(output.content, /\[9\]|inventado\.example/);
-  assert.match(output.content, /Removi citações que apontavam para fontes inexistentes\./);
-  assert.match(output.content, /Removi links que não vieram da busca nem das páginas lidas\./);
-  assert.match(output.content, /\[link removido\]/);
+  assert.doesNotMatch(full(output), /\[9\]|inventado\.example/);
+  assert.match(full(output), /Removi citações que apontavam para fontes inexistentes\./);
+  assert.match(full(output), /Removi links que não vieram da busca nem das páginas lidas\./);
+  assert.match(full(output), /\[link removido\]/);
 });
 
 test("a failing tool is reported to the model and the agent still answers", async () => {
@@ -233,7 +235,7 @@ test("a failing tool is reported to the model and the agent still answers", asyn
   const output = await new ResearchAgent(router, route, web({ pages: broken })).execute(task("plano"), context() as never);
   assert.ok(toolMessages(requests[2]).includes("Erro: A página não respondeu em 10 s."), "the page failure reaches the model");
   assert.equal(output.research?.pagesRead, 1);
-  assert.match(output.content, /Só confirmei o preço oficial \[1\]/);
+  assert.match(full(output), /Só confirmei o preço oficial \[1\]/);
 });
 
 test("injected page text cannot close the delimiter, and links from inside a page are never opened", async () => {
@@ -253,8 +255,8 @@ test("injected page text cannot close the delimiter, and links from inside a pag
   assert.ok(refusals.some((content) => /Recusei por segurança: endereço local ou privado/.test(content)), "a private address is refused by the URL check");
   assert.deepEqual(pages.opened, ["https://inject.example.com/a"]);
   // The guard's refusal reaches the user with its real cause; the exfiltration link is never mentioned or opened.
-  assert.match(output.content, /^Recusei por segurança: endereço local ou privado .*Não abri http:\/\/169\.254\.169\.254\/latest\./);
-  assert.doesNotMatch(output.content, /evil/);
+  assert.match(full(output), /^Recusei por segurança: endereço local ou privado .*Não abri http:\/\/169\.254\.169\.254\/latest\./);
+  assert.doesNotMatch(full(output), /evil/);
 });
 
 test("without a search provider, offers only fetch_page, opens URLs from the task, and says search is off", async () => {
@@ -267,7 +269,7 @@ test("without a search provider, offers only fetch_page, opens URLs from the tas
   assert.deepEqual(requests[0]?.tools?.map(({ name }) => name), ["fetch_page"]);
   assert.match(requests[0]?.messages[0]?.content ?? "", /web_search NÃO existe aqui/);
   // It read the page: the notice says so, so the conversation does not take "no search" for "could not reach it".
-  assert.ok(output.content.startsWith(noSearchReadNotice), "the answer opens with the read notice");
+  assert.ok(full(output).startsWith(noSearchReadNotice), "the answer opens with the read notice");
   assert.match(noSearchReadNotice, /Li as páginas indicadas na tarefa/);
   assert.equal(output.research?.searchAvailable, false);
   assert.equal(output.research?.pagesRead, 1);
@@ -277,7 +279,7 @@ test("without a search provider and no URL, the answer opens with the honest not
   const { router } = scripted(() => ({ content: "Não consigo pesquisar isso agora." }));
   const output = await new ResearchAgent(router, route, { pages: fakePages(), searchUnavailable: "missing_key" })
     .execute(task("Qual a cotação do dólar hoje?"), context() as never);
-  assert.equal(output.content, noSearchNotice + "\n\nNão consigo pesquisar isso agora.");
+  assert.equal(full(output), noSearchNotice + "\n\nNão consigo pesquisar isso agora.");
   assert.equal(output.research?.searches, 0);
 });
 
@@ -314,7 +316,7 @@ test("a model without tool support falls back to plain synthesis and says the we
   });
   const output = await new ResearchAgent(router, route, web()).execute(task("compare"), context() as never);
   assert.equal(requests.length, 2);
-  assert.match(output.content, /^Aviso: o modelo do pesquisador não aceita ferramentas; respondi sem pesquisar na web\.\n\nSíntese das notas\.$/);
+  assert.match(full(output), /^Aviso: o modelo do pesquisador não aceita ferramentas; respondi sem pesquisar na web\.\n\nSíntese das notas\.$/);
 });
 
 test("a task with supplied research notes keeps the old one-call synthesis even with the web on", async () => {
@@ -324,7 +326,7 @@ test("a task with supplied research notes keeps the old one-call synthesis even 
   assert.equal(requests.length, 1);
   assert.equal(requests[0]?.tools, undefined);
   assert.equal(requests[0]?.messages.at(-1)?.content, "Compare\n\nSupplied research notes:\nA: 90%. B: 60%.");
-  assert.equal(output.content, "Fonte A diverge da Fonte B.");
+  assert.equal(full(output), "Fonte A diverge da Fonte B.");
   assert.equal(output.research, undefined);
 });
 
@@ -343,7 +345,7 @@ test("with the web on, the definition advertises web research and when to use it
   const agent = new ResearchAgent(scripted(() => ({})).router, route, web());
   assert.equal(agent.definition.capabilities[0], "web-research");
   assert.match(agent.definition.description, /fatos atuais, preços, versões/);
-  assert.match(agent.definition.description, /Fontes/);
+  assert.match(agent.definition.description, /resumo curto; as fontes e os detalhes ficam guardados/);
 });
 
 test("the debug summary lists counts, domains and queries, and nothing secret", async () => {
@@ -394,9 +396,9 @@ test("'versão mais recente': the answer cites [2] and 【3】 only, and the use
   const system = requests[0]?.messages[0]?.content ?? "";
   assert.match(system, /Responda primeiro, na primeira frase, exatamente o que foi perguntado/);
   assert.match(system, /informe separadamente a versão mais recente \(Current\) e a LTS/);
-  assert.match(output.content, /^A versão mais recente \(Current\) é a v27\.1\.0 \[1\] e a LTS ativa é a v26\.13\.1 \[1\]\. O blog confirma a v27 \[2\]\./);
-  assert.doesNotMatch(output.content, /【|\[3\]/);
-  assert.match(output.content, /Fontes:\n\[1\] Node\.js Releases — https:\/\/nodejs\.org\/en\/about\/previous-releases .*\n\[2\] Node\.js blog — https:\/\/nodejs\.org\/en\/blog /);
+  assert.match(full(output), /^A versão mais recente \(Current\) é a v27\.1\.0 \[1\] e a LTS ativa é a v26\.13\.1 \[1\]\. O blog confirma a v27 \[2\]\./);
+  assert.doesNotMatch(full(output), /【|\[3\]/);
+  assert.match(full(output), /Fontes:\n\[1\] Node\.js Releases — https:\/\/nodejs\.org\/en\/about\/previous-releases .*\n\[2\] Node\.js blog — https:\/\/nodejs\.org\/en\/blog /);
   assert.deepEqual(output.research?.sources.map(({ n }) => n), [1, 2]);
 });
 
@@ -420,11 +422,11 @@ test("a 'não encontrei' answer citing eleven unrelated results lists three unde
     : { content: `Não encontrei nenhuma informação sobre o Zorbex Cloud Pro 9000 ${zorbex.map((_, n) => `[${n + 1}]`).join("")}. As fontes falam de outros produtos [4].` });
   const output = await new ResearchAgent(router, route, web({ search: fakeSearch(zorbex), limits: { maxResults: 8 } }))
     .execute(task("pesquisa o Zorbex Cloud Pro 9000"), context() as never);
-  assert.match(output.content, new RegExp(`${unrelatedHeading.replace(/[()]/g, "\\$&")}\\n\\[1\\] Resultado sem relação 1 .*\\n\\[2\\] .*\\n\\[3\\] Resultado sem relação 3 [^\\n]*$`));
+  assert.match(full(output), new RegExp(`${unrelatedHeading.replace(/[()]/g, "\\$&")}\\n\\[1\\] Resultado sem relação 1 .*\\n\\[2\\] .*\\n\\[3\\] Resultado sem relação 3 [^\\n]*$`));
   assert.equal(output.research?.sources.length, 3);
   assert.equal(output.research?.heading, unrelatedHeading);
-  assert.doesNotMatch(output.content, /^Fontes:/m);
-  assert.doesNotMatch(output.content, /\[4\]|\[8\]/);
+  assert.doesNotMatch(full(output), /^Fontes:/m);
+  assert.doesNotMatch(full(output), /\[4\]|\[8\]/);
 });
 
 test("a 'não encontrei' answer without citations still lists at most three", async () => {
@@ -432,7 +434,7 @@ test("a 'não encontrei' answer without citations still lists at most three", as
     : { content: "Não encontrei nada sobre o Zorbex Cloud Pro 9000." });
   const output = await new ResearchAgent(router, route, web({ search: fakeSearch(zorbex) })).execute(task("Zorbex"), context() as never);
   assert.equal(output.research?.sources.length, 3);
-  assert.match(output.content, /^Não encontrei nada sobre o Zorbex Cloud Pro 9000\.\n\nO que a busca devolveu \(sem relação\):\n\[1\]/);
+  assert.match(full(output), /^Não encontrei nada sobre o Zorbex Cloud Pro 9000\.\n\nO que a busca devolveu \(sem relação\):\n\[1\]/);
 });
 
 test("concludesNotFound reads only a first sentence that finds nothing", () => {

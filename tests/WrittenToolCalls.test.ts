@@ -253,6 +253,9 @@ test("the researcher: calls written as text in its own loop run for real", async
   const output = await agent.execute({ id: "t", agentId: "research-agent", objective: "next.js", status: "pending", createdAt: new Date(), updatedAt: new Date() },
     { executionId: "e", permissions: new Set(), budgetLimit: 0, signal: AbortSignal.timeout(5_000), metadata: {} } as never);
   assert.deepEqual(seen, ["search:next.js", "https://example.com/comparativo"]);
-  assert.match(output.content, /^Next\.js 16 saiu \[1\]\./);
+  // The full answer travels in the report (and the vault); the conversation gets the compact result.
+  assert.match(output.research?.details ?? "", /^Next\.js 16 saiu \[1\]\./);
+  assert.match(output.content, /RESUMO:\nNext\.js 16 saiu\./);
   assert.doesNotMatch(output.content, markers);
+  assert.doesNotMatch(output.research?.details ?? "", markers);
 });
