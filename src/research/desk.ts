@@ -273,9 +273,12 @@ export function methodCorrection(invented: readonly string[], reports: readonly 
 // ---------- brevity ----------
 
 export const replyLimit = 900;
-const detailAsked = /(?<![a-z])(?:detalh|complet[oa]|aprofund|a fundo|em profundidade|passo a passo|tutorial|tabela|lista(?:r|gem)?|compar(?:a|e|ar|acao|ativo)|pros e contras|vantagens e desvantagens|explica|explique|relatorio|resum(?:o|a|e) (?:longo|completo)|codigo|script|exemplo|tudo sobre|tudo o que|todas as|todos os)/;
+const detailAsked = /(?<![a-z])(?:detalh|complet[oa]|aprofund|a fundo|em profundidade|passo a passo|tutorial|tabela|lista(?:r|gem)?|pros e contras|vantagens e desvantagens|explica|explique|relatorio|resum(?:o|a|e) (?:longo|completo)|codigo|script|exemplo|tudo sobre|tudo o que|todas as|todos os)/;
 
-/** True when the user asked for something that is long by nature: detail, a comparison, a list, code. */
+/**
+ * True when the user asked for something long: detail, a table, a list, code. A plain "compara X e Y" is not one:
+ * measured live, it came back as a 3,000-character essay with a table, the very thing the guard is for.
+ */
 export const wantsLongAnswer = (message: string) => detailAsked.test(fold(message));
 
 /** A reply after research that runs long although the user asked for nothing long. Code blocks are left alone. */

@@ -327,12 +327,13 @@ test("tooLong: long replies after research are cut unless the user asked for som
   const long = "Frase de resposta. ".repeat(60);
   assert.equal(tooLong(long, "pesquisa o preço do plano Pro"), true);
   assert.equal(tooLong("Curta.", "pesquisa o preço do plano Pro"), false);
-  for (const message of ["compara Next.js e Remix hoje", "pesquisa e me explica em detalhes como funciona", "me dá uma tabela dos planos", "lista todas as versões LTS",
+  for (const message of ["compara Next.js e Remix hoje em detalhes", "pesquisa e me explica em detalhes como funciona", "me dá uma tabela dos planos", "lista todas as versões LTS",
     "escreve um script que baixa a página", "quero um relatório completo", "pesquisa os prós e contras do Bun"]) {
     assert.equal(wantsLongAnswer(message), true, message);
     assert.equal(tooLong(long, message), false, message);
   }
-  for (const message of ["pesquisa o preço do plano Pro", "qual a versão mais recente do Node.js?", "pesquisa sobre o serviço Zorbex Cloud Pro 9000"]) {
+  for (const message of ["pesquisa o preço do plano Pro", "qual a versão mais recente do Node.js?", "pesquisa sobre o serviço Zorbex Cloud Pro 9000",
+    "compara Next.js e Remix hoje", "compare Bun e Deno atualmente"]) {
     assert.equal(wantsLongAnswer(message), false, message);
   }
   assert.equal(tooLong(long + "\n```js\nconsole.log(1)\n```", "pesquisa como instalar"), false, "code is never cut");

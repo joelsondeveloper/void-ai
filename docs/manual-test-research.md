@@ -78,6 +78,7 @@ Sessão nova, `VOID_DEBUG_RESEARCH=1`, Tavily configurada. Faça na ordem; os pa
 | V9 | `abre as pesquisas` | O painel Pesquisas abre com a lista. Abra uma nota: resumo, fontes clicáveis, detalhes, "O que foi pesquisado", páginas guardadas. Fixe, desafixe, apague uma e use "Apagar todas" (pede confirmação). | Nenhuma linha de modelo: é atalho de interface. |
 | V10 | Reinicie o servidor (Ctrl+C e `npm.cmd run dev:web:live`) e, na mesma sessão, `mostra as fontes` | A nota continua lá: as fontes aparecem do mesmo jeito. | — |
 | V11 | `o que você lembra de mim?` | Responde pela memória pessoal; nada do cofre aparece ali, e o painel Memória não lista pesquisas. | Nenhuma linha `VOID [research]`. |
+| V12 | `compara Next.js e Remix hoje` | Pesquisa e responde curto (até 5 frases, sem tabela). `detalha` traz o texto completo. Com `…, com uma tabela` a tabela fica. | Se o modelo escrever longo, um segundo pedido "Sua resposta ficou longa" ao modelo. |
 
 ## Desligar
 

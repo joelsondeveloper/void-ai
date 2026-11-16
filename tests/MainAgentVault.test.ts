@@ -274,11 +274,16 @@ test("with no call left for a rewrite, a long reply becomes the researcher's sum
   assert.match(final, /^O plano Pro do Nuvemix custa R\$ 39,90 por mês, com 2 TB\.\n\nFontes: 2/);
 });
 
-test("a long reply the user asked for is kept", async (t) => {
+test("a long reply the user asked for is kept; a plain comparison is not a request for one", async (t) => {
   const { ask } = fixture(t, (request) => toolResults(request) ? essay : "x");
-  const { final, made } = await ask("compara Next.js e Remix hoje");
+  const { final, made } = await ask("compara Next.js e Remix hoje, com uma tabela");
   assert.equal(made.some((request) => /^Sua resposta ficou longa/.test(lastUser(request))), false);
   assert.ok(final.startsWith(essay.trim().slice(0, 200)), "the comparison stays whole");
+
+  // Measured live: "compara Next.js e Remix hoje" came back as a 3,000-character essay with a table.
+  const plain = fixture(t, (request) => !toolResults(request) ? "x" : /^Sua resposta ficou longa/.test(lastUser(request)) ? "O Next.js é mais completo; o Remix é mais leve." : essay);
+  const short = await plain.ask("compara Next.js e Remix hoje");
+  assert.match(short.final, /^O Next\.js é mais completo; o Remix é mais leve\.\n\nFontes: 2/);
 });
 
 // ---------- consultar_pesquisa and injection in stored content ----------

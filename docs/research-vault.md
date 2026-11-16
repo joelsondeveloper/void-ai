@@ -90,7 +90,7 @@ Ferramenta do Void para perguntas de acompanhamento que precisam de raciocínio 
 
 A persona e o prompt do modo tools pedem resposta curta por padrão: de 2 a 5 frases, sem tabelas nem cabeçalhos a menos que o usuário peça ou o conteúdo exija, e no máximo uma frase oferecendo detalhar.
 
-Depois de uma pesquisa, se a resposta passar de ~900 caracteres, ela é reescrita uma vez com "resuma em até 5 frases". Se não houver orçamento para isso, ou se a reescrita continuar longa, o usuário recebe o RESUMO do pesquisador. A guarda não vale quando a mensagem pede algo longo por natureza (detalhes, comparação, tabela, lista, código, relatório, prós e contras), nem para respostas com bloco de código, nem para a voz.
+Depois de uma pesquisa, se a resposta passar de ~900 caracteres, ela é reescrita uma vez com "resuma em até 5 frases". Se não houver orçamento para isso, ou se a reescrita continuar longa, o usuário recebe o RESUMO do pesquisador. A guarda não vale quando a mensagem pede algo longo (detalhes, tabela, lista, código, relatório, prós e contras), nem para respostas com bloco de código, nem para a voz. Um "compara X e Y" simples não conta como pedido longo: em LIVE ele voltou como um texto de 3.000 caracteres com tabela; os detalhes continuam a um "detalha" de distância.
 
 ### A linha de fontes
 
