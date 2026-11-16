@@ -313,7 +313,8 @@ export class ResearchAgent implements ExecutableAgent {
       const cited = check.cited.map((n) => registry.get(n)).filter((source) => source !== undefined);
       let listed: ResearchSource[];
       let heading: string;
-      if (concludesNotFound(body)) {
+      // The model may say it in the summary only ("Não encontrei…") while the details open with how it searched.
+      if (concludesNotFound(body) || (!!parts.summary && concludesNotFound(parts.summary))) {
         // Nothing found: what the search returned supports no claim. At most three, under a heading that says so.
         outcome = outcome === "ok" ? "not_found" : outcome;
         listed = (cited.length ? cited : [...registry.all()]).slice(0, maxUnrelated);

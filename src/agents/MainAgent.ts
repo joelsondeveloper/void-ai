@@ -209,8 +209,18 @@ export function withRefusals(reply: string, reports: readonly ResearchReport[]):
 
 /** [n] markers and a source list never stay in the body of a reply that rests on a stored research. */
 function withoutSourcesInBody(reply: string): string {
-  return stripSourcesSection(reply).replace(/\s*(?:\[\d{1,3}(?:\s*[,;–-]\s*\d{1,3})*\](?!\()|【\d{1,3}】)/g, "")
+  return withoutCodeLines(stripSourcesSection(reply)).replace(/\s*(?:\[\d{1,3}(?:\s*[,;–-]\s*\d{1,3})*\](?!\()|【\d{1,3}】)/g, "")
     .replace(/[ \t]+([.,;:!?])/g, "$1").replace(/[ \t]{2,}/g, " ").trim();
+}
+
+/**
+ * The lines only the code writes: the sources line and the age notice. Measured live: the model copied the
+ * previous reply's sources line into its own, so the code's line came out twice. They are removed from what the
+ * model writes and from the history it reads.
+ */
+const codeLines = /^[ \t]*(?:Fontes: \d+ · pesquisa de \d{2}\/\d{2}\/\d{4}\.[^\n]*|Esta pesquisa é de há \d+ dias?\. Diga "atualiza" para pesquisar de novo\.)[ \t]*$/gmu;
+function withoutCodeLines(text: string): string {
+  return text.replace(codeLines, "").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 /** What a stored note looks like as a turn's research report (reused, or read by consultar_pesquisa). */
@@ -551,7 +561,7 @@ export class MainAgent {
       metadata: { ...input.context.metadata, researchQuery }, onStatus: (text: string) => show(text), ...(routes ? { modelRoutes: routes } : {}) });
 
     const history: ModelMessage[] = this.conversations.history(input.sessionId, this.historyTurns)
-      .map(({ role, content }) => ({ role, content: content.slice(0, 6_000) }));
+      .map(({ role, content }) => ({ role, content: (role === "assistant" ? withoutCodeLines(content) : content).slice(0, 6_000) }));
     const { memory } = this.options;
     // remember only accepts what the user said, so it is grounded in the user's own messages of this conversation.
     const memoryTurn = memory ? memoryTools({ store: memory, sessionId: input.sessionId,
@@ -709,7 +719,8 @@ export class MainAgent {
         answered = shortened && !tooLong(shortened, message) && !inventedMethod(shortened, evidence).length ? rewritten : researchFallback(reports);
       }
       const note = notes.at(-1);
-      if (note) answered = withoutSourcesInBody(answered);
+      // Only the code writes the sources line: a copied or invented one never stays.
+      answered = note ? withoutSourcesInBody(answered) : withoutCodeLines(answered) || answered;
       // Background noise leaves no trace: no history and nothing the memory tools staged.
       if (voice && answered === ignoreSentinel) return { kind: "ignored" };
 

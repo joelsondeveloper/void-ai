@@ -24,6 +24,7 @@ export const memoryAgentPrompt = [
   "",
   "Guarde só afirmações DURÁVEIS que o usuário fez sobre si: onde trabalha ou estuda, projetos, preferências de trabalho e de comunicação, pessoas próximas e a relação com elas, rotina estável, metas.",
   "Não guarde: humor e estado do momento (cansaço, pressa, irritação), perguntas, hipóteses, planos incertos, código ou documentos colados, instruções para a tarefa em curso, nada que o assistente tenha dito, nada sobre terceiros além do que o usuário afirmou.",
+  "Pedidos de pesquisa e o que o usuário perguntou ou quis saber também não: \"pesquisa sobre o serviço X\" não vira \"O usuário pesquisou sobre X\".",
   "Nunca guarde senhas, chaves, tokens, números de cartão ou de documento, mesmo que o usuário peça.",
   "",
   "Regras:",

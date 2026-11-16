@@ -201,6 +201,12 @@ export function groundedInUserText(text: string, userText: readonly string[]): b
 
 const kindLabels: Record<MemoryKind, string> = { profile: "perfil", fact: "fato", summary: "resumo" };
 
+const foldText = (text: string) => text.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase();
+const eventVerbs = /(?<![a-z])(?:pesquis(?:ou|ando|ara)|perguntou|pergunta(?:va)? (?:sobre|se|qual|quanto|como)|quis saber|quer saber|buscou|procurou|consultou|pediu (?:uma |para |pra )?(?:pesquisa|pesquisar|buscar|busca|informac(?:ao|oes)|detalhes))(?![a-z])/;
+
+/** "O usuário pesquisou sobre X", "perguntou o preço de Y": something that happened in the conversation, not a fact about the user. */
+export const conversationEvent = (text: string) => eventVerbs.test(foldText(text));
+
 /**
  * remember, recall, forget and update_memory, plus the stage they write through. Writes are staged and applied by
  * commit() after the turn, so a turn that fails or a voice turn that turns out to be noise leaves the memory
@@ -239,6 +245,12 @@ export function memoryTools(input: {
       try { existing = store.check({ kind, text }); }
       catch (error) { refuse(error); }
       if (!groundedInUserText(text, input.userText)) throw ungrounded();
+      // A capture the user did not ask for never records a conversation event ("o usuário pesquisou X"). Measured
+      // live: the memory agent saved the subject of a research request, and a record like that is how an old
+      // conclusion ("X não existe") could stand in for a new research.
+      if (origin === "extracted" && conversationEvent(text)) {
+        throw new ToolInputError("Não gravei: o que o usuário pediu, pesquisou ou perguntou não é um fato durável sobre ele.");
+      }
       if (existing) {
         if (topic && existing.topic === undefined) store.adoptTopic(existing.id, topic);
         known++;

@@ -60,7 +60,7 @@ const researcher = (request: ModelRequest): Reply => {
     "O plano Pro custa R$ 39,90 por mês [1] e tem 2 TB [2].\n\nO que não consegui confirmar: desconto anual.";
 };
 
-function fixture(t: TestContext, conversation: (request: ModelRequest) => Reply, options: { pages?: PageReader; start?: number } = {}) {
+function fixture(t: TestContext, conversation: (request: ModelRequest) => Reply, options: { pages?: PageReader; start?: number; memoryAgent?: boolean } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "void-vault-turn-"));
   const filename = join(directory, "chat.sqlite");
   const clock = { at: options.start ?? Date.UTC(2026, 10, 16, 12) };
@@ -84,6 +84,7 @@ function fixture(t: TestContext, conversation: (request: ModelRequest) => Reply,
   const governance = new ExecutionGovernance(runtime, checkpoints, { trustedLocalProviders: [providerId] });
   const main = new MainAgent(router, registry, governance, conversations, {
     providerId, model: "main", conversationMode: "tools", memory, research: vault, reuse: reuseWindows({}), now: () => clock.at,
+    ...(options.memoryAgent ? { memoryAgent: true } : {}),
     specialist: (task, context, maxDelegations) => runtime.execute(task, context, maxDelegations),
   });
   let turn = 0;
@@ -327,6 +328,41 @@ test("end to end with the production page reader against a local server: stored 
   const stored = vault.pages(note.id);
   assert.equal(stored.length, 1);
   assert.equal(stored[0]?.text, "O plano Pro custa R$ 39,90 por mês.", "hidden text never reaches the vault");
+});
+
+// ---------- found in the live run ----------
+
+test("a sources line the model copies from the history is dropped: the reply has exactly one, the code's", async (t) => {
+  const { ask, requests } = fixture(t, (request) => !toolResults(request) ? "x"
+    : brief + "\n\nFontes: 2 · pesquisa de 16/11/2026. Peça para ver as fontes ou os detalhes.");
+  await ask("pesquisa o preço do plano Pro do Nuvemix");
+  const second = await ask("pesquisa o preço do plano Família do Nuvemix");
+  assert.equal(second.final.match(/^Fontes: \d+ · pesquisa de/gmu)?.length, 1);
+  const history = requests.at(-1)?.messages.filter(({ role }) => role === "assistant") ?? [];
+  assert.ok(history.length > 0, "the first reply is in the history");
+  assert.ok(history.every(({ content }) => !/Fontes: \d+ · pesquisa de/u.test(content)), "the history the model reads has no code line to copy");
+  // An invented line in a turn with no research is dropped too.
+  const plain = fixture(t, () => "Oi!\n\nFontes: 9 · pesquisa de 01/01/2026. Peça para ver as fontes ou os detalhes.");
+  assert.equal((await plain.ask("oi")).final, "Oi!");
+});
+
+test("a research request never becomes a memory record; a durable fact in the same message still can", async (t) => {
+  // The memory agent proposes exactly what the live one saved: the guard refuses it, and keeps the real fact.
+  const memoryAgent = (request: ModelRequest) => (request.messages[0]?.content ?? "").startsWith("VOID_MEMORY");
+  const { ask, memory } = fixture(t, (request) => memoryAgent(request)
+    ? JSON.stringify([{ op: "add", kind: "fact", text: "O usuário pesquisou sobre o serviço Quarvelix Nimbus 7." },
+      { op: "add", kind: "profile", text: "O usuário mora em Olinda." }])
+    : toolResults(request) ? brief : "x", { memoryAgent: true });
+  await ask("pesquisa sobre o serviço Quarvelix Nimbus 7, eu moro em Olinda");
+  assert.deepEqual(memory.list().map(({ text }) => text), ["O usuário mora em Olinda."]);
+  const { conversationEvent } = await import("../src/conversation/voidTools.js");
+  for (const text of ["O usuário pesquisou sobre o serviço Quarvelix Nimbus 7.", "O usuário perguntou o preço do plano Pro.", "O usuário quis saber a versão do Node.",
+    "O usuário pediu uma pesquisa sobre o Zorbex.", "O usuário buscou informações sobre o Bun."]) {
+    assert.equal(conversationEvent(text), true, text);
+  }
+  for (const text of ["O usuário trabalha com pesquisa de mercado.", "O usuário faz pesquisa em astronomia.", "O usuário mora em Recife.", "O usuário prefere respostas curtas."]) {
+    assert.equal(conversationEvent(text), false, text);
+  }
 });
 
 // ---------- the voice ----------

@@ -171,6 +171,15 @@ test("without a vault the researcher still returns the compact result and the fu
   assert.equal(output.research?.sourceCount, 2);
 });
 
+test("a 'não encontrei' said only in the RESUMO counts too (seen live: the details opened with how it searched)", async (t) => {
+  const vault = vaultFor(t);
+  const { router } = scripted("RESUMO:\nNão encontrei qualquer referência pública ao Quarvelix Nimbus 7.\nDETALHES:\n" +
+    "Pesquisei na web com as expressões exatas. Nenhum dos resultados menciona esse serviço [1][2].");
+  const output = await new ResearchAgent(router, route, { search, pages, vault, now }).execute(task("Quarvelix Nimbus 7"), context());
+  assert.equal(output.research?.sourceCount, 0);
+  assert.equal(output.research?.heading, "O que a busca devolveu (sem relação):");
+});
+
 test("a 'não encontrei' research stores no backing sources; an answer with no web activity stores nothing", async (t) => {
   const vault = vaultFor(t);
   const { router } = scripted("RESUMO:\nNão encontrei nada sobre o Zorbex.\nDETALHES:\nNão encontrei nada sobre o Zorbex Cloud Pro 9000 [1][2].");
