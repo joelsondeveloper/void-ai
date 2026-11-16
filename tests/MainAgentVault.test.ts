@@ -362,10 +362,14 @@ test("a research request never becomes a memory record; a durable fact in the sa
   assert.deepEqual(memory.list().map(({ text }) => text), ["O usuário mora em Olinda."]);
   const { conversationEvent } = await import("../src/conversation/voidTools.js");
   for (const text of ["O usuário pesquisou sobre o serviço Quarvelix Nimbus 7.", "O usuário perguntou o preço do plano Pro.", "O usuário quis saber a versão do Node.",
-    "O usuário pediu uma pesquisa sobre o Zorbex.", "O usuário buscou informações sobre o Bun."]) {
+    "O usuário pediu uma pesquisa sobre o Zorbex.", "O usuário buscou informações sobre o Bun.",
+    // Measured live, from "o que você lembra de mim?" after "compara Next.js e Remix hoje":
+    "O usuário quer comparar Next.js e Remix hoje.", "O usuário gostaria de saber o preço do Copilot.", "O usuário precisa verificar a versão do Node.",
+    "O usuário está comparando Next.js e Remix."]) {
     assert.equal(conversationEvent(text), true, text);
   }
-  for (const text of ["O usuário trabalha com pesquisa de mercado.", "O usuário faz pesquisa em astronomia.", "O usuário mora em Recife.", "O usuário prefere respostas curtas."]) {
+  for (const text of ["O usuário trabalha com pesquisa de mercado.", "O usuário faz pesquisa em astronomia.", "O usuário mora em Recife.", "O usuário prefere respostas curtas.",
+    "O usuário quer aprender Rust.", "O usuário usa Next.js no trabalho.", "O usuário prefere conferir as fontes."]) {
     assert.equal(conversationEvent(text), false, text);
   }
 });

@@ -202,9 +202,17 @@ export function groundedInUserText(text: string, userText: readonly string[]): b
 const kindLabels: Record<MemoryKind, string> = { profile: "perfil", fact: "fato", summary: "resumo" };
 
 const foldText = (text: string) => text.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase();
-const eventVerbs = /(?<![a-z])(?:pesquis(?:ou|ando|ara)|perguntou|pergunta(?:va)? (?:sobre|se|qual|quanto|como)|quis saber|quer saber|buscou|procurou|consultou|pediu (?:uma |para |pra )?(?:pesquisa|pesquisar|buscar|busca|informac(?:ao|oes)|detalhes))(?![a-z])/;
+const lookUp = "(?:comparar|pesquisar|buscar|procurar|saber|descobrir|verificar|checar|conferir|consultar)";
+const eventVerbs = new RegExp("(?<![a-z])(?:pesquis(?:ou|ando|ara)|perguntou|pergunta(?:va)? (?:sobre|se|qual|quanto|como)|buscou|procurou|consultou|comparou" +
+  "|pediu (?:uma |para |pra )?(?:pesquisa|pesquisar|buscar|busca|comparar|comparacao|informac(?:ao|oes)|detalhes)" +
+  `|(?:quer|queria|quis|deseja|desejava|gostaria de|precisa(?:va)?(?: de)?) ${lookUp}` +
+  "|esta (?:pesquisando|comparando|procurando|buscando))(?![a-z])");
 
-/** "O usuário pesquisou sobre X", "perguntou o preço de Y": something that happened in the conversation, not a fact about the user. */
+/**
+ * "O usuário pesquisou sobre X", "perguntou o preço de Y", "quer comparar X e Y hoje": something that happened or was
+ * asked in the conversation, not a fact about the user. Measured live: asked "o que você lembra de mim?", the memory
+ * agent reread the session and saved "O usuário quer comparar Next.js e Remix hoje.".
+ */
 export const conversationEvent = (text: string) => eventVerbs.test(foldText(text));
 
 /**
