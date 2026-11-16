@@ -447,3 +447,94 @@ test("LIVE without a provider rejects semantic chat dispatch", { timeout: 45_000
   assert.equal((await unavailable).status(), 503);
   assert.equal(await page.getByRole("dialog", { name: "Configurações" }).count(), 0);
 });
+
+// ---------- the research vault ----------
+
+/** A database with one stored research and one session whose reply rests on it, written before the server starts. */
+async function seedResearch(filename) {
+  const { SQLiteResearchVault } = await import("../../src/research/ResearchVault.ts");
+  const { SQLiteConversationStore } = await import("../../src/conversation/ConversationStore.ts");
+  const { sourcesLine } = await import("../../src/research/desk.ts");
+  const vault = new SQLiteResearchVault(filename);
+  const conversations = new SQLiteConversationStore(filename);
+  try {
+    const note = vault.save({ sessionId: "pesquisa-seed", query: "quanto custa o plano Pro do Nuvemix?", freshness: "volatile",
+      summary: "O plano Pro do Nuvemix custa R$ 39,90 por mês, com 2 TB.",
+      details: "O plano Pro custa R$ 39,90 por mês [1] e tem 2 TB [2].\n\nFontes:\n[1] Preços oficiais — https://oficial.example.com/precos (acesso em 2026-11-16)",
+      sources: [{ n: 1, title: "Preços oficiais", url: "https://oficial.example.com/precos", accessed: "2026-11-16", read: true },
+        { n: 2, title: "Blog do Nuvemix", url: "https://blog.example.org/pro", accessed: "2026-11-16", read: false }],
+      events: { provider: "tavily", searchAvailable: true, queries: ["preço plano pro nuvemix"], opened: [{ url: "https://oficial.example.com/precos", status: 200 }], refused: [] },
+      pages: [{ url: "https://oficial.example.com/precos", title: "Preços oficiais", text: "O plano Pro custa R$ 39,90 por mês e tem 2 TB.", fetchedAt: new Date().toISOString() }] });
+    vault.save({ sessionId: "outra", query: "qual a versão mais recente do Node.js", summary: "A Current é a v27.", details: "A Current é a v27 [1].",
+      sources: [], events: { provider: "tavily", searchAvailable: true, queries: ["node latest"], opened: [], refused: [] }, pages: [] });
+    conversations.createSession("pesquisa-seed");
+    const turnId = "00000000-0000-4000-8000-00000000a001";
+    const request = "pesquisa o preço do plano Pro do Nuvemix";
+    conversations.beginTurn("pesquisa-seed", turnId, request);
+    conversations.recordDirect("pesquisa-seed", request, "O Pro custa R$ 39,90 por mês, com 2 TB.\n\n" + sourcesLine(2, note.createdAt), turnId);
+    vault.linkTurn(turnId, "pesquisa-seed", note.id);
+    return note;
+  } finally { vault.close(); conversations.close(); }
+}
+
+test("Workspace · the Pesquisas panel lists, opens, pins and deletes stored researches", { timeout: 60_000 }, async (t) => {
+  const filename = join(directory, "research-panel.sqlite");
+  await seedResearch(filename);
+  const research = await startServer(filename);
+  const page = await open(t, { width: 1280, height: 800 }, undefined, research.base);
+  // After the page closes: stopping the server first would reset its open event stream and count as a browser error.
+  t.after(() => stopServer(research.server));
+  await enterWorkspace(page);
+  // By the interface shortcut, no model involved.
+  await command(page, "abre as pesquisas");
+  const panel = page.getByRole("dialog", { name: "Pesquisas" });
+  await panel.getByText("2 de 200 pesquisas").waitFor();
+  await panel.locator(".research-open", { hasText: "quanto custa o plano Pro do Nuvemix?" }).click();
+  await panel.getByText("O plano Pro do Nuvemix custa R$ 39,90 por mês, com 2 TB.").waitFor();
+  const source = panel.getByRole("link", { name: "Preços oficiais" });
+  assert.equal(await source.getAttribute("href"), "https://oficial.example.com/precos");
+  assert.equal(await source.getAttribute("target"), "_blank");
+  assert.match(await source.getAttribute("rel") ?? "", /noopener/);
+  await panel.getByText("só o trecho da busca", { exact: false }).waitFor();
+  await panel.getByText("Detalhes", { exact: true }).click();
+  await panel.getByText("O plano Pro custa R$ 39,90 por mês [1] e tem 2 TB [2].", { exact: false }).waitFor();
+  await panel.getByText("O que foi pesquisado").click();
+  await panel.getByText("Busca (tavily): “preço plano pro nuvemix”").waitFor();
+  await panel.getByText("Páginas guardadas (1)").click();
+  await panel.getByText("O plano Pro custa R$ 39,90 por mês e tem 2 TB.", { exact: true }).waitFor();
+  await panel.getByRole("button", { name: "Fixar" }).click();
+  await panel.getByRole("button", { name: "Desafixar" }).waitFor();
+  await panel.getByText(/· fixada$/).first().waitFor();
+  await panel.getByRole("button", { name: "Voltar à lista" }).click();
+  await panel.getByRole("button", { name: /^Apagar pesquisa: qual a versão mais recente do Node\.js/ }).click();
+  await panel.getByText("1 de 200 pesquisas").waitFor();
+  page.once("dialog", (dialog) => void dialog.accept());
+  await panel.getByRole("button", { name: "Apagar todas" }).click();
+  await panel.getByText("Nenhuma pesquisa guardada.").waitFor();
+  if (captures) await page.screenshot({ path: join(captures, "void-research-panel.png") });
+});
+
+test("Workspace · the sources line under a researched reply opens that note, and 'mostra as fontes' answers from the vault", { timeout: 60_000 }, async (t) => {
+  const filename = join(directory, "research-chip.sqlite");
+  await seedResearch(filename);
+  const research = await startServer(filename);
+  const page = await open(t, { width: 1280, height: 800 }, undefined, research.base);
+  t.after(() => stopServer(research.server));
+  await enterWorkspace(page);
+  await page.getByRole("button", { name: "pesquisa o preço do plano Pro do Nuvemix" }).click();
+  const chip = page.locator(".sources-chip");
+  await chip.waitFor();
+  assert.match(await chip.innerText(), /^Fontes: 2 · pesquisa de \d{2}\/\d{2}\/\d{4}\. Peça para ver as fontes ou os detalhes\.$/);
+  assert.doesNotMatch(await page.locator(".assistant-message").first().locator("p").first().innerText(), /Fontes:/, "the line is not repeated in the text");
+  await chip.click();
+  const panel = page.getByRole("dialog", { name: "Pesquisas" });
+  await panel.getByText("O plano Pro do Nuvemix custa R$ 39,90 por mês, com 2 TB.").waitFor();
+  await panel.getByRole("button", { name: "Fechar" }).click();
+  await panel.waitFor({ state: "detached" });
+  // A follow-up answered by the code from the vault, in MOCK as well: no model knows these sources.
+  await command(page, "mostra as fontes");
+  const reply = page.locator(".assistant-message").nth(1);
+  await reply.getByText(/Fontes da pesquisa de .* sobre “quanto custa o plano Pro do Nuvemix\?”:/).waitFor();
+  assert.equal(await reply.locator("a[href='https://oficial.example.com/precos']").count(), 1, "the source is a link");
+  await reply.locator(".sources-chip").waitFor();
+});

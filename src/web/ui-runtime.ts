@@ -10,7 +10,7 @@ export const uiTools: readonly Omit<ModelTool, "prepare">[] = [
     name, description: `${name}: Open or close the named panel as indicated by the tool name. Settings contains preferences, voice and behavior. Panels ${JSON.stringify(builtinWindows.map(id => ({ id, title: panelRegistry[id] })))}.`,
     example: { name, arguments: { component: "settings" } },
     summary: name === "ui.openWindow"
-      ? "Abre um painel da interface: configurações, uso e limites, sessões, operações ou memória (o que o VOID guarda sobre o usuário)."
+      ? "Abre um painel da interface: configurações, uso e limites, sessões, operações, memória (o que o VOID guarda sobre o usuário) ou pesquisas (as pesquisas na web guardadas, com fontes e detalhes)."
       : "Fecha um painel da interface que esteja aberto. Use current para fechar o que estiver na tela.",
     parameters: { type: "object", additionalProperties: false, required: ["component"], properties: {
       component: { type: "string", enum: name === "ui.closeWindow" ? [...builtinWindows, "current"] : builtinWindows, description: "Painel: " +

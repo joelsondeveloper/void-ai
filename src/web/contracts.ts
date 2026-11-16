@@ -19,6 +19,8 @@ export interface Turn {
   failure: FailureCategory | null;
   failureDetail?: FailureDetail;
   model: string | null;
+  /** The research note this turn created or used; the reply's sources line opens it. */
+  research?: string;
 }
 export interface Notice {
   id: string;

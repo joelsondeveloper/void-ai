@@ -10,6 +10,7 @@ import { Icon, ringLabels, SingularityRing, type RingState } from "./singularity
 import { Workspace } from "./workspace";
 import { ProviderPanel } from "./provider-panel";
 import { MemoryPanel } from "./memory-panel";
+import { ResearchPanel } from "./research-panel";
 import { browserVoice, finalReply, type VoiceController, type VoiceState } from "./voice-controller";
 import { browserVoiceInput, type InputState, type VoiceInput } from "./voice-input";
 
@@ -50,6 +51,21 @@ function Linked({ text }: { text: string }) {
     const rest = part.slice(url.length);
     return <span key={index}><a href={url} target="_blank" rel="noopener noreferrer nofollow">{url}</a>{rest}</span>;
   })}</>;
+}
+
+/** "Fontes: N · pesquisa de dd/mm/aaaa. …", the last line the host writes under a reply that rests on a stored research. */
+const sourcesLine = /\n\n(Fontes: \d+ · pesquisa de \d{2}\/\d{2}\/\d{4}\.[^\n]*)$/u;
+
+/** A direct reply; when it ends with the sources line and the turn has a note, the line opens that note. */
+function DirectReply({ text, note, openNote }: { text: string; note?: string | undefined; openNote: (id: string) => void }) {
+  const match = note ? sourcesLine.exec(text) : null;
+  if (!match || !note) return <p className="prewrap"><Linked text={text}/></p>;
+  const body = text.slice(0, match.index);
+  return <>
+    <p className="prewrap"><Linked text={body}/></p>
+    <button type="button" className="sources-chip" onClick={() => openNote(note)}
+      aria-label={match[1] + " Abrir a pesquisa no painel Pesquisas."}>{match[1]}</button>
+  </>;
 }
 
 function DelegatedReply({ text }: { text: string }) {
@@ -419,6 +435,8 @@ export function Console() {
   }
 
   const openPanel = (panel: PanelId) => applyLayout({ type: "open_panel", panel });
+  const [researchFocus, setResearchFocus] = useState<string | null>(null);
+  const openNote = (id: string) => { setResearchFocus(id); openPanel("research"); };
   function closePanel(panel: PanelId) {
     applyLayout({ type: "close_panel", panel });
     (focusTrigger.current ?? composer.current)?.focus({ preventScroll: true });
@@ -577,6 +595,10 @@ export function Console() {
     {panel === "settings" && settings}
     {panel === "usage" && <ProviderPanel/>}
     {panel === "memory" && <MemoryPanel/>}
+    {panel === "research" && <ResearchPanel focus={researchFocus} onResearchAgain={(query) => {
+      closePanel("research");
+      void sendMessage("pesquisa de novo: " + query, "text");
+    }}/>}
     {panel === "sessions" && <div className="session-panel">{sessionList}</div>}
     {panel === "operations" && operations}
     {panel === "display" && <DynamicDisplay schema={layout.display}/>}
@@ -648,6 +670,7 @@ export function Console() {
             <button type="button" aria-haspopup="dialog" onClick={() => openPanel("settings")}>Configurações</button>
             <button type="button" aria-haspopup="dialog" onClick={() => openPanel("usage")}>Uso</button>
             <button type="button" aria-haspopup="dialog" onClick={() => openPanel("memory")}>Memória</button>
+            <button type="button" aria-haspopup="dialog" onClick={() => { setResearchFocus(null); openPanel("research"); }}>Pesquisas</button>
           </div>
         </div>
       </header>
@@ -683,7 +706,7 @@ export function Console() {
                       (notice.chatText || (notice.type === "generation_warning" && current.active?.turnId === turn.id))).map((notice) =>
                       <div className="notice progress" key={notice.id}><span className="signal"/><p>{notice.chatText ?? notice.text}</p></div>)}
                   {turn.response && <div className="assistant-message"><span className="kicker">VOID{turn.model ? " · " + turn.model : ""}</span>
-                    {turn.executionId ? <DelegatedReply text={turn.response}/> : <p className="prewrap"><Linked text={turn.response}/></p>}
+                    {turn.executionId ? <DelegatedReply text={turn.response}/> : <DirectReply text={turn.response} note={turn.research} openNote={openNote}/>}
                     {voiceState && reply && <button type="button" className="button reply-play"
                       disabled={!voiceState.enabled || voiceState.volume === 0 ||
                         (voiceState.provider === "local" && !voiceState.voices.length)}

@@ -168,6 +168,11 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Ret
         ...(introduction ? { introduction } : {}),
         ...(isFailureDetail(detail) ? { failureDetail: detail } : {}) }];
     });
+    const researchTurns = research.turnNotes(sessionId);
+    for (const turn of turns) {
+      const note = researchTurns.get(turn.id);
+      if (note) Object.assign(turn, { research: note });
+    }
     const uiEvent = ui.latest(sessionId);
     return { sessionId, turns, executions, ...(uiEvent ? { ui: uiEvent } : {}), notices: notices.get(sessionId) ?? [],
       active: active ? { turnId: active.turnId, executionId: active.executionId, ...(active.draft ? { draft: active.draft } : {}) } : null };
