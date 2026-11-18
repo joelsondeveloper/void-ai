@@ -1,12 +1,18 @@
 export function mockInput() {
-  const mock = { level: 0, pending: "", live: 0, spoken: [], recognition: null, requests: 0, starts: 0,
+  const mock = { level: 0, pending: "", alternatives: [], finalDelay: 0, live: 0, spoken: [], recognition: null, requests: 0, starts: 0,
     permission: sessionStorage.getItem("mic-test-permission") ?? "prompt",
     pack: sessionStorage.getItem("mic-test-pack") ?? "available", deferred: false, audioError: sessionStorage.getItem("mic-test-audio-error") === "on",
-    captureError: "", localFailure: "" };
+    captureError: "", localFailure: "", constraints: [], phrases: null };
   window.inputMock = mock;
+  // A partial result, as a recognizer with interimResults delivers it while the person is still talking.
+  mock.interim = (text) => {
+    const recognition = mock.recognition;
+    if (recognition?.interimResults) recognition.onresult?.({ resultIndex: 0, results: [{ isFinal: false, length: 1, 0: { transcript: text } }] });
+  };
   navigator.permissions.query = async () => ({ state: mock.permission });
-  navigator.mediaDevices.getUserMedia = async () => {
+  navigator.mediaDevices.getUserMedia = async (constraints) => {
     mock.requests++;
+    mock.constraints.push(constraints);
     if (mock.deferred) await new Promise((resolve, reject) => { mock.grant = resolve; mock.reject = reject; });
     if (mock.captureError) throw new DOMException("", mock.captureError);
     mock.permission = "granted";
@@ -29,16 +35,26 @@ export function mockInput() {
       if (this.lang !== "pt-BR" || (this.processLocally ? track?.readyState !== "live" : track !== undefined)) throw new Error("unexpected STT input");
       mock.recognition = this;
       mock.starts++;
+      if (this.phrases?.length) mock.phrases = [...this.phrases].map(({ phrase, boost }) => [phrase, boost]);
       if (this.processLocally && mock.localFailure) this.onerror?.({ error: mock.localFailure });
       else this.onstart?.();
     }
     stop() {
       const transcript = mock.pending;
+      const alternatives = mock.alternatives;
       mock.pending = "";
-      const event = { resultIndex: 0, results: [{ isFinal: true, 0: { transcript } }] };
-      this.onresult?.(event);
-      this.onresult?.(event);
-      this.onend?.();
+      mock.alternatives = [];
+      const result = { isFinal: true, length: 1 + alternatives.length, 0: { transcript } };
+      alternatives.forEach((text, index) => { result[index + 1] = { transcript: text }; });
+      const event = { resultIndex: 0, results: [result] };
+      const deliver = () => {
+        this.onresult?.(event);
+        this.onresult?.(event);
+        this.onend?.();
+      };
+      // A slow recognizer delivers the last final result some time after stop().
+      if (mock.finalDelay) setTimeout(deliver, mock.finalDelay);
+      else deliver();
     }
     abort() { if (mock.recognition === this) mock.recognition = null; }
   };
@@ -51,6 +67,13 @@ export function voiceInputTests(test, open, assert, command) {
     const page = await open(t, { width: 390, height: 844 }, async (page) => {
       page.on("request", (request) => {
         if (request.method() === "POST" && request.url().endsWith("/messages") && request.postDataJSON().source === "voice") sent.push(request.postDataJSON());
+      });
+      // This scenario pins the playback guard with barge-in off (VOID_BARGE_IN=off): the microphone closes while VOID
+      // speaks. With the default (on), voice-listening-scenarios.mjs covers the open microphone and the interruption.
+      await page.route("**/api/system?*", async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        await route.fulfill({ response, json: { ...json, listening: { ...json.listening, bargeIn: false } } });
       });
       await page.addInitScript(mockInput);
       await page.addInitScript(() => {
@@ -253,7 +276,8 @@ export function voiceInputTests(test, open, assert, command) {
     await settings.waitFor();
     assert.equal(await preference.isChecked(), false);
     assert.equal(await requests(), 0);
-    assert.equal(await settings.getByRole("slider", { name: /Pausa entre falas/ }).inputValue(), "1.5");
+    // The pause is now a ceiling for the adaptive pause, and its default went from 1 s to 2 s: one step right is 2.5 s.
+    assert.equal(await settings.getByRole("slider", { name: /Pausa entre falas/ }).inputValue(), "2.5");
     assert.equal(await settings.getByRole("slider", { name: /Inatividade/ }).inputValue(), "6");
   });
 

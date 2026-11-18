@@ -12,16 +12,17 @@ import { ProviderPanel } from "./provider-panel";
 import { MemoryPanel } from "./memory-panel";
 import { ResearchPanel } from "./research-panel";
 import { browserVoice, finalReply, type VoiceController, type VoiceState } from "./voice-controller";
-import { browserVoiceInput, type InputState, type VoiceInput } from "./voice-input";
+import { browserVoiceInput, localMissesMessage, type InputState, type VoiceInput } from "./voice-input";
 
 const handsFreeKey = "void:voice-hands-free";
 const microphoneSetupKey = "void:voice-hands-free-mic";
 const browserRecognitionKey = "void:voice-browser-recognition";
+const recognitionEngineKey = "void:voice-engine";
 
 const micLabels = {
   off: "Microfone desligado", starting: "Abrindo microfone…", wake: "Escuta local · diga “VOID”",
   listening: "Escutando · fale agora", transcribing: "Finalizando transcrição…",
-  paused: "Microfone pausado",
+  paused: "Microfone pausado", barge: "Fale para interromper",
 };
 
 function voiceNumber(key: string, fallback: number, min: number, max: number) {
@@ -134,8 +135,9 @@ export function Console() {
   const [handsFree, setHandsFree] = useState(true);
   const [microphoneSetup, setMicrophoneSetup] = useState(false);
   const [browserRecognition, setBrowserRecognition] = useState(false);
+  const [preferBrowserEngine, setPreferBrowserEngine] = useState(false);
   const [pageReturn, setPageReturn] = useState(0);
-  const [voicePause, setVoicePause] = useState(1);
+  const [voicePause, setVoicePause] = useState(2);
   const [voiceIdle, setVoiceIdle] = useState(5);
   const pendingUi = useRef<{ sessionId: string; turnId: string } | null>(null);
   const voice = useRef<VoiceController>(undefined);
@@ -168,7 +170,7 @@ export function Console() {
   const localReady = inputState?.status === "available";
   const captureIssue = inputState?.captureIssue;
   const micReady = !!inputState && !captureIssue && inputState.status !== "checking" &&
-    (localReady || (browserRecognition && inputState.browserSupported));
+    (localReady || ((browserRecognition || preferBrowserEngine) && inputState.browserSupported));
   const packLabel = inputState?.status === "checking" || !inputState ? "Verificando reconhecimento local…"
     : inputState.status === "downloadable" || inputState.status === "downloading"
       ? "Pacote de voz pt-BR pendente" : "Reconhecimento local pt-BR indisponível";
@@ -177,6 +179,8 @@ export function Console() {
     : handsFree && firstSetup ? "Mãos livres · permita o microfone para começar" : micLabels.off)
     : micPhase === "wake" && inputState?.engine === "browser" ? "Serviço do navegador · diga “VOID”" : micLabels[micPhase];
   const engineStatus = micPhase !== "wake" && inputState?.engine === "browser" ? "Serviço do navegador" : "";
+  const engineInUse = inputState?.engine ?? (preferBrowserEngine && inputState?.browserSupported ? "browser"
+    : localReady ? "local" : browserRecognition && inputState?.browserSupported ? "browser" : null);
   const audioStatus = speaking ? "Falando" : playing ? "Preparando áudio"
     : audioBlocked ? "Reproduza a resposta para ouvir" : "";
   const voiceIssue = inputState?.error || voiceState?.error;
@@ -195,9 +199,9 @@ export function Console() {
     const controller = browserVoiceInput(setInputState, (text) => submitSpeech(text), () => {
       voicePreference(microphoneSetupKey, "granted");
       setMicrophoneSetup(true);
-    });
+    }, () => voice.current?.stop());
     input.current = controller;
-    const pause = voiceNumber("void:voice-pause", 1, 0.5, 4);
+    const pause = voiceNumber("void:voice-pause", 2, 0.5, 4);
     const idle = voiceNumber("void:voice-idle", 5, 1, 30);
     const preference = voicePreference(handsFreeKey);
     setHandsFree(preference !== "off");
@@ -206,6 +210,9 @@ export function Console() {
     const fallback = voicePreference(browserRecognitionKey) === "on";
     setBrowserRecognition(fallback);
     controller.configureFallback(fallback);
+    const browserEngine = voicePreference(recognitionEngineKey) === "browser";
+    setPreferBrowserEngine(browserEngine);
+    controller.configureEngine(browserEngine);
     const savedEffort = efforts.find((level) => level === voicePreference("void:effort"));
     if (savedEffort) setEffort(savedEffort);
     setVoicePause(pause); setVoiceIdle(idle);
@@ -231,7 +238,7 @@ export function Console() {
 
   useEffect(() => {
     const controller = browserVoice((next) => {
-      input.current?.setPlayback(next.playback === "speaking" || next.playback === "pending");
+      input.current?.setPlayback(next.playback === "speaking" || next.playback === "pending", next.playback === "speaking");
       setVoiceState(next);
     }, voicePreference("void:voice-enabled") !== "off",
       voicePreference("void:voice-provider") === "local");
@@ -262,6 +269,7 @@ export function Console() {
       if (!ignore) {
         setSystem(info);
         voice.current?.setRemoteStatus(info.voice);
+        if (info.listening) input.current?.configureListening(info.listening);
       }
     }).catch((failure) => {
       if (!ignore) { setSystem(null); setError(report(failure)); }
@@ -387,8 +395,10 @@ export function Console() {
       voice.current?.expectReply(target, payload.id);
       setOptimistic({ sessionId: target, id: payload.id, text: message });
       follow.current = true;
+      // With automatic reading on, the reply is written to be heard (short sentences, no lists).
+      const spoken = payload.source === "text" && !!voiceState?.enabled && voiceState.volume > 0;
       await request(sessionPath(target) + "/messages", { id: payload.id, message, effort,
-        ...(payload.source === "voice" ? { source: "voice" } : {}) });
+        ...(payload.source === "voice" ? { source: "voice" } : {}), ...(spoken ? { spoken: true } : {}) });
       if (source === "text") {
         setDraft("");
         if (mode === "focus") setCommandOpen(false);
@@ -437,6 +447,12 @@ export function Console() {
   const openPanel = (panel: PanelId) => applyLayout({ type: "open_panel", panel });
   const [researchFocus, setResearchFocus] = useState<string | null>(null);
   const openNote = (id: string) => { setResearchFocus(id); openPanel("research"); };
+  function chooseEngine(browser: boolean) {
+    setPreferBrowserEngine(browser);
+    voicePreference(recognitionEngineKey, browser ? "browser" : "local");
+    input.current?.configureEngine(browser);
+  }
+
   function closePanel(panel: PanelId) {
     applyLayout({ type: "close_panel", panel });
     (focusTrigger.current ?? composer.current)?.focus({ preventScroll: true });
@@ -464,7 +480,7 @@ export function Console() {
     voicePreference(handsFreeKey, enabled ? "on" : "off");
     if (!enabled) input.current?.stop();
       }}/> Modo mãos livres</label>
-      <p>Na primeira vez, toque no anel e permita o microfone. Depois, o VOID tenta retomar a escuta quando a aba está visível e o navegador já concedeu acesso. Diga “VOID” para começar.</p>
+      <p>Na primeira vez, toque no anel e permita o microfone. Depois, o VOID tenta retomar a escuta quando a aba está visível e o navegador já concedeu acesso. Diga “VOID” para começar, sozinho ou depois de um cumprimento (“ei, VOID”, “oi, VOID”).</p>
       <p>O reconhecimento dá preferência ao pacote pt-BR do dispositivo. A transcrição enviada segue a mesma rota das mensagens digitadas.</p>
       <label><input type="checkbox" checked={browserRecognition} disabled={!inputState?.browserSupported || !!captureIssue}
     onChange={(event) => {
@@ -474,7 +490,12 @@ export function Console() {
       input.current?.configureFallback(enabled);
     }}/> Usar o serviço do navegador quando o reconhecimento local falhar</label>
       <p>Com essa opção, o navegador pode enviar o áudio, inclusive durante a espera pela palavra “VOID”, ao serviço de reconhecimento dele.</p>
-      <label>Pausa entre falas <input type="range" min="0.5" max="4" step="0.5" value={voicePause}
+      <label>Motor de reconhecimento <select value={preferBrowserEngine ? "browser" : "local"} disabled={!inputState?.browserSupported || !!captureIssue}
+    onChange={(event) => chooseEngine(event.target.value === "browser")}>
+        <option value="local">Reconhecimento local pt-BR</option>
+        <option value="browser">Serviço do navegador (envia o áudio ao serviço dele)</option>
+      </select></label>
+      <label>Pausa entre falas (máxima) <input type="range" min="0.5" max="4" step="0.5" value={voicePause}
     onChange={(event) => {
       const value = event.target.valueAsNumber;
       setVoicePause(value); voicePreference("void:voice-pause", String(value));
@@ -496,6 +517,14 @@ export function Console() {
       {inputState?.error && <p role="status">{inputState.error}</p>}
       {inputState && <p>Último estado da permissão do microfone · {({ granted: "permitido", denied: "recusado", prompt: "aguarda confirmação", unknown: "desconhecido" })[inputState.permission]}.
     {inputState.code && <> Diagnóstico · {inputState.code}.</>}</p>}
+      {inputState && <dl className="listening-diagnostics" aria-label="Diagnóstico da escuta">
+        <div><dt>Estado da escuta</dt><dd>Estado da escuta · {micLabels[micPhase]}</dd></div>
+        <div><dt>Motor</dt><dd>Motor em uso · {engineInUse === "local" ? "reconhecimento local" : engineInUse === "browser" ? "serviço do navegador" : "nenhum"}</dd></div>
+        <div><dt>Interromper</dt><dd>Interromper o VOID falando · {system?.listening?.bargeIn === false ? "desligado (VOID_BARGE_IN=off)" : "ligado no modo mãos livres"}</dd></div>
+        <div><dt>Última frase</dt><dd>Última frase reconhecida · {inputState.heard || "nenhuma ainda"}</dd></div>
+        {inputState.failure && inputState.failure !== inputState.error && <div><dt>Falha</dt><dd>Último motivo de falha · {inputState.failure}</dd></div>}
+        {system?.listening?.debug && <div><dt>Depuração</dt><dd>VOID_DEBUG_VOICE=1 · o console deste navegador mostra o texto reconhecido, as alternativas e a decisão do wake.</dd></div>}
+      </dl>}
     </fieldset>
     <fieldset>
       <legend>Voz de saída</legend>
@@ -577,6 +606,13 @@ export function Console() {
     </form>
     <div className="voice-indicator">
       <span role="status">{[micStatus, engineStatus, audioStatus].filter(Boolean).join(" · ")}</span>
+      {inputState?.partial && (micPhase === "listening" || micPhase === "wake" || micPhase === "transcribing") &&
+        <span className="voice-partial" aria-live="off">“{inputState.partial}”</span>}
+      {inputState?.suggestBrowser && <>
+        <span role="status">{localMissesMessage}</span>
+        <button type="button" className="button" onClick={() => chooseEngine(true)}>Usar o serviço do navegador</button>
+        <button type="button" className="button" onClick={() => input.current?.dismissSuggestion()}>Agora não</button>
+      </>}
       {handsFree && !micMode && canRequestMic && (!microphoneSetup || (micReady && inputState?.error)) &&
         <button type="button" className="button" disabled={!micIdle} onClick={() => input.current?.start("hands-free")}>
           {firstSetup ? "Permitir microfone" : "Retomar escuta"}

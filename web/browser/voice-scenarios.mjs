@@ -73,7 +73,8 @@ export function voiceTests(test, open, assert, enterWorkspace) {
     const toggle = page.getByRole("checkbox", { name: "Ativar voz" });
     assert.equal(await toggle.isChecked(), true);
     const provider = page.getByLabel("Provedor de voz");
-    await page.waitForFunction(() => document.querySelector('.settings-pane select')?.value === "elevenlabs");
+    // The recognition engine select now comes first in the pane; look for the provider by its value.
+    await page.waitForFunction(() => [...document.querySelectorAll(".settings-pane select")].some((select) => select.value === "elevenlabs"));
     assert.deepEqual(await page.evaluate(() => [window.remoteVoiceCalls.length, window.speechMock.spoken.length]), [0, 0]);
     await page.getByLabel(/^Voz do sistema/).selectOption("daniel");
     await page.getByRole("slider", { name: "Volume" }).press("ArrowLeft");
@@ -179,7 +180,8 @@ export function voiceTests(test, open, assert, enterWorkspace) {
     await toggle.waitFor();
     assert.equal(await toggle.isChecked(), true);
     const provider = page.getByLabel("Provedor de voz");
-    await page.waitForFunction(() => document.querySelector('.settings-pane select')?.value === "elevenlabs");
+    // The recognition engine select now comes first in the pane; look for the provider by its value.
+    await page.waitForFunction(() => [...document.querySelectorAll(".settings-pane select")].some((select) => select.value === "elevenlabs"));
     assert.equal(await provider.locator('option[value="local"]').isDisabled(), true);
     await focus();
     await composer.fill("Explique concorrência e paralelismo.");

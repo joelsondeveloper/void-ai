@@ -1,0 +1,151 @@
+import { mockInput } from "./voice-input-scenarios.mjs";
+
+// Listening behavior with simulated audio: the level the analyser reads, what the recognizer delivers and when.
+// Messages and replies use the real MOCK server; only browser audio APIs are replaced.
+async function listeningPage(t, open, { system, phrases = false } = {}) {
+  const sent = [];
+  const logs = [];
+  const page = await open(t, { width: 390, height: 844 }, async (page) => {
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().endsWith("/messages") && request.postDataJSON().source === "voice") {
+        sent.push(request.postDataJSON().message);
+      }
+    });
+    page.on("console", (message) => { if (message.type() === "debug") logs.push(message.text()); });
+    if (system) {
+      await page.route("**/api/system?*", async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        await route.fulfill({ response, json: { ...json, listening: { ...json.listening, ...system } } });
+      });
+    }
+    await page.addInitScript(mockInput);
+    await page.addInitScript((phrases) => {
+      localStorage.setItem("void:voice-idle", "1");
+      if (phrases) window.SpeechRecognitionPhrase = class { constructor(phrase, boost = 1) { this.phrase = phrase; this.boost = boost; } };
+      const engine = new EventTarget();
+      engine.getVoices = () => [{ name: "Daniel", lang: "pt-BR", voiceURI: "daniel", localService: true }];
+      engine.speak = (utterance) => { window.inputMock.spoken.push(utterance); utterance.onstart?.(); };
+      engine.cancel = () => { window.inputMock.cancelled = (window.inputMock.cancelled ?? 0) + 1; };
+      Object.defineProperty(window, "speechSynthesis", { configurable: true, value: engine });
+      window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+    }, phrases);
+  });
+  const mic = page.getByRole("region", { name: "Conversa" });
+  const live = () => page.evaluate(() => window.inputMock.live);
+  // Speech: the level rises for `speakMs`, the recognizer shows a partial result, then the room goes back to `rest`.
+  const talk = async (text, { alternatives = [], rest = 0, speakMs = 160, after = 2_400 } = {}) => {
+    await page.evaluate(([text, alternatives]) => {
+      Object.assign(window.inputMock, { pending: text, alternatives, level: 0.1 });
+      if (text) window.inputMock.interim(text);
+    }, [text, alternatives]);
+    await page.clock.runFor(speakMs);
+    await page.evaluate((rest) => { window.inputMock.level = rest; }, rest);
+    if (after) await page.clock.runFor(after);
+  };
+  const finishAudio = async () => {
+    await page.locator('.singularity[data-voice="speaking"]').waitFor();
+    await page.evaluate(() => window.inputMock.spoken.at(-1).onend());
+    await page.locator('.singularity[data-voice="idle"]').waitFor();
+  };
+  await page.clock.install();
+  return { page, mic, sent, logs, live, talk, finishAudio };
+}
+
+export function voiceListeningTests(test, open, assert) {
+  test("listening · wake variants and greetings in any alternative; a mention mid-sentence stays silent", { timeout: 40_000 }, async (t) => {
+    const { page, mic, sent, logs, talk, finishAudio } = await listeningPage(t, open, { system: { debug: true }, phrases: true });
+    await mic.getByRole("button", { name: "Permitir microfone" }).click();
+    await mic.getByText(/diga “VOID”/).waitFor();
+    for (const text of ["a gente quer avoid isso", "o void do TypeScript é estranho", "devoide"]) await talk(text);
+    assert.deepEqual(sent, [], "a mention inside a sentence is not the wake word");
+    // The first alternative misheard the name; the second one has it.
+    await talk("boy qual é a boa", { alternatives: ["void qual é a boa"] });
+    await mic.getByText("qual é a boa", { exact: true }).waitFor();
+    await finishAudio();
+    await page.clock.fastForward(61_000);
+    await mic.getByText(/diga “VOID”/).waitFor();
+    await talk("ei vóide, conta uma novidade");
+    await mic.getByText("conta uma novidade", { exact: true }).waitFor();
+    assert.deepEqual(sent, ["qual é a boa", "conta uma novidade"]);
+    // Contextual biasing where the browser offers it, with a moderate boost.
+    const phrases = await page.evaluate(() => window.inputMock.phrases);
+    assert.ok(phrases?.some(([phrase, boost]) => phrase === "Void" && boost > 1 && boost <= 5), "vocabulary hints sent");
+    // VOID_DEBUG_VOICE=1: the raw text, the alternatives and the wake decision, in the console only.
+    assert.ok(logs.some((line) => line.includes("boy qual é a boa") && line.includes("void qual é a boa") && /wake aceito/.test(line)),
+      "debug log shows the alternatives and the accepted wake");
+    assert.ok(logs.some((line) => line.includes("avoid") && /wake recusado/.test(line)), "debug log shows the refused wake");
+    await page.getByRole("button", { name: "Configurações", exact: true }).click();
+    const settings = page.getByRole("dialog", { name: "Configurações" });
+    await settings.getByText(/Última frase reconhecida · ei vóide, conta uma novidade/).waitFor();
+    await settings.getByText(/Motor em uso · reconhecimento local/).waitFor();
+  });
+
+  test("listening · next to a fan, the adaptive noise floor still ends the utterance", { timeout: 30_000 }, async (t) => {
+    const { page, mic, sent, talk } = await listeningPage(t, open);
+    await page.evaluate(() => { window.inputMock.level = 0.02; });
+    await mic.getByRole("button", { name: "Clique para falar" }).click();
+    await mic.getByText("Escutando · fale agora").waitFor();
+    await page.clock.runFor(1_600);
+    await talk("teste com ventilador", { rest: 0.02, speakMs: 400, after: 2_500 });
+    await mic.getByText("teste com ventilador", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.deepEqual(sent, ["teste com ventilador"]);
+  });
+
+  test("listening · a final result that arrives late after stop is not lost", { timeout: 30_000 }, async (t) => {
+    const { page, mic, sent, talk } = await listeningPage(t, open);
+    await page.evaluate(() => { window.inputMock.finalDelay = 2_200; });
+    await mic.getByRole("button", { name: "Clique para falar" }).click();
+    await mic.getByText("Escutando · fale agora").waitFor();
+    await talk("resultado atrasado", { after: 4_500 });
+    await mic.getByText("resultado atrasado", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.deepEqual(sent, ["resultado atrasado"]);
+  });
+
+  test("listening · a pause after a connector waits for the rest of the sentence", { timeout: 30_000 }, async (t) => {
+    const { page, mic, sent, talk } = await listeningPage(t, open);
+    await mic.getByRole("button", { name: "Clique para falar" }).click();
+    await mic.getByText("Escutando · fale agora").waitFor();
+    await talk("quero saber o clima e", { after: 1_300 });
+    await talk("quero saber o clima e a previsão de amanhã", { after: 2_400 });
+    await mic.getByText("quero saber o clima e a previsão de amanhã", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.deepEqual(sent, ["quero saber o clima e a previsão de amanhã"]);
+  });
+
+  test("listening · speaking over VOID stops the reply and listens; its own echo does not", { timeout: 30_000 }, async (t) => {
+    const { page, mic, sent, live, talk } = await listeningPage(t, open);
+    await mic.getByRole("button", { name: "Permitir microfone" }).click();
+    await mic.getByText(/diga “VOID”/).waitFor();
+    await talk("void, me conta uma história");
+    await page.locator('.singularity[data-voice="speaking"]').waitFor();
+    assert.equal(await live(), 1, "the microphone stays open (echo cancelled) for barge-in");
+    const constraints = await page.evaluate(() => window.inputMock.constraints.at(-1));
+    assert.equal(constraints.audio.echoCancellation, true);
+    // A burst right when playback starts is the speaker's own tail: the guard window ignores it.
+    await talk("", { speakMs: 200, after: 800 });
+    await page.locator('.singularity[data-voice="speaking"]').waitFor();
+    assert.deepEqual(sent, ["me conta uma história"]);
+    // Sustained speech past the guard interrupts the reply at once and the next words are a command.
+    await page.evaluate(() => Object.assign(window.inputMock, { pending: "para, já entendi", level: 0.1 }));
+    await page.clock.runFor(500);
+    await page.locator('.singularity[data-voice="idle"]').waitFor();
+    assert.ok(await page.evaluate(() => window.inputMock.cancelled >= 1), "the voice was cancelled");
+    await page.evaluate(() => { window.inputMock.level = 0; });
+    await page.clock.runFor(2_400);
+    await mic.getByText("para, já entendi", { exact: true }).waitFor();
+    assert.deepEqual(sent, ["me conta uma história", "para, já entendi"]);
+  });
+
+  test("listening · repeated empty local results suggest the browser engine without switching alone", { timeout: 30_000 }, async (t) => {
+    const { page, mic, talk } = await listeningPage(t, open);
+    await mic.getByRole("button", { name: "Permitir microfone" }).click();
+    await mic.getByText(/diga “VOID”/).waitFor();
+    await talk("void");
+    await mic.getByText("Escutando · fale agora").waitFor();
+    for (let i = 0; i < 3; i++) await talk("", { speakMs: 400 });
+    await mic.getByText(/reconhecimento local não entendeu as últimas falas/).waitFor();
+    assert.equal(await mic.getByText(/Serviço do navegador/).count(), 0, "still the local engine");
+    await mic.getByRole("button", { name: "Usar o serviço do navegador" }).click();
+    await mic.getByText(/Serviço do navegador/).first().waitFor();
+  });
+}

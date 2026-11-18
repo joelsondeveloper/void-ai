@@ -24,6 +24,7 @@ import { ProviderUsage } from "./provider-usage.js";
 import { createAccountReader, emptyAccount } from "./provider-accounts.js";
 import type { ProviderDashboard } from "./provider-contracts.js";
 import { createVoiceService, voiceConfiguration } from "./voice.js";
+import { listeningConfiguration } from "./voice-listening.js";
 
 import { interfaceCommand } from "./ui-intents.js";
 import { UiRuntimeService } from "./ui-runtime.js";
@@ -44,6 +45,7 @@ export function createWebRuntime(options: {
   const providerUsage = new ProviderUsage(options.filename);
   const voiceEnv = options.voiceEnv ?? {};
   const voiceConfig = voiceConfiguration(voiceEnv);
+  const listening = listeningConfiguration(voiceEnv);
   const voiceAllowed = voiceEnv.VOID_ELEVENLABS_TTS?.trim() === "1";
   const voiceEnabled = voiceAllowed && voiceConfig.valid;
   const voiceStatus = { enabled: voiceEnabled, issue: voiceEnabled ? null : voiceAllowed
@@ -164,10 +166,10 @@ export function createWebRuntime(options: {
       const { effort } = governance.effortLimits(requested, limits);
       try {
         const models = routes(effort);
-        return { mode, voice: voiceStatus, available: !!provider, issue: provider ? null : "Configure OPENROUTER_API_KEY no servidor para usar o modo LIVE.",
+        return { mode, voice: voiceStatus, listening, available: !!provider, issue: provider ? null : "Configure OPENROUTER_API_KEY no servidor para usar o modo LIVE.",
           models, effort, demoCap: mode === "MOCK" ? options.maxCalls ?? null : null };
       } catch {
-        return { mode, voice: voiceStatus, available: false, issue: "A configuração dos modelos para este esforço é inválida ou inclui uma rota paga.",
+        return { mode, voice: voiceStatus, listening, available: false, issue: "A configuração dos modelos para este esforço é inválida ou inclui uma rota paga.",
           models: null, effort, demoCap: null };
       }
     },
