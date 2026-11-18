@@ -42,14 +42,14 @@ export function createWebRuntime(options: {
   const mode: SystemInfo["mode"] = options.live ? "LIVE" : "MOCK";
   const local = options.mock ?? demoProvider(options.mockDelay ?? 850);
   const usage = options.live ? new UsageWindows(options.filename) : undefined;
-  const providerUsage = new ProviderUsage(options.filename);
   const voiceEnv = options.voiceEnv ?? {};
   const voiceConfig = voiceConfiguration(voiceEnv);
+  const providerUsage = new ProviderUsage(options.filename, Date.now, voiceConfig.caps);
   const listening = listeningConfiguration(voiceEnv);
   const voiceAllowed = voiceEnv.VOID_ELEVENLABS_TTS?.trim() === "1";
   const voiceEnabled = voiceAllowed && voiceConfig.valid;
   const voiceStatus = { enabled: voiceEnabled, issue: voiceEnabled ? null : voiceAllowed
-    ? "Confira a chave, o ID da voz e o modelo da ElevenLabs no servidor."
+    ? voiceConfig.issue ?? "Confira a chave, o ID da voz e o modelo da ElevenLabs no servidor."
     : "ElevenLabs desativada no servidor. Para usar a síntese externa, configure VOID_ELEVENLABS_TTS=1." };
   const account = createAccountReader({
     ...(options.key ? { openrouter: options.key } : {}),

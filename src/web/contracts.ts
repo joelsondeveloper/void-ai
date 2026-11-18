@@ -60,7 +60,8 @@ export interface Snapshot {
   executions: Execution[];
   notices: Notice[];
   ui?: UiEvent;
-  active: { turnId: string; executionId: string | null; draft?: string } | null;
+  /** speech: the first sentence of a spoken reply still being written, safe to speak ahead (MainAgent firstSpeakable). */
+  active: { turnId: string; executionId: string | null; draft?: string; speech?: string } | null;
 }
 export type ActionName = "pause" | "cancel" | "resume" | "approve";
 export interface ExecutionAction { action: ActionName; revision: string; extension?: Extension }

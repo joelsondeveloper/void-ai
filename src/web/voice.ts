@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { retryAfter } from "../models/providers/retryAfter.js";
-import { ProviderUsage, voiceCaps, type VoiceOutcome } from "./provider-usage.js";
+import { ProviderUsage, voiceCaps, type VoiceCaps, type VoiceOutcome } from "./provider-usage.js";
 
-const models = ["eleven_flash_v2_5", "eleven_multilingual_v2", "eleven_turbo_v2_5"];
+/** Flash is the default: the fastest start. Multilingual v2 sounds more natural in pt-BR and takes longer. */
+export const voiceModels = ["eleven_flash_v2_5", "eleven_multilingual_v2", "eleven_turbo_v2_5"] as const;
 const maxAudio = 4 * 1024 * 1024;
 const unavailable = "ElevenLabs indisponível.";
 
@@ -9,45 +11,156 @@ export class VoiceError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
 }
 
-async function readLimited(response: Response, max: number) {
-  const reader = response.body?.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  if (reader) {
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        if (size > max) {
-          void reader.cancel().catch(() => {});
-          throw new Error("Resposta acima do limite.");
-        }
-        chunks.push(value);
-      }
-    } finally { reader.releaseLock(); }
-  }
-  return Buffer.concat(chunks, size);
+/** ElevenLabs voice_settings, per request. */
+export interface VoiceSettings {
+  stability: number;
+  similarity_boost: number;
+  style: number;
+  use_speaker_boost: boolean;
+  speed: number;
+}
+/** Natural defaults for pt-BR: a little expressive, close to the voice, no extra style (style adds latency). */
+export const defaultVoiceSettings: Readonly<VoiceSettings> = Object.freeze({
+  stability: 0.45, similarity_boost: 0.75, style: 0, use_speaker_boost: true, speed: 1,
+});
+
+const settingVariables = [
+  ["ELEVENLABS_STABILITY", "stability", 0, 1],
+  ["ELEVENLABS_SIMILARITY_BOOST", "similarity_boost", 0, 1],
+  ["ELEVENLABS_STYLE", "style", 0, 1],
+  ["ELEVENLABS_SPEED", "speed", 0.7, 1.2],
+] as const;
+
+function range(raw: string | undefined, min: number, max: number) {
+  const text = raw?.trim();
+  if (!text) return undefined;
+  const value = Number(text);
+  return /^\d+(?:\.\d+)?$/.test(text) && value >= min && value <= max ? value : null;
+}
+
+/** VOID_VOICE_RESPONSE_CHARS, VOID_VOICE_DAILY_CHARS, VOID_VOICE_MINUTE_REQUESTS. Missing or invalid keeps the defaults. */
+export function voiceCapsFrom(env: NodeJS.ProcessEnv): VoiceCaps {
+  const integer = (raw: string | undefined, fallback: number, min: number, max: number) => {
+    const value = range(raw, min, max);
+    return value === undefined || value === null || !Number.isInteger(value) ? fallback : value;
+  };
+  return {
+    perResponse: integer(env.VOID_VOICE_RESPONSE_CHARS, voiceCaps.perResponse, 100, 5_000),
+    daily: integer(env.VOID_VOICE_DAILY_CHARS, voiceCaps.daily, 0, 1_000_000),
+    minute: integer(env.VOID_VOICE_MINUTE_REQUESTS, voiceCaps.minute, 1, 60),
+    concurrent: voiceCaps.concurrent,
+  };
 }
 
 export function voiceConfiguration(env: NodeJS.ProcessEnv) {
   const voice = env.ELEVENLABS_VOICE_ID?.trim() ?? "";
-  const model = env.ELEVENLABS_MODEL_ID?.trim() || models[0]!;
+  const requested = env.ELEVENLABS_MODEL_ID?.trim() || voiceModels[0];
+  const model = (voiceModels as readonly string[]).includes(requested) ? requested : null;
   const key = env.ELEVENLABS_API_KEY?.trim();
-  return { voice, model: models.includes(model) ? model : null, key,
-    valid: !!key && /^[A-Za-z0-9_-]{1,64}$/.test(voice) && models.includes(model) };
+  const settings: VoiceSettings = { ...defaultVoiceSettings };
+  const invalid: string[] = [];
+  for (const [name, field, min, max] of settingVariables) {
+    const value = range(env[name], min, max);
+    if (value === null) invalid.push(`${name} (${min} a ${max})`);
+    else if (value !== undefined) settings[field] = value;
+  }
+  const boost = env.ELEVENLABS_SPEAKER_BOOST?.trim().toLowerCase();
+  if (boost === "true" || boost === "1" || boost === "on") settings.use_speaker_boost = true;
+  else if (boost === "false" || boost === "0" || boost === "off") settings.use_speaker_boost = false;
+  else if (boost) invalid.push("ELEVENLABS_SPEAKER_BOOST (true ou false)");
+  const cacheMb = range(env.VOID_VOICE_CACHE_MB, 0, 64);
+  const issue = invalid.length ? "Valor inválido em " + invalid.join(", ") + "." : null;
+  return { voice, model, key, settings, caps: voiceCapsFrom(env), cacheBytes: Math.round((cacheMb ?? 8) * 1024 * 1024), issue,
+    valid: !!key && /^[A-Za-z0-9_-]{1,64}$/.test(voice) && !!model && !issue };
 }
 
-export function createVoiceService(env: NodeJS.ProcessEnv, send: typeof fetch = fetch, now = Date.now,
-  usage = new ProviderUsage(":memory:", now)) {
-  const { voice, model, key, valid } = voiceConfiguration(env);
+/** One synthesis: the text, and what comes around it when a reply is spoken in parts (request stitching). */
+export interface SpeakRequest {
+  text: string;
+  previousText?: string;
+  nextText?: string;
+  /** ElevenLabs request ids of the earlier parts of the same reply, at most 3. They take precedence over previousText. */
+  previousRequestIds?: string[];
+}
+export interface VoiceAudio {
+  /** The ElevenLabs request id, for stitching the next part. Null when the provider sent none. */
+  requestId: string | null;
+  /** Served from the local cache: no request, no quota spent. */
+  cached: boolean;
+  /** The audio as it arrives. Iterate it to the end (or break): the quota reservation is closed then. */
+  chunks: AsyncIterable<Uint8Array>;
+}
 
-  return async (text: string, signal: AbortSignal) => {
+async function readLimited(response: Response, max: number) {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of limited(response, max)) { size += chunk.byteLength; chunks.push(chunk); }
+  return Buffer.concat(chunks, size);
+}
+
+async function* limited(response: Response, max: number): AsyncGenerator<Uint8Array> {
+  const reader = response.body?.getReader();
+  if (!reader) return;
+  let size = 0, done = false;
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) { done = true; break; }
+      size += next.value.byteLength;
+      if (size > max) throw new Error("Resposta acima do limite.");
+      yield next.value;
+    }
+  } finally {
+    if (!done) void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+/** A small LRU of synthesized audio, by voice, model, settings and normalized text. Repeated phrases cost nothing. */
+class AudioCache {
+  private readonly entries = new Map<string, { audio: Buffer; requestId: string | null }>();
+  private bytes = 0;
+  constructor(private readonly limit: number) {}
+  get(key: string) {
+    const entry = this.entries.get(key);
+    if (entry) { this.entries.delete(key); this.entries.set(key, entry); }
+    return entry;
+  }
+  set(key: string, audio: Buffer, requestId: string | null) {
+    if (audio.byteLength > this.limit) return;
+    const previous = this.entries.get(key);
+    if (previous) { this.bytes -= previous.audio.byteLength; this.entries.delete(key); }
+    this.entries.set(key, { audio, requestId });
+    this.bytes += audio.byteLength;
+    for (const [oldest, entry] of this.entries) {
+      if (this.bytes <= this.limit) break;
+      this.entries.delete(oldest);
+      this.bytes -= entry.audio.byteLength;
+    }
+  }
+  get size() { return this.entries.size; }
+}
+
+const normalizeText = (text: string) => text.normalize("NFC").replace(/\s+/g, " ").trim();
+const requestIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
+
+export function createVoiceService(env: NodeJS.ProcessEnv, send: typeof fetch = fetch, now = Date.now, shared?: ProviderUsage) {
+  const { voice, model, key, valid, settings, caps, cacheBytes } = voiceConfiguration(env);
+  const usage = shared ?? new ProviderUsage(":memory:", now, caps);
+  const cache = new AudioCache(cacheBytes);
+  const cacheKey = (text: string) => createHash("sha256")
+    .update(JSON.stringify([voice, model, settings, normalizeText(text)])).digest("hex");
+
+  async function stream(request: SpeakRequest, signal: AbortSignal): Promise<VoiceAudio> {
+    const { text } = request;
     if (!valid || !model || !key) throw new VoiceError(503, "voice_not_configured", "ElevenLabs sem configuração válida.");
-    if (!text || text.length > voiceCaps.perResponse) {
-      throw new VoiceError(422, "voice_text_limit", "Resposta fora do limite de 2.000 caracteres para ElevenLabs.");
+    if (!text || text.length > caps.perResponse) {
+      throw new VoiceError(422, "voice_text_limit", `Resposta fora do limite de ${caps.perResponse.toLocaleString("pt-BR")} caracteres para ElevenLabs.`);
     }
     signal.throwIfAborted();
+    const id = cacheKey(text);
+    const hit = cache.get(id);
+    if (hit) return { requestId: hit.requestId, cached: true, chunks: (async function* () { yield hit.audio; })() };
     const reservation = usage.reserveVoice(model, text.length);
     if (reservation.state === "cooldown") {
       throw new VoiceError(429, "voice_cooldown", "ElevenLabs em pausa após uma resposta de limite.");
@@ -56,11 +169,20 @@ export function createVoiceService(env: NodeJS.ProcessEnv, send: typeof fetch = 
       throw new VoiceError(429, "voice_usage_limit", "Limite local de geração de voz atingido.");
     }
     const outcome: VoiceOutcome = { failed: true, httpStatus: null, credits: null, limit: null, retryAt: null };
+    let handedOver = false;
     try {
-      const response = await send("https://api.elevenlabs.io/v1/text-to-speech/" + voice + "?output_format=mp3_44100_128", {
+      const previousIds = (request.previousRequestIds ?? []).filter((item) => requestIdPattern.test(item)).slice(-3);
+      const response = await send("https://api.elevenlabs.io/v1/text-to-speech/" + voice + "/stream?output_format=mp3_44100_128", {
         method: "POST", redirect: "error",
         headers: { "xi-api-key": key, "Content-Type": "application/json", Accept: "audio/mpeg" },
-        body: JSON.stringify({ text, model_id: model, ...(model === "eleven_multilingual_v2" ? {} : { language_code: "pt" }) }),
+        body: JSON.stringify({
+          text, model_id: model, ...(model === "eleven_multilingual_v2" ? {} : { language_code: "pt" }),
+          voice_settings: settings,
+          // Stitching: the intonation continues across the parts of one reply.
+          ...(previousIds.length ? { previous_request_ids: previousIds }
+            : request.previousText ? { previous_text: request.previousText.slice(-1_000) } : {}),
+          ...(request.nextText ? { next_text: request.nextText.slice(0, 1_000) } : {}),
+        }),
         signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
       });
       outcome.httpStatus = response.status;
@@ -95,13 +217,47 @@ export function createVoiceService(env: NodeJS.ProcessEnv, send: typeof fetch = 
         void response.body?.cancel().catch(() => {});
         throw new Error("Tipo de áudio inválido.");
       }
-      const audio = await readLimited(response, maxAudio);
-      if (!audio.length) throw new Error("Áudio vazio.");
-      outcome.failed = false;
-      return audio;
+      const requestId = response.headers.get("request-id")?.trim() ?? "";
+      const source = limited(response, maxAudio);
+      // The first chunk arrives before the caller answers its own client: an empty or broken stream is an error here,
+      // where the reply can still fall back, and not halfway through playback.
+      const first = await source.next();
+      if (first.done || !first.value.byteLength) throw new Error("Áudio vazio.");
+      handedOver = true;
+      const chunks = (async function* () {
+        const parts: Uint8Array[] = [first.value];
+        let complete = false;
+        try {
+          yield first.value;
+          for await (const chunk of { [Symbol.asyncIterator]: () => source }) { parts.push(chunk); yield chunk; }
+          complete = true;
+          outcome.failed = false;
+        } finally {
+          if (!complete) void source.return(undefined).catch(() => {});
+          usage.finishVoice(reservation.id, outcome);
+          if (complete) cache.set(id, Buffer.concat(parts), requestIdPattern.test(requestId) ? requestId : null);
+        }
+      })();
+      return { requestId: requestIdPattern.test(requestId) ? requestId : null, cached: false, chunks };
     } catch (error) {
       if (error instanceof VoiceError) throw error;
       throw new VoiceError(502, "voice_provider_error", unavailable);
-    } finally { usage.finishVoice(reservation.id, outcome); }
-  };
+    } finally {
+      if (!handedOver) usage.finishVoice(reservation.id, outcome);
+    }
+  }
+
+  /** The whole audio of one text. Kept for callers that do not stream. */
+  async function speak(text: string, signal: AbortSignal): Promise<Buffer> {
+    const audio = await stream({ text }, signal);
+    const chunks: Uint8Array[] = [];
+    try {
+      for await (const chunk of audio.chunks) chunks.push(chunk);
+    } catch { throw new VoiceError(502, "voice_provider_error", unavailable); }
+    return Buffer.concat(chunks);
+  }
+
+  return Object.assign(speak, { stream, caps, cacheSize: () => cache.size });
 }
+
+export type VoiceService = ReturnType<typeof createVoiceService>;

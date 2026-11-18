@@ -38,6 +38,8 @@ import { isUiAction, type UiAction } from "../web/ui-contracts.js";
 export type MainMessage =
   | { type: "ui"; text: string; action: UiAction; executionId?: undefined }
   | { type: "draft"; text: string; executionId?: undefined }
+  /** A spoken turn may start speaking this first sentence while the rest is still being written (see firstSpeakable). */
+  | { type: "speech"; text: string; executionId?: undefined }
   | { type: "generation_warning"; text: string; executionId?: undefined }
   /** What the turn changed in the persistent memory, so the user can see it and correct it. */
   | { type: "memory"; text: string; executionId?: undefined }
@@ -235,6 +237,18 @@ function reportFromNote(note: ResearchNote): ResearchReport {
 /** The short text a reply falls back to: the researcher's summary, never its compact block. */
 const researchFallback = (reports: readonly ResearchReport[]) =>
   [...new Set(reports.map(({ summary, answer }) => summary ?? answer ?? "").filter(Boolean))].join("\n\n");
+
+/**
+ * The first sentence of a reply that is still being written, when it is complete (more text follows it) and safe to
+ * speak before the turn ends: no claim the honesty lock could rewrite, no markup, no silence marker, no abbreviation cut.
+ */
+export function firstSpeakable(text: string): string | undefined {
+  const sentence = /^\s*([^\n]*?[\p{L}\p{N}][^\n]*?[.!?])(?=\s+\S)/u.exec(text)?.[1]?.trim();
+  if (!sentence || sentence.length > 250 || /^[{[<#|>`*-]/u.test(sentence) || /<ignore/iu.test(sentence)) return;
+  if (/(?:^|\s)(?:Sr|Sra|Srta|Dr|Dra|Prof|etc|ex|aprox|nº|vs)\.$/iu.test(sentence)) return;
+  if (claimsResearch(sentence) || claimsMemoryChange(sentence) || claimsInterfaceChange(sentence)) return;
+  return sentence;
+}
 
 function directPreview(content: string): string {
   // Preview only the response field. Persist only the fully validated decision.
@@ -623,9 +637,20 @@ export class MainAgent {
     const show = (text: string) => {
       if (input.stream && text !== draft) { draft = text; lastPreviewAt = performance.now(); emit({ type: "draft", text }); }
     };
+    // Speaking ahead: the first complete sentence of a spoken reply, once, before any tool ran and only when no
+    // honesty lock would touch it. If the final reply starts differently, the browser stops and speaks the final.
+    let toolStarted = false, spokeAhead = false;
+    const speakAhead = (visible: string) => {
+      if (spokeAhead || toolStarted || opening.length || !input.stream || !(voice || input.spoken)) return;
+      const sentence = firstSpeakable(visible);
+      if (!sentence) return;
+      spokeAhead = true;
+      emit({ type: "speech", text: sentence });
+    };
     const preview = (content: string) => {
       // The silence marker of a voice turn must never flash on screen.
       if (voice && ignoreSentinel.startsWith(content.trim())) return;
+      speakAhead(draftWithoutCalls(content, toolNames));
       if (content && draft && performance.now() - lastPreviewAt < 100) return;
       // A call written out as text is dropped from the preview too, while it is still being typed.
       show(draftWithoutCalls(content, toolNames));
@@ -680,7 +705,7 @@ export class MainAgent {
         messages: [{ role: "system", content: system }, ...history, { role: "user", content: message }, ...opening],
         tools, signal, maxIterations: Math.min(this.options.maxToolIterations ?? 6, limits.calls),
         forceFinal: () => budget.remaining <= 1,
-        onToolStart: (tool) => show(tool.status ?? `Usando ${tool.label}…`),
+        onToolStart: (tool) => { toolStarted = true; show(tool.status ?? `Usando ${tool.label}…`); },
         generate: generateTurn,
       }));
       this.reportDecision({ trace, requestedModel: route.model, ...(returnedModel ? { returnedModel } : {}),
