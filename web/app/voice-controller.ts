@@ -23,6 +23,8 @@ type VoiceJob = {
   ahead: boolean;
   /** Waiting at the end of the ahead sentence for the final reply. */
   waiting?: boolean;
+  /** The ahead sentence failed before playing: the final reply starts over from its first part. */
+  restart?: boolean;
   /** Remote parts the server announced. */
   remoteParts?: number;
   sample?: boolean;
@@ -210,7 +212,7 @@ export class VoiceController {
     const parts = voiceParts(text);
     if (!parts.length) { this.stop(); return; }
     job.ahead = false;
-    if (!same(parts[0]!, job.parts[0]!)) {
+    if (job.restart || !same(parts[0]!, job.parts[0]!)) {
       this.stop();
       this.begin({ key: job.key, parts, index: 0, ahead: false });
       return;
@@ -246,6 +248,9 @@ export class VoiceController {
       if (this.active !== job || abort.signal.aborted || job.local) return;
       job.remote?.dispose();
       delete job.remote;
+      // The sentence spoken ahead could not be synthesized (the turn may already be over): wait for the final reply
+      // and speak it from its start, still with ElevenLabs, instead of switching the whole reply to the browser voice.
+      if (job.ahead && !job.started) { job.restart = job.waiting = true; return; }
       // A spent quota is announced once; after that the browser's voice takes over without a word.
       const quota = quotaCodes.has(code);
       const notice = quota && this.quotaNoticed ? "" : reason;

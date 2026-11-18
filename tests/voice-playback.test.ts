@@ -91,6 +91,26 @@ test("speaking ahead stops and starts over when the final reply begins different
   assert.deepEqual(requests.map(({ part, ahead }) => [part, !!ahead]), [[0, true], [0, false]], "the final is spoken from its start");
 });
 
+test("an ahead sentence ElevenLabs could not synthesize waits for the final reply and speaks it remotely from the start", async () => {
+  const remotes: Audio[] = [];
+  const { controller, engine, requests, state } = setup(async ({ ahead }) => {
+    if (ahead) throw new RemoteVoiceError("Não encontrado.", "not_found");
+    const remote = audioMock(1);
+    remotes.push(remote);
+    return remote;
+  });
+  controller.observe(snapshot([]));
+  controller.observe(snapshot([turn("t", null)], { turnId: "t", executionId: null, speech: "Primeira frase." }));
+  await setImmediate();
+  assert.equal(engine.spoken.length, 0, "no switch to the browser voice");
+  assert.equal(state().error, "");
+  controller.observe(snapshot([turn("t", reply)]));
+  await setImmediate();
+  assert.deepEqual(requests.map(({ part, ahead }) => [part, !!ahead]), [[0, true], [0, false]]);
+  fire(remotes[0]!, "onplaying");
+  assert.equal(state().playingProvider, "elevenlabs");
+});
+
 test("speaking ahead stops when the turn fails or turns out to be noise", async () => {
   const { controller, engine, state } = setup();
   controller.observe(snapshot([]));
