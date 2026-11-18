@@ -378,5 +378,6 @@ test("a research request never becomes a memory record; a durable fact in the sa
 
 test("the sources line and the age notice are not spoken", () => {
   const reply = "O Pro custa R$ 39,90.\n\nEsta pesquisa é de há 3 dias. Diga \"atualiza\" para pesquisar de novo.\n\nFontes: 2 · pesquisa de 16/11/2026. Peça para ver as fontes ou os detalhes.";
-  assert.equal(speakableText(reply), "O Pro custa R$ 39,90.");
+  // Money is now spoken in words (voice-text normalization); what matters here is that both notices are dropped.
+  assert.equal(speakableText(reply), "O Pro custa trinta e nove reais e noventa centavos.");
 });
