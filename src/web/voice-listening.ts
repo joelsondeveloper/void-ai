@@ -1,0 +1,211 @@
+/**
+ * Listening helpers shared by the browser microphone (web/app/voice-input.ts) and the server configuration.
+ * Pure functions and small value classes only: no audio, no timers, no logging. Transcripts never leave them.
+ */
+import { panelRegistry } from "./ui-contracts.ts";
+
+// ---------- wake word ----------
+
+/** What pt-BR recognizers commonly hear for "Void". VOID_WAKE_WORDS replaces this list. */
+export const defaultWakeWords: readonly string[] = Object.freeze(["void", "voide", "vóide", "voy", "voyd", "boid", "boide", "boi", "voi"]);
+/** A greeting may come before the wake word: "ei void", "e aí void". */
+export const wakeGreetings: readonly string[] = Object.freeze(["ei", "oi", "olá", "fala", "e aí", "eaí", "ok", "okay", "hey", "alô", "opa"]);
+
+const fold = (word: string) => word.normalize("NFD").replace(/\p{M}+/gu, "").toLocaleLowerCase("pt-BR");
+const tokens = (text: string) => [...text.matchAll(/[\p{L}\p{N}]+/gu)];
+const phrase = (text: string) => tokens(text).map(([word]) => fold(word));
+
+/** VOID_WAKE_WORDS: comma-separated, at most 32 entries of 32 characters. Empty or invalid keeps the defaults. */
+export function parseWakeWords(raw: string | undefined): string[] {
+  const list = (raw ?? "").split(",").map((word) => word.trim().replace(/\s+/g, " "))
+    .filter((word) => word.length <= 32 && /[\p{L}\p{N}]/u.test(word));
+  return list.length ? [...new Set(list)].slice(0, 32) : [...defaultWakeWords];
+}
+
+export interface WakeMatch {
+  /** What was said after the wake word: the command. May be empty ("void" alone). */
+  command: string;
+  wake: string;
+  greeting: string | null;
+}
+
+/** The length in tokens of the longest entry of `list` that starts at token `at`, or 0. */
+function sequenceAt(words: string[], list: string[][], at: number) {
+  let best = 0;
+  for (const entry of list) {
+    if (entry.length > best && entry.every((word, index) => words[at + index] === word)) best = entry.length;
+  }
+  return best;
+}
+
+/**
+ * The wake policy: the wake word is the first word of the utterance, or the first word after a greeting at the start.
+ * Whole words only, accents and case ignored. "avoid", "devoide" and "o void do TypeScript" never wake.
+ */
+export function matchWake(text: string, wakeWords: readonly string[] = defaultWakeWords): WakeMatch | null {
+  const found = tokens(text);
+  const words = found.map(([word]) => fold(word));
+  const wakes = wakeWords.map(phrase).filter((entry) => entry.length);
+  const greeting = sequenceAt(words, wakeGreetings.map(phrase), 0);
+  for (const start of greeting ? [greeting, 0] : [0]) {
+    const length = sequenceAt(words, wakes, start);
+    if (!length) continue;
+    const last = found[start + length - 1]!;
+    return {
+      command: text.slice(last.index + last[0].length).replace(/^[\s\p{P}\p{S}]+/u, "").trim(),
+      wake: found.slice(start, start + length).map(([word]) => word).join(" "),
+      greeting: start ? found.slice(0, start).map(([word]) => word).join(" ") : null,
+    };
+  }
+  return null;
+}
+
+// ---------- vocabulary ----------
+
+/** Names the recognizer should expect: sent as contextual-biasing phrases where the browser supports them. */
+export const vocabulary: readonly string[] = Object.freeze([
+  "Void", "workspace", "Meiva", "Florarte", "Remix", "Next.js", "Tavily", "ElevenLabs", "OpenRouter", "TypeScript",
+  ...new Set(Object.values(panelRegistry)),
+]);
+/** A moderate boost on the spec's 0 to 10 scale (1 is neutral): hints, not overrides. */
+export const vocabularyBoost = 3;
+
+/**
+ * Post-recognition corrections, applied to the text that is sent and never to common words alone.
+ * Each source is matched as whole words, accents and case ignored. VOID_VOICE_CORRECTIONS adds or overrides entries.
+ */
+export const defaultCorrections: readonly (readonly [string, string])[] = Object.freeze(([
+  ["uor space", "workspace"], ["uork space", "workspace"], ["uorkspace", "workspace"], ["work space", "workspace"],
+  ["next js", "Next.js"], ["nexty js", "Next.js"], ["next jota esse", "Next.js"],
+  ["eleven labs", "ElevenLabs"], ["élevem labs", "ElevenLabs"], ["open router", "OpenRouter"], ["open rauter", "OpenRouter"],
+  ["tavili", "Tavily"], ["távili", "Tavily"], ["ri mix", "Remix"], ["rimix", "Remix"], ["mei va", "Meiva"],
+  ["flor arte", "Florarte"], ["type script", "TypeScript"], ["taipe script", "TypeScript"], ["taip script", "TypeScript"],
+] as [string, string][]).map(([from, to]) => Object.freeze([from, to] as const)));
+
+/** VOID_VOICE_CORRECTIONS: "ouvido=certo;outro ouvido=outro certo". At most 64 entries; malformed entries are skipped. */
+export function parseCorrections(raw: string | undefined): [string, string][] {
+  const extra = (raw ?? "").split(";").flatMap((entry) => {
+    const [from, to, ...rest] = entry.split("=").map((part) => part.trim().replace(/\s+/g, " "));
+    return from && to && !rest.length && from.length <= 64 && to.length <= 64 && phrase(from).length ? [[from, to] as [string, string]] : [];
+  }).slice(0, 64);
+  const merged = new Map<string, [string, string]>(defaultCorrections.map(([from, to]) => [phrase(from).join(" "), [from, to]]));
+  for (const [from, to] of extra) merged.set(phrase(from).join(" "), [from, to]);
+  return [...merged.values()];
+}
+
+/** Rewrites only the configured sequences, matched word by word with nothing but spaces between them. */
+export function applyCorrections(text: string, corrections: readonly (readonly [string, string])[] = defaultCorrections): string {
+  const found = tokens(text);
+  const words = found.map(([word]) => fold(word));
+  const entries = corrections.map(([from, to]) => ({ from: phrase(from), to })).filter(({ from }) => from.length)
+    .sort((a, b) => b.from.length - a.from.length);
+  let output = "", cursor = 0;
+  for (let i = 0; i < found.length;) {
+    const entry = entries.find(({ from }) => from.every((word, k) => words[i + k] === word &&
+      (k === 0 || /^\s+$/.test(text.slice(found[i + k - 1]!.index + found[i + k - 1]![0].length, found[i + k]!.index)))));
+    if (!entry) { i++; continue; }
+    const first = found[i]!, last = found[i + entry.from.length - 1]!;
+    output += text.slice(cursor, first.index) + entry.to;
+    cursor = last.index + last[0].length;
+    i += entry.from.length;
+  }
+  return output + text.slice(cursor);
+}
+
+// ---------- end of utterance ----------
+
+/**
+ * An adaptive volume threshold. It estimates the room's background level in the first moments of a capture and
+ * keeps following it, so a fan or an air conditioner above the old fixed 0.015 no longer counts as speech forever.
+ */
+export class NoiseGate {
+  private readonly frames: number[] = [];
+  private floor: number | undefined;
+  constructor(private readonly options = { calibrationMs: 1_500, fallback: 0.015, min: 0.006, max: 0.08, ratio: 2.5, margin: 0.006 }) {}
+
+  /** The estimated background level, once enough frames were seen. */
+  get noise(): number | undefined {
+    if (this.floor !== undefined) return this.floor;
+    return this.frames.length >= 5 ? percentile(this.frames, 0.3) : undefined;
+  }
+
+  get threshold(): number {
+    const noise = this.noise;
+    const { fallback, min, max, ratio, margin } = this.options;
+    if (noise === undefined) return fallback;
+    const adaptive = Math.min(max, Math.max(min, noise * ratio, noise + margin));
+    // While still measuring the room, never stricter than the old fixed threshold: speech right after the click counts.
+    return this.floor === undefined ? Math.min(fallback, adaptive) : adaptive;
+  }
+
+  /** Feeds one frame's RMS level; true when it is louder than the background. */
+  observe(rms: number, elapsedMs: number): boolean {
+    const loud = rms >= this.threshold;
+    if (this.floor === undefined) {
+      this.frames.push(rms);
+      if (elapsedMs >= this.options.calibrationMs && this.frames.length >= 5) this.floor = percentile(this.frames, 0.3);
+      return loud;
+    }
+    // Quiet frames follow the room quickly; loud ones creep in slowly, so a noise that starts later is learned in seconds.
+    this.floor += (rms - this.floor) * (loud ? 0.003 : rms < this.floor ? 0.3 : 0.05);
+    return loud;
+  }
+}
+
+function percentile(values: readonly number[], rank: number) {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.floor(rank * sorted.length))]!;
+}
+
+/** A trailing word that says the sentence goes on: "e", "mas", "então", "que", "tipo", "pra", "de"… */
+const connectors = new Set(["e", "mas", "entao", "que", "tipo", "pra", "para", "de", "do", "da", "dos", "das", "com", "ou",
+  "porque", "se", "quando", "como", "o", "a", "os", "as", "um", "uma", "no", "na", "em", "pro", "nem", "ate", "sobre"]);
+/** A trailing word that usually closes a command. */
+const closers = new Set(["configuracoes", "uso", "limites", "memoria", "pesquisas", "workspace", "sessoes", "conversa", "focus",
+  "obrigado", "obrigada", "valeu", "pronto", "isso", "sim", "nao", "ok", "agora", "favor"]);
+
+export type UtteranceShape = "complete" | "neutral" | "incomplete";
+
+/** How finished the words so far sound. `final` is true when the recognizer closed the last segment. */
+export function utteranceShape(text: string, final: boolean): UtteranceShape {
+  const words = phrase(text);
+  const last = words.at(-1);
+  if (!last) return "neutral";
+  if (connectors.has(last)) return "incomplete";
+  return final || closers.has(last) ? "complete" : "neutral";
+}
+
+/** The silence that ends an utterance. `ceilingMs` is the user's "pause between phrases" setting: never exceeded. */
+export function pauseFor(shape: UtteranceShape, ceilingMs: number): number {
+  if (shape === "incomplete") return ceilingMs;
+  const wait = shape === "complete" ? Math.max(450, Math.round(ceilingMs * 0.4)) : Math.max(600, Math.round(ceilingMs * 0.65));
+  return Math.min(wait, ceilingMs);
+}
+
+/** After stop(), how long to wait for the recognizer's last final result. Longer while a partial is still open. */
+export function finalWaitMs(partialPending: boolean): number {
+  return partialPending ? 4_000 : 1_500;
+}
+
+// ---------- configuration sent to the browser ----------
+
+export interface ListeningConfig {
+  wakeWords: string[];
+  corrections: [string, string][];
+  bargeIn: boolean;
+  debug: boolean;
+}
+
+export const defaultListening = (): ListeningConfig => ({
+  wakeWords: [...defaultWakeWords], corrections: defaultCorrections.map(([from, to]) => [from, to]), bargeIn: true, debug: false,
+});
+
+/** VOID_WAKE_WORDS, VOID_VOICE_CORRECTIONS, VOID_BARGE_IN=on|off (default on), VOID_DEBUG_VOICE=1. */
+export function listeningConfiguration(env: Readonly<Record<string, string | undefined>>): ListeningConfig {
+  return {
+    wakeWords: parseWakeWords(env.VOID_WAKE_WORDS),
+    corrections: parseCorrections(env.VOID_VOICE_CORRECTIONS),
+    bargeIn: !/^(?:off|0|false|no)$/i.test(env.VOID_BARGE_IN?.trim() ?? ""),
+    debug: env.VOID_DEBUG_VOICE?.trim() === "1",
+  };
+}
