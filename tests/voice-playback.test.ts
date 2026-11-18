@@ -96,10 +96,10 @@ test("speaking ahead stops when the turn fails or turns out to be noise", async 
   controller.observe(snapshot([]));
   controller.observe(snapshot([turn("t", null)], { turnId: "t", executionId: null, speech: "Vou responder." }));
   assert.equal(engine.spoken[0]?.text, "Vou responder.");
-  controller.observe(snapshot([turn("t", null, { failure: "provider_error" })]));
+  controller.observe(snapshot([turn("t", null, { failure: "http" })]));
   assert.equal(engine.cancelled, 1);
   assert.equal(state().playback, "idle");
-  controller.observe(snapshot([turn("t", null, { failure: "provider_error" })]));
+  controller.observe(snapshot([turn("t", null, { failure: "http" })]));
   assert.equal(engine.spoken.length, 1);
 });
 
