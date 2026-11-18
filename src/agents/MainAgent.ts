@@ -57,6 +57,8 @@ export interface MainRequest {
   sessionId: string;
   message: string;
   source?: "voice";
+  /** The reply will be read aloud (automatic reading is on). Voice turns are always spoken. */
+  spoken?: boolean;
   context: AgentContext;
   effort?: Effort;
   turnId?: string;
@@ -385,6 +387,9 @@ export class MainAgent {
               "The latest user message is a speech transcript. Interpret likely recognition errors from context.",
               'Return {"mode":"ignore"} only for clear background speech, filler with no conversational intent, or noise. Short answers and follow-ups can be intentional.',
             ] : []),
+            ...(input.source === "voice" || input.spoken ? [
+              "The direct response will be read aloud: short sentences, one idea per sentence, no lists, tables, headings, Markdown or emoji; short numbers in words.",
+            ] : []),
             "Return JSON only. For a direct answer use {\"mode\":\"direct\",\"response\":\"...\"}.",
             "Interpret the user's intent and conversation context semantically; tool availability is not a keyword match.",
             "Distinguish requests for action (including polite questions and indirect requests) from informational questions, negations and hypotheticals. Ask when the target is ambiguous.",
@@ -607,7 +612,7 @@ export class MainAgent {
     }
 
     const toolNames = tools.map(({ spec }) => spec.name);
-    const system = chatSystemPrompt(this.persona, { voice, tools: toolNames, today: new Date().toLocaleDateString("sv-SE"),
+    const system = chatSystemPrompt(this.persona, { voice, spoken: voice || !!input.spoken, tools: toolNames, today: new Date().toLocaleDateString("sv-SE"),
       ...(memory ? { memory: { block: memoryPrompt, tools: !!memoryTurn } } : {}) });
 
     let draft = "";

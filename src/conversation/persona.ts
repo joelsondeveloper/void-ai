@@ -186,7 +186,16 @@ export function decisionMemoryPrompt(block: MemoryBlock | undefined): string {
 }
 
 /** System prompt for the tool-calling conversation. Operational rules stay short; the voice carries the personality. */
+/** The reply will be read aloud: a voice turn, or a text turn with automatic reading on. */
+export const spokenStyle: readonly string[] = Object.freeze([
+  "- Esta resposta vai ser lida em voz alta. Escreva para o ouvido: frases curtas, uma ideia por frase.",
+  "- Sem listas, tabelas, títulos, Markdown, emojis nem blocos de código. Para enumerar, use frases encadeadas (\"primeiro\", \"depois\").",
+  "- Números curtos por extenso (\"três opções\", \"dez minutos\"). Evite símbolos e abreviações que não se falam.",
+]);
+
 export function chatSystemPrompt(persona: Persona | undefined, options: { voice: boolean; tools: readonly string[];
+  /** The reply will be read aloud (voice turn or automatic reading). Voice turns are always spoken. */
+  spoken?: boolean;
   /** Present when persistent memory is on. `block` is the per-turn memoryBlock text, if anything is stored. */
   memory?: { block?: string | undefined; tools: boolean };
   /** Today's date (YYYY-MM-DD). Without it a model assumes the year of its training data. */
@@ -228,6 +237,7 @@ export function chatSystemPrompt(persona: Persona | undefined, options: { voice:
       "- A última mensagem é uma transcrição de fala. Interprete prováveis erros de reconhecimento pelo contexto.",
       `- Se a transcrição for claramente ruído de fundo ou fala sem intenção de conversar, responda exatamente ${ignoreSentinel} e nada mais. Respostas curtas e continuações podem ser intencionais.`,
     ] : []),
+    ...(options.voice || options.spoken ? spokenStyle : []),
     ...(memory ? [
       "",
       "Memória:",

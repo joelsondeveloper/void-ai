@@ -415,12 +415,12 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Ret
         else if (method === "GET" && subresource === "events" && id === undefined) stream(sessionId, response);
         else if (method === "POST" && subresource === "messages" && id === undefined) {
           const data = await body(request);
-          const { id, message, source } = data;
+          const { id, message, source, spoken } = data;
           const level = effort(data.effort);
           if (typeof id !== "string" || !uuid.test(id) || typeof message !== "string" ||
               !message.trim() || message.length > 16_000 ||
-              (source !== undefined && source !== "voice") ||
-              Object.keys(data).some((key) => !["id", "message", "effort", "source"].includes(key))) invalid();
+              (source !== undefined && source !== "voice") || (spoken !== undefined && spoken !== true) ||
+              Object.keys(data).some((key) => !["id", "message", "effort", "source", "spoken"].includes(key))) invalid();
           const text = message.trim();
           const existing = conversations.turns(sessionId).find((turn) => turn.id === id);
           if (existing) {
@@ -432,7 +432,7 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Ret
             start(sessionId, id, null, async (signal, sink) => {
               const result = await main.run({
                 sessionId, message: text, turnId: id, context: context(sessionId, signal), effort: level,
-                limits: runtime.limits, stream: runtime.live, ...(source === "voice" ? { source } : {}),
+                limits: runtime.limits, stream: runtime.live, ...(source === "voice" ? { source } : {}), ...(spoken ? { spoken } : {}),
               }, sink);
               if (result.kind === "ignored") conversations.recordDirect(sessionId, text, "", id);
               return result;

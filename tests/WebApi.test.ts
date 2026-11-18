@@ -137,6 +137,8 @@ test("ignored voice turns finish quietly, stay idempotent and are omitted from m
   assert.equal((await api.post(path + "/messages", input)).status, 202);
   assert.equal((await api.post(path + "/messages/" + input.id + "/voice", {})).status, 404);
   assert.equal((await api.post(path + "/messages", { ...input, source: "other" })).status, 400);
+  assert.equal((await api.post(path + "/messages", { ...message("lido em voz alta"), spoken: false })).status, 400);
+  assert.equal((await api.post(path + "/messages", { ...message("lido em voz alta"), spoken: "yes" })).status, 400);
   assert.equal(calls, 1);
 });
 

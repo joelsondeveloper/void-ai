@@ -186,6 +186,19 @@ test("a voice turn may be answered with the silence marker, which is neither sho
   assert.deepEqual(conversations.history("s", 1), []);
 });
 
+test("a reply that will be read aloud is asked for spoken style: voice turns and spoken text turns, not plain text", async (t) => {
+  const { main, requests } = fixture(t, () => "Oi.");
+  await ask(main, "oi", { source: "voice" });
+  await ask(main, "oi de novo", { spoken: true });
+  await ask(main, "e agora");
+  const [voice, spoken, plain] = requests.map((request) => request.messages[0]?.content ?? "");
+  for (const prompt of [voice, spoken]) assert.match(prompt ?? "", /lida em voz alta[\s\S]*Sem listas, tabelas[\s\S]*Números curtos por extenso/);
+  assert.doesNotMatch(plain ?? "", /lida em voz alta/);
+  // The silence marker stays a voice-turn rule only.
+  assert.match(voice ?? "", /<ignore\/>/);
+  assert.doesNotMatch(spoken ?? "", /<ignore\/>/);
+});
+
 test("the silence marker is only described to the model on voice turns", async (t) => {
   const { main, requests } = fixture(t, () => "Oi.");
   await ask(main, "oi");
