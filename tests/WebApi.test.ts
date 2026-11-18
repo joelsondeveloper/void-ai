@@ -218,7 +218,7 @@ test("voice API speaks a reply in stitched parts, a short summary over the limit
   const second = await api.post(short, { part: 1 });
   assert.equal(second.status, 200);
   assert.deepEqual(bodies[1]?.previous_request_ids, ["req_1"], "stitched to the part just spoken");
-  assert.match(String(bodies[1]?.text), /^Segunda frase com mais texto./);
+  assert.match(String(bodies[1]?.text), /^Segunda frase com mais texto\./);
   assert.equal((await api.post(short, { part: 2 })).status, 404);
   for (const payload of [{ part: -1 }, { part: 1.5 }, { part: "1" }, { part: 40 }, { ahead: false }, { text: "Arbitrário" }]) {
     assert.equal((await api.post(short, payload)).status, 400, JSON.stringify(payload));
@@ -231,8 +231,8 @@ test("voice API speaks a reply in stitched parts, a short summary over the limit
   const total = Number(summary.headers.get("x-voice-parts"));
   for (let part = 1; part < total; part++) assert.equal((await api.post(long, { part })).status, 200);
   const spoken = bodies.slice(2).map(({ text }) => String(text)).join(" ");
-  assert.match(spoken, /^Ponto principal da resposta. Outro ponto importante./);
-  assert.match(spoken, /A resposta completa está na tela.$/);
+  assert.match(spoken, /^Ponto principal da resposta\. Outro ponto importante\./);
+  assert.match(spoken, /A resposta completa está na tela\.$/);
   assert.ok(spoken.length <= 300, "within the per-response limit: " + spoken.length);
   // The voice panel's sample: a fixed text, cached after the first time.
   const before = bodies.length;
@@ -240,7 +240,7 @@ test("voice API speaks a reply in stitched parts, a short summary over the limit
   const cached = await api.post("/api/voice/sample", {});
   assert.equal(cached.headers.get("x-voice-cache"), "hit");
   assert.equal(bodies.length, before + 1);
-  assert.match(String(bodies.at(-1)?.text), /^Olá, eu sou o VOID./);
+  assert.match(String(bodies.at(-1)?.text), /^Olá, eu sou o Vóid\./);
   assert.equal((await api.post("/api/voice/sample", { text: "Outro texto" })).status, 400);
   assert.equal((await api.get("/api/voice/sample")).status, 404);
 });

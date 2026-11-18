@@ -396,7 +396,7 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
         if (!voice) throw new VoiceError(503, "voice_not_configured", "ElevenLabs sem configuração válida.");
         const abort = new AbortController();
         response.once("close", () => abort.abort());
-        const audio = await voice.stream({ text: voiceSample }, abort.signal);
+        const audio = await voice.stream({ text: speakableText(voiceSample) }, abort.signal);
         await sendAudio(response, audio, { "X-Voice-Part": "0", "X-Voice-Parts": "1" }, abort.signal);
       } else if (resource === "research") {
         // /api/research, /api/research/:id and /api/research/:id/pin. The vault of web researches: its own store, never the memory.

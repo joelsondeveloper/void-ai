@@ -99,7 +99,10 @@ export function voiceInputTests(test, open, assert, command) {
     const finishAudio = async () => {
       await page.locator('.singularity[data-voice="speaking"]').waitFor();
       assert.equal(await live(), 0);
-      await page.evaluate(() => window.inputMock.spoken.at(-1).onend());
+      // The local voice now speaks one sentence at a time: end each one until the reply is over.
+      for (let i = 0; i < 30 && !(await page.locator('.singularity[data-voice="idle"]').count()); i++) {
+        await page.evaluate(() => { const last = window.inputMock.spoken.at(-1); if (last && !last.ended) { last.ended = true; last.onend(); } });
+      }
       await page.locator('.singularity[data-voice="idle"]').waitFor();
     };
 

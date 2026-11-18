@@ -34,18 +34,22 @@ async function listeningPage(t, open, { system, phrases = false } = {}) {
   const mic = page.getByRole("region", { name: "Conversa" });
   const live = () => page.evaluate(() => window.inputMock.live);
   // Speech: the level rises for `speakMs`, the recognizer shows a partial result, then the room goes back to `rest`.
-  const talk = async (text, { alternatives = [], rest = 0, speakMs = 160, after = 2_400 } = {}) => {
-    await page.evaluate(([text, alternatives]) => {
+  // `partial`: what the recognizer shows while listening, when it differs from the final it delivers at stop().
+  const talk = async (text, { alternatives = [], rest = 0, speakMs = 160, after = 2_400, partial = text } = {}) => {
+    await page.evaluate(([text, alternatives, partial]) => {
       Object.assign(window.inputMock, { pending: text, alternatives, level: 0.1 });
-      if (text) window.inputMock.interim(text);
-    }, [text, alternatives]);
+      if (partial) window.inputMock.interim(partial);
+    }, [text, alternatives, partial]);
     await page.clock.runFor(speakMs);
     await page.evaluate((rest) => { window.inputMock.level = rest; }, rest);
     if (after) await page.clock.runFor(after);
   };
   const finishAudio = async () => {
     await page.locator('.singularity[data-voice="speaking"]').waitFor();
-    await page.evaluate(() => window.inputMock.spoken.at(-1).onend());
+    // One sentence at a time: end each one until the reply is over.
+    for (let i = 0; i < 30 && !(await page.locator('.singularity[data-voice="idle"]').count()); i++) {
+      await page.evaluate(() => { const last = window.inputMock.spoken.at(-1); if (last && !last.ended) { last.ended = true; last.onend(); } });
+    }
     await page.locator('.singularity[data-voice="idle"]').waitFor();
   };
   await page.clock.install();
@@ -93,13 +97,21 @@ export function voiceListeningTests(test, open, assert) {
   });
 
   test("listening · a final result that arrives late after stop is not lost", { timeout: 30_000 }, async (t) => {
-    const { page, mic, sent, talk } = await listeningPage(t, open);
+    const { page, mic, sent, talk, finishAudio } = await listeningPage(t, open);
     await page.evaluate(() => { window.inputMock.finalDelay = 2_200; });
     await mic.getByRole("button", { name: "Clique para falar" }).click();
     await mic.getByText("Escutando · fale agora").waitFor();
-    await talk("resultado atrasado", { after: 4_500 });
+    await talk("resultado atrasado", { partial: "resultado atra", after: 4_500 });
     await mic.getByText("resultado atrasado", { exact: true }).waitFor({ timeout: 5_000 });
     assert.deepEqual(sent, ["resultado atrasado"]);
+    await finishAudio();
+    // The final never comes in time: the last partial is sent instead of being dropped.
+    await page.evaluate(() => { window.inputMock.finalDelay = 9_000; });
+    await mic.getByRole("button", { name: "Clique para falar" }).click();
+    await mic.getByText("Escutando · fale agora").waitFor();
+    await talk("o último trecho", { after: 6_000 });
+    await mic.getByText("o último trecho", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.deepEqual(sent, ["resultado atrasado", "o último trecho"]);
   });
 
   test("listening · a pause after a connector waits for the rest of the sentence", { timeout: 30_000 }, async (t) => {
@@ -122,7 +134,7 @@ export function voiceListeningTests(test, open, assert) {
     const constraints = await page.evaluate(() => window.inputMock.constraints.at(-1));
     assert.equal(constraints.audio.echoCancellation, true);
     // A burst right when playback starts is the speaker's own tail: the guard window ignores it.
-    await talk("", { speakMs: 200, after: 800 });
+    await talk("", { speakMs: 400, after: 600 });
     await page.locator('.singularity[data-voice="speaking"]').waitFor();
     assert.deepEqual(sent, ["me conta uma história"]);
     // Sustained speech past the guard interrupts the reply at once and the next words are a command.

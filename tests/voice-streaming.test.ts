@@ -109,7 +109,9 @@ test("an empty or oversized stream is an error before playback, never a broken h
   await assert.rejects(big("Grande.", signal), { code: "voice_provider_error" });
 });
 
-test("the audio cache serves repeated phrases without a request or quota, keyed by voice, model, settings and text", async () => {
+// The cache belongs to one service, whose voice, model and settings are fixed by its environment. The key still
+// includes them (a configuration change never replays old audio), but within one service only the text varies.
+test("the audio cache serves repeated phrases without a request or quota", async () => {
   const { calls, send } = recorder(() => mp3([7, 7], { "request-id": "req_9" }));
   let clock = 0;
   const usage = new ProviderUsage(":memory:", () => clock);
@@ -121,7 +123,7 @@ test("the audio cache serves repeated phrases without a request or quota, keyed 
   assert.deepEqual(await collect(again.chunks), [7, 7]);
   assert.equal(calls.length, 1, "whitespace-normalized text hits the cache");
   assert.equal(usage.voiceLimits().daily.used, "Pronto,   feito.".length, "a hit spends no characters");
-  // Another configuration is another key.
+  // Another configuration is another service with its own cache: the audio is synthesized again.
   const other = createVoiceService({ ...env, ELEVENLABS_SPEED: "1.1" }, send, () => clock, usage);
   await other("Pronto, feito.", signal);
   assert.equal(calls.length, 2);

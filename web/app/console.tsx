@@ -565,7 +565,11 @@ export function Console() {
             const rate = event.target.valueAsNumber;
             voice.current?.configure({ rate });
             voicePreference("void:voice-rate", String(rate));
-          }}/></label>
+          }}/><span>{voiceState.rate.toLocaleString("pt-BR")}×</span></label>
+        <button type="button" className="button" disabled={playing || voiceState.volume === 0 ||
+          (voiceState.provider === "local" && !voiceState.voices.length)} onClick={() => voice.current?.preview()}>Ouvir exemplo</button>
+        <p>A voz lê versões, datas, valores e siglas por extenso e pode começar pela primeira frase enquanto o resto ainda está sendo escrito.
+          Na ElevenLabs, o modelo vem de ELEVENLABS_MODEL_ID no servidor: flash (padrão, começa mais rápido) ou multilingual (mais natural, mais lento).</p>
         {(voiceState.error || voiceState.remoteIssue) && <span role="status">
           {[voiceState.error, voiceState.remoteIssue].filter(Boolean).join(" ")}
         </span>}
