@@ -71,6 +71,8 @@ const reasons = {
 };
 /** The voice panel's local test. The ElevenLabs test speaks the server's fixed sample. */
 export const localSample = "Olá, eu sou o VOID. É assim que eu vou ler as respostas para você.";
+/** Barge-in lowers the voice to this share of its volume while it checks for real words (duck). */
+const duckGain = 0.3;
 const quotaCodes = new Set(["voice_quota", "voice_usage_limit", "voice_cooldown", "voice_rate_limit"]);
 export class RemoteVoiceError extends Error {
   constructor(message: string, readonly code = "") { super(message); }
@@ -95,6 +97,8 @@ export class VoiceController {
    * guessed beforehand: until the next click or key (unlock()), replies are not tried again, only offered.
    */
   private autoplayBlocked = false;
+  /** Barge-in: the voice is lowered while the microphone checks whether the user is really talking. */
+  private ducked = false;
   /** The reply behind state.skipped, for replay(). */
   private skippedSource: { key: string; source: string } | undefined;
   /** VOID_DEBUG_VOICE=1: one line per decision, in this browser's console. */
@@ -190,6 +194,27 @@ export class VoiceController {
 
   setDebug(debug: ((line: string) => void) | undefined) { this.debug = debug; }
 
+  /** The share of the volume while ducked. */
+  private get gain() { return this.ducked ? duckGain : 1; }
+
+  /**
+   * Barge-in: lowers the voice (on) while the microphone listens for real words over it, or restores it. ElevenLabs
+   * audio changes at once; the local voice cannot change a sentence already playing, so the next ones come out lower.
+   */
+  duck(on: boolean) {
+    if (on === this.ducked) return;
+    this.ducked = on;
+    const remote = this.active?.remote;
+    if (remote) remote.audio.volume = this.state.volume * this.gain;
+  }
+
+  /** What VOID is saying now and the part before it: barge-in compares what the microphone hears with them (echo). */
+  speaking(): string[] {
+    const job = this.active;
+    if (!job) return [];
+    return [job.parts[job.index], job.parts[job.index - 1]].filter((part): part is string => !!part);
+  }
+
   private get providerLabel() {
     return this.state.provider === "elevenlabs" && this.loadRemote && this.sessionId ? "elevenlabs" : "local";
   }
@@ -275,6 +300,7 @@ export class VoiceController {
 
   private begin(job: VoiceJob) {
     this.active = job;
+    this.ducked = false;
     if (!job.sample) this.skippedSource = undefined;
     this.set({ playback: "pending", playingProvider: null, error: "", ...(job.sample ? {} : { skipped: null }) });
     if (this.state.provider === "elevenlabs" && this.loadRemote && (this.sessionId || job.sample)) {
@@ -355,7 +381,7 @@ export class VoiceController {
       // The ahead request only knows its own sentence (1 part): its count never limits the final reply.
       if (playback.parts && !ahead) job.remoteParts = playback.parts;
       const { audio } = playback;
-      audio.volume = this.state.volume;
+      audio.volume = this.state.volume * this.gain;
       audio.playbackRate = this.state.rate;
       audio.onplaying = () => {
         if (this.active !== job || job.remote !== playback) return;
@@ -424,7 +450,7 @@ export class VoiceController {
       job.utterance = utterance;
       utterance.voice = voice;
       utterance.lang = "pt-BR";
-      utterance.volume = volume;
+      utterance.volume = volume * this.gain;
       utterance.rate = rate;
       const current = () => this.active === job && job.utterance === utterance;
       utterance.onstart = () => {
@@ -457,6 +483,7 @@ export class VoiceController {
         this.set({ skipped: null });
       }
     }
+    this.ducked = false;
     const job = this.active;
     if (!job) return;
     this.active = undefined;

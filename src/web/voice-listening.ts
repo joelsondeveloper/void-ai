@@ -211,6 +211,31 @@ export function finalWaitMs(partialPending: boolean): number {
   return partialPending ? 4_000 : 1_500;
 }
 
+// ---------- barge-in ----------
+
+/** Hesitations and single letters: sound, not a request. */
+const fillers = new Set(["ah", "ahn", "aham", "eh", "hum", "hm", "hmm", "mm", "mhm", "uh", "uhm", "uhum", "oh", "ô", "hã", "han"]);
+/** At this share of the heard words found in what VOID is saying, what was heard is VOID's own voice coming back. */
+const echoShare = 0.6;
+
+export type BargeVerdict = { commit: true } | { commit: false; reason: "sem palavras" | "ruído" | "wake" | "eco" };
+
+/**
+ * Whether what the microphone heard over VOID's voice is the user talking to VOID (commit: stop the voice, the text is
+ * the next message) or not: no words, only hesitations, only the wake word, or VOID's own voice heard back (echo).
+ * `speaking`: the part VOID is saying now and the one before. Words are compared folded (no accents, no case).
+ */
+export function bargeVerdict(heard: string, speaking: readonly string[], wakeWords: readonly string[] = defaultWakeWords,
+  mode: WakeMode = "anywhere"): BargeVerdict {
+  if (!phrase(heard).length) return { commit: false, reason: "sem palavras" };
+  const wake = matchWake(heard, wakeWords, mode);
+  const words = phrase(wake?.position === "start" ? wake.command : heard).filter((word) => word.length > 1 && !fillers.has(word));
+  if (!words.length) return { commit: false, reason: wake?.position === "start" && !phrase(wake.command).length ? "wake" : "ruído" };
+  const echo = new Set(speaking.flatMap(phrase));
+  const repeated = words.filter((word) => echo.has(word)).length;
+  return repeated / words.length >= echoShare ? { commit: false, reason: "eco" } : { commit: true };
+}
+
 // ---------- configuration sent to the browser ----------
 
 export interface ListeningConfig {
@@ -218,21 +243,33 @@ export interface ListeningConfig {
   wakeMode: WakeMode;
   corrections: [string, string][];
   bargeIn: boolean;
+  /** VOID_BARGE_CONFIRM_MS: after the voice is lowered (duck), how long real words have to come before it is restored. */
+  bargeConfirmMs: number;
   debug: boolean;
+}
+
+function confirmMs(raw: string | undefined) {
+  const text = raw?.trim() ?? "";
+  const value = Number(text);
+  return /^\d+$/.test(text) && value >= 500 && value <= 5_000 ? value : 1_500;
 }
 
 export const defaultListening = (): ListeningConfig => ({
   wakeWords: [...defaultWakeWords], wakeMode: "anywhere", corrections: defaultCorrections.map(([from, to]) => [from, to]),
-  bargeIn: true, debug: false,
+  bargeIn: true, bargeConfirmMs: 1_500, debug: false,
 });
 
-/** VOID_WAKE_WORDS, VOID_WAKE_MODE=anywhere|start, VOID_VOICE_CORRECTIONS, VOID_BARGE_IN=on|off (default on), VOID_DEBUG_VOICE=1. */
+/**
+ * VOID_WAKE_WORDS, VOID_WAKE_MODE=anywhere|start, VOID_VOICE_CORRECTIONS, VOID_BARGE_IN=on|off (default on),
+ * VOID_BARGE_CONFIRM_MS (500 to 5000, default 1500), VOID_DEBUG_VOICE=1.
+ */
 export function listeningConfiguration(env: Readonly<Record<string, string | undefined>>): ListeningConfig {
   return {
     wakeWords: parseWakeWords(env.VOID_WAKE_WORDS),
     wakeMode: parseWakeMode(env.VOID_WAKE_MODE),
     corrections: parseCorrections(env.VOID_VOICE_CORRECTIONS),
     bargeIn: !/^(?:off|0|false|no)$/i.test(env.VOID_BARGE_IN?.trim() ?? ""),
+    bargeConfirmMs: confirmMs(env.VOID_BARGE_CONFIRM_MS),
     debug: env.VOID_DEBUG_VOICE?.trim() === "1",
   };
 }

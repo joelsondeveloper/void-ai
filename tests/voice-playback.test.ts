@@ -226,6 +226,38 @@ test("the interface is told which voice spoke a reply and why the system voice d
   assert.deepEqual(state().spokenBy, { provider: "local", reason: "ElevenLabs desativada no servidor." });
 });
 
+test("barge-in duck: the voice goes down to about 0.3 and back, and the parts being spoken are known for the echo check", async () => {
+  const remotes: Audio[] = [];
+  const { controller, engine } = setup(async () => { const remote = audioMock(2); remotes.push(remote); return remote; });
+  controller.configure({ volume: 0.8 });
+  assert.deepEqual(controller.speaking(), []);
+  controller.play("t", reply);
+  await setImmediate();
+  fire(remotes[0]!, "onplaying");
+  assert.equal(remotes[0]!.audio.volume, 0.8);
+  controller.duck(true);
+  assert.ok(Math.abs(remotes[0]!.audio.volume - 0.24) < 1e-9, "ducked to 0.3 of the volume");
+  controller.duck(false);
+  assert.equal(remotes[0]!.audio.volume, 0.8);
+  fire(remotes[0]!, "onended");
+  await setImmediate();
+  assert.equal(controller.speaking().length, 2, "the part now and the one before");
+  assert.equal(controller.speaking()[1], "Primeira frase.");
+  controller.duck(true);
+  controller.stop();
+  assert.deepEqual(controller.speaking(), []);
+  // The local voice cannot change an utterance already playing: the next sentences come out lower.
+  controller.configure({ provider: "local", volume: 1 });
+  controller.play("u", reply);
+  assert.equal(engine.spoken[0]!.volume, 1, "a stop clears the duck");
+  controller.duck(true);
+  end(engine.spoken[0]!);
+  assert.ok(Math.abs(engine.spoken[1]!.volume - 0.3) < 1e-9);
+  controller.duck(false);
+  end(engine.spoken[1]!);
+  assert.equal(engine.spoken[2]!.volume, 1);
+});
+
 test("when a later part fails, the browser voice continues from there without repeating", async () => {
   const first = audioMock(2);
   const { controller, engine } = setup(async ({ part }) => {
