@@ -186,6 +186,46 @@ test("a spent quota is announced once, then the browser voice takes over silentl
   assert.match(other.state().error, /indisponível\. Usando voz local/, "other failures are reported every time");
 });
 
+// Which voice actually spoke, and why the system voice did when ElevenLabs was expected. The quota notice is shown
+// once, but the reason behind every later fallback stays visible next to the reply.
+test("the interface is told which voice spoke a reply and why the system voice did", async () => {
+  let fail = false;
+  const { controller, engine, state } = setup(async () => {
+    if (fail) throw new RemoteVoiceError("ElevenLabs informou cota esgotada.", "voice_quota");
+    return audioMock(1);
+  });
+  assert.equal(state().spokenBy, null);
+  controller.play("one", "Resposta um.");
+  await setImmediate();
+  assert.equal(state().spokenBy, null, "nothing heard yet");
+  const remote = (controller as unknown as { active: { remote: Audio } }).active.remote;
+  fire(remote, "onplaying");
+  assert.deepEqual(state().spokenBy, { provider: "elevenlabs", reason: "" });
+  fire(remote, "onended");
+  assert.deepEqual(state().spokenBy, { provider: "elevenlabs", reason: "" }, "kept after the reply ends");
+  fail = true;
+  for (const key of ["two", "three"]) {
+    controller.play(key, "Resposta " + key + ".");
+    await setImmediate();
+    engine.spoken.at(-1)!.onstart?.(new Event("start") as SpeechSynthesisEvent);
+    assert.equal(state().spokenBy?.provider, "local");
+    assert.match(state().spokenBy?.reason ?? "", /cota esgotada/, key);
+    end(engine.spoken.at(-1)!);
+  }
+  assert.equal(state().error, "", "the second quota fallback has no notice, but the reason is still shown");
+  // The system voice chosen in the settings is not a fallback.
+  controller.configure({ provider: "local" });
+  controller.play("four", "Resposta quatro.");
+  engine.spoken.at(-1)!.onstart?.(new Event("start") as SpeechSynthesisEvent);
+  assert.deepEqual(state().spokenBy, { provider: "local", reason: "" });
+  // ElevenLabs off on the server (/api/system voice.enabled false): the server's reason.
+  controller.configure({ provider: "elevenlabs" });
+  controller.setRemoteStatus({ enabled: false, issue: "ElevenLabs desativada no servidor." });
+  controller.play("five", "Resposta cinco.");
+  engine.spoken.at(-1)!.onstart?.(new Event("start") as SpeechSynthesisEvent);
+  assert.deepEqual(state().spokenBy, { provider: "local", reason: "ElevenLabs desativada no servidor." });
+});
+
 test("when a later part fails, the browser voice continues from there without repeating", async () => {
   const first = audioMock(2);
   const { controller, engine } = setup(async ({ part }) => {

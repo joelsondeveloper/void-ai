@@ -599,6 +599,11 @@ export function Console() {
     {(error || waiting) && <button className="button" onClick={() => { setError(""); setReload((value) => value + 1); }}>Reconectar</button>}
       </div>;
   // A reply that was not heard says why, next to a way to hear it. Never silence without an explanation.
+  // Which voice spoke the last reply, discreetly, and why it was the system voice when ElevenLabs was the choice.
+  const spokenBy = voiceState?.spokenBy;
+  const voiceSource = spokenBy && <span className="voice-source" aria-live="off">
+    {spokenBy.provider === "elevenlabs" ? "Voz: ElevenLabs" : "Voz: Sistema" + (spokenBy.reason ? " · " + spokenBy.reason : "")}
+  </span>;
   const voiceSkipNotice = voiceState?.skipped && <span className="voice-skip">
     <span role="status">{voiceState.skipped.reason}</span>
     <button type="button" className="button" onClick={() => voice.current?.replay()}>Reproduzir</button>
@@ -628,6 +633,7 @@ export function Console() {
       {inputState?.partial && (micPhase === "listening" || micPhase === "wake" || micPhase === "transcribing") &&
         <span className="voice-partial" aria-live="off">“{inputState.partial}”</span>}
       {voiceState?.skipped && voiceSkipNotice}
+      {voiceSource}
       {inputState?.suggestBrowser && <>
         <span role="status">{localMissesMessage}</span>
         <button type="button" className="button" onClick={() => chooseEngine(true)}>Usar o serviço do navegador</button>
@@ -678,7 +684,7 @@ export function Console() {
         </button>
       </div>
       <span className="sr-only" role="status">{ringLabels[state]} · {micStatus}</span>
-      {!commandOpen && voiceState?.skipped && <div className="voice-skip-focus">{voiceSkipNotice}</div>}
+      {!commandOpen && (voiceState?.skipped || voiceSource) && <div className="voice-skip-focus">{voiceSkipNotice}{voiceSource}</div>}
       {/* The one manual way out of Focus. It asks no model anything. */}
       <button className="focus-enter" type="button" onClick={() => applyLayout({ type: "switch_mode", mode: "workspace" })}>
         <Icon name="workspace"/> Abrir workspace

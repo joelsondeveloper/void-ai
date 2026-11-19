@@ -38,6 +38,8 @@ type VoiceJob = {
   /** Set once the job falls back to the local voice; it stays there. */
   local?: boolean;
   fallback?: string;
+  /** Why the system voice speaks this job when ElevenLabs was the choice (fallback or server off). Shown, even when silent. */
+  why?: string;
 };
 export type VoiceState = {
   enabled: boolean;
@@ -54,6 +56,8 @@ export type VoiceState = {
   remoteIssue: string | null;
   /** The last reply that was not heard and why. The interface shows the reason with a Reproduzir button. */
   skipped: { key: string; reason: string } | null;
+  /** Which voice spoke the last reply that was heard, and why the system voice did when ElevenLabs was expected. */
+  spokenBy: { provider: VoiceProvider; reason: string } | null;
 };
 
 const unavailable = "Nenhuma voz local pt-BR disponível neste dispositivo.";
@@ -109,6 +113,7 @@ export class VoiceController {
       enabled: options.enabled ?? false, provider: remoteSupported && !this.preferLocal ? "elevenlabs" : "local", playingProvider: null,
       localSupported: !!engine, remoteSupported,
       voices: [], voiceURI: "", volume: 1, rate: 1, playback: "idle", error: "", remoteIssue: null, skipped: null,
+      spokenBy: null,
     };
     engine?.addEventListener("voiceschanged", this.refreshVoices);
     this.refreshVoices();
@@ -251,7 +256,8 @@ export class VoiceController {
   private started(job: VoiceJob, provider: VoiceProvider) {
     job.started = true;
     this.autoplayBlocked = false;
-    this.set({ playback: "speaking", playingProvider: provider, ...(this.state.skipped?.key === job.key ? { skipped: null } : {}) });
+    this.set({ playback: "speaking", playingProvider: provider, spokenBy: { provider, reason: provider === "local" ? job.why ?? "" : "" },
+      ...(this.state.skipped?.key === job.key ? { skipped: null } : {}) });
   }
 
   /** "Reproduzir" next to a skipped reply. */
@@ -273,7 +279,11 @@ export class VoiceController {
     this.set({ playback: "pending", playingProvider: null, error: "", ...(job.sample ? {} : { skipped: null }) });
     if (this.state.provider === "elevenlabs" && this.loadRemote && (this.sessionId || job.sample)) {
       void this.playRemote(job, this.loadRemote);
-    } else this.playLocal(job);
+    } else {
+      // Not a fallback when the system voice was chosen; otherwise the server's or the browser's reason.
+      job.why = this.preferLocal ? "" : this.state.remoteIssue ?? "";
+      this.playLocal(job);
+    }
   }
 
   /**
@@ -329,6 +339,7 @@ export class VoiceController {
       // The sentence spoken ahead could not be synthesized (the turn may already be over): wait for the final reply
       // and speak it from its start, still with ElevenLabs, instead of switching the whole reply to the browser voice.
       if (job.ahead && !job.started) { job.restart = job.waiting = true; return; }
+      job.why = reason;
       // A spent quota is announced once; after that the browser's voice takes over without a word.
       const quota = quotaCodes.has(code);
       const notice = quota && this.quotaNoticed ? "" : reason;
