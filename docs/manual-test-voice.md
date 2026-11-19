@@ -78,6 +78,16 @@ Peça respostas que contenham (ou escreva e use "Reproduzir resposta"): "Node v2
 
 Configurações → Voz de saída: mude a velocidade e a voz, clique **Ouvir exemplo**. Esperado: a frase de exemplo com a voz e a velocidade escolhidas, com "VOID" lido como "Vóid". Com a ElevenLabs, o segundo clique não gasta créditos (cache).
 
+## 11. A voz fala toda resposta, ou diz por que não falou
+
+Rode com `VOID_DEBUG_VOICE=1` e o console do navegador aberto (nível "Verbose").
+
+1. Pergunta digitada ("me conta algo curto"). Esperado: a voz fala. No console, `[voz] falar: sim, provedor: elevenlabs, …`. Se não falar, deve aparecer ao lado do indicador uma mensagem com o motivo e **Reproduzir**; anote a mensagem e a linha `falar: não` do console.
+2. Pergunta por voz em mãos livres ("void, me conta algo curto"). Mesmo esperado.
+3. Desmarque "Ativar voz" e pergunte algo. Esperado: "Voz desligada nas Configurações." + **Reproduzir**; o botão fala a resposta.
+4. Com a caixa de som alta e o microfone perto, deixe o Void responder sem falar nada. Se a voz for cortada, deve aparecer "A resposta foi interrompida porque o microfone ouviu fala durante a leitura." + **Reproduzir**: é o eco do próprio áudio disparando o barge-in. Repita com `VOID_BARGE_IN=off` para confirmar.
+5. Recarregue a página e, sem clicar em nada, espere uma resposta chegar (por exemplo, a de uma pergunta enviada em outra aba). Esperado: "O navegador bloqueou a leitura automática." + **Reproduzir**.
+
 ## O que anotar no relatório
 
-Navegador e versão, dispositivo de áudio, motor de reconhecimento, para cada item ok/falhou, e para falhas da escuta a "Última frase reconhecida" do painel ou a linha do console de depuração. Não cole áudio nem transcrições de conversas privadas.
+Navegador e versão, dispositivo de áudio, motor de reconhecimento, para cada item ok/falhou, e para falhas da escuta a "Última frase reconhecida" do painel ou a linha do console de depuração; para falhas da fala, a mensagem mostrada e a linha `[voz] falar: …`. Não cole áudio nem transcrições de conversas privadas.

@@ -68,6 +68,7 @@ export function voiceListeningTests(test, open, assert) {
     await mic.getByText("você poderia me ajudar num projeto void", { exact: true }).waitFor();
     assert.deepEqual(sent, ["você poderia me ajudar num projeto void"]);
     await finishAudio();
+    assert.ok(logs.some((line) => /\[voz\] falar: sim, provedor: local/.test(line)), "speak decision in the debug log");
     await page.clock.fastForward(61_000);
     await mic.getByText(/diga “VOID”/).waitFor();
     // The first alternative misheard the name; the second one has it.
@@ -161,6 +162,8 @@ export function voiceListeningTests(test, open, assert) {
     await page.clock.runFor(500);
     await page.locator('.singularity[data-voice="idle"]').waitFor();
     assert.ok(await page.evaluate(() => window.inputMock.cancelled >= 1), "the voice was cancelled");
+    // The cut reply says why and can be heard again.
+    await mic.locator(".voice-skip").filter({ hasText: /interrompida/ }).getByRole("button", { name: "Reproduzir" }).waitFor();
     await page.evaluate(() => { window.inputMock.level = 0; });
     await page.clock.runFor(2_400);
     await mic.getByText("para, já entendi", { exact: true }).waitFor();

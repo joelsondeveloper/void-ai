@@ -266,5 +266,17 @@ export function voiceTests(test, open, assert, enterWorkspace) {
     await settings.getByRole("button", { name: "Ouvir exemplo" }).click();
     await page.waitForFunction(() => window.speechMock.spoken.at(-1)?.text === "Olá, eu sou o Vóid.");
     assert.deepEqual(await page.evaluate(() => { const { voice, rate } = window.speechMock.spoken.at(-1); return [voice.voiceURI, rate]; }), ["daniel", 1.05]);
+    await end();
+    // A reply that is not spoken says why, with Reproduzir, instead of silence.
+    await settings.getByRole("checkbox", { name: "Ativar voz" }).uncheck();
+    await settings.getByRole("button", { name: "Fechar", exact: true }).click();
+    const before = (await spoken()).length;
+    await push([history, { ...pending, id: "muted", response: "Esta não toca sozinha." }]);
+    const notice = page.locator(".voice-skip").filter({ hasText: "Voz desligada nas Configurações." });
+    await notice.waitFor();
+    assert.equal((await spoken()).length, before);
+    await notice.getByRole("button", { name: "Reproduzir" }).click();
+    await page.waitForFunction(() => window.speechMock.spoken.at(-1)?.text === "Esta não toca sozinha.");
+    await notice.waitFor({ state: "detached" });
   });
 }
