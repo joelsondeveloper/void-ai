@@ -156,6 +156,8 @@ export class VoiceInput {
   private awakeTimer: ReturnType<typeof setInterval> | undefined;
   /** The microphone was paused (stopActive) while awake: when, and whether the tab was hidden. */
   private suspended: { at: number; hidden: boolean } | undefined;
+  /** ui.voiceSleep arrived: end the awake window once the turn is over and the farewell has been spoken. */
+  private sleepPending = false;
   private processing = false;
   private playback = false;
   private audible = false;
@@ -242,7 +244,23 @@ export class VoiceInput {
     if (this.awakeUntil) this.debug("acordado: não (" + reason + ")");
     this.awakeUntil = 0;
     this.suspended = undefined;
+    this.sleepPending = false;
+    if (this.state.mode === "hands-free" && this.state.phase === "listening") this.set({ phase: "wake" });
     this.syncAwake();
+  }
+
+  /**
+   * The model ended the conversation (ui.voiceSleep). The farewell is still to be spoken: the window ends when the turn
+   * is over and VOID has finished speaking. The microphone stays on in hands-free mode, so the wake word still works.
+   */
+  sleepAfterReply() {
+    if (!this.awakeUntil) return;
+    this.sleepPending = true;
+    this.settleSleep();
+  }
+
+  private settleSleep() {
+    if (this.sleepPending && !this.processing && !this.playback) this.sleep("ui.voiceSleep");
   }
 
   /** The countdown the interface shows, to the second. Held (the whole window) while VOID works or speaks. */
@@ -331,8 +349,10 @@ export class VoiceInput {
   setProcessing(processing: boolean) {
     if (processing === this.processing) return;
     this.processing = processing;
-    if (!processing && this.awakeUntil && this.state.mode === "hands-free") this.wake(performance.now() + this.settings.idleMs, "fim do processamento");
-    else this.syncAwake();
+    if (!processing && this.awakeUntil && this.state.mode === "hands-free" && !this.sleepPending) {
+      this.wake(performance.now() + this.settings.idleMs, "fim do processamento");
+    } else this.syncAwake();
+    this.settleSleep();
     this.reconcile();
   }
 
@@ -343,8 +363,10 @@ export class VoiceInput {
     this.audible = playback && audible;
     if (playback === this.playback) return;
     this.playback = playback;
-    if (!playback && this.awakeUntil && this.state.mode === "hands-free") this.wake(performance.now() + this.settings.idleMs, "fim da fala do VOID");
-    else this.syncAwake();
+    if (!playback && this.awakeUntil && this.state.mode === "hands-free" && !this.sleepPending) {
+      this.wake(performance.now() + this.settings.idleMs, "fim da fala do VOID");
+    } else this.syncAwake();
+    this.settleSleep();
     this.reconcile(playback ? 0 : 350);
   }
 
@@ -565,7 +587,8 @@ export class VoiceInput {
     capture.monitoring = false;
     this.playback = this.audible = false;
     clearTimeout(this.resumeTimer);
-    // Talking over a reply is talking to VOID: no wake word needed for what follows.
+    // Talking over a reply is talking to VOID: no wake word needed for what follows, even over a farewell.
+    this.sleepPending = false;
     this.wake(now + this.settings.idleMs, "barge-in");
     capture.startedAt ||= now;
     capture.lastSound = now;

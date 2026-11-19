@@ -110,3 +110,33 @@ test("when the window ends VOID says so, goes back to waiting for its name, and 
   assert.equal(await h.say("fora da janela"), false);
   assert.deepEqual(h.sent, ["dentro da janela"]);
 });
+
+// ui.voiceSleep: the model understood that the user wants to stop. The farewell is heard to the end, then VOID waits
+// for its name again; the microphone stays open in hands-free mode, so the wake word still works.
+test("ui.voiceSleep: after the farewell is spoken VOID goes back to its name, with the microphone still open", async (t) => {
+  const debug: string[] = [];
+  const h = voiceInputHarness(t, { debug });
+  await awake(h);
+  h.input.setProcessing(true);
+  h.input.sleepAfterReply();
+  assert.ok(h.state().awakeMs > 0, "still awake while the turn ends");
+  h.input.setPlayback(true, true);
+  h.input.setProcessing(false);
+  await until(() => h.state().phase === "barge", "the farewell playing");
+  assert.ok(h.state().awakeMs > 0, "still awake during the farewell");
+  h.input.setPlayback(false);
+  await until(() => h.state().phase === "wake" && RecognitionMock.current !== null, "waiting for the name again");
+  assert.equal(h.state().mode, "hands-free", "the microphone stays on");
+  assert.equal(h.state().awakeMs, 0);
+  assert.ok(debug.some((line) => /acordado: não \(ui\.voiceSleep\)/.test(line)), debug.join("\n"));
+  assert.equal(await h.say("ainda está aí?"), false, "nothing is sent without the wake word");
+  await h.say("void");
+  assert.equal(await h.say("voltei"), true, "the wake word still works");
+
+  // With the voice off there is no playback: listening ends when the turn ends.
+  h.input.setProcessing(true);
+  h.input.sleepAfterReply();
+  h.input.setProcessing(false);
+  await until(() => h.state().phase === "wake", "asleep without a voice");
+  assert.deepEqual(h.sent, ["voltei"]);
+});

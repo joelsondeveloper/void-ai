@@ -328,7 +328,11 @@ export function Console() {
     if (follow.current && scrollRegion.current) scrollRegion.current.scrollTop = scrollRegion.current.scrollHeight;
   }, [current, optimisticTurn, mode, mobilePane]);
 
-  const receiveUiAction = useEffectEvent((action: UiAction) => { applyLayout(action); });
+  const receiveUiAction = useEffectEvent((action: UiAction) => {
+    // The model ended the conversation: once the farewell is spoken, VOID waits for its name again. Not a layout change.
+    if (action.type === "voice_sleep") { input.current?.sleepAfterReply(); return; }
+    applyLayout(action);
+  });
 
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (mode === "focus" && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
