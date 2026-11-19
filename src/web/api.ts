@@ -19,6 +19,9 @@ export const voiceSample = "Olá, eu sou o VOID. É assim que eu vou ler as resp
 /** Streams audio as it arrives, with backpressure. Errors after the headers close the connection. */
 async function sendAudio(response: Response, audio: VoiceAudio, headers: Record<string, string>, signal: AbortSignal) {
   const iterator = audio.chunks[Symbol.asyncIterator]();
+  // An abort lets go of the audio at once, also while a chunk is still being awaited: the reservation is free then.
+  const letGo = () => void iterator.return?.();
+  signal.addEventListener("abort", letGo, { once: true });
   try {
     response.writeHead(200, { "Content-Type": "audio/mpeg", ...headers, ...(audio.cached ? { "X-Voice-Cache": "hit" } : {}) });
     for (;;) {
@@ -33,6 +36,7 @@ async function sendAudio(response: Response, audio: VoiceAudio, headers: Record<
   } catch {
     response.destroy();
   } finally {
+    signal.removeEventListener("abort", letGo);
     await iterator.return?.();
   }
 }
@@ -172,6 +176,28 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
     }
     return ids;
   };
+  // ElevenLabs takes one synthesis at a time (VoiceCaps.concurrent). The browser asks for the next part as soon as it
+  // cuts the current one (the final reply after the sentence spoken ahead, Reproduzir): the newer request supersedes
+  // the one still streaming and waits for its reservation to close, instead of being refused as voice_usage_limit.
+  let speaking: { abort: AbortController; done: Promise<void> } | undefined;
+  async function exclusiveVoice(abort: AbortController, run: () => Promise<void>) {
+    const previous = speaking;
+    let release!: () => void;
+    const entry = { abort, done: new Promise<void>((resolve) => { release = resolve; }) };
+    speaking = entry;
+    try {
+      if (previous) {
+        previous.abort.abort();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([previous.done, new Promise<void>((resolve) => { timer = setTimeout(resolve, 2_000); })]);
+        clearTimeout(timer);
+      }
+      await run();
+    } finally {
+      release();
+      if (speaking === entry) speaking = undefined;
+    }
+  }
   const subscribers = new Map<string, Set<Response>>();
   const notices = new Map<string, Notice[]>();
   let sequence = 0;
@@ -396,8 +422,10 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
         if (!voice) throw new VoiceError(503, "voice_not_configured", "ElevenLabs sem configuração válida.");
         const abort = new AbortController();
         response.once("close", () => abort.abort());
-        const audio = await voice.stream({ text: speakableText(voiceSample) }, abort.signal);
-        await sendAudio(response, audio, { "X-Voice-Part": "0", "X-Voice-Parts": "1" }, abort.signal);
+        await exclusiveVoice(abort, async () => {
+          const audio = await voice.stream({ text: speakableText(voiceSample) }, abort.signal);
+          await sendAudio(response, audio, { "X-Voice-Part": "0", "X-Voice-Parts": "1" }, abort.signal);
+        });
       } else if (resource === "research") {
         // /api/research, /api/research/:id and /api/research/:id/pin. The vault of web researches: its own store, never the memory.
         const noteId = sessionId;
@@ -530,15 +558,17 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
           const abort = new AbortController();
           if (response.destroyed) return;
           response.once("close", () => abort.abort());
-          const audio = await voice.stream({
-            text,
-            ...(part > 0 ? { previousText: parts[part - 1] } : {}),
-            ...(parts[part + 1] ? { nextText: parts[part + 1] } : {}),
-            previousRequestIds: ids.slice(0, part).filter((item): item is string => !!item),
-          }, abort.signal);
-          ids[part] = audio.requestId;
-          if (abort.signal.aborted) { await audio.chunks[Symbol.asyncIterator]().return?.(); return; }
-          await sendAudio(response, audio, { "X-Voice-Part": String(part), "X-Voice-Parts": String(parts.length) }, abort.signal);
+          await exclusiveVoice(abort, async () => {
+            const audio = await voice.stream({
+              text,
+              ...(part > 0 ? { previousText: parts[part - 1] } : {}),
+              ...(parts[part + 1] ? { nextText: parts[part + 1] } : {}),
+              previousRequestIds: ids.slice(0, part).filter((item): item is string => !!item),
+            }, abort.signal);
+            ids[part] = audio.requestId;
+            if (abort.signal.aborted) { await audio.chunks[Symbol.asyncIterator]().return?.(); return; }
+            await sendAudio(response, audio, { "X-Voice-Part": String(part), "X-Voice-Parts": String(parts.length) }, abort.signal);
+          });
         } else if (subresource === "executions" && id && uuid.test(id)) {
           if (method === "GET" && operation === undefined) json(response, 200, execution(sessionId, id) ?? missing());
           else if (method === "POST" && operation === "action") {

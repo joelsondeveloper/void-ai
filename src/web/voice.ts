@@ -98,10 +98,13 @@ async function readLimited(response: Response, max: number) {
   return Buffer.concat(chunks, size);
 }
 
-async function* limited(response: Response, max: number): AsyncGenerator<Uint8Array> {
+/** `cancel`: stops a read that is still waiting, which a generator's return() cannot do while it is suspended in it. */
+async function* limited(response: Response, max: number, cancel?: AbortSignal): AsyncGenerator<Uint8Array> {
   const reader = response.body?.getReader();
   if (!reader) return;
   let size = 0, done = false;
+  const stop = () => void reader.cancel().catch(() => {});
+  cancel?.addEventListener("abort", stop, { once: true });
   try {
     for (;;) {
       const next = await reader.read();
@@ -111,6 +114,7 @@ async function* limited(response: Response, max: number): AsyncGenerator<Uint8Ar
       yield next.value;
     }
   } finally {
+    cancel?.removeEventListener("abort", stop);
     if (!done) void reader.cancel().catch(() => {});
     reader.releaseLock();
   }
@@ -218,7 +222,8 @@ export function createVoiceService(env: NodeJS.ProcessEnv, send: typeof fetch = 
         throw new Error("Tipo de áudio inválido.");
       }
       const requestId = response.headers.get("request-id")?.trim() ?? "";
-      const source = limited(response, maxAudio);
+      const drop = new AbortController();
+      const source = limited(response, maxAudio, drop.signal);
       // The first chunk arrives before the caller answers its own client: an empty or broken stream is an error here,
       // where the reply can still fall back, and not halfway through playback.
       const first = await source.next();
@@ -232,7 +237,7 @@ export function createVoiceService(env: NodeJS.ProcessEnv, send: typeof fetch = 
         if (closed) return;
         closed = true;
         if (complete) outcome.failed = false;
-        else void source.return(undefined).catch(() => {});
+        else { drop.abort(); void source.return(undefined).catch(() => {}); }
         usage.finishVoice(reservation.id, outcome);
         if (complete) cache.set(id, Buffer.concat(parts), requestIdPattern.test(requestId) ? requestId : null);
       };

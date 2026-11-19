@@ -245,6 +245,37 @@ test("voice API speaks a reply in stitched parts, a short summary over the limit
   assert.equal((await api.get("/api/voice/sample")).status, 404);
 });
 
+// With concurrent=1, a request that arrives while the previous one is still streaming (the browser cut the sentence
+// spoken ahead and asked for the final reply at once) was refused as voice_usage_limit, and the browser fell back to
+// its own voice. The newer request now supersedes the older one and waits for its reservation to close.
+test("voice API: a newer voice request supersedes the one still streaming instead of hitting the concurrency cap", async (t) => {
+  const runtime = demoRuntime();
+  let calls = 0, cancelled = 0;
+  const service = createVoiceService({ ELEVENLABS_API_KEY: "test", ELEVENLABS_VOICE_ID: "Voice" }, async () => {
+    calls++;
+    if (calls > 1) return new Response(new Uint8Array([9]), { headers: { "Content-Type": "audio/mpeg" } });
+    // The first audio never ends by itself: still streaming when the second request arrives.
+    return new Response(new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array([1])); }, cancel() { cancelled++; } }),
+      { headers: { "Content-Type": "audio/mpeg" } });
+  });
+  const api = await serve(runtime, service);
+  t.after(api.close);
+  const path = await api.session();
+  const session = path.split("/").at(-1)!;
+  const id = randomUUID();
+  runtime.conversations.beginTurn(session, id, "Pergunta");
+  runtime.conversations.recordDirect(session, "Pergunta", "Primeira frase. Segunda frase com mais texto para outra parte.", id);
+  const route = path + "/messages/" + id + "/voice";
+  const first = api.post(route, {});
+  for (let i = 0; i < 50 && calls === 0; i++) await setImmediate();
+  for (let i = 0; i < 5; i++) await setImmediate();
+  const second = await api.post(route, { part: 1 });
+  assert.equal(second.status, 200, "not refused as concurrent");
+  assert.deepEqual(new Uint8Array(await second.arrayBuffer()), new Uint8Array([9]));
+  await first;
+  assert.equal(cancelled, 1, "the superseded provider stream was cancelled");
+});
+
 test("voice API sends a safe fallback error without a key and aborts on disconnect", async (t) => {
   for (const configured of [false, true]) {
     const runtime = demoRuntime();
