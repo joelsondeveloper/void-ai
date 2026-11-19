@@ -513,7 +513,7 @@ export class VoiceInput {
           // Waiting for the wake word, any alternative that has it wins; awake, the recognizer's best guess is used.
           const prefix = capture.text.join(" ");
           const text = this.awakeUntil ? alternatives[0]! :
-            alternatives.find((item) => matchWake([prefix, item].filter(Boolean).join(" "), this.listening.wakeWords)) ?? alternatives[0]!;
+            alternatives.find((item) => matchWake([prefix, item].filter(Boolean).join(" "), this.listening.wakeWords, this.listening.wakeMode)) ?? alternatives[0]!;
           // A final transcript is evidence of speech even below the VAD volume threshold.
           // VAD still detects silence; it must not discard valid wake words or quiet commands.
           const now = performance.now();
@@ -523,8 +523,10 @@ export class VoiceInput {
           capture.transcribed = true;
           capture.partial = "";
           this.set({ heard: text });
+          const woke = this.awakeUntil ? undefined : matchWake([prefix, text].filter(Boolean).join(" "), this.listening.wakeWords, this.listening.wakeMode);
           this.debug("final:", JSON.stringify(alternatives[0]), alternatives.length > 1 ? "alternativas: " + JSON.stringify(alternatives.slice(1)) : "",
-            this.awakeUntil ? "(acordado)" : matchWake([prefix, text].filter(Boolean).join(" "), this.listening.wakeWords) ? "wake aceito" : "wake recusado");
+            this.awakeUntil ? "(acordado)" : woke ? "wake aceito" + (woke.position === "inside" ? " no meio da frase (envia a frase inteira)" : "")
+              : "wake recusado (modo " + (this.listening.wakeMode ?? "anywhere") + ")");
         }
         const open = partial.join(" ");
         if (open && open !== capture.partial) {
@@ -532,7 +534,7 @@ export class VoiceInput {
           capture.startedAt ||= now;
           if (!capture.closing) capture.lastSound = now;
           if (!this.awakeUntil && !capture.closing && this.state.phase === "wake" &&
-            matchWake([capture.text.join(" "), open].filter(Boolean).join(" "), this.listening.wakeWords)) {
+            matchWake([capture.text.join(" "), open].filter(Boolean).join(" "), this.listening.wakeWords, this.listening.wakeMode)) {
             // Shown as listening right away; the final result still decides what is sent.
             this.set({ phase: "listening" });
           }
@@ -607,7 +609,7 @@ export class VoiceInput {
   private detectWake(capture: Capture) {
     if (this.awakeUntil) return;
     const text = capture.text.join(" ");
-    const match = matchWake(text, this.listening.wakeWords);
+    const match = matchWake(text, this.listening.wakeWords, this.listening.wakeMode);
     if (!match) return;
     this.awakeUntil = performance.now() + this.settings.idleMs;
     capture.text = match.command ? [match.command] : [];

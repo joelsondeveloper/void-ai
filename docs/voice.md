@@ -6,11 +6,16 @@ O que mudou na voz v2, como funciona e o que dá para configurar. A auditoria qu
 
 ### Palavra de ativação
 
-- **Política:** o wake é a **primeira palavra** do que foi dito, ou a primeira depois de um **cumprimento no início** ("ei", "oi", "olá", "fala", "e aí", "ok", "hey", "alô", "opa"). Palavras inteiras, sem diferenciar acento e maiúsculas. O que vem depois é o comando.
-- Aceitos (padrão): `void, voide, vóide, voy, voyd, boid, boide, boi, voi`. Ex.: "ei vóide, abre o uso" envia "abre o uso"; "void" sozinho só acorda.
-- Recusados: "avoid", "devoide", "o void do TypeScript é estranho", "eu falei void ontem". A palavra no meio de uma frase nunca acorda.
+- **Modo** (`VOID_WAKE_MODE`, padrão `anywhere`):
+  - **No começo** (os dois modos): o wake é a primeira palavra do que foi dito, ou a primeira depois de um **cumprimento no início** ("ei", "oi", "olá", "fala", "e aí", "ok", "hey", "alô", "opa"). O wake (e o cumprimento) sai e **o resto é o comando**: "ei vóide, abre o uso" envia "abre o uso"; "void" sozinho só acorda.
+  - **No meio** (só `anywhere`): uma forma **forte** em qualquer posição acorda e **a frase inteira é enviada, com "void"**: "você poderia me ajudar num projeto void" vai exatamente assim.
+  - `VOID_WAKE_MODE=start` volta à regra antiga: no meio da frase nunca acorda.
+- **Formas fortes** (acordam em qualquer posição no modo `anywhere`): `void, voide, vóide`. **Formas fracas** (palavras reais ou confusões comuns, só no começo ou depois de cumprimento, nos dois modos): `voy, voyd, boid, boide, boi, voi`. "o boi do pasto" nunca acorda; "boi, que horas são" acorda.
+- Sempre palavra inteira, sem diferenciar acento e maiúsculas: "avoid", "avoid isso", "devoide", "voidance" nunca acordam.
+- Vale para resultado parcial (mostra "Escutando" mais cedo) e final (decide o envio), em qualquer das alternativas do reconhecedor. Dentro da janela acordada (inatividade), nada disso é exigido de novo.
+- **Custo do modo `anywhere`:** no modo mãos livres, citar "void" numa conversa perto do microfone ("o void do TypeScript é estranho", "esse projeto void") **passa a enviar a frase** ao Void. Quem fala muito de `void` em código ou tem conversas ao fundo deve usar `VOID_WAKE_MODE=start`.
 - O reconhecedor devolve até **3 alternativas** (`maxAlternatives = 3`). Esperando o wake, vale a primeira alternativa que tiver o wake; já acordado, vale a melhor alternativa.
-- `VOID_WAKE_WORDS` (servidor) **substitui** a lista: separada por vírgula, até 32 entradas de até 32 caracteres; pode ter mais de uma palavra ("hey void"). Vazia ou inválida mantém o padrão.
+- `VOID_WAKE_WORDS` (servidor) **substitui** a lista: separada por vírgula, até 32 entradas de até 32 caracteres; pode ter mais de uma palavra ("hey void"). Vazia ou inválida mantém o padrão. Entradas novas são fortes; as da lista de formas fracas acima continuam fracas.
 - Risco conhecido: "boi" e "voi" são palavras comuns. Uma frase que **começa** com "boi" acorda o Void. Se isso incomodar, tire-os da lista com `VOID_WAKE_WORDS`.
 
 ### Vocabulário
@@ -103,6 +108,7 @@ Configurações → Voz de saída: ativar voz, provedor (ElevenLabs ou voz do si
 | Variável | Onde | Padrão | Efeito |
 | --- | --- | --- | --- |
 | `VOID_WAKE_WORDS` | servidor → navegador | lista padrão | palavras de ativação, separadas por vírgula |
+| `VOID_WAKE_MODE` | servidor → navegador | `anywhere` | `start` só acorda com o wake no começo da frase |
 | `VOID_VOICE_CORRECTIONS` | servidor → navegador | — | correções extras `de=para;de=para` |
 | `VOID_BARGE_IN` | servidor → navegador | `on` | `off` fecha o microfone enquanto o Void fala |
 | `VOID_DEBUG_VOICE` | servidor → navegador | — | `1` liga os traços no console do navegador |

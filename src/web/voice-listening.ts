@@ -8,6 +8,14 @@ import { panelRegistry } from "./ui-contracts.ts";
 
 /** What pt-BR recognizers commonly hear for "Void". VOID_WAKE_WORDS replaces this list. */
 export const defaultWakeWords: readonly string[] = Object.freeze(["void", "voide", "vóide", "voy", "voyd", "boid", "boide", "boi", "voi"]);
+/**
+ * Weak forms: real words or likely mishearings ("boi", "voi"…). They wake only at the start (or after a greeting),
+ * in either mode. Every other wake word is strong: in the "anywhere" mode it wakes at any position.
+ */
+export const weakWakeWords: readonly string[] = Object.freeze(["voy", "voyd", "boid", "boide", "boi", "voi"]);
+/** VOID_WAKE_MODE: "anywhere" (default) also wakes on a strong form in the middle of a sentence; "start" never does. */
+export type WakeMode = "anywhere" | "start";
+export const parseWakeMode = (raw: string | undefined): WakeMode => raw?.trim().toLowerCase() === "start" ? "start" : "anywhere";
 /** A greeting may come before the wake word: "ei void", "e aí void". */
 export const wakeGreetings: readonly string[] = Object.freeze(["ei", "oi", "olá", "fala", "e aí", "eaí", "ok", "okay", "hey", "alô", "opa"]);
 
@@ -23,10 +31,14 @@ export function parseWakeWords(raw: string | undefined): string[] {
 }
 
 export interface WakeMatch {
-  /** What was said after the wake word: the command. May be empty ("void" alone). */
+  /**
+   * What is sent. At the start: what came after the wake word (may be empty: "void" alone). In the middle of a
+   * sentence: the whole sentence, wake word included ("me ajuda num projeto void").
+   */
   command: string;
   wake: string;
   greeting: string | null;
+  position: "start" | "inside";
 }
 
 /** The length in tokens of the longest entry of `list` that starts at token `at`, or 0. */
@@ -39,10 +51,13 @@ function sequenceAt(words: string[], list: string[][], at: number) {
 }
 
 /**
- * The wake policy: the wake word is the first word of the utterance, or the first word after a greeting at the start.
- * Whole words only, accents and case ignored. "avoid", "devoide" and "o void do TypeScript" never wake.
+ * The wake policy. Whole words only, accents and case ignored: "avoid" and "devoide" never wake.
+ * - Any wake word that is the first word of the utterance, or the first after a greeting ("ei void"), wakes; the
+ *   wake word (and greeting) is dropped and the rest is the command.
+ * - In the "anywhere" mode, a strong form (not in weakWakeWords) also wakes in the middle of a sentence, and then the
+ *   whole sentence is the command: "você poderia me ajudar num projeto void" is sent as said.
  */
-export function matchWake(text: string, wakeWords: readonly string[] = defaultWakeWords): WakeMatch | null {
+export function matchWake(text: string, wakeWords: readonly string[] = defaultWakeWords, mode: WakeMode = "anywhere"): WakeMatch | null {
   const found = tokens(text);
   const words = found.map(([word]) => fold(word));
   const wakes = wakeWords.map(phrase).filter((entry) => entry.length);
@@ -55,7 +70,16 @@ export function matchWake(text: string, wakeWords: readonly string[] = defaultWa
       command: text.slice(last.index + last[0].length).replace(/^[\s\p{P}\p{S}]+/u, "").trim(),
       wake: found.slice(start, start + length).map(([word]) => word).join(" "),
       greeting: start ? found.slice(0, start).map(([word]) => word).join(" ") : null,
+      position: "start",
     };
+  }
+  if (mode !== "anywhere") return null;
+  const weak = new Set(weakWakeWords.map((word) => phrase(word).join(" ")));
+  const strong = wakes.filter((entry) => !weak.has(entry.join(" ")));
+  for (let at = 1; at < words.length; at++) {
+    const length = sequenceAt(words, strong, at);
+    if (!length) continue;
+    return { command: text.trim(), wake: found.slice(at, at + length).map(([word]) => word).join(" "), greeting: null, position: "inside" };
   }
   return null;
 }
@@ -191,19 +215,22 @@ export function finalWaitMs(partialPending: boolean): number {
 
 export interface ListeningConfig {
   wakeWords: string[];
+  wakeMode: WakeMode;
   corrections: [string, string][];
   bargeIn: boolean;
   debug: boolean;
 }
 
 export const defaultListening = (): ListeningConfig => ({
-  wakeWords: [...defaultWakeWords], corrections: defaultCorrections.map(([from, to]) => [from, to]), bargeIn: true, debug: false,
+  wakeWords: [...defaultWakeWords], wakeMode: "anywhere", corrections: defaultCorrections.map(([from, to]) => [from, to]),
+  bargeIn: true, debug: false,
 });
 
-/** VOID_WAKE_WORDS, VOID_VOICE_CORRECTIONS, VOID_BARGE_IN=on|off (default on), VOID_DEBUG_VOICE=1. */
+/** VOID_WAKE_WORDS, VOID_WAKE_MODE=anywhere|start, VOID_VOICE_CORRECTIONS, VOID_BARGE_IN=on|off (default on), VOID_DEBUG_VOICE=1. */
 export function listeningConfiguration(env: Readonly<Record<string, string | undefined>>): ListeningConfig {
   return {
     wakeWords: parseWakeWords(env.VOID_WAKE_WORDS),
+    wakeMode: parseWakeMode(env.VOID_WAKE_MODE),
     corrections: parseCorrections(env.VOID_VOICE_CORRECTIONS),
     bargeIn: !/^(?:off|0|false|no)$/i.test(env.VOID_BARGE_IN?.trim() ?? ""),
     debug: env.VOID_DEBUG_VOICE?.trim() === "1",

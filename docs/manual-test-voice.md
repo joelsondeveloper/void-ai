@@ -21,11 +21,14 @@ Com o indicador em "Escuta local · diga “VOID”", diga cada uma, espere a re
 | "Fala Void" (sozinho) | acorda ("Escutando · fale agora"), envia a próxima frase |
 | "E aí Void, abre o uso" | abre o painel de uso |
 | "Ok Void, abre as pesquisas" | abre Pesquisas |
+| "Você poderia me ajudar num projeto void" | envia a frase inteira, com "void", e o Void responde a ela |
+| "Me ajuda void" | envia "Me ajuda void" |
+| "O void do TypeScript é estranho" | envia a frase inteira (modo `anywhere`); com `VOID_WAKE_MODE=start`, nada |
 | "A gente quer avoid isso" | nada |
-| "O void do TypeScript é estranho" | nada |
+| "O boi do pasto" | nada ("boi" é forma fraca: só vale no começo) |
 | conversa de fundo sem "Void" | nada |
 
-Com `VOID_DEBUG_VOICE=1`, o console mostra "wake aceito"/"wake recusado" e as alternativas. Se uma variante sua não acordar, veja o texto bruto e acrescente em `VOID_WAKE_WORDS` (lembre que a variável **substitui** a lista: inclua as padrão que quiser manter).
+Lembre do custo do modo `anywhere`: em mãos livres, falar "void" numa conversa perto do microfone envia a frase. Repita as três primeiras linhas com `VOID_WAKE_MODE=start` e confirme que não acordam. Com `VOID_DEBUG_VOICE=1`, o console mostra "wake aceito" (com "no meio da frase" quando for o caso), "wake recusado (modo …)" e as alternativas. Se uma variante sua não acordar, veja o texto bruto e acrescente em `VOID_WAKE_WORDS` (lembre que a variável **substitui** a lista: inclua as padrão que quiser manter).
 
 ## 2. Frases que cortavam
 
