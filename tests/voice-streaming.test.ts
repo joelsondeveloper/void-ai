@@ -98,6 +98,35 @@ test("streaming hands over the first chunk before the provider finishes, and clo
   usage.close();
 });
 
+// A caller can let go of the audio before reading anything: the request was aborted between the provider's first chunk
+// and the answer to the browser. An async generator's return() before its first next() never runs its body, so a
+// reservation closed only in that body stayed "pending" and refused every request for the 15 s lease.
+test("a caller that lets go before reading the first chunk still closes the reservation and cancels the provider", async () => {
+  let clock = 0;
+  const usage = new ProviderUsage(":memory:", () => clock);
+  let cancelled = 0, calls = 0;
+  const voice = createVoiceService(env, async () => ++calls === 1
+    ? new Response(new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array([1])); }, cancel() { cancelled++; } }),
+      { headers: { "Content-Type": "audio/mpeg" } })
+    : mp3(), () => clock, usage);
+  const abandoned = await voice.stream({ text: "Abandonada." }, signal);
+  await abandoned.chunks[Symbol.asyncIterator]().return?.();
+  assert.equal(usage.report("elevenlabs", []).totals.pending, 0, "no reservation left pending");
+  assert.equal(cancelled, 1, "the provider stream was cancelled");
+  await voice("Logo em seguida.", signal);
+  assert.equal(calls, 2, "the next request is not refused as concurrent");
+  // The same when the caller starts reading and stops before the end.
+  const second = createVoiceService(env, async () => new Response(new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array([2])); } }),
+    { headers: { "Content-Type": "audio/mpeg" } }), () => clock, usage);
+  const partial = await second.stream({ text: "Pela metade." }, signal);
+  const iterator = partial.chunks[Symbol.asyncIterator]();
+  await iterator.next();
+  await iterator.return?.();
+  assert.equal(usage.report("elevenlabs", []).totals.pending, 0);
+  assert.equal((await iterator.next()).done, true, "nothing after return()");
+  usage.close();
+});
+
 test("an empty or oversized stream is an error before playback, never a broken half", async () => {
   for (const response of [
     () => new Response(new ReadableStream({ start(c) { c.close(); } }), { headers: { "Content-Type": "audio/mpeg" } }),
