@@ -49,9 +49,9 @@ class Capture extends EventEmitter {
   response() { return new Response(this.channel.readable, { status: this.statusCode, headers: this.headers }); }
 }
 
-async function serve(runtime: WebRuntime, voice?: ReturnType<typeof createVoiceService>) {
+async function serve(runtime: WebRuntime, voice?: ReturnType<typeof createVoiceService>, voiceLog?: (line: string) => void) {
   const port = 3030;
-  const api = createWebApi(runtime, () => port, voice);
+  const api = createWebApi(runtime, () => port, voice, voiceLog);
   const origin = "http://127.0.0.1:" + port;
   async function dispatch(path: string, method: "GET" | "POST", payload?: object, from?: string, signal?: AbortSignal,
     headers: Record<string, string> = {}) {
@@ -274,6 +274,35 @@ test("voice API: a newer voice request supersedes the one still streaming instea
   assert.deepEqual(new Uint8Array(await second.arrayBuffer()), new Uint8Array([9]));
   await first;
   assert.equal(cancelled, 1, "the superseded provider stream was cancelled");
+});
+
+test("VOID_DEBUG_VOICE=1: the server logs each voice request without the reply's text or the key", async (t) => {
+  const runtime = demoRuntime();
+  let calls = 0;
+  const service = createVoiceService({ ELEVENLABS_API_KEY: "test-secret-key", ELEVENLABS_VOICE_ID: "Voice", VOID_VOICE_DAILY_CHARS: "40" },
+    async () => { calls++; return new Response(new Uint8Array([calls]), { headers: { "Content-Type": "audio/mpeg" } }); });
+  const logs: string[] = [];
+  const api = await serve(runtime, service, (line) => logs.push(line));
+  t.after(api.close);
+  const path = await api.session();
+  const session = path.split("/").at(-1)!;
+  const id = randomUUID();
+  runtime.conversations.beginTurn(session, id, "Pergunta");
+  runtime.conversations.recordDirect(session, "Pergunta", "Primeira frase. Segunda frase com mais texto para outra parte.", id);
+  const route = path + "/messages/" + id + "/voice";
+  assert.equal((await api.post(route, {})).status, 200);
+  assert.equal((await api.post(route, {})).status, 200, "the same part again comes from the cache");
+  assert.equal((await api.post(route, { part: 1 })).status, 429, "over the 40-character daily cap");
+  assert.equal((await api.post(route, { part: 7 })).status, 404);
+  const turn = id.slice(0, 8);
+  assert.match(logs[0] ?? "", new RegExp(`^VOID \\[voz\\] turno=${turn} parte=0 http=200 cache=miss 1º byte=\\d+ ms$`));
+  assert.match(logs[1] ?? "", /parte=0 http=200 cache=hit/);
+  assert.match(logs[2] ?? "", /parte=1 http=429 erro=voice_usage_limit/);
+  assert.match(logs[3] ?? "", /parte=7 http=404 erro=not_found/);
+  assert.equal(logs.length, 4);
+  assert.ok(logs.every((line) => !/Primeira|Segunda|Pergunta|test-secret-key|Voice\b/.test(line)), "no reply text or key: " + logs.join(" | "));
+  // Without VOID_DEBUG_VOICE the runtime gives the API no voice log.
+  assert.equal(demoRuntime().voiceDebug, false);
 });
 
 test("voice API sends a safe fallback error without a key and aborts on disconnect", async (t) => {
