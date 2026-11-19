@@ -199,7 +199,12 @@ export function Console() {
     const controller = browserVoiceInput(setInputState, (text) => submitSpeech(text), () => {
       voicePreference(microphoneSetupKey, "granted");
       setMicrophoneSetup(true);
-    }, () => voice.current?.stop(undefined, "interrupted"));
+    }, {
+      // Barge-in: lower the voice while checking, stop it only when the user really talks over it.
+      duck: (on) => voice.current?.duck(on),
+      stop: () => voice.current?.stop(undefined, "interrupted"),
+      speaking: () => voice.current?.speaking() ?? [],
+    });
     input.current = controller;
     const pause = voiceNumber("void:voice-pause", 2, 0.5, 4);
     const idle = voiceNumber("void:voice-idle", 5, 1, 30);

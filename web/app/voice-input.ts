@@ -1,5 +1,5 @@
 import {
-  applyCorrections, defaultListening, finalWaitMs, matchWake, NoiseGate, pauseFor, utteranceShape, vocabulary, vocabularyBoost,
+  applyCorrections, bargeVerdict, defaultListening, finalWaitMs, matchWake, NoiseGate, pauseFor, utteranceShape, vocabulary, vocabularyBoost,
   type ListeningConfig,
 } from "../../src/web/voice-listening.ts";
 
@@ -73,6 +73,14 @@ async function microphonePermission() {
 /** pauseMs is the ceiling of the adaptive pause: an unfinished sentence waits this long, a finished one less. */
 export type InputSettings = { pauseMs: number; idleMs: number };
 
+/** VOID's voice as barge-in sees it: lower it while checking (duck), stop it (commit), and what it is saying (echo). */
+export interface BargeVoice {
+  duck(on: boolean): void;
+  stop(): void;
+  speaking(): string[];
+}
+const silentVoice: BargeVoice = { duck() {}, stop() {}, speaking: () => [] };
+
 type Capture = {
   stream: MediaStream;
   source: MediaStreamAudioSourceNode;
@@ -101,6 +109,11 @@ type Capture = {
   monitoring: boolean;
   monitorStart: number;
   bargeFrames: number;
+  /**
+   * Sound over VOID's voice (duck): the voice is lowered and recognition runs on the open capture until real words
+   * arrive (commit) or `bargeConfirmMs` passes (restore). `reason`: why nothing committed yet, for the debug log.
+   */
+  barge?: { since: number; reason: string } | undefined;
 };
 
 export class VoiceInput {
@@ -130,8 +143,8 @@ export class VoiceInput {
     private readonly update: (state: InputState) => void,
     private readonly submit: (text: string) => void,
     private readonly authorizeHandsFree: () => void,
-    /** Stops VOID's voice when the user talks over it (barge-in). */
-    private readonly interrupt: () => void = () => {},
+    /** VOID's voice, for barge-in: lowered while checking, stopped when the user really talks over it. */
+    private readonly voice: BargeVoice = silentVoice,
   ) {
     this.set({
       browserSupported: !!speech,
@@ -296,6 +309,7 @@ export class VoiceInput {
       // Keep a short guard interval after stopping output so speaker tails are not transcribed.
       this.resumeTimer = setTimeout(() => {
         if (this.capture !== capture || !capture.monitoring || this.playback || this.processing) return;
+        if (capture.barge) this.restoreBarge(capture, "fim da fala");
         capture.monitoring = false;
         this.reset(capture);
         this.recognize(capture);
@@ -345,6 +359,7 @@ export class VoiceInput {
     const capture = this.capture;
     this.capture = undefined;
     if (!capture) return;
+    if (capture.barge) { capture.barge = undefined; this.voice.duck(false); }
     clearInterval(capture.timer);
     clearTimeout(capture.readyTimer);
     clearTimeout(capture.endTimer);
@@ -442,6 +457,7 @@ export class VoiceInput {
     clearTimeout(capture.readyTimer);
     clearTimeout(capture.endTimer);
     clearTimeout(capture.restartTimer);
+    if (capture.barge) { capture.barge = undefined; this.voice.duck(false); }
     this.detach(capture);
     this.reset(capture);
     capture.monitoring = true;
@@ -450,23 +466,60 @@ export class VoiceInput {
     this.set({ phase: "barge", partial: "" });
   }
 
-  private bargeInto(capture: Capture) {
+  /**
+   * DUCK: sound over VOID's voice. Nothing stops yet: the voice goes down and recognition runs on the open capture.
+   * Only words that would be sent as a message, and are not VOID's own voice, interrupt (commitBarge).
+   */
+  private duck(capture: Capture) {
+    this.debug("barge: duck");
+    capture.barge = { since: performance.now(), reason: "sem palavras" };
+    capture.bargeFrames = 0;
+    this.reset(capture);
+    this.voice.duck(true);
+    this.recognize(capture);
+  }
+
+  /** What was heard over the voice so far: words commit; anything else is kept as the reason for a later restore. */
+  private checkBarge(capture: Capture) {
+    const heard = [...capture.text, capture.partial].filter(Boolean).join(" ");
+    const verdict = bargeVerdict(heard, this.voice.speaking(), this.listening.wakeWords, this.listening.wakeMode);
+    if (verdict.commit) this.commitBarge(capture);
+    else if (capture.barge) capture.barge.reason = verdict.reason;
+  }
+
+  /** COMMIT: the user is talking to VOID. The voice stops and what is being said becomes the next message, no wake word. */
+  private commitBarge(capture: Capture) {
     const now = performance.now();
-    this.debug("interrupção: fala sobre a resposta, parando a voz");
+    this.debug("barge: commit");
+    capture.barge = undefined;
     capture.monitoring = false;
     this.playback = this.audible = false;
     clearTimeout(this.resumeTimer);
     // Talking over a reply is talking to VOID: no wake word needed for what follows.
     this.awakeUntil = now + this.settings.idleMs;
-    this.reset(capture);
-    capture.startedAt = capture.lastSound = now;
+    capture.startedAt ||= now;
+    capture.lastSound = now;
     capture.heardSound = true;
-    this.interrupt();
-    this.recognize(capture);
+    this.set({ phase: "listening" });
+    this.voice.stop();
+  }
+
+  /** RESTORE: no real words in time (noise, echo, nothing). The voice goes back up; nothing is sent. */
+  private restoreBarge(capture: Capture, reason: string) {
+    this.debug("barge: restore (" + reason + ")");
+    capture.barge = undefined;
+    clearTimeout(capture.readyTimer);
+    clearTimeout(capture.restartTimer);
+    this.detach(capture);
+    this.reset(capture);
+    capture.bargeFrames = 0;
+    capture.monitorStart = performance.now();
+    this.voice.duck(false);
+    if (this.state.partial) this.set({ partial: "" });
   }
 
   private recognize(capture: Capture) {
-    if (this.capture !== capture || capture.closing || capture.monitoring || !this.speech) return;
+    if (this.capture !== capture || capture.closing || (capture.monitoring && !capture.barge) || !this.speech) return;
     const local = this.state.engine === "local";
     try {
       const track = capture.stream.getAudioTracks()[0];
@@ -492,7 +545,7 @@ export class VoiceInput {
       recognition.onstart = () => {
         if (capture.recognition !== recognition) return;
         clearTimeout(capture.readyTimer);
-        if (!capture.closing) this.set({ phase: this.awakeUntil ? "listening" : "wake" });
+        if (!capture.closing && !capture.barge) this.set({ phase: this.awakeUntil ? "listening" : "wake" });
       };
       recognition.onresult = ({ resultIndex, results }) => {
         if (this.capture !== capture || capture.recognition !== recognition) return;
@@ -512,7 +565,7 @@ export class VoiceInput {
           if (!alternatives.length) continue;
           // Waiting for the wake word, any alternative that has it wins; awake, the recognizer's best guess is used.
           const prefix = capture.text.join(" ");
-          const text = this.awakeUntil ? alternatives[0]! :
+          const text = this.awakeUntil || capture.barge ? alternatives[0]! :
             alternatives.find((item) => matchWake([prefix, item].filter(Boolean).join(" "), this.listening.wakeWords, this.listening.wakeMode)) ?? alternatives[0]!;
           // A final transcript is evidence of speech even below the VAD volume threshold.
           // VAD still detects silence; it must not discard valid wake words or quiet commands.
@@ -523,7 +576,7 @@ export class VoiceInput {
           capture.transcribed = true;
           capture.partial = "";
           this.set({ heard: text });
-          const woke = this.awakeUntil ? undefined : matchWake([prefix, text].filter(Boolean).join(" "), this.listening.wakeWords, this.listening.wakeMode);
+          const woke = this.awakeUntil || capture.barge ? undefined : matchWake([prefix, text].filter(Boolean).join(" "), this.listening.wakeWords, this.listening.wakeMode);
           this.debug("final:", JSON.stringify(alternatives[0]), alternatives.length > 1 ? "alternativas: " + JSON.stringify(alternatives.slice(1)) : "",
             this.awakeUntil ? "(acordado)" : woke ? "wake aceito" + (woke.position === "inside" ? " no meio da frase (envia a frase inteira)" : "")
               : "wake recusado (modo " + (this.listening.wakeMode ?? "anywhere") + ")");
@@ -541,6 +594,8 @@ export class VoiceInput {
         }
         capture.partial = open;
         if (open !== this.state.partial) this.set({ partial: open });
+        // Over VOID's voice, the words decide: commit or keep waiting. The wake word is not needed there.
+        if (capture.barge) { this.checkBarge(capture); return; }
         this.detectWake(capture);
       };
       const ended = (reason: string) => {
@@ -625,10 +680,14 @@ export class VoiceInput {
     const now = performance.now();
     const loud = capture.gate.observe(rms, now - capture.openedAt);
     if (capture.monitoring) {
+      if (capture.barge) {
+        if (now - capture.barge.since >= this.listening.bargeConfirmMs) this.restoreBarge(capture, capture.barge.reason);
+        return;
+      }
       if (now - capture.monitorStart < bargeGuardMs) { capture.bargeFrames = 0; return; }
       // Over the reply, the bar is higher than for a quiet room: echo cancellation leaves some residue.
       capture.bargeFrames = rms >= Math.max(capture.gate.threshold * 2, 0.025) ? capture.bargeFrames + 1 : 0;
-      if (capture.bargeFrames * frameMs >= bargeSustainMs) this.bargeInto(capture);
+      if (capture.bargeFrames * frameMs >= bargeSustainMs) this.duck(capture);
       return;
     }
     capture.soundFrames = loud ? capture.soundFrames + 1 : 0;
@@ -712,7 +771,7 @@ export class VoiceInput {
 export const localMissesMessage = localMisses;
 
 export function browserVoiceInput(update: (state: InputState) => void, submit: (text: string) => void, authorizeHandsFree: () => void,
-  interrupt?: () => void) {
+  voice?: BargeVoice) {
   const browser = window as Window & { SpeechRecognition?: Speech; webkitSpeechRecognition?: Speech };
-  return new VoiceInput(browser.SpeechRecognition ?? browser.webkitSpeechRecognition, update, submit, authorizeHandsFree, interrupt);
+  return new VoiceInput(browser.SpeechRecognition ?? browser.webkitSpeechRecognition, update, submit, authorizeHandsFree, voice);
 }

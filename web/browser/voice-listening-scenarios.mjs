@@ -144,8 +144,14 @@ export function voiceListeningTests(test, open, assert) {
     assert.deepEqual(sent, ["quero saber o clima e a previsão de amanhã"]);
   });
 
-  test("listening · speaking over VOID stops the reply and listens; its own echo does not", { timeout: 30_000 }, async (t) => {
-    const { page, mic, sent, live, talk } = await listeningPage(t, open);
+  // Barge-in in three states. Sound over the voice only lowers it (duck); words that would be sent and are not VOID's own
+  // voice stop it (commit) and become the next message; anything else gives the volume back after 1.5 s (restore).
+  test("listening · barge-in: noise and VOID's own echo only duck the voice; real words stop it and are sent", { timeout: 40_000 }, async (t) => {
+    const { page, mic, sent, live, talk, logs } = await listeningPage(t, open, { system: { debug: true } });
+    const speaking = page.locator('.singularity[data-voice="speaking"]');
+    const loud = async (ms) => { await page.evaluate(() => { window.inputMock.level = 0.1; }); await page.clock.runFor(ms); };
+    const quiet = async (ms) => { await page.evaluate(() => { window.inputMock.level = 0; }); await page.clock.runFor(ms); };
+    const logged = (pattern) => logs.filter((line) => pattern.test(line)).length;
     await mic.getByRole("button", { name: "Permitir microfone" }).click();
     await mic.getByText(/diga “VOID”/).waitFor();
     await talk("void, me conta uma história");
@@ -155,12 +161,36 @@ export function voiceListeningTests(test, open, assert) {
     assert.equal(constraints.audio.echoCancellation, true);
     // A burst right when playback starts is the speaker's own tail: the guard window ignores it.
     await talk("", { speakMs: 400, after: 600 });
-    await page.locator('.singularity[data-voice="speaking"]').waitFor();
+    await speaking.waitFor();
     assert.deepEqual(sent, ["me conta uma história"]);
-    // Sustained speech past the guard interrupts the reply at once and the next words are a command.
-    await page.evaluate(() => Object.assign(window.inputMock, { pending: "para, já entendi", level: 0.1 }));
-    await page.clock.runFor(500);
+    assert.equal(logged(/barge: duck/), 0, "the guard window ignores the speaker's own first syllables");
+
+    // A noise with no words: duck, then restore. The voice never stops and nothing is sent.
+    await loud(400);
+    assert.ok(await page.evaluate(() => window.inputMock.recognition !== null), "recognition runs over the lowered voice");
+    assert.equal(logged(/\[voz\] barge: duck/), 1);
+    await quiet(1_700);
+    assert.equal(logged(/\[voz\] barge: restore \(sem palavras\)/), 1, logs.join("\n"));
+    assert.equal(await page.evaluate(() => window.inputMock.recognition), null, "recognition off again");
+    await speaking.waitFor();
+    assert.equal(await page.evaluate(() => window.inputMock.cancelled ?? 0), 0);
+
+    // VOID's own sentence heard back (echo): duck, then restore (eco). After a restore the guard window applies again.
+    await loud(1_000);
+    assert.ok(await page.evaluate(() => window.inputMock.recognition !== null), "recognition runs over the lowered voice");
+    await page.evaluate(() => window.inputMock.interim(window.inputMock.spoken.at(-1).text.toUpperCase()));
+    await quiet(1_700);
+    assert.equal(logged(/barge: restore \(eco\)/), 1, logs.join("\n"));
+    await speaking.waitFor();
+    assert.equal(await page.evaluate(() => window.inputMock.cancelled ?? 0), 0, "the echo did not stop the voice");
+    assert.deepEqual(sent, ["me conta uma história"]);
+
+    // Real words over the voice: commit. The voice stops at once and what was said is the next message, no wake word.
+    await loud(1_000);
+    assert.ok(await page.evaluate(() => window.inputMock.recognition !== null), "recognition runs over the lowered voice");
+    await page.evaluate(() => { window.inputMock.pending = "para, já entendi"; window.inputMock.interim("para, já entendi"); });
     await page.locator('.singularity[data-voice="idle"]').waitFor();
+    assert.equal(logged(/barge: commit/), 1);
     assert.ok(await page.evaluate(() => window.inputMock.cancelled >= 1), "the voice was cancelled");
     // The cut reply says why and can be heard again.
     await mic.locator(".voice-skip").filter({ hasText: /interrompida/ }).getByRole("button", { name: "Reproduzir" }).waitFor();
