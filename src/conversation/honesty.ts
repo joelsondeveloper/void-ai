@@ -31,6 +31,17 @@ const sentences = (reply: string) => reply.split(/(?<=[.!?…])\s+/);
 /** True when the reply says something was saved, updated or forgotten in the memory. */
 export const claimsMemoryChange = (reply: string) => sentences(reply).some((sentence) => claims(memoryClaim, sentence));
 
+// "Encerrei a escuta", "desliguei o microfone", "vou parar de te ouvir", "volto a esperar a palavra VOID", "vou descansar":
+// true only when ui.voiceSleep ran in the turn. A verb alone ("encerrei a execução") is not about listening.
+const listeningVerb = new RegExp(start + "(?:encerr(?:ei|ando|ad[oa])|deslig(?:uei|ando|ad[oa])|par(?:ei|ando) de (?:te )?(?:ouvir|escutar)|" +
+  "vou (?:encerrar|desligar|parar de (?:te )?(?:ouvir|escutar))|volt(?:o|ei|ando) a (?:esperar|aguardar)|fico (?:em espera|aguardando))" + boundary, "iu");
+const listeningNoun = new RegExp(start + "(?:escuta|escutar|ouvir|microfone|palavra de ativa[çc][ãa]o|void|modo de espera)" + boundary, "iu");
+const restClaim = new RegExp(start + "(?:vou (?:dormir|descansar|me desligar)|(?:estou|t[ôo]) indo (?:dormir|descansar))" + boundary, "iu");
+
+/** True when the reply says VOID stopped (or is stopping) listening. */
+export const claimsListeningStop = (reply: string) => sentences(reply).some((sentence) =>
+  claims(restClaim, sentence) || (claims(listeningVerb, sentence) && listeningNoun.test(sentence)));
+
 /** True when the reply says something on the screen was opened, closed or switched. */
 export const claimsInterfaceChange = (reply: string) =>
   sentences(reply).some((sentence) => claims(interfaceVerb, sentence) && interfaceNoun.test(sentence));
@@ -63,5 +74,6 @@ export const honesty = Object.freeze({
   memory: "Não consegui gravar isso na memória.",
   secret: "Não guardo esse tipo de dado na memória.",
   interface: "Não consegui fazer isso na interface.",
+  listening: "A escuta continua ligada.",
   research: "Não pesquisei na web nesta resposta.",
 });

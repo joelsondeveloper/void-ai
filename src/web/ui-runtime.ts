@@ -28,6 +28,11 @@ export const uiTools: readonly Omit<ModelTool, "prepare">[] = [
     summary: "Restaura o layout inicial (modo focus), fechando o painel atual.",
     parameters: { type: "object", additionalProperties: false, properties: {} },
     accepts: (value) => isLocalUiToolCall(value) && value.name === "ui.resetLayout" },
+  { name: "ui.voiceSleep", description: "End continuous voice listening: VOID goes back to waiting for its wake word.",
+    example: { name: "ui.voiceSleep", arguments: {} },
+    summary: "Encerra a escuta contínua: o VOID volta a esperar a palavra de ativação.",
+    parameters: { type: "object", additionalProperties: false, properties: {} },
+    accepts: (value) => isLocalUiToolCall(value) && value.name === "ui.voiceSleep" },
   { name: "ui.render", description: "Create, reopen or revise a visual component via AgentRenderer. Arguments: brief, optional key (slug), display (DisplaySchema), revise (boolean). The renderer can request an isolated interactive React component. Network is unavailable.",
     example: { name: "ui.render", arguments: { brief: "User's interface request", key: "component-key" } },
     summary: "Cria, reabre ou revisa um componente visual (tabela, gráfico, formulário, tela) pedido pelo usuário.",
@@ -48,6 +53,9 @@ export class UiRuntimeService {
     if (value.name === "ui.switchMode") return { response: `Modo ${value.arguments.mode === "workspace" ? "Workspace" : "Focus"} ativado.`,
       action: { type: "switch_mode", mode: value.arguments.mode } };
     if (value.name === "ui.resetLayout") return { response: "Layout restaurado.", action: { type: "reset_layout" } };
+    if (value.name === "ui.voiceSleep") {
+      return { response: "Escuta contínua encerrada: o VOID volta a esperar a palavra de ativação.", action: { type: "voice_sleep" } };
+    }
     if (value.name === "ui.openWindow") {
       const panel = value.arguments.component;
       return { response: panelRegistry[panel] + " na tela.", action: { type: "open_panel", panel } };
