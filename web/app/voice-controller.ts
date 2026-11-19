@@ -299,6 +299,8 @@ export class VoiceController {
     const abort = new AbortController();
     job.abort = abort;
     const index = job.index;
+    // Captured now: the final reply may arrive (and clear job.ahead) while this request is still loading.
+    const ahead = job.ahead;
     const fallback = (reason: string, code = "") => {
       if (this.active !== job || abort.signal.aborted || job.local) return;
       job.remote?.dispose();
@@ -314,11 +316,12 @@ export class VoiceController {
     };
     try {
       const playback = await load(this.sessionId, job.key, AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]),
-        { part: index, ...(job.ahead ? { ahead: true } : {}), ...(job.sample ? { sample: true } : {}) });
+        { part: index, ...(ahead ? { ahead: true } : {}), ...(job.sample ? { sample: true } : {}) });
       if (this.active !== job || job.index !== index) { playback.dispose(); return; }
       job.remote?.dispose();
       job.remote = playback;
-      if (playback.parts && !job.ahead) job.remoteParts = playback.parts;
+      // The ahead request only knows its own sentence (1 part): its count never limits the final reply.
+      if (playback.parts && !ahead) job.remoteParts = playback.parts;
       const { audio } = playback;
       audio.volume = this.state.volume;
       audio.playbackRate = this.state.rate;

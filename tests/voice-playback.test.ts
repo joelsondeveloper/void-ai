@@ -78,6 +78,36 @@ test("speaking ahead: the first sentence starts while the reply is written and t
   assert.deepEqual(requests.map(({ part, ahead }) => [part, !!ahead]), [[0, true], [1, false]], "continues with part 1 of the final");
 });
 
+// The ahead request answers X-Voice-Parts: 1 (only the first sentence exists then). When the final reply arrived while
+// that request was still loading, the job was no longer "ahead" by the time the answer came, and the 1 became the
+// count of the whole reply: only the first sentence was spoken.
+test("speaking ahead: a final reply that arrives while the ahead audio is still loading is spoken to the end", async () => {
+  const remotes: Audio[] = [];
+  let answerAhead!: (audio: Audio) => void;
+  const { controller, requests, state } = setup(({ ahead }) => {
+    if (ahead) return new Promise<Audio>((resolve) => { answerAhead = resolve; });
+    const remote = audioMock(2);
+    remotes.push(remote);
+    return Promise.resolve(remote);
+  });
+  controller.observe(snapshot([]));
+  controller.observe(snapshot([turn("t", null)], { turnId: "t", executionId: null, speech: "Primeira frase." }));
+  await setImmediate();
+  controller.observe(snapshot([turn("t", reply)]));
+  const ahead = audioMock(1);
+  answerAhead(ahead);
+  await setImmediate();
+  fire(ahead, "onplaying");
+  fire(ahead, "onended");
+  await setImmediate();
+  assert.deepEqual(requests.map(({ part, ahead: early }) => [part, !!early]), [[0, true], [1, false]], "goes on with part 1 of the final");
+  fire(remotes[0]!, "onplaying");
+  assert.equal(state().playback, "speaking");
+  fire(remotes[0]!, "onended");
+  assert.equal(state().playback, "idle", "the reply's two parts were spoken");
+  assert.equal(requests.length, 2);
+});
+
 test("speaking ahead stops and starts over when the final reply begins differently", async () => {
   const remotes: Audio[] = [];
   const { controller, requests } = setup(async () => { const remote = audioMock(); remotes.push(remote); return remote; });
