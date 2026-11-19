@@ -248,7 +248,15 @@ export function Console() {
       rate: voiceNumber("void:voice-rate", 1, 0.75, 1.5),
     });
     voice.current = controller;
-    return () => { controller?.dispose(); voice.current = undefined; };
+    // A reply the browser refused to autoplay plays on the first click or key anywhere, inside that gesture.
+    const unlock = () => voice.current?.unlock();
+    window.addEventListener("pointerdown", unlock, true);
+    window.addEventListener("keydown", unlock, true);
+    return () => {
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+      controller?.dispose(); voice.current = undefined;
+    };
   }, []);
 
   useEffect(() => {
@@ -692,7 +700,7 @@ export function Console() {
           <p className="muted" role="status" key={notice.id}>{notice.text}</p>)}
         {latest && reply && !activeTurnId && <details className="focus-reply"><summary>Última resposta</summary>
           <p className="prewrap">{reply}</p>
-          {voiceState?.enabled && <button className="button" type="button" onClick={() => voice.current?.play(latest.id, reply)}>
+          {voiceState?.enabled && <button className="button" type="button" onClick={() => voice.current?.play(latest.id, reply, true)}>
             Reproduzir resposta
           </button>}
         </details>}
@@ -759,7 +767,7 @@ export function Console() {
                     {voiceState && reply && <button type="button" className="button reply-play"
                       disabled={!voiceState.enabled || voiceState.volume === 0 ||
                         (voiceState.provider === "local" && !voiceState.voices.length)}
-                      onClick={() => voice.current?.play(turn.id, reply)}>Reproduzir resposta</button>}
+                      onClick={() => voice.current?.play(turn.id, reply, true)}>Reproduzir resposta</button>}
                   </div>}
                   {/* What the turn changed in the memory stays under the answer. It arrives after the reply is recorded. */}
                   {current.notices.filter((notice) => notice.turnId === turn.id && notice.type === "memory").map((notice) =>

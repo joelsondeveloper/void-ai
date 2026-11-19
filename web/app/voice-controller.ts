@@ -86,6 +86,11 @@ export class VoiceController {
   private preferLocal: boolean;
   /** The quota notice is shown once; later quota fallbacks are silent. */
   private quotaNoticed = false;
+  /**
+   * The browser refused to play without a gesture (NotAllowedError, "not-allowed"). Set only by a real refusal, never
+   * guessed beforehand: until the next click or key (unlock()), replies are not tried again, only offered.
+   */
+  private autoplayBlocked = false;
   /** The reply behind state.skipped, for replay(). */
   private skippedSource: { key: string; source: string } | undefined;
   /** VOID_DEBUG_VOICE=1: one line per decision, in this browser's console. */
@@ -95,7 +100,7 @@ export class VoiceController {
     private readonly utterance: (text: string) => SpeechSynthesisUtterance,
     private readonly update: (state: VoiceState) => void,
     private readonly loadRemote?: LoadRemoteVoice,
-    private readonly options: { enabled?: boolean; preferLocal?: boolean; waitForServer?: boolean; canPlay?: () => boolean;
+    private readonly options: { enabled?: boolean; preferLocal?: boolean; waitForServer?: boolean;
       debug?: (line: string) => void } = {}) {
     const remoteSupported = !!loadRemote && !options.waitForServer;
     this.preferLocal = !!options.preferLocal;
@@ -198,7 +203,7 @@ export class VoiceController {
   /** The first sentence of a reply still being written (see MainAgent firstSpeakable). */
   private speakAhead(key: string, speech: string) {
     const reason = !this.state.enabled ? reasons.disabled : this.state.volume === 0 ? reasons.muted
-      : this.active ? "outra resposta ainda está tocando" : this.options.canPlay?.() === false ? blocked : "";
+      : this.active ? "outra resposta ainda está tocando" : this.autoplayBlocked ? blocked : "";
     const text = reason ? "" : speakableText(speech);
     if (reason || !text) {
       this.decide(false, reason || reasons.empty, "primeira frase antecipada");
@@ -219,7 +224,7 @@ export class VoiceController {
     if (!force && !this.state.enabled) { this.skip(key, source, reasons.disabled); return; }
     const current = this.active;
     if (current?.key === key && current.ahead) { current.source = source; this.continueWith(current, text); return; }
-    if (!force && this.options.canPlay?.() === false) {
+    if (!force && this.autoplayBlocked) {
       this.set({ error: blocked });
       this.skip(key, source, blocked);
       return;
@@ -231,6 +236,22 @@ export class VoiceController {
     this.stop();
     this.decide(true, force ? "pedido do usuário" : "resposta final");
     this.begin({ key, source, parts: voiceParts(text), index: 0, ahead: false });
+  }
+
+  /** The first click or key on the page: a reply the browser refused to autoplay is played now, inside the gesture. */
+  unlock() {
+    if (!this.autoplayBlocked) return;
+    this.autoplayBlocked = false;
+    const job = this.active;
+    if (job?.retry && this.state.playback === "blocked") job.retry();
+    else if (this.skippedSource && this.state.skipped?.reason === blocked) this.replay();
+  }
+
+  /** Playback started: autoplay is allowed, and a notice about this reply no longer applies. */
+  private started(job: VoiceJob, provider: VoiceProvider) {
+    job.started = true;
+    this.autoplayBlocked = false;
+    this.set({ playback: "speaking", playingProvider: provider, ...(this.state.skipped?.key === job.key ? { skipped: null } : {}) });
   }
 
   /** "Reproduzir" next to a skipped reply. */
@@ -327,8 +348,7 @@ export class VoiceController {
       audio.playbackRate = this.state.rate;
       audio.onplaying = () => {
         if (this.active !== job || job.remote !== playback) return;
-        job.started = true;
-        this.set({ playback: "speaking", playingProvider: "elevenlabs" });
+        this.started(job, "elevenlabs");
       };
       audio.onended = () => { if (job.remote === playback) this.next(job); };
       audio.onerror = () => {
@@ -344,6 +364,7 @@ export class VoiceController {
         catch (error) {
           if (this.active !== job || job.remote !== playback) return;
           if (error instanceof DOMException && error.name === "NotAllowedError") {
+            this.autoplayBlocked = true;
             job.retry = () => void play();
             this.set({ playback: "blocked", error: blocked });
             this.skip(job.key, job.source, blocked);
@@ -397,12 +418,12 @@ export class VoiceController {
       const current = () => this.active === job && job.utterance === utterance;
       utterance.onstart = () => {
         if (!current()) return;
-        job.started = true;
-        this.set({ playback: "speaking", playingProvider: "local" });
+        this.started(job, "local");
       };
       utterance.onend = () => { if (current()) this.next(job); };
       utterance.onerror = (event) => {
         if (!current()) return;
+        if (event.error === "not-allowed") this.autoplayBlocked = true;
         const reason = event.error === "not-allowed" ? blocked : "O navegador não conseguiu reproduzir esta resposta.";
         this.finish(job, [job.fallback, reason].filter(Boolean).join(" "));
       };
@@ -456,7 +477,7 @@ export function browserVoice(update: (state: VoiceState) => void, enabled: boole
   if (!local && !remote) return;
   return new VoiceController(local ? engine : undefined, (text) => new window.SpeechSynthesisUtterance(text), update,
     remote ? loadElevenLabs : undefined,
-    { enabled, preferLocal, waitForServer: true, canPlay: () => navigator.userActivation?.hasBeenActive ?? true });
+    { enabled, preferLocal, waitForServer: true });
 }
 
 async function loadElevenLabs(sessionId: string, turnId: string, signal: AbortSignal, request: RemoteRequest): Promise<RemotePlayback> {
