@@ -184,6 +184,9 @@ export function Console() {
   const audioStatus = speaking ? "Falando" : playing ? "Preparando áudio"
     : audioBlocked ? "Reproduza a resposta para ouvir" : "";
   const voiceIssue = inputState?.error || voiceState?.error;
+  // Awake after "void": everything said is sent, without the wake word, until the countdown ends.
+  const awakeSeconds = micMode === "hands-free" ? Math.ceil((inputState?.awakeMs ?? 0) / 1000) : 0;
+  const awakeLabel = awakeSeconds > 0 ? "Ouvindo · " + Math.floor(awakeSeconds / 60) + ":" + String(awakeSeconds % 60).padStart(2, "0") : "";
   const micIdle = !micBlocked && !playing && (!sessionId || !!current);
   const canListen = micReady && micIdle;
   const canRequestMic = !!inputState?.browserSupported && !captureIssue && inputState.status !== "checking";
@@ -207,7 +210,8 @@ export function Console() {
     });
     input.current = controller;
     const pause = voiceNumber("void:voice-pause", 2, 0.5, 4);
-    const idle = voiceNumber("void:voice-idle", 5, 1, 30);
+    // At least 5 minutes awake after "void": an older, shorter saved value goes back to the default.
+    const idle = voiceNumber("void:voice-idle", 5, 5, 30);
     const preference = voicePreference(handsFreeKey);
     setHandsFree(preference !== "off");
     if (preference == null) voicePreference(handsFreeKey, "on");
@@ -516,7 +520,7 @@ export function Console() {
       setVoicePause(value); voicePreference("void:voice-pause", String(value));
       input.current?.configure({ pauseMs: value * 1_000, idleMs: voiceIdle * 60_000 });
     }}/><span>{voicePause.toLocaleString("pt-BR")} s</span></label>
-      <label>Inatividade <input type="range" min="1" max="30" step="1" value={voiceIdle}
+      <label>Inatividade <input type="range" min="5" max="30" step="1" value={voiceIdle}
     onChange={(event) => {
       const value = event.target.valueAsNumber;
       setVoiceIdle(value); voicePreference("void:voice-idle", String(value));
@@ -635,6 +639,7 @@ export function Console() {
     </form>
     <div className="voice-indicator">
       <span role="status">{[micStatus, engineStatus, audioStatus].filter(Boolean).join(" · ")}</span>
+      {awakeLabel && <span className="voice-awake" aria-live="off">{awakeLabel}</span>}
       {inputState?.partial && (micPhase === "listening" || micPhase === "wake" || micPhase === "transcribing") &&
         <span className="voice-partial" aria-live="off">“{inputState.partial}”</span>}
       {voiceState?.skipped && voiceSkipNotice}

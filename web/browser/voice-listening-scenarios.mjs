@@ -21,7 +21,7 @@ async function listeningPage(t, open, { system, phrases = false } = {}) {
     }
     await page.addInitScript(mockInput);
     await page.addInitScript((phrases) => {
-      localStorage.setItem("void:voice-idle", "1");
+      localStorage.setItem("void:voice-idle", "5");
       if (phrases) window.SpeechRecognitionPhrase = class { constructor(phrase, boost = 1) { this.phrase = phrase; this.boost = boost; } };
       const engine = new EventTarget();
       engine.getVoices = () => [{ name: "Daniel", lang: "pt-BR", voiceURI: "daniel", localService: true }];
@@ -69,13 +69,13 @@ export function voiceListeningTests(test, open, assert) {
     assert.deepEqual(sent, ["você poderia me ajudar num projeto void"]);
     await finishAudio();
     assert.ok(logs.some((line) => /\[voz\] falar: sim, provedor: local/.test(line)), "speak decision in the debug log");
-    await page.clock.fastForward(61_000);
+    await page.clock.fastForward(301_000);
     await mic.getByText(/diga “VOID”/).waitFor();
     // The first alternative misheard the name; the second one has it.
     await talk("boy qual é a boa", { alternatives: ["void qual é a boa"] });
     await mic.getByText("qual é a boa", { exact: true }).waitFor();
     await finishAudio();
-    await page.clock.fastForward(61_000);
+    await page.clock.fastForward(301_000);
     await mic.getByText(/diga “VOID”/).waitFor();
     await talk("ei vóide, conta uma novidade");
     await mic.getByText("conta uma novidade", { exact: true }).waitFor();

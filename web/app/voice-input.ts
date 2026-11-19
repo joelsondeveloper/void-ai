@@ -42,6 +42,15 @@ const bargeGuardMs = 700;
 /** Speech must last this long over the reply to interrupt it. */
 const bargeSustainMs = 280;
 const frameMs = 40;
+/** A recognizer hiccup (a refused start, a dropped connection, quick ends) is retried this many times, later each time. */
+const maxRetries = 3;
+const retryDelayMs = 400;
+/** A pause of the microphone (hidden tab, settings open) longer than this ends the awake window. */
+const hiddenGraceMs = 120_000;
+const clock = (ms: number) => {
+  const seconds = Math.max(0, Math.ceil(ms / 1000));
+  return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+};
 
 export type InputStatus = "checking" | "unavailable" | Pack;
 export type InputPhase = "off" | "starting" | "wake" | "listening" | "transcribing" | "paused" | "barge";
@@ -57,6 +66,11 @@ export type InputState = {
   failure: string;
   /** The local engine keeps returning nothing for real sound: the user may choose the browser engine. */
   suggestBrowser: boolean;
+  /**
+   * What is left of the awake window, to the second; 0 asleep (only the wake word is heard). While VOID works or
+   * speaks the window is held, and this is the whole window.
+   */
+  awakeMs: number;
 };
 type PolicyDocument = Document & {
   permissionsPolicy?: { allowsFeature(feature: string): boolean; features?(): string[] };
@@ -70,8 +84,12 @@ function policyBlocks(feature: string) {
 async function microphonePermission() {
   return (await navigator.permissions?.query({ name: "microphone" as PermissionName }).catch(() => undefined))?.state ?? "unknown";
 }
-/** pauseMs is the ceiling of the adaptive pause: an unfinished sentence waits this long, a finished one less. */
-export type InputSettings = { pauseMs: number; idleMs: number };
+/**
+ * pauseMs is the ceiling of the adaptive pause: an unfinished sentence waits this long, a finished one less. idleMs is
+ * the awake window after the wake word, renewed by each message. hiddenGraceMs: a microphone pause longer than this
+ * (hidden tab, settings open) ends the window (2 minutes by default).
+ */
+export type InputSettings = { pauseMs: number; idleMs: number; hiddenGraceMs?: number };
 
 /** VOID's voice as barge-in sees it: lower it while checking (duck), stop it (commit), and what it is saying (echo). */
 export interface BargeVoice {
@@ -105,6 +123,8 @@ type Capture = {
   transcribed: boolean;
   closing: boolean;
   shortEnds: number;
+  /** Recoverable recognizer failures in a row, without a result in between. */
+  retries: number;
   /** Barge-in watch while VOID speaks: only the volume detector runs, no recognition. */
   monitoring: boolean;
   monitorStart: number;
@@ -120,6 +140,7 @@ export class VoiceInput {
   private state: InputState = {
     status: "checking", packError: "", phase: "off", mode: null, engine: null, browserSupported: false,
     captureIssue: "", permission: "unknown", error: "", code: "", partial: "", heard: "", failure: "", suggestBrowser: false,
+    awakeMs: 0,
   };
   private settings: InputSettings = { pauseMs: 2_000, idleMs: 300_000 };
   private listening: ListeningConfig = defaultListening();
@@ -130,7 +151,11 @@ export class VoiceInput {
   private phrasesUnsupported = false;
   private generation = 0;
   private disposed = false;
+  /** The end of the awake window (performance.now() time), 0 asleep. Only wake() and sleep() change it. */
   private awakeUntil = 0;
+  private awakeTimer: ReturnType<typeof setInterval> | undefined;
+  /** The microphone was paused (stopActive) while awake: when, and whether the tab was hidden. */
+  private suspended: { at: number; hidden: boolean } | undefined;
   private processing = false;
   private playback = false;
   private audible = false;
@@ -197,8 +222,37 @@ export class VoiceInput {
   }
 
   configure(settings: InputSettings) {
-    if (this.awakeUntil && this.state.mode === "hands-free") this.awakeUntil += settings.idleMs - this.settings.idleMs;
+    const previous = this.settings;
     this.settings = settings;
+    if (this.awakeUntil && this.state.mode === "hands-free" && settings.idleMs !== previous.idleMs) {
+      this.wake(this.awakeUntil + settings.idleMs - previous.idleMs, "configuração");
+    } else this.syncAwake();
+  }
+
+  /** Opens or renews the awake window until `until`: everything said is sent, without the wake word. */
+  private wake(until: number, reason: string) {
+    this.awakeUntil = until;
+    this.suspended = undefined;
+    this.debug("acordado: sim, " + clock(until - performance.now()) + " (" + reason + ")");
+    this.syncAwake();
+  }
+
+  /** Ends the awake window: VOID waits for its name again. */
+  private sleep(reason: string) {
+    if (this.awakeUntil) this.debug("acordado: não (" + reason + ")");
+    this.awakeUntil = 0;
+    this.suspended = undefined;
+    this.syncAwake();
+  }
+
+  /** The countdown the interface shows, to the second. Held (the whole window) while VOID works or speaks. */
+  private syncAwake() {
+    const held = this.processing || this.playback;
+    const left = !this.awakeUntil ? 0 : held ? this.settings.idleMs : Math.max(0, this.awakeUntil - performance.now());
+    const awakeMs = Math.ceil(left / 1000) * 1000;
+    if (awakeMs !== this.state.awakeMs) this.set({ awakeMs });
+    if (this.awakeUntil && !this.awakeTimer && !this.disposed) this.awakeTimer = setInterval(() => this.syncAwake(), 1_000);
+    else if (!this.awakeUntil && this.awakeTimer) { clearInterval(this.awakeTimer); this.awakeTimer = undefined; }
   }
 
   /** The server's listening configuration: wake words, corrections, barge-in and debug. */
@@ -209,7 +263,7 @@ export class VoiceInput {
 
   configureFallback(enabled: boolean) {
     this.browserFallback = enabled;
-    if (!enabled && this.state.engine === "browser" && !this.preferBrowser) this.stop();
+    if (!enabled && this.state.engine === "browser" && !this.preferBrowser) this.halt();
   }
 
   /** The user's choice of engine. Switching to the browser engine restarts recognition on the open microphone. */
@@ -220,7 +274,7 @@ export class VoiceInput {
     this.set({ suggestBrowser: false });
     const capture = this.capture;
     if (!this.state.mode) return;
-    if (!this.engine) { this.stop(); return; }
+    if (!this.engine) { this.halt(); return; }
     this.set({ engine: this.engine });
     if (capture && !capture.monitoring) {
       clearTimeout(capture.endTimer);
@@ -255,6 +309,11 @@ export class VoiceInput {
     if (!this.canStart()) return;
     const engine = this.engine;
     if (!engine && mode === "manual") return;
+    const paused = this.suspended;
+    if (paused && performance.now() - paused.at > (this.settings.hiddenGraceMs ?? hiddenGraceMs)) {
+      this.sleep(paused.hidden ? "aba oculta por muito tempo" : "microfone pausado por muito tempo");
+    }
+    this.suspended = undefined;
     try {
       if (engine) {
         // Unlock Web Audio in the click, before waiting for the permission prompt.
@@ -272,7 +331,8 @@ export class VoiceInput {
   setProcessing(processing: boolean) {
     if (processing === this.processing) return;
     this.processing = processing;
-    if (!processing && this.awakeUntil && this.state.mode === "hands-free") this.awakeUntil = performance.now() + this.settings.idleMs;
+    if (!processing && this.awakeUntil && this.state.mode === "hands-free") this.wake(performance.now() + this.settings.idleMs, "fim do processamento");
+    else this.syncAwake();
     this.reconcile();
   }
 
@@ -283,7 +343,8 @@ export class VoiceInput {
     this.audible = playback && audible;
     if (playback === this.playback) return;
     this.playback = playback;
-    if (!playback && this.awakeUntil && this.state.mode === "hands-free") this.awakeUntil = performance.now() + this.settings.idleMs;
+    if (!playback && this.awakeUntil && this.state.mode === "hands-free") this.wake(performance.now() + this.settings.idleMs, "fim da fala do VOID");
+    else this.syncAwake();
     this.reconcile(playback ? 0 : 350);
   }
 
@@ -334,17 +395,26 @@ export class VoiceInput {
       !this.capture && !this.processing && (!this.playback || this.bargeIn);
   }
 
+  /** A pause of the microphone (hidden tab, settings open, another session): the awake window survives a short one. */
   stopActive() {
-    if (this.state.mode) this.stop();
-    else this.generation++;
+    if (this.state.mode) {
+      if (this.awakeUntil) this.suspended = { at: performance.now(), hidden: document.hidden };
+      this.halt();
+    } else this.generation++;
   }
 
+  /** Turns the microphone off and ends the awake window: the user's choice, or an error it cannot recover from. */
   stop(error = "", code = "") {
+    this.halt(error, code);
+    this.sleep(error ? "erro · " + (code || error) : "microfone desligado");
+  }
+
+  /** Turns the microphone off without ending the awake window. */
+  private halt(error = "", code = "") {
     clearTimeout(this.resumeTimer);
     this.release();
     void this.audio?.context.close().catch(() => {});
     this.audio = undefined;
-    this.awakeUntil = 0;
     this.previous = undefined;
     this.set({ phase: "off", mode: null, engine: null, error, code, partial: "" });
   }
@@ -424,7 +494,7 @@ export class VoiceInput {
       source.connect(meter);
       const capture: Capture = { stream, source, meter, samples: new Float32Array(meter.fftSize), gate: new NoiseGate(),
         openedAt: performance.now(), text: [], partial: "", startedAt: 0, lastSound: 0, soundFrames: 0, heardSound: false,
-        transcribed: false, closing: false, shortEnds: 0, monitoring: false, monitorStart: 0, bargeFrames: 0 };
+        transcribed: false, closing: false, shortEnds: 0, retries: 0, monitoring: false, monitorStart: 0, bargeFrames: 0 };
       this.capture = capture;
       for (const track of stream.getTracks()) {
         track.addEventListener("ended", () => {
@@ -441,7 +511,7 @@ export class VoiceInput {
         this.stop("O navegador não conseguiu preparar o áudio. Clique para retomar.", "Web Audio · contexto suspenso");
         return;
       }
-      if (this.state.mode === "manual") this.awakeUntil = performance.now() + 12_000;
+      if (this.state.mode === "manual") this.wake(performance.now() + 12_000, "clique para falar");
       capture.openedAt = performance.now();
       capture.timer = setInterval(() => this.sample(capture), frameMs);
       if (this.playback) this.monitor(capture);
@@ -496,7 +566,7 @@ export class VoiceInput {
     this.playback = this.audible = false;
     clearTimeout(this.resumeTimer);
     // Talking over a reply is talking to VOID: no wake word needed for what follows.
-    this.awakeUntil = now + this.settings.idleMs;
+    this.wake(now + this.settings.idleMs, "barge-in");
     capture.startedAt ||= now;
     capture.lastSound = now;
     capture.heardSound = true;
@@ -540,7 +610,7 @@ export class VoiceInput {
       const seen = new Set<number>();
       const openedAt = performance.now();
       capture.readyTimer = setTimeout(() => {
-        if (capture.recognition === recognition) this.recognitionFailed(capture, "tempo limite", "O reconhecimento demorou para iniciar. Clique para retomar.");
+        if (capture.recognition === recognition) this.recognitionFailed(capture, "tempo limite", "O reconhecimento demorou para iniciar. Clique para retomar.", true);
       }, 8_000);
       recognition.onstart = () => {
         if (capture.recognition !== recognition) return;
@@ -549,6 +619,7 @@ export class VoiceInput {
       };
       recognition.onresult = ({ resultIndex, results }) => {
         if (this.capture !== capture || capture.recognition !== recognition) return;
+        capture.retries = 0;
         const partial: string[] = [];
         for (let i = resultIndex; i < results.length; i++) {
           const result = results[i];
@@ -608,7 +679,7 @@ export class VoiceInput {
         }
         capture.shortEnds = performance.now() - openedAt < 300 ? capture.shortEnds + 1 : 0;
         if (capture.shortEnds >= 3) {
-          this.recognitionFailed(capture, reason, "O reconhecimento encerrou repetidamente. Clique para retomar.");
+          this.recognitionFailed(capture, reason, "O reconhecimento encerrou repetidamente. Clique para retomar.", true);
         } else capture.restartTimer = setTimeout(() => this.recognize(capture), 250);
       };
       recognition.onerror = ({ error }) => {
@@ -631,7 +702,9 @@ export class VoiceInput {
             ? "O navegador bloqueou o reconhecimento de fala " + engine + " após abrir o microfone. Verifique as permissões e políticas do navegador."
             : error === "audio-capture" ? "O reconhecimento perdeu a entrada de áudio. Verifique o dispositivo e tente novamente."
               : error === "network" ? "O serviço de reconhecimento do navegador não respondeu. Verifique a conexão e tente novamente."
-                : "O reconhecimento de fala foi interrompido. Clique para retomar.");
+                : "O reconhecimento de fala foi interrompido. Clique para retomar.",
+        // The browser service drops its connection now and then: start again before giving up.
+        error === "network" && !local);
         if (error === "language-not-supported" && local) void this.checkPack();
       };
       recognition.onend = () => ended("onend");
@@ -640,22 +713,40 @@ export class VoiceInput {
       else recognition.start();
     } catch (error) {
       const name = error instanceof Error ? error.name : "erro desconhecido";
+      // A refused start (InvalidStateError: the previous recognizer was not done yet) is retried; a blocked one is not.
       this.recognitionFailed(capture, "start · " + name, name === "NotAllowedError"
         ? "O navegador bloqueou o reconhecimento de fala após abrir o microfone. Clique para retomar."
-        : "Este navegador não conseguiu iniciar o reconhecimento. Confira as opções em Configurações.");
+        : "Este navegador não conseguiu iniciar o reconhecimento. Confira as opções em Configurações.", name !== "NotAllowedError");
     }
   }
 
-  private recognitionFailed(capture: Capture, reason: string, message: string) {
+  /**
+   * `recoverable`: a hiccup (a refused start, a dropped connection, quick ends, a slow start). It is retried on the same
+   * engine, a little later each time, with the microphone open and the awake window intact. After that, or for any
+   * other failure, the browser engine takes over when allowed; otherwise the microphone stops with the reason.
+   */
+  private recognitionFailed(capture: Capture, reason: string, message: string, recoverable = false) {
     const local = this.state.engine === "local";
     const code = (local ? "reconhecimento local" : "serviço do navegador") + " · " + reason;
+    if (recoverable && capture.retries < maxRetries) {
+      capture.retries++;
+      capture.shortEnds = 0;
+      clearTimeout(capture.readyTimer);
+      clearTimeout(capture.restartTimer);
+      this.detach(capture);
+      this.debug("reconhecimento: " + code + "; tentando de novo (" + capture.retries + "/" + maxRetries + ")");
+      if (capture.closing) { this.finish(capture); return; }
+      capture.restartTimer = setTimeout(() => this.recognize(capture), retryDelayMs * capture.retries);
+      return;
+    }
     if (local && this.browserFallback) {
       clearTimeout(capture.readyTimer);
       clearTimeout(capture.endTimer);
       this.detach(capture);
       this.reset(capture);
-      capture.shortEnds = 0;
-      if (this.state.mode === "hands-free") this.awakeUntil = 0;
+      capture.shortEnds = capture.retries = 0;
+      // Another engine, the same conversation: the awake window stays.
+      this.debug("reconhecimento: " + code + "; trocando para o serviço do navegador");
       this.set({ engine: "browser", phase: "starting", code });
       this.recognize(capture);
     } else this.stop(message, code);
@@ -666,7 +757,7 @@ export class VoiceInput {
     const text = capture.text.join(" ");
     const match = matchWake(text, this.listening.wakeWords, this.listening.wakeMode);
     if (!match) return;
-    this.awakeUntil = performance.now() + this.settings.idleMs;
+    this.wake(performance.now() + this.settings.idleMs, "wake");
     capture.text = match.command ? [match.command] : [];
     this.set({ phase: capture.closing ? "transcribing" : "listening" });
   }
@@ -702,7 +793,7 @@ export class VoiceInput {
       this.endUtterance(capture);
     } else if (!capture.startedAt && this.awakeUntil && now >= this.awakeUntil) {
       if (this.state.mode === "hands-free") {
-        this.awakeUntil = 0;
+        this.sleep("expirou");
         capture.text = [];
         this.set({ phase: "wake" });
       } else this.stop("Nenhuma fala detectada. Clique para falar e tente novamente.");
@@ -739,7 +830,7 @@ export class VoiceInput {
     this.noteMisses(capture, !!key || capture.transcribed);
     if (this.awakeUntil && key && !duplicate) {
       this.previous = { text: key, at: now };
-      this.awakeUntil = now + this.settings.idleMs;
+      this.wake(now + this.settings.idleMs, "mensagem enviada");
       if (this.state.mode === "manual") this.stop();
       this.set({ partial: "" });
       this.submit(text);
