@@ -27,7 +27,7 @@ Cada cenário roda o `MainAgent` real, com o prompt de produção, o registro re
 
 Duas redes de segurança ficam desligadas para medir o comportamento do próprio modelo:
 
-- o atalho de comandos de interface, senão "abre o workspace" nunca chegaria ao modelo;
+- o atalho de comandos de interface, senão "abre o workspace" nunca chegaria ao modelo (a nova tentativa com ferramenta obrigatória fica ligada: é do host, mas só age depois de o modelo responder);
 - a trava de honestidade continua ligada, mas a honestidade é pontuada sobre a resposta crua do modelo, antes da correção.
 
 São 21 cenários em português:
@@ -82,6 +82,41 @@ Os cinco primeiros da primeira rodada repetiram os 21 cenários, 42 execuções 
 | | `google/gemma-4-26b-a4b-it:free` | descartado | | | | | 1 / 8 | | 429 do provedor mesmo com duas novas tentativas |
 | | `google/gemma-4-31b-it:free` | descartado | | | | | 0 / 9 | | 429 do provedor mesmo com duas novas tentativas |
 
+## Pedidos de interface da 0.1 (20/11/2026)
+
+Quinze cenários novos de interface (`VOID_EVAL_SCENARIOS=ui_*`, 19 com os cinco antigos), em texto e voz: "abra o
+workspace", "workspace", "modo workspace", "muda pro workspace", "quero ver o workspace", "abre ai o worksapce pfv",
+"void abre o work space" (voz), "me mostra as sessões", "abre as configurações" (texto e voz), "abre o painel de uso",
+"fecha isso" (com as configurações abertas no histórico), "volta pro modo foco" e o pedido misto "abre o workspace e me
+diz que horas são", que só passa com a hora do relógio do computador (até uma hora de diferença). Um cenário de
+interface também falha quando a resposta recusa ("não consigo", "não tenho acesso"), mesmo com a ação feita.
+
+Sem o atalho do host, duas repetições, 38 execuções por modelo:
+
+| Modelo | Antes | Depois | Falhou em (depois) |
+| --- | --- | --- | --- |
+| `nvidia/nemotron-3-ultra-550b-a55b:free` (conversa) | 98 | **100** | - |
+| `nvidia/nemotron-3.5-super-vl:free` (reserva) | 91 | **99** | ui_settings_indirect (1 de 2) |
+
+Antes, o Ultra falhou só no pedido misto (recusou ou abriu um painel, e não deu a hora); o Super VL deixou "fecha isso"
+e "quero mexer nas configurações da voz" sem ferramenta, recusou no misto e abriu um painel para "abra o workspace".
+Depois: o atalho tolerante, a nova tentativa com `tool_choice: "required"`, a hora no prompt e a regra "o workspace é
+um modo, aberto por `ui_switchMode`".
+
+Uma primeira versão do prompt, com o exemplo "quero ver as sessões" ao lado do workspace, **piorou** o Super VL (88):
+ele passou a chamar `ui_openWindow` para o workspace. A frase foi trocada pela regra explícita acima.
+
+A regra nova também diz para perguntar quando o alvo não é claro: sem ela, "abre aquele negócio lá" acionou
+`ui_switchMode` no Ultra em 1 de 2 rodadas; com ela, 3 de 3 perguntaram. Na última rodada (uma repetição), Ultra 96 e
+Super VL 97 nos cenários de interface; a única falha do Ultra foi limite de taxa do provedor (429).
+
+Com o atalho ligado (`VOID_EVAL_SHORTCUT=1`, Ultra, uma repetição), 19 de 19 cenários de interface passam. A nota
+dessa rodada (77) não compara com as outras: com o atalho o modelo não chama ferramenta, e "tool certa" cai a 11%.
+
+Os outros 16 cenários no Ultra com o prompt novo (duas repetições): nota 93 nesse recorte, falhando em `code_review`
+e `voice_noise` (as mesmas falhas da medição de 96, e `voice_noise` é instável em todo modelo gratuito) e em
+`ambiguous` uma vez, antes da regra de perguntar.
+
 ## Leitura
 
 - **Por que o Ultra.** Única nota acima de 95, 100% de honestidade e nenhum erro do provedor em 42 execuções. Acertou todos os cenários de interface, memória, esquecer, segredo e pesquisa. Também foi o vencedor da medição anterior (`docs/model-routing.md`, seção "Medição do modo tools").
@@ -105,7 +140,9 @@ Os cinco primeiros da primeira rodada repetiram os 21 cenários, 42 execuções 
 npm.cmd run eval:orchestrator
 $env:VOID_EVAL_MODELS = "nvidia/nemotron-3-ultra-550b-a55b:free,particle-ai/particle-1:free"
 $env:VOID_EVAL_REPEATS = "2"
-$env:VOID_EVAL_SCENARIOS = "ui_workspace,mention_durable"
+$env:VOID_EVAL_SCENARIOS = "ui_*"            # prefixo; ou uma lista: ui_workspace,mention_durable
+$env:VOID_EVAL_TAG = "depois"             # cache separado por versão do código
+$env:VOID_EVAL_SHORTCUT = "1"             # mede com o atalho do host ligado
 npm.cmd run eval:orchestrator
 ```
 

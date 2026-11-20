@@ -26,7 +26,7 @@ import type { ProviderDashboard } from "./provider-contracts.js";
 import { createVoiceService, voiceConfiguration } from "./voice.js";
 import { listeningConfiguration } from "./voice-listening.js";
 
-import { interfaceCommand } from "./ui-intents.js";
+import { interfaceCommand, interfaceIntent } from "./ui-intents.js";
 import { UiRuntimeService } from "./ui-runtime.js";
 import { ComponentRegistry } from "./ComponentRegistry.js";
 import { previewPermission } from "./render-contracts.js";
@@ -114,6 +114,8 @@ export function createWebRuntime(options: {
     onCommunicationIssue: (kind) => { console.warn(`VOID web: falha interna (${kind}); a conversa seguiu sem essa parte.`); },
     // Plain interface commands ("abre o workspace") always reach the interface: the host runs them when the model does not.
     shortcut: interfaceCommand,
+    // And when the model answers an interface request without acting, it is asked once more, now required to act.
+    interfaceIntent,
     // Every web research is stored in the vault; follow-ups ("mostra as fontes", "detalha") read it without a model.
     research,
     // With a real model behind it, the memory agent decides what to keep after each turn. MOCK keeps the fixed rules:

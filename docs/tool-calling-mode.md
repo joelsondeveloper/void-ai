@@ -186,4 +186,22 @@ registro (`invokeTool` com o chamador `main-agent`), então não contorna permis
 curta ("Modo Workspace ativado."). Funciona também por voz. O turno é gravado no histórico com a marca de interface, como
 os turnos de interface feitos pelo modelo, o que o mantém fora do chat e do contexto enviado ao modelo.
 
+O atalho tolera os deslizes que apareceram no banco real: erro de digitação nas palavras longas ("worksapce",
+"worskpace", "onfigurações", até duas letras de distância de "workspace" ou "configurações"), a palavra partida pelo
+reconhecimento de voz ("work space"), "aí" logo depois do verbo e "me" na frente dele ("me mostra as sessões").
+Palavras curtas ("uso", "foco") continuam exatas, e uma palavra com interrogação não é corrigida, então "workspace?"
+continua sendo pergunta.
+
+**Rede de segurança quando o modelo não age.** No banco real, 10 de 26 pedidos de interface voltaram como "não consigo",
+quase todos no `nemotron-3.5-super-vl`, a rota de reserva. `interfaceIntent` (`src/web/ui-intents.ts`) reconhece um
+pedido claro de interface também dentro de uma frase maior ("abre o workspace e me diz que horas são") ou educada ("pode
+abrir o workspace?"); pergunta sobre a interface ("como abre o workspace?", "o que é o workspace?"), negação e hipótese
+não contam. Se o modelo responde a um pedido desses em texto, sem nenhuma ação no turno, o host pergunta **uma** vez mais,
+oferecendo só as ferramentas `ui_*` de painel e modo e com `tool_choice: "required"` (`insist` em `runToolLoop`). Se a
+nova tentativa também não chama nada, ou a rota recusa o `required`, a primeira resposta fica, e a trava de honestidade
+corrige uma afirmação de sucesso. A rede só age com duas chamadas sobrando no orçamento do turno.
+
+O prompt do modo tools leva também a data e a hora do relógio do computador, para que "que horas são" não seja
+inventado.
+
 No Focus, um controle discreto **Abrir workspace** no canto da tela entra no workspace sem passar por modelo nenhum.

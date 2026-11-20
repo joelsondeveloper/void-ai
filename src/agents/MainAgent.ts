@@ -106,6 +106,12 @@ export interface MainAgentOptions {
    * instead of the model. The call goes through the registry: only what this channel may run executes.
    */
   shortcut?: (message: string) => { name: string; arguments: unknown } | undefined;
+  /**
+   * True when a message clearly asks for something on the interface, even inside a longer request. When the model
+   * answers such a message in text without touching the interface, the host asks it once more, offering only the
+   * interface tools and requiring a call. If that fails too, the reply stays, and the honesty lock still applies.
+   */
+  interfaceIntent?: (message: string) => boolean;
   routesForEffort?: (effort: ExplicitEffort) => ModelRoutes;
   /**
    * The research vault. With it, every web research is stored, the conversation answers from a short summary, a
@@ -115,7 +121,7 @@ export interface MainAgentOptions {
   research?: ResearchVault;
   /** How long a stored research is reused instead of researching again. Defaults to reuseWindows(process.env). */
   reuse?: ReuseWindows;
-  /** Clock for reuse and age notices (tests). */
+  /** Clock for reuse and age notices, and the date and time the conversation prompt carries (tests). */
   now?: () => number;
   formatProgress?: (event: ProgressEvent, fallback: string) => string;
   onCommunicationIssue?: (kind: "subscriber" | "progress" | "synthesis" | "history" | "memory", executionId?: string) => void | Promise<void>;
@@ -628,7 +634,8 @@ export class MainAgent {
     }
 
     const toolNames = tools.map(({ spec }) => spec.name);
-    const system = chatSystemPrompt(this.persona, { voice, spoken: voice || !!input.spoken, tools: toolNames, today: new Date().toLocaleDateString("sv-SE"),
+    const clock = new Date(now());
+    const system = chatSystemPrompt(this.persona, { voice, spoken: voice || !!input.spoken, tools: toolNames, today: clock.toLocaleDateString("sv-SE"), now: clock,
       ...(memory ? { memory: { block: memoryPrompt, tools: !!memoryTurn } } : {}) });
 
     let draft = "";
@@ -707,6 +714,13 @@ export class MainAgent {
         messages: [{ role: "system", content: system }, ...history, { role: "user", content: message }, ...opening],
         tools, signal, maxIterations: Math.min(this.options.maxToolIterations ?? 6, limits.calls),
         forceFinal: () => budget.remaining <= 1,
+        // An interface request answered without touching the interface gets one retry that must call an interface
+        // tool. Two calls must be left: the retry itself and the final answer after the tool result. Only the panel
+        // and mode operations: a forced call must never author a component or end the listening.
+        ...(this.options.interfaceIntent?.(message) ? { insist: {
+          tools: toolNames.filter((name) => name.startsWith("ui_") && name !== "ui_render" && name !== "ui_voiceSleep"),
+          when: () => actions.length === 0 && budget.remaining >= 2,
+        } } : {}),
         onToolStart: (tool) => { toolStarted = true; show(tool.status ?? `Usando ${tool.label}…`); },
         generate: generateTurn,
         // Listening ended and the model wrote nothing: the host says goodbye instead of failing the turn.

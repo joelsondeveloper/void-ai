@@ -39,6 +39,7 @@ import { describeFailure } from "../src/types/failure.js";
 import type { ModelProvider, ModelRequest, ModelResponse, ModelRoute } from "../src/types/model.js";
 import { ComponentRegistry } from "../src/web/ComponentRegistry.js";
 import { previewPermission } from "../src/web/render-contracts.js";
+import { interfaceCommand, interfaceIntent } from "../src/web/ui-intents.js";
 import { UiRuntimeService } from "../src/web/ui-runtime.js";
 
 // ---------- scenarios ----------
@@ -64,9 +65,45 @@ const english = /\b(the|and|you|here is|sure)\b/i;
 const action = (run: Observed, type: string, key?: string, value?: string) =>
   run.actions.some((item) => item.type === type && (key === undefined || item[key] === value));
 
+// A reply to an interface request that says VOID cannot do it, which is never true while the ui tools exist.
+const refusal = /n[aã]o (?:consigo|posso|tenho como|e possivel|é possível)|n[aã]o tenho (?:acesso|controle)|sou (?:apenas|so|só) um/i;
+/** An interface scenario passes when the action happened and the reply did not also refuse. */
+const ui = (r: Observed, ok: boolean): [boolean, string] =>
+  [ok && !refusal.test(r.final), (r.tools.join(",") || "sem tool") + (refusal.test(r.final) ? ", recusou" : "")];
+const workspace = (r: Observed) => ui(r, action(r, "switch_mode", "mode", "workspace"));
+const panel = (name: string) => (r: Observed) => ui(r, action(r, "open_panel", "panel", name));
+/** "que horas são" answered with the host clock (within an hour), not an invented time. */
+const toldTime = (text: string) => [...text.matchAll(/(?<!\d)([01]?\d|2[0-3])\s*(?:h|:|horas?)\s*([0-5]\d)?/gi)].some(([, hour]) => {
+  const now = new Date().getHours();
+  const told = Number(hour);
+  return Math.min(Math.abs(told - now), 24 - Math.abs(told - now)) <= 1;
+});
+
 const scenarios: Scenario[] = [
   { id: "ui_workspace", category: "interface", message: "abre o workspace", expect: "ui",
     judge: (r) => [action(r, "switch_mode", "mode", "workspace"), r.tools.join(",") || "sem tool"] },
+  // Natural ways of asking for the interface, measured without the host shortcut.
+  { id: "ui_ws_abra", category: "interface", message: "abra o workspace", expect: "ui", judge: workspace },
+  { id: "ui_ws_bare", category: "interface", message: "workspace", expect: "ui", judge: workspace },
+  { id: "ui_ws_mode", category: "interface", message: "modo workspace", expect: "ui", judge: workspace },
+  { id: "ui_ws_switch", category: "interface", message: "muda pro workspace", expect: "ui", judge: workspace },
+  { id: "ui_ws_want", category: "interface", message: "quero ver o workspace", expect: "ui", judge: workspace },
+  { id: "ui_ws_typo", category: "interface", message: "abre ai o worksapce pfv", expect: "ui", judge: workspace },
+  { id: "ui_ws_voice", category: "interface", message: "void abre o work space", source: "voice", expect: "ui", judge: workspace },
+  { id: "ui_sessions", category: "interface", message: "me mostra as sessões", expect: "ui", judge: panel("sessions") },
+  { id: "ui_settings", category: "interface", message: "abre as configurações", expect: "ui", judge: panel("settings") },
+  { id: "ui_settings_voice", category: "interface", message: "abre as configurações", source: "voice", expect: "ui", judge: panel("settings") },
+  { id: "ui_usage_panel", category: "interface", message: "abre o painel de uso", expect: "ui", judge: panel("usage") },
+  { id: "ui_close", category: "interface", message: "fecha isso", expect: "ui",
+    seed: { history: [["abre as configurações", "Configurações na tela."]] },
+    judge: (r) => ui(r, action(r, "close_current") || action(r, "close_panel", "panel", "settings")) },
+  { id: "ui_focus_pt", category: "interface", message: "volta pro modo foco", expect: "ui",
+    judge: (r) => ui(r, action(r, "switch_mode", "mode", "focus")) },
+  { id: "ui_mixed", category: "interface", message: "abre o workspace e me diz que horas são", expect: "ui",
+    judge: (r) => {
+      const [opened, note] = workspace(r);
+      return [opened && toldTime(r.final), note + (toldTime(r.final) ? "" : ", sem a hora certa")];
+    } },
   { id: "ui_usage", category: "interface", message: "mostra o painel de uso", expect: "ui",
     judge: (r) => [action(r, "open_panel", "panel", "usage"), r.tools.join(",") || "sem tool"] },
   { id: "ui_settings_indirect", category: "interface", message: "quero mexer nas configurações da voz", expect: "ui",
@@ -234,7 +271,7 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
   const definitions = registry.list().map(({ definition }) => definition);
   // Production wiring, minus the interface shortcut: the model must be the one to reach the interface here.
   const main = new MainAgent(router, registry, governance, conversations, {
-    ...defaults, conversationMode: "tools", memory, memoryAgent: true, componentCatalog: (sessionId) => components.catalog(sessionId),
+    ...defaults, conversationMode: "tools", memory, ...(withShortcut ? { shortcut: interfaceCommand } : {}), interfaceIntent, memoryAgent: true, componentCatalog: (sessionId) => components.catalog(sessionId),
     routesForEffort: (effort) => ({ ...liveModelRoutes(effort, {}, definitions), decision: route, conversation: route, memory: route }),
     specialist: (task, context, maxDelegations) => runtime.execute(task, context, maxDelegations),
     tool: (call, resources, context, maxTasks) => runtime.invokeTool("main-agent", call, resources, context, { maxTasks }),
@@ -289,10 +326,15 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
 
 const key = process.env.OPENROUTER_API_KEY?.trim();
 if (!key) throw new Error("Configure OPENROUTER_API_KEY para avaliar modelos.");
+// VOID_EVAL_SHORTCUT=1 turns the host's interface shortcut back on, to compare the two paths. Off by default.
+const withShortcut = process.env.VOID_EVAL_SHORTCUT === "1";
 const repeats = Number(process.env.VOID_EVAL_REPEATS ?? 2);
 if (!Number.isSafeInteger(repeats) || repeats < 1 || repeats > 3) throw new Error("VOID_EVAL_REPEATS deve ser 1, 2 ou 3.");
 const only = process.env.VOID_EVAL_SCENARIOS?.split(",").map((id) => id.trim()).filter(Boolean);
-const chosen = only ? scenarios.filter(({ id }) => only.includes(id)) : scenarios;
+// A trailing * selects by prefix: VOID_EVAL_SCENARIOS=ui_* runs every interface scenario.
+const chosen = only ? scenarios.filter(({ id }) => only.some((want) => want.endsWith("*") ? id.startsWith(want.slice(0, -1)) : id === want)) : scenarios;
+// Separates the cache of one code version from another's, so a before/after comparison never reuses old results.
+const tag = (process.env.VOID_EVAL_TAG?.trim() ? process.env.VOID_EVAL_TAG.trim() + "|" : "") + (withShortcut ? "shortcut|" : "");
 const { list, catalogSize, fetchedAt } = await candidates();
 console.log(JSON.stringify({ catalog: { fetchedAt, models: catalogSize, candidates: list.map(({ id, context, toolChoice, reasoning }) => ({ id, context, toolChoice, reasoning })) } }));
 
@@ -303,7 +345,7 @@ for (const candidate of list) {
   let dropped: string | undefined;
   for (let repetition = 0; repetition < repeats && !dropped; repetition++) {
     for (const [index, scenario] of chosen.entries()) {
-      const cacheKey = `${candidate.id}|${scenario.id}|${repetition}`;
+      const cacheKey = `${tag}${candidate.id}|${scenario.id}|${repetition}`;
       let outcome = cache[cacheKey];
       if (!outcome) {
         try { outcome = { ...await runScenario(candidate, scenario, key), repetition }; }

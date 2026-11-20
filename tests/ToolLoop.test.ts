@@ -166,3 +166,49 @@ test("onToolStart reports each tool that actually runs", async () => {
 test("an invalid iteration limit is rejected", async () => {
   await assert.rejects(runToolLoop({ ...base, maxIterations: 0, tools: [], generate: async () => text("x") }), /Invalid tool loop/);
 });
+
+test("insist: a text answer that should have acted is asked once more, offering only the named tools and requiring a call", async () => {
+  const { turns, generate } = scripted(text("Não consigo abrir isso."), calls(ask("c1", "ui_switchMode")), text("Pronto."));
+  const ran: string[] = [];
+  const result = await runToolLoop({ ...base, generate,
+    tools: [tool("ask_dev", async () => "dev"), tool("ui_switchMode", async () => { ran.push("ui"); return "Modo Workspace ativado."; })],
+    insist: { tools: ["ui_switchMode"], when: () => true } });
+  assert.equal(result.content, "Pronto.");
+  assert.deepEqual(ran, ["ui"]);
+  assert.deepEqual(turns.map(({ toolChoice }) => toolChoice), ["auto", "required", "auto"]);
+  assert.deepEqual(turns[1]?.tools.map(({ name }) => name), ["ui_switchMode"]);
+  // The refusal never enters the conversation the model sees afterwards.
+  assert.ok(!turns[2]?.messages.some(({ content }) => content.includes("Não consigo")), "the first answer is dropped");
+});
+
+test("insist happens once: a retry that still calls nothing, calls another tool or fails keeps the first answer", async () => {
+  for (const second of [text("Também não."), calls(ask("c1", "ask_dev")), undefined]) {
+    const turns: ToolLoopTurn[] = [];
+    const result = await runToolLoop({ ...base,
+      tools: [tool("ask_dev", async () => "dev"), tool("ui_switchMode", async () => "ok")],
+      insist: { tools: ["ui_switchMode"], when: () => true },
+      generate: async (turn) => {
+        turns.push(turn);
+        if (turns.length === 1) return text("Primeira resposta.");
+        if (!second) throw new ExecutionError({ category: "invalid_response", message: "tool_choice indisponível", retryable: false });
+        return second;
+      } });
+    assert.equal(result.content, "Primeira resposta.");
+    assert.equal(turns.length, 2, "exactly one retry");
+  }
+});
+
+test("insist is not tried when it does not hold, on the last call, or with none of its tools offered", async () => {
+  const one = scripted(text("Bom dia."));
+  await runToolLoop({ ...base, tools: [tool("ui_switchMode", async () => "ok")], generate: one.generate,
+    insist: { tools: ["ui_switchMode"], when: () => false } });
+  assert.equal(one.turns.length, 1);
+  const last = scripted(text("Bom dia."));
+  await runToolLoop({ ...base, maxIterations: 1, tools: [tool("ui_switchMode", async () => "ok")], generate: last.generate,
+    insist: { tools: ["ui_switchMode"], when: () => true } });
+  assert.equal(last.turns.length, 1);
+  const missing = scripted(text("Bom dia."));
+  await runToolLoop({ ...base, tools: [tool("ask_dev", async () => "dev")], generate: missing.generate,
+    insist: { tools: ["ui_switchMode"], when: () => true } });
+  assert.equal(missing.turns.length, 1);
+});

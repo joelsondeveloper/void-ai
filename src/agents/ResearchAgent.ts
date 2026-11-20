@@ -1,4 +1,4 @@
-import { runToolLoop, type LoopTool } from "../conversation/toolLoop.js";
+import { runToolLoop, type LoopTool, type ToolLoopTurn } from "../conversation/toolLoop.js";
 import { withoutToolEcho } from "../conversation/persona.js";
 import { researchFallbackModels, researchModel } from "../models/modelSelection.js";
 import type { ModelRouter } from "../models/ModelRouter.js";
@@ -188,7 +188,7 @@ export class ResearchAgent implements ExecutableAgent {
     const { calls } = context;
     let modelCalls = 0;
     const maxOutputTokens = route.maxOutputTokens ?? defaultOutputTokens;
-    const ask = async (messages: ModelMessage[], offerTools: boolean, toolChoice: "auto" | "none") => {
+    const ask = async (messages: ModelMessage[], offerTools: boolean, toolChoice: ToolLoopTurn["toolChoice"]) => {
       // The first call is the one the conversation already paid for when it called ask_research. Every other call
       // comes from the same budget and always leaves one call for the conversation's final answer.
       if (modelCalls > 0 && calls && !calls.take(1)) throw new ExecutionError({ category: "budget_exceeded", retryable: false,
