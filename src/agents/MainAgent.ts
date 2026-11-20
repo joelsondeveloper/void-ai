@@ -1,15 +1,21 @@
 import { randomUUID } from "node:crypto";
 import type { ConversationStore, ConversationTurn } from "../conversation/ConversationStore.js";
 import { parseDecision, validateDelegations, type MainDecision } from "../conversation/mainDecision.js";
-import { claimsInterfaceChange, claimsMemoryChange, honestReply, honesty } from "../conversation/honesty.js";
+import { claimsInterfaceChange, claimsListeningStop, claimsMemoryChange, claimsResearch, honestReply, honesty } from "../conversation/honesty.js";
+import { renderSources, stripSourcesSection } from "../research/citations.js";
+import { ageNotice, compactResult, consultTool, evidenceOf, inventedMethod, methodCorrection, noResearchYet, noteEvidence, renderMethod,
+  renderNoteDetails, renderNoteSources, shortenPrompt, sourcesLine, sourcesLinePattern, tooLong, withoutInventedMethod } from "../research/desk.js";
+import { freshnessOf, researchRequest, reuseWindows, vaultCommand, type ResearchRequest, type ReuseWindows, type VaultCommand } from "../research/researchIntent.js";
+import type { ResearchNote, ResearchVault } from "../research/ResearchVault.js";
+import type { ResearchReport } from "../types/research.js";
 import { memoryAgentInput, memoryAgentPrompt, parseMemoryOps, stageMemoryOps, type MemoryOp } from "../conversation/memoryAgent.js";
 import { asksToRemember, extractMemories, stageExtracted } from "../conversation/memoryExtractor.js";
 import { detectSecret } from "../conversation/secrets.js";
 import { memoryLimits, searchTerms, type MemoryStore } from "../conversation/MemoryStore.js";
-import { chatSystemPrompt, decisionMemoryPrompt, ignoreSentinel, memoryBlockFor, resolvePersona, withoutToolEcho,
+import { chatSystemPrompt, decisionMemoryPrompt, draftWithoutCalls, ignoreSentinel, memoryBlockFor, resolvePersona, withoutToolEcho,
   type MemoryBlock } from "../conversation/persona.js";
 import { parseSynthesis, renderResults } from "../conversation/synthesis.js";
-import { runToolLoop } from "../conversation/toolLoop.js";
+import { runToolLoop, writtenCallMessage, type ToolLoopTurn } from "../conversation/toolLoop.js";
 import { callBudget, describeMemoryCommit, memoryTools, operationTools, specialistTools, type CallBudget, type MemoryCommit,
   type MemoryTurn, type SpecialistRunner, type TurnAction } from "../conversation/voidTools.js";
 import type { ExecutionGovernance, PlanningUsage } from "../governance/ExecutionGovernance.js";
@@ -28,10 +34,13 @@ import type { ModelMessage, ModelRequest, ModelRoute, ModelRoutes, ServedModel }
 
 import type { GenerateComponent } from "../web/render-operations.js";
 import { isUiAction, type UiAction } from "../web/ui-contracts.js";
+import { voiceSleepFarewell } from "../web/ui-runtime.js";
 
 export type MainMessage =
   | { type: "ui"; text: string; action: UiAction; executionId?: undefined }
   | { type: "draft"; text: string; executionId?: undefined }
+  /** A spoken turn may start speaking this first sentence while the rest is still being written (see firstSpeakable). */
+  | { type: "speech"; text: string; executionId?: undefined }
   | { type: "generation_warning"; text: string; executionId?: undefined }
   /** What the turn changed in the persistent memory, so the user can see it and correct it. */
   | { type: "memory"; text: string; executionId?: undefined }
@@ -51,6 +60,8 @@ export interface MainRequest {
   sessionId: string;
   message: string;
   source?: "voice";
+  /** The reply will be read aloud (automatic reading is on). Voice turns are always spoken. */
+  spoken?: boolean;
   context: AgentContext;
   effort?: Effort;
   turnId?: string;
@@ -101,9 +112,17 @@ export interface MainAgentOptions {
    * interface tools and requiring a call. If that fails too, the reply stays, and the honesty lock still applies.
    */
   interfaceIntent?: (message: string) => boolean;
-  /** The host clock, for the date and time the conversation prompt carries. */
-  now?: () => Date;
   routesForEffort?: (effort: ExplicitEffort) => ModelRoutes;
+  /**
+   * The research vault. With it, every web research is stored, the conversation answers from a short summary, a
+   * fixed sources line closes the reply, follow-ups ("mostra as fontes", "detalha", "como você pesquisou") are
+   * answered from the vault without a model, and consultar_pesquisa reads it.
+   */
+  research?: ResearchVault;
+  /** How long a stored research is reused instead of researching again. Defaults to reuseWindows(process.env). */
+  reuse?: ReuseWindows;
+  /** Clock for reuse and age notices, and the date and time the conversation prompt carries (tests). */
+  now?: () => number;
   formatProgress?: (event: ProgressEvent, fallback: string) => string;
   onCommunicationIssue?: (kind: "subscriber" | "progress" | "synthesis" | "history" | "memory", executionId?: string) => void | Promise<void>;
 }
@@ -162,6 +181,80 @@ function clampSummary(content: string): string {
 
 function outputLimit(route: number | undefined, budget: number | undefined): number | undefined {
   return route === undefined ? budget : budget === undefined ? route : Math.min(route, budget);
+}
+
+/**
+ * The researcher's source list always reaches the user: when the reply dropped any of its links, the reply's own
+ * list (if it wrote one) is replaced by the one the code built from what was actually opened or returned.
+ */
+export function withResearchSources(reply: string, reports: readonly ResearchReport[]): string {
+  const withSources = reports.filter(({ sources, noteId, reused }) => sources.length > 0 && !noteId && !reused);
+  if (!withSources.length || withSources.every(({ sources }) => sources.every(({ url }) => reply.includes(url)))) return reply;
+  const blocks = withSources.map(({ sources, heading }, index) => renderSources(sources, heading ?? (index === 0 ? "Fontes:" : `Fontes (pesquisa ${index + 1}):`)));
+  return [stripSourcesSection(reply), ...blocks].join("\n\n");
+}
+
+const rewriteWithContent = "O usuário NÃO vê o resultado das ferramentas, só a sua resposta. Reescreva a resposta inteira trazendo você mesmo " +
+  "o conteúdo que importa (o resumo, os números, as conclusões), com os números [n] das fontes. Não diga que algo está acima.";
+const pointsUp = /\b(?:j[áa]\s+)?(?:est[áa]|ficou|veja|vide|confira|conforme|como|segue|leia|mostrei|mostrado|exibido)\s+(?:logo\s+|aqui\s+)?acima\b|\b(?:resumo|resposta|resultado|conte[úu]do|tabela|lista)\s+(?:est[áa]\s+|que\s+est[áa]\s+)?acima\b/iu;
+
+/**
+ * True when a reply written after research carries no content of its own: nearly empty once the source list and
+ * the honesty prefix are set aside, or short and pointing "acima" at tool output the user never sees.
+ */
+export function pointsAtToolOutput(reply: string): boolean {
+  const body = stripSourcesSection(reply).replace(/^Não pesquisei na web nesta resposta\.\s*/u, "").replace(/\s+/g, " ").trim();
+  // "Pronto.", "Feito!": too short to carry anything. A short reply with a number or a citation is an answer.
+  const empty = body.length < 30 && !/\d|\[\d+\]/.test(body);
+  return empty || (body.length < 400 && pointsUp.test(body));
+}
+
+/**
+ * When the network guard refused an address in this turn, the user reads the real cause ("Recusei por segurança:
+ * endereço local ou privado…"), written by the code, even if the reply paraphrased it ("só existe na sua máquina").
+ */
+export function withRefusals(reply: string, reports: readonly ResearchReport[]): string {
+  const missing = [...new Set(reports.flatMap(({ refusals }) => refusals ?? []))].filter((reason) => !reply.includes(reason));
+  return missing.length ? [...missing, reply].join("\n\n") : reply;
+}
+
+/** [n] markers and a source list never stay in the body of a reply that rests on a stored research. */
+function withoutSourcesInBody(reply: string): string {
+  return withoutCodeLines(stripSourcesSection(reply)).replace(/\s*(?:\[\d{1,3}(?:\s*[,;–-]\s*\d{1,3})*\](?!\()|【\d{1,3}】)/g, "")
+    .replace(/[ \t]+([.,;:!?])/g, "$1").replace(/[ \t]{2,}/g, " ").trim();
+}
+
+/**
+ * The lines only the code writes: the sources line and the age notice. Measured live: the model copied the
+ * previous reply's sources line into its own, so the code's line came out twice. They are removed from what the
+ * model writes and from the history it reads.
+ */
+const codeLines = /^[ \t]*(?:Fontes: \d+ · pesquisa de \d{2}\/\d{2}\/\d{4}\.[^\n]*|Esta pesquisa é de há \d+ dias?\. Diga "atualiza" para pesquisar de novo\.)[ \t]*$/gmu;
+function withoutCodeLines(text: string): string {
+  return text.replace(codeLines, "").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** What a stored note looks like as a turn's research report (reused, or read by consultar_pesquisa). */
+function reportFromNote(note: ResearchNote): ResearchReport {
+  return { searches: 0, pagesRead: 0, searchAvailable: note.events.searchAvailable, sources: note.sources, noteId: note.id,
+    summary: note.summary, details: note.details, researchedAt: note.createdAt, sourceCount: note.sources.length, reused: true,
+    evidence: noteEvidence(note) };
+}
+
+/** The short text a reply falls back to: the researcher's summary, never its compact block. */
+const researchFallback = (reports: readonly ResearchReport[]) =>
+  [...new Set(reports.map(({ summary, answer }) => summary ?? answer ?? "").filter(Boolean))].join("\n\n");
+
+/**
+ * The first sentence of a reply that is still being written, when it is complete (more text follows it) and safe to
+ * speak before the turn ends: no claim the honesty lock could rewrite, no markup, no silence marker, no abbreviation cut.
+ */
+export function firstSpeakable(text: string): string | undefined {
+  const sentence = /^\s*([^\n]*?[\p{L}\p{N}][^\n]*?[.!?])(?=\s+\S)/u.exec(text)?.[1]?.trim();
+  if (!sentence || sentence.length > 250 || /^[{[<#|>`*-]/u.test(sentence) || /<ignore/iu.test(sentence)) return;
+  if (/(?:^|\s)(?:Sr|Sra|Srta|Dr|Dra|Prof|etc|ex|aprox|nº|vs)\.$/iu.test(sentence)) return;
+  if (claimsResearch(sentence) || claimsMemoryChange(sentence) || claimsInterfaceChange(sentence) || claimsListeningStop(sentence)) return;
+  return sentence;
 }
 
 function directPreview(content: string): string {
@@ -233,9 +326,19 @@ export class MainAgent {
       // The call still goes through the registry, so only what this channel may run executes.
       const candidate = this.options.tool && tools.length ? this.options.shortcut?.(message) : undefined;
       if (candidate && acceptsTool(candidate)) return this.runShortcut(input, message, candidate, limits, emit);
+      // Follow-ups about the stored research ("mostra as fontes", "detalha", "como você pesquisou") are answered
+      // from the vault by the code, before and instead of any model. "pesquisa de novo" forces a new research.
+      const followUp = this.options.research ? vaultCommand(message) : undefined;
+      let forced: ResearchRequest | undefined;
+      if (followUp && this.options.research) {
+        const handled = this.vaultReply(input, message, followUp, this.options.research, emit);
+        if (handled && "kind" in handled) return handled;
+        forced = handled?.redo;
+      }
       if (this.mode === "tools") {
         try {
-          return await this.converse({ input, message, emit, effort, limits, routes, route: conversationRoute, memoryRoute });
+          return await this.converse({ input, message, emit, effort, limits, routes, route: conversationRoute, memoryRoute,
+            ...(forced ? { forced } : {}) });
         } catch (error) {
           // The conversation model cannot take tools, or the catalog no longer lists it as free (free routes come
           // and go). Nothing was shown yet, so the strict-JSON path can still answer, on the coordinator's own model.
@@ -304,6 +407,9 @@ export class MainAgent {
             ...(input.source === "voice" ? [
               "The latest user message is a speech transcript. Interpret likely recognition errors from context.",
               'Return {"mode":"ignore"} only for clear background speech, filler with no conversational intent, or noise. Short answers and follow-ups can be intentional.',
+            ] : []),
+            ...(input.source === "voice" || input.spoken ? [
+              "The direct response will be read aloud: short sentences, one idea per sentence, no lists, tables, headings, Markdown or emoji; short numbers in words.",
             ] : []),
             "Return JSON only. For a direct answer use {\"mode\":\"direct\",\"response\":\"...\"}.",
             "Interpret the user's intent and conversation context semantically; tool availability is not a keyword match.",
@@ -390,8 +496,9 @@ export class MainAgent {
         signal.throwIfAborted();
         const { response, action } = this.toolOutcome(result);
         const text = await this.closeTurn({ sessionId: input.sessionId, turnId: input.turnId, message, route: memoryRoute, limits, trace,
-          emit, reply: response, acted: !!action });
-        this.conversations.recordDirect(input.sessionId, message, text, input.turnId, planning.servedModel, !!action);
+          emit, reply: response, acted: !!action, slept: action?.type === "voice_sleep" });
+        // voice_sleep is no layout change: the farewell stays a conversation turn, shown and spoken.
+        this.conversations.recordDirect(input.sessionId, message, text, input.turnId, planning.servedModel, !!action && action.type !== "voice_sleep");
         if (action) emit({ type: "ui", text: response, action });
         emit({ type: "final", text });
         return { kind: "direct" };
@@ -455,8 +562,16 @@ export class MainAgent {
    * operations) only when they help; results come back to the same conversation, so the final reply keeps its voice.
    */
   private async converse(c: { input: MainRequest; message: string; emit: Emit; effort: ExplicitEffort;
-    limits: ExecutionLimits; routes: ModelRoutes | undefined; route: ModelRoute; memoryRoute: ModelRoute }): Promise<MainResult> {
+    limits: ExecutionLimits; routes: ModelRoutes | undefined; route: ModelRoute; memoryRoute: ModelRoute;
+    /** A research the user asked for in words ("pesquisa de novo", or a request the detector forced). */
+    forced?: ResearchRequest }): Promise<MainResult> {
     const { input, message, emit, effort, limits, routes, route } = c;
+    const vault = this.options.research;
+    const now = this.options.now ?? Date.now;
+    const windows = this.options.reuse ?? reuseWindows();
+    // An explicit research request, by the user's words: the host runs the research itself, before the first model.
+    const explicit = c.forced ?? (input.source === "voice" && message.length > 400 ? undefined : researchRequest(message));
+    const usedNotes: ResearchNote[] = [];
     const executionId = randomUUID();
     const trace: GenerationTrace = { sessionId: input.sessionId, executionId, effort, role: "decision" };
     const voice = input.source === "voice";
@@ -466,11 +581,14 @@ export class MainAgent {
     const signal = AbortSignal.any([input.context.signal, AbortSignal.timeout(limits.pauseAfterMs ?? toolTurnTimeoutMs)]);
     const warning = input.stream ? setTimeout(() => emit({ type: "generation_warning",
       text: "A geração continua. Você pode interrompê-la pelo botão Parar." }), limits.warnAfterMs) : undefined;
-    const turnContext = (): AgentContext => ({ ...input.context, executionId, sessionId: input.sessionId, signal,
-      ...(routes ? { modelRoutes: routes } : {}) });
+    const research: ResearchReport[] = [];
+    // A specialist with its own loop (the researcher) draws from this turn's budget and reports what it is doing.
+    const researchQuery = explicit?.query ?? message;
+    const turnContext = (): AgentContext => ({ ...input.context, executionId, sessionId: input.sessionId, signal, calls: budget,
+      metadata: { ...input.context.metadata, researchQuery }, onStatus: (text: string) => show(text), ...(routes ? { modelRoutes: routes } : {}) });
 
     const history: ModelMessage[] = this.conversations.history(input.sessionId, this.historyTurns)
-      .map(({ role, content }) => ({ role, content: content.slice(0, 6_000) }));
+      .map(({ role, content }) => ({ role, content: (role === "assistant" ? withoutCodeLines(content) : content).slice(0, 6_000) }));
     const { memory } = this.options;
     // remember only accepts what the user said, so it is grounded in the user's own messages of this conversation.
     const memoryTurn = memory ? memoryTools({ store: memory, sessionId: input.sessionId,
@@ -485,7 +603,7 @@ export class MainAgent {
     const componentGeneration = this.componentGeneration(routes, trace, limits, planning, 0, 0);
     const tools = [
       ...(this.options.specialist ? specialistTools({ agents: this.agents, permissions: input.context.permissions,
-        run: this.options.specialist, context: turnContext, budget, maxDelegations: Math.min(limits.steps, 4), actions }) : []),
+        run: this.options.specialist, context: turnContext, budget, maxDelegations: Math.min(limits.steps, 4), actions, research }) : []),
       ...(runTool ? operationTools({ tools: this.agents.toolCatalog("main-agent", input.context.permissions), actions,
         invoke: (call) => runTool(call, { sessionId: input.sessionId,
           // Interface authoring spends model calls too, so it draws from the same per-turn budget.
@@ -495,10 +613,29 @@ export class MainAgent {
             return componentGeneration(...args);
           } }, turnContext(), limits.steps) }) : []),
       ...(memoryTurn?.tools ?? []),
+      ...(vault ? [consultTool({ vault, sessionId: input.sessionId, onUse: (note) => { usedNotes.push(note); } })] : []),
     ];
+    // A research the model asks for is answered from the vault when the same question was researched recently
+    // enough for its subject (a day for prices and versions, a week for stable subjects). An explicit request only
+    // reuses a note of the last 15 minutes.
+    const askIndex = tools.findIndex(({ spec }) => spec.name === "ask_research");
+    const ask = askIndex >= 0 ? tools[askIndex] : undefined;
+    const reusable = (maxAgeMs: number) => vault?.findReusable(researchQuery, maxAgeMs);
+    const reuse = (note: ResearchNote): string => {
+      research.push(reportFromNote(note));
+      return compactResult({ noteId: note.id, researchedAt: note.createdAt, freshness: note.freshness, summary: note.summary, details: note.details,
+        sourceCount: note.sources.length, reusedAt: now() });
+    };
+    if (ask && vault) {
+      tools[askIndex] = { ...ask, async run(args, signal) {
+        const note = explicit ? undefined : reusable(freshnessOf(researchQuery) === "volatile" ? windows.volatileMs : windows.stableMs);
+        return note ? reuse(note) : ask.run(args, signal);
+      } };
+    }
 
     const toolNames = tools.map(({ spec }) => spec.name);
-    const system = chatSystemPrompt(this.persona, { voice, tools: toolNames, now: (this.options.now ?? (() => new Date()))(),
+    const clock = new Date(now());
+    const system = chatSystemPrompt(this.persona, { voice, spoken: voice || !!input.spoken, tools: toolNames, today: clock.toLocaleDateString("sv-SE"), now: clock,
       ...(memory ? { memory: { block: memoryPrompt, tools: !!memoryTurn } } : {}) });
 
     let draft = "";
@@ -509,27 +646,26 @@ export class MainAgent {
     const show = (text: string) => {
       if (input.stream && text !== draft) { draft = text; lastPreviewAt = performance.now(); emit({ type: "draft", text }); }
     };
+    // Speaking ahead: the first complete sentence of a spoken reply, once, before any tool ran and only when no
+    // honesty lock would touch it. If the final reply starts differently, the browser stops and speaks the final.
+    let toolStarted = false, spokeAhead = false;
+    const speakAhead = (visible: string) => {
+      if (spokeAhead || toolStarted || opening.length || !input.stream || !(voice || input.spoken)) return;
+      const sentence = firstSpeakable(visible);
+      if (!sentence) return;
+      spokeAhead = true;
+      emit({ type: "speech", text: sentence });
+    };
     const preview = (content: string) => {
       // The silence marker of a voice turn must never flash on screen.
       if (voice && ignoreSentinel.startsWith(content.trim())) return;
+      speakAhead(draftWithoutCalls(content, toolNames));
       if (content && draft && performance.now() - lastPreviewAt < 100) return;
       // A call written out as text is dropped from the preview too, while it is still being typed.
-      show(withoutToolEcho(content, toolNames).replace(/\[[^\]\n]*$/, ""));
+      show(draftWithoutCalls(content, toolNames));
     };
 
-    try {
-      const result = await withGenerationTrace(trace, () => runToolLoop({
-        messages: [{ role: "system", content: system }, ...history, { role: "user", content: message }],
-        tools, signal, maxIterations: Math.min(this.options.maxToolIterations ?? 6, limits.calls),
-        forceFinal: () => budget.remaining <= 1,
-        // An interface request answered without touching the interface gets one retry that must call an interface
-        // tool. Two calls must be left: the retry itself and the final answer after the tool result.
-        ...(this.options.interfaceIntent?.(message) ? { insist: {
-          tools: toolNames.filter((name) => name.startsWith("ui_") && name !== "ui_render"),
-          when: () => actions.length === 0 && budget.remaining >= 2,
-        } } : {}),
-        onToolStart: (tool) => show(tool.status ?? `Usando ${tool.label}…`),
-        generate: async (turn) => {
+    const generateTurn = async (turn: Pick<ToolLoopTurn, "messages" | "tools" | "toolChoice">) => {
           if (!budget.take()) throw new ExecutionError({ category: "budget_exceeded", retryable: false,
             message: "O limite de chamadas deste turno foi atingido." });
           const maxOutputTokens = outputLimit(route.maxOutputTokens,
@@ -552,19 +688,109 @@ export class MainAgent {
           servedModel = used.servedModel ?? servedModel;
           if (isModelLabel(response.model)) returnedModel = response.model;
           return response;
-        },
+    };
+
+    // The explicit request: the research result is already in the conversation when the model first speaks.
+    const opening: ModelMessage[] = [];
+    if (explicit && ask) {
+      const recent = explicit.needsContext ? history.slice(-4).map(({ role, content }) => (role === "user" ? "Usuário: " : "VOID: ") + content.slice(0, 600)).join("\n") : "";
+      const taskText = (explicit.query + (recent ? "\n\nContexto recente da conversa (para entender a que o pedido se refere):\n" + recent : "")).slice(0, 5_900);
+      const note = c.forced ? undefined : reusable(windows.explicitMs);
+      let result: string;
+      show(note ? "Lendo a pesquisa guardada…" : ask.status ?? "Consultando Research Agent…");
+      try { result = note ? reuse(note) : await ask.run({ task: taskText }, signal); }
+      catch (error) {
+        signal.throwIfAborted();
+        result = "Erro: " + (error instanceof Error && (error.name === "ToolInputError" || error instanceof ExecutionError) ? error.message : "a pesquisa falhou.");
+      }
+      const id = "forced_research";
+      opening.push({ role: "assistant", content: "", toolCalls: [{ id, name: "ask_research", arguments: JSON.stringify({ task: taskText }) }] },
+        { role: "tool", toolCallId: id, content: result });
+      this.diagnoseResearch(`VOID [research-route] sessão=${input.sessionId} pedido explícito: ${note ? "nota reaproveitada " + note.id : "pesquisa executada antes do modelo"}`);
+    }
+
+    try {
+      const result = await withGenerationTrace(trace, () => runToolLoop({
+        messages: [{ role: "system", content: system }, ...history, { role: "user", content: message }, ...opening],
+        tools, signal, maxIterations: Math.min(this.options.maxToolIterations ?? 6, limits.calls),
+        forceFinal: () => budget.remaining <= 1,
+        // An interface request answered without touching the interface gets one retry that must call an interface
+        // tool. Two calls must be left: the retry itself and the final answer after the tool result. Only the panel
+        // and mode operations: a forced call must never author a component or end the listening.
+        ...(this.options.interfaceIntent?.(message) ? { insist: {
+          tools: toolNames.filter((name) => name.startsWith("ui_") && name !== "ui_render" && name !== "ui_voiceSleep"),
+          when: () => actions.length === 0 && budget.remaining >= 2,
+        } } : {}),
+        onToolStart: (tool) => { toolStarted = true; show(tool.status ?? `Usando ${tool.label}…`); },
+        generate: generateTurn,
+        // Listening ended and the model wrote nothing: the host says goodbye instead of failing the turn.
+        emptyReply: () => actions.some(({ action }) => action.type === "voice_sleep") ? voiceSleepFarewell : undefined,
       }));
       this.reportDecision({ trace, requestedModel: route.model, ...(returnedModel ? { returnedModel } : {}),
         outcome: result.toolCalls > 0 ? "tool" : "direct" });
       // The model sometimes writes a call as text ("[remember \"x\"] Anotei.") instead of making it. The user never sees that.
-      const answered = withoutToolEcho(result.content, toolNames);
+      // The loop already ran or refused written calls; a reply that is nothing but one never reaches the user.
+      let answered = withoutToolEcho(result.content, toolNames) || writtenCallMessage;
+      // The user never sees tool results. A reply after research that only points at them ("o resumo já está acima")
+      // is regenerated once; without budget for that, the researcher's own answer is shown.
+      const researched = research.filter(({ answer }) => !!answer?.trim());
+      if (researched.length && pointsAtToolOutput(answered)) {
+        if (process.env.VOID_DEBUG_RESEARCH === "1") console.error(`VOID [research-reply] sessão=${input.sessionId} resposta sem conteúdo depois da pesquisa; regenerando`);
+        let regenerated = "";
+        try {
+          const response = await withGenerationTrace(trace, () => generateTurn({ tools: [], toolChoice: "none", messages: [...result.messages,
+            { role: "assistant", content: result.content }, { role: "user", content: rewriteWithContent }] }));
+          regenerated = withoutToolEcho(response.content, toolNames);
+        } catch (error) {
+          signal.throwIfAborted();
+          if (describeFailure(error).category !== "budget_exceeded") this.issue("synthesis");
+        }
+        answered = regenerated && !pointsAtToolOutput(regenerated) ? regenerated : researchFallback(researched);
+      }
+      const notes = [...research.flatMap(({ noteId }) => noteId && vault ? [vault.get(noteId)].filter((note) => !!note) : []), ...usedNotes];
+      // A note the model read back with consultar_pesquisa may be the one this turn just created: count it once.
+      const reports = [...research, ...usedNotes.filter(({ id }) => !research.some(({ noteId }) => noteId === id)).map(reportFromNote)];
+      // A reply never describes a search that left no event: Google, WHOIS, patents, GitHub... One rewrite, then cut.
+      const evidence = evidenceOf(reports);
+      const invented = inventedMethod(answered, evidence);
+      if (invented.length) {
+        this.diagnoseResearch(`VOID [research-method] sessão=${input.sessionId} método inventado: ${invented.join(", ")}`);
+        const rewritten = await this.rewrite(generateTurn, result.messages, result.content, methodCorrection(invented, reports), toolNames, signal);
+        answered = rewritten && !inventedMethod(rewritten, evidence).length ? rewritten
+          : withoutInventedMethod(answered, evidence) || researchFallback(reports) || honesty.research;
+      }
+      // After a research, the reply stays short unless the user asked for detail. One rewrite, then the summary.
+      if (reports.some(({ summary }) => !!summary) && tooLong(withoutSourcesInBody(answered), message) && !voice) {
+        this.diagnoseResearch(`VOID [research-brevity] sessão=${input.sessionId} resposta de ${answered.length} caracteres; resumindo`);
+        const rewritten = await this.rewrite(generateTurn, result.messages, result.content, shortenPrompt, toolNames, signal);
+        const shortened = rewritten && withoutSourcesInBody(rewritten);
+        answered = shortened && !tooLong(shortened, message) && !inventedMethod(shortened, evidence).length ? rewritten : researchFallback(reports);
+      }
+      const note = notes.at(-1);
+      // Only the code writes the sources line: a copied or invented one never stays.
+      answered = note ? withoutSourcesInBody(answered) : withoutCodeLines(answered) || answered;
+      // Listening ended (ui.voiceSleep) but the model wrote no farewell, or the silence marker: the host says goodbye,
+      // so the turn is not shown as ignored speech and the action is not lost. Measured with a free model.
+      if (actions.some(({ action }) => action.type === "voice_sleep") && (!answered.trim() || answered.trim() === ignoreSentinel)) {
+        answered = voiceSleepFarewell;
+      }
       // Background noise leaves no trace: no history and nothing the memory tools staged.
       if (voice && answered === ignoreSentinel) return { kind: "ignored" };
 
-      const content = await this.closeTurn({ sessionId: input.sessionId, turnId: input.turnId, message, route: c.memoryRoute, limits, trace,
-        emit, reply: answered, acted: actions.length > 0, exhausted: budget.remaining <= 0, ...(memoryTurn ? { staged: memoryTurn } : {}) });
+      let content = await this.closeTurn({ sessionId: input.sessionId, turnId: input.turnId, message, route: c.memoryRoute, limits, trace,
+        emit, reply: answered, acted: actions.length > 0, slept: actions.some(({ action }) => action.type === "voice_sleep"), exhausted: budget.remaining <= 0, research: reports, ...(memoryTurn ? { staged: memoryTurn } : {}) });
+      // The last line is the code's: how many sources and from when. The interface makes it a link to the note.
+      if (note && vault) {
+        const age = ageNotice(note.createdAt, now());
+        content = [content, ...(age ? [age] : []), sourcesLine(note.sources.length, note.createdAt)].join("\n\n");
+        if (input.turnId) {
+          try { vault.linkTurn(input.turnId, input.sessionId, note.id); } catch { this.issue("history"); }
+        }
+      }
       try {
-        this.conversations.recordDirect(input.sessionId, message, content, input.turnId, servedModel, actions.length > 0);
+        // voice_sleep is no layout change: the farewell stays a conversation turn, shown and spoken.
+        this.conversations.recordDirect(input.sessionId, message, content, input.turnId, servedModel,
+          actions.some(({ action }) => action.type !== "voice_sleep"));
       } catch { this.issue("history"); }
       for (const { text, action } of actions) emit({ type: "ui", text, action });
       emit({ type: "final", text: content });
@@ -933,6 +1159,58 @@ export class MainAgent {
   }
 
   /**
+   * Answers a follow-up about the stored research from the vault, written by the code. Returns the turn result, the
+   * research to force for "pesquisa de novo", or undefined when the message should go to the model after all (a
+   * generic follow-up such as "detalha" when the last reply was not about a research).
+   */
+  private vaultReply(input: MainRequest, message: string, command: VaultCommand, vault: ResearchVault, emit: Emit):
+    MainResult | { redo: ResearchRequest } | undefined {
+    const previous = this.conversations.history(input.sessionId, 1).at(-1);
+    const afterResearch = previous?.role === "assistant" && sourcesLinePattern.test(previous.content);
+    if (command.generic && !afterResearch) return undefined;
+    const note = vault.latest(input.sessionId);
+    if (command.kind === "redo") {
+      const query = command.query ?? note?.query;
+      if (query) return { redo: { query, needsContext: false } };
+    }
+    const now = this.options.now ?? Date.now;
+    let text: string;
+    if (!note) text = noResearchYet;
+    else {
+      const age = command.kind === "method" ? undefined : ageNotice(note.createdAt, now());
+      const body = command.kind === "sources" ? renderNoteSources(note) : command.kind === "details" ? renderNoteDetails(note) : renderMethod(note);
+      text = [body, ...(age ? [age] : []), sourcesLine(note.sources.length, note.createdAt)].join("\n\n");
+    }
+    try { this.conversations.recordDirect(input.sessionId, message, text, input.turnId); }
+    catch { this.issue("history"); }
+    if (note && input.turnId) {
+      try { vault.linkTurn(input.turnId, input.sessionId, note.id); } catch { this.issue("history"); }
+    }
+    this.diagnoseResearch(`VOID [research-vault] sessão=${input.sessionId} atalho=${command.kind} nota=${note?.id ?? "-"}`);
+    emit({ type: "final", text });
+    return { kind: "direct" };
+  }
+
+  /** One extra model call that rewrites the reply under a correction. Undefined when there is no budget or it fails. */
+  private async rewrite(generate: (turn: Pick<ToolLoopTurn, "messages" | "tools" | "toolChoice">) => Promise<{ content: string }>,
+    messages: ModelMessage[], reply: string, correction: string, toolNames: readonly string[], signal: AbortSignal): Promise<string | undefined> {
+    try {
+      const response = await generate({ tools: [], toolChoice: "none",
+        messages: [...messages, { role: "assistant", content: reply }, { role: "user", content: correction }] });
+      return withoutToolEcho(response.content, toolNames) || undefined;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (describeFailure(error).category !== "budget_exceeded") this.issue("synthesis");
+      return undefined;
+    }
+  }
+
+  /** Diagnostics for VOID_DEBUG_RESEARCH=1: routes taken, never stored text or keys. */
+  private diagnoseResearch(line: string): void {
+    if (process.env.VOID_DEBUG_RESEARCH === "1") console.error(line);
+  }
+
+  /**
    * Builds this turn's memory block, the same way for every mode and every session. A broken memory never blocks
    * the conversation: the turn goes on without the block. With VOID_DEBUG_MEMORY=1 it logs how many records went in,
    * their ids and the block size; never their text.
@@ -958,13 +1236,24 @@ export class MainAgent {
    * said, and makes the reply honest. Returns the reply, corrected when it claims something that did not happen.
    * Never called for a turn that failed or for a voice turn dismissed as noise.
    */
-  private async closeTurn(c: MemoryScope & { emit: Emit; reply: string; acted: boolean; staged?: MemoryTurn; exhausted?: boolean }): Promise<string> {
-    let reply = c.reply;
+  private async closeTurn(c: MemoryScope & { emit: Emit; reply: string; acted: boolean; slept?: boolean; staged?: MemoryTurn; exhausted?: boolean;
+    research?: readonly ResearchReport[] }): Promise<string> {
+    let reply = withRefusals(withResearchSources(c.reply, c.research ?? []), c.research ?? []);
+    // "Pesquisei" is true only when the researcher searched or read a page in this turn.
+    if (claimsResearch(reply) && !(c.research ?? []).some(({ searches, pagesRead }) => searches + pagesRead > 0)) {
+      reply = honestReply(reply, claimsResearch, honesty.research);
+      this.diagnose(`VOID [honesty] sessão=${c.sessionId} pesquisa: a resposta afirmou uma pesquisa que não aconteceu`);
+    }
     // An interface command the host recognizes never reaches this point (it ran before the model), so there is no
     // deterministic shortcut left to try: a claim with no action behind it is simply false.
     if (this.options.tool && !c.acted && claimsInterfaceChange(reply)) {
       reply = honestReply(reply, claimsInterfaceChange, honesty.interface);
       this.diagnose(`VOID [honesty] sessão=${c.sessionId} interface: a resposta afirmou uma ação que não aconteceu`);
+    }
+    // "Encerrei a escuta" is true only when ui.voiceSleep ran in this turn.
+    if (this.options.tool && !c.slept && claimsListeningStop(reply)) {
+      reply = honestReply(reply, claimsListeningStop, honesty.listening);
+      this.diagnose(`VOID [honesty] sessão=${c.sessionId} escuta: a resposta afirmou encerrar a escuta sem a ferramenta`);
     }
     const { memory } = this.options;
     if (!memory) return reply;

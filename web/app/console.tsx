@@ -10,17 +10,19 @@ import { Icon, ringLabels, SingularityRing, type RingState } from "./singularity
 import { Workspace } from "./workspace";
 import { ProviderPanel } from "./provider-panel";
 import { MemoryPanel } from "./memory-panel";
+import { ResearchPanel } from "./research-panel";
 import { browserVoice, finalReply, type VoiceController, type VoiceState } from "./voice-controller";
-import { browserVoiceInput, type InputState, type VoiceInput } from "./voice-input";
+import { browserVoiceInput, localMissesMessage, type InputState, type VoiceInput } from "./voice-input";
 
 const handsFreeKey = "void:voice-hands-free";
 const microphoneSetupKey = "void:voice-hands-free-mic";
 const browserRecognitionKey = "void:voice-browser-recognition";
+const recognitionEngineKey = "void:voice-engine";
 
 const micLabels = {
   off: "Microfone desligado", starting: "Abrindo microfone…", wake: "Escuta local · diga “VOID”",
   listening: "Escutando · fale agora", transcribing: "Finalizando transcrição…",
-  paused: "Microfone pausado",
+  paused: "Microfone pausado", barge: "Fale para interromper",
 };
 
 function voiceNumber(key: string, fallback: number, min: number, max: number) {
@@ -42,6 +44,31 @@ function voicePreference(key: string, value?: string) {
 
 const sessionPath = (id: string) => "/api/sessions/" + encodeURIComponent(id);
 
+/** Plain text with its http(s) links clickable (the research sources). Nothing else becomes markup. */
+function Linked({ text }: { text: string }) {
+  return <>{text.split(/(https?:\/\/[^\s<>"'`)\]]+)/).map((part, index) => {
+    if (index % 2 === 0) return part;
+    const url = part.replace(/[.,;:!?…]+$/, "");
+    const rest = part.slice(url.length);
+    return <span key={index}><a href={url} target="_blank" rel="noopener noreferrer nofollow">{url}</a>{rest}</span>;
+  })}</>;
+}
+
+/** "Fontes: N · pesquisa de dd/mm/aaaa. …", the last line the host writes under a reply that rests on a stored research. */
+const sourcesLine = /\n\n(Fontes: \d+ · pesquisa de \d{2}\/\d{2}\/\d{4}\.[^\n]*)$/u;
+
+/** A direct reply; when it ends with the sources line and the turn has a note, the line opens that note. */
+function DirectReply({ text, note, openNote }: { text: string; note?: string | undefined; openNote: (id: string) => void }) {
+  const match = note ? sourcesLine.exec(text) : null;
+  if (!match || !note) return <p className="prewrap"><Linked text={text}/></p>;
+  const body = text.slice(0, match.index);
+  return <>
+    <p className="prewrap"><Linked text={body}/></p>
+    <button type="button" className="sources-chip" onClick={() => openNote(note)}
+      aria-label={match[1] + " Abrir a pesquisa no painel Pesquisas."}>{match[1]}</button>
+  </>;
+}
+
 function DelegatedReply({ text }: { text: string }) {
   return text.split(/(\x60{3}[^\n]*\n[\s\S]*?\x60{3})/).map((part, index) => {
     if (part.startsWith("\x60\x60\x60") && part.endsWith("\x60\x60\x60")) {
@@ -50,7 +77,7 @@ function DelegatedReply({ text }: { text: string }) {
     return part.trim().split(/\n{2,}/).filter(Boolean).map((block, blockIndex) => {
       const key = index + ":" + blockIndex;
       if (/^#{1,3} [^\n]+$/.test(block)) return <h3 key={key}>{block.replace(/^#+ /, "")}</h3>;
-      return <p className="prewrap" key={key}>{block}</p>;
+      return <p className="prewrap" key={key}><Linked text={block}/></p>;
     });
   });
 }
@@ -108,8 +135,9 @@ export function Console() {
   const [handsFree, setHandsFree] = useState(true);
   const [microphoneSetup, setMicrophoneSetup] = useState(false);
   const [browserRecognition, setBrowserRecognition] = useState(false);
+  const [preferBrowserEngine, setPreferBrowserEngine] = useState(false);
   const [pageReturn, setPageReturn] = useState(0);
-  const [voicePause, setVoicePause] = useState(1);
+  const [voicePause, setVoicePause] = useState(2);
   const [voiceIdle, setVoiceIdle] = useState(5);
   const pendingUi = useRef<{ sessionId: string; turnId: string } | null>(null);
   const voice = useRef<VoiceController>(undefined);
@@ -142,7 +170,7 @@ export function Console() {
   const localReady = inputState?.status === "available";
   const captureIssue = inputState?.captureIssue;
   const micReady = !!inputState && !captureIssue && inputState.status !== "checking" &&
-    (localReady || (browserRecognition && inputState.browserSupported));
+    (localReady || ((browserRecognition || preferBrowserEngine) && inputState.browserSupported));
   const packLabel = inputState?.status === "checking" || !inputState ? "Verificando reconhecimento local…"
     : inputState.status === "downloadable" || inputState.status === "downloading"
       ? "Pacote de voz pt-BR pendente" : "Reconhecimento local pt-BR indisponível";
@@ -151,9 +179,14 @@ export function Console() {
     : handsFree && firstSetup ? "Mãos livres · permita o microfone para começar" : micLabels.off)
     : micPhase === "wake" && inputState?.engine === "browser" ? "Serviço do navegador · diga “VOID”" : micLabels[micPhase];
   const engineStatus = micPhase !== "wake" && inputState?.engine === "browser" ? "Serviço do navegador" : "";
+  const engineInUse = inputState?.engine ?? (preferBrowserEngine && inputState?.browserSupported ? "browser"
+    : localReady ? "local" : browserRecognition && inputState?.browserSupported ? "browser" : null);
   const audioStatus = speaking ? "Falando" : playing ? "Preparando áudio"
     : audioBlocked ? "Reproduza a resposta para ouvir" : "";
   const voiceIssue = inputState?.error || voiceState?.error;
+  // Awake after "void": everything said is sent, without the wake word, until the countdown ends.
+  const awakeSeconds = micMode === "hands-free" ? Math.ceil((inputState?.awakeMs ?? 0) / 1000) : 0;
+  const awakeLabel = awakeSeconds > 0 ? "Ouvindo · " + Math.floor(awakeSeconds / 60) + ":" + String(awakeSeconds % 60).padStart(2, "0") : "";
   const micIdle = !micBlocked && !playing && (!sessionId || !!current);
   const canListen = micReady && micIdle;
   const canRequestMic = !!inputState?.browserSupported && !captureIssue && inputState.status !== "checking";
@@ -169,10 +202,16 @@ export function Console() {
     const controller = browserVoiceInput(setInputState, (text) => submitSpeech(text), () => {
       voicePreference(microphoneSetupKey, "granted");
       setMicrophoneSetup(true);
+    }, {
+      // Barge-in: lower the voice while checking, stop it only when the user really talks over it.
+      duck: (on) => voice.current?.duck(on),
+      stop: () => voice.current?.stop(undefined, "interrupted"),
+      speaking: () => voice.current?.speaking() ?? [],
     });
     input.current = controller;
-    const pause = voiceNumber("void:voice-pause", 1, 0.5, 4);
-    const idle = voiceNumber("void:voice-idle", 5, 1, 30);
+    const pause = voiceNumber("void:voice-pause", 2, 0.5, 4);
+    // At least 5 minutes awake after "void": an older, shorter saved value goes back to the default.
+    const idle = voiceNumber("void:voice-idle", 5, 5, 30);
     const preference = voicePreference(handsFreeKey);
     setHandsFree(preference !== "off");
     if (preference == null) voicePreference(handsFreeKey, "on");
@@ -180,6 +219,9 @@ export function Console() {
     const fallback = voicePreference(browserRecognitionKey) === "on";
     setBrowserRecognition(fallback);
     controller.configureFallback(fallback);
+    const browserEngine = voicePreference(recognitionEngineKey) === "browser";
+    setPreferBrowserEngine(browserEngine);
+    controller.configureEngine(browserEngine);
     const savedEffort = efforts.find((level) => level === voicePreference("void:effort"));
     if (savedEffort) setEffort(savedEffort);
     setVoicePause(pause); setVoiceIdle(idle);
@@ -205,7 +247,7 @@ export function Console() {
 
   useEffect(() => {
     const controller = browserVoice((next) => {
-      input.current?.setPlayback(next.playback === "speaking" || next.playback === "pending");
+      input.current?.setPlayback(next.playback === "speaking" || next.playback === "pending", next.playback === "speaking");
       setVoiceState(next);
     }, voicePreference("void:voice-enabled") !== "off",
       voicePreference("void:voice-provider") === "local");
@@ -215,7 +257,15 @@ export function Console() {
       rate: voiceNumber("void:voice-rate", 1, 0.75, 1.5),
     });
     voice.current = controller;
-    return () => { controller?.dispose(); voice.current = undefined; };
+    // A reply the browser refused to autoplay plays on the first click or key anywhere, inside that gesture.
+    const unlock = () => voice.current?.unlock();
+    window.addEventListener("pointerdown", unlock, true);
+    window.addEventListener("keydown", unlock, true);
+    return () => {
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+      controller?.dispose(); voice.current = undefined;
+    };
   }, []);
 
   useEffect(() => {
@@ -236,6 +286,9 @@ export function Console() {
       if (!ignore) {
         setSystem(info);
         voice.current?.setRemoteStatus(info.voice);
+        if (info.listening) input.current?.configureListening(info.listening);
+        // VOID_DEBUG_VOICE=1: every speak decision (yes/no, provider, reason) in this browser's console. Nothing is sent.
+        voice.current?.setDebug(info.listening?.debug ? (line) => console.debug("[voz] " + line) : undefined);
       }
     }).catch((failure) => {
       if (!ignore) { setSystem(null); setError(report(failure)); }
@@ -275,7 +328,11 @@ export function Console() {
     if (follow.current && scrollRegion.current) scrollRegion.current.scrollTop = scrollRegion.current.scrollHeight;
   }, [current, optimisticTurn, mode, mobilePane]);
 
-  const receiveUiAction = useEffectEvent((action: UiAction) => { applyLayout(action); });
+  const receiveUiAction = useEffectEvent((action: UiAction) => {
+    // The model ended the conversation: once the farewell is spoken, VOID waits for its name again. Not a layout change.
+    if (action.type === "voice_sleep") { input.current?.sleepAfterReply(); return; }
+    applyLayout(action);
+  });
 
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (mode === "focus" && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
@@ -361,8 +418,10 @@ export function Console() {
       voice.current?.expectReply(target, payload.id);
       setOptimistic({ sessionId: target, id: payload.id, text: message });
       follow.current = true;
+      // With automatic reading on, the reply is written to be heard (short sentences, no lists).
+      const spoken = payload.source === "text" && !!voiceState?.enabled && voiceState.volume > 0;
       await request(sessionPath(target) + "/messages", { id: payload.id, message, effort,
-        ...(payload.source === "voice" ? { source: "voice" } : {}) });
+        ...(payload.source === "voice" ? { source: "voice" } : {}), ...(spoken ? { spoken: true } : {}) });
       if (source === "text") {
         setDraft("");
         if (mode === "focus") setCommandOpen(false);
@@ -409,6 +468,14 @@ export function Console() {
   }
 
   const openPanel = (panel: PanelId) => applyLayout({ type: "open_panel", panel });
+  const [researchFocus, setResearchFocus] = useState<string | null>(null);
+  const openNote = (id: string) => { setResearchFocus(id); openPanel("research"); };
+  function chooseEngine(browser: boolean) {
+    setPreferBrowserEngine(browser);
+    voicePreference(recognitionEngineKey, browser ? "browser" : "local");
+    input.current?.configureEngine(browser);
+  }
+
   function closePanel(panel: PanelId) {
     applyLayout({ type: "close_panel", panel });
     (focusTrigger.current ?? composer.current)?.focus({ preventScroll: true });
@@ -436,7 +503,7 @@ export function Console() {
     voicePreference(handsFreeKey, enabled ? "on" : "off");
     if (!enabled) input.current?.stop();
       }}/> Modo mãos livres</label>
-      <p>Na primeira vez, toque no anel e permita o microfone. Depois, o VOID tenta retomar a escuta quando a aba está visível e o navegador já concedeu acesso. Diga “VOID” para começar.</p>
+      <p>Na primeira vez, toque no anel e permita o microfone. Depois, o VOID tenta retomar a escuta quando a aba está visível e o navegador já concedeu acesso. Diga “VOID” para começar, sozinho ou depois de um cumprimento (“ei, VOID”, “oi, VOID”).</p>
       <p>O reconhecimento dá preferência ao pacote pt-BR do dispositivo. A transcrição enviada segue a mesma rota das mensagens digitadas.</p>
       <label><input type="checkbox" checked={browserRecognition} disabled={!inputState?.browserSupported || !!captureIssue}
     onChange={(event) => {
@@ -446,13 +513,18 @@ export function Console() {
       input.current?.configureFallback(enabled);
     }}/> Usar o serviço do navegador quando o reconhecimento local falhar</label>
       <p>Com essa opção, o navegador pode enviar o áudio, inclusive durante a espera pela palavra “VOID”, ao serviço de reconhecimento dele.</p>
-      <label>Pausa entre falas <input type="range" min="0.5" max="4" step="0.5" value={voicePause}
+      <label>Motor de reconhecimento <select value={preferBrowserEngine ? "browser" : "local"} disabled={!inputState?.browserSupported || !!captureIssue}
+    onChange={(event) => chooseEngine(event.target.value === "browser")}>
+        <option value="local">Reconhecimento local pt-BR</option>
+        <option value="browser">Serviço do navegador (envia o áudio ao serviço dele)</option>
+      </select></label>
+      <label>Pausa entre falas (máxima) <input type="range" min="0.5" max="4" step="0.5" value={voicePause}
     onChange={(event) => {
       const value = event.target.valueAsNumber;
       setVoicePause(value); voicePreference("void:voice-pause", String(value));
       input.current?.configure({ pauseMs: value * 1_000, idleMs: voiceIdle * 60_000 });
     }}/><span>{voicePause.toLocaleString("pt-BR")} s</span></label>
-      <label>Inatividade <input type="range" min="1" max="30" step="1" value={voiceIdle}
+      <label>Inatividade <input type="range" min="5" max="30" step="1" value={voiceIdle}
     onChange={(event) => {
       const value = event.target.valueAsNumber;
       setVoiceIdle(value); voicePreference("void:voice-idle", String(value));
@@ -468,6 +540,14 @@ export function Console() {
       {inputState?.error && <p role="status">{inputState.error}</p>}
       {inputState && <p>Último estado da permissão do microfone · {({ granted: "permitido", denied: "recusado", prompt: "aguarda confirmação", unknown: "desconhecido" })[inputState.permission]}.
     {inputState.code && <> Diagnóstico · {inputState.code}.</>}</p>}
+      {inputState && <dl className="listening-diagnostics" aria-label="Diagnóstico da escuta">
+        <div><dt>Estado da escuta</dt><dd>Estado da escuta · {micLabels[micPhase]}</dd></div>
+        <div><dt>Motor</dt><dd>Motor em uso · {engineInUse === "local" ? "reconhecimento local" : engineInUse === "browser" ? "serviço do navegador" : "nenhum"}</dd></div>
+        <div><dt>Interromper</dt><dd>Interromper o VOID falando · {system?.listening?.bargeIn === false ? "desligado (VOID_BARGE_IN=off)" : "ligado no modo mãos livres"}</dd></div>
+        <div><dt>Última frase</dt><dd>Última frase reconhecida · {inputState.heard || "nenhuma ainda"}</dd></div>
+        {inputState.failure && inputState.failure !== inputState.error && <div><dt>Falha</dt><dd>Último motivo de falha · {inputState.failure}</dd></div>}
+        {system?.listening?.debug && <div><dt>Depuração</dt><dd>VOID_DEBUG_VOICE=1 · o console deste navegador mostra o texto reconhecido, as alternativas e a decisão do wake.</dd></div>}
+      </dl>}
     </fieldset>
     <fieldset>
       <legend>Voz de saída</legend>
@@ -508,7 +588,11 @@ export function Console() {
             const rate = event.target.valueAsNumber;
             voice.current?.configure({ rate });
             voicePreference("void:voice-rate", String(rate));
-          }}/></label>
+          }}/><span>{voiceState.rate.toLocaleString("pt-BR")}×</span></label>
+        <button type="button" className="button" disabled={playing || voiceState.volume === 0 ||
+          (voiceState.provider === "local" && !voiceState.voices.length)} onClick={() => voice.current?.preview()}>Ouvir exemplo</button>
+        <p>A voz lê versões, datas, valores e siglas por extenso e pode começar pela primeira frase enquanto o resto ainda está sendo escrito.
+          Na ElevenLabs, o modelo vem de ELEVENLABS_MODEL_ID no servidor: flash (padrão, começa mais rápido) ou multilingual (mais natural, mais lento).</p>
         {(voiceState.error || voiceState.remoteIssue) && <span role="status">
           {[voiceState.error, voiceState.remoteIssue].filter(Boolean).join(" ")}
         </span>}
@@ -527,6 +611,16 @@ export function Console() {
     <span>{error || system?.issue || "Conexão interrompida. O servidor pode continuar a execução."}</span>
     {(error || waiting) && <button className="button" onClick={() => { setError(""); setReload((value) => value + 1); }}>Reconectar</button>}
       </div>;
+  // A reply that was not heard says why, next to a way to hear it. Never silence without an explanation.
+  // Which voice spoke the last reply, discreetly, and why it was the system voice when ElevenLabs was the choice.
+  const spokenBy = voiceState?.spokenBy;
+  const voiceSource = spokenBy && <span className="voice-source" aria-live="off">
+    {spokenBy.provider === "elevenlabs" ? "Voz: ElevenLabs" : "Voz: Sistema" + (spokenBy.reason ? " · " + spokenBy.reason : "")}
+  </span>;
+  const voiceSkipNotice = voiceState?.skipped && <span className="voice-skip">
+    <span role="status">{voiceState.skipped.reason}</span>
+    <button type="button" className="button" onClick={() => voice.current?.replay()}>Reproduzir</button>
+  </span>;
   const commandForm = <>
     <form className="composer" onSubmit={send}>
       <label htmlFor="composer" className="sr-only">Mensagem para o VOID</label>
@@ -549,6 +643,16 @@ export function Console() {
     </form>
     <div className="voice-indicator">
       <span role="status">{[micStatus, engineStatus, audioStatus].filter(Boolean).join(" · ")}</span>
+      {awakeLabel && <span className="voice-awake" aria-live="off">{awakeLabel}</span>}
+      {inputState?.partial && (micPhase === "listening" || micPhase === "wake" || micPhase === "transcribing") &&
+        <span className="voice-partial" aria-live="off">“{inputState.partial}”</span>}
+      {voiceState?.skipped && voiceSkipNotice}
+      {voiceSource}
+      {inputState?.suggestBrowser && <>
+        <span role="status">{localMissesMessage}</span>
+        <button type="button" className="button" onClick={() => chooseEngine(true)}>Usar o serviço do navegador</button>
+        <button type="button" className="button" onClick={() => input.current?.dismissSuggestion()}>Agora não</button>
+      </>}
       {handsFree && !micMode && canRequestMic && (!microphoneSetup || (micReady && inputState?.error)) &&
         <button type="button" className="button" disabled={!micIdle} onClick={() => input.current?.start("hands-free")}>
           {firstSetup ? "Permitir microfone" : "Retomar escuta"}
@@ -567,6 +671,10 @@ export function Console() {
     {panel === "settings" && settings}
     {panel === "usage" && <ProviderPanel/>}
     {panel === "memory" && <MemoryPanel/>}
+    {panel === "research" && <ResearchPanel focus={researchFocus} onResearchAgain={(query) => {
+      closePanel("research");
+      void sendMessage("pesquisa de novo: " + query, "text");
+    }}/>}
     {panel === "sessions" && <div className="session-panel">{sessionList}</div>}
     {panel === "operations" && operations}
     {panel === "display" && <DynamicDisplay schema={layout.display}/>}
@@ -590,6 +698,7 @@ export function Console() {
         </button>
       </div>
       <span className="sr-only" role="status">{ringLabels[state]} · {micStatus}</span>
+      {!commandOpen && (voiceState?.skipped || voiceSource) && <div className="voice-skip-focus">{voiceSkipNotice}{voiceSource}</div>}
       {/* The one manual way out of Focus. It asks no model anything. */}
       <button className="focus-enter" type="button" onClick={() => applyLayout({ type: "switch_mode", mode: "workspace" })}>
         <Icon name="workspace"/> Abrir workspace
@@ -611,7 +720,7 @@ export function Console() {
           <p className="muted" role="status" key={notice.id}>{notice.text}</p>)}
         {latest && reply && !activeTurnId && <details className="focus-reply"><summary>Última resposta</summary>
           <p className="prewrap">{reply}</p>
-          {voiceState?.enabled && <button className="button" type="button" onClick={() => voice.current?.play(latest.id, reply)}>
+          {voiceState?.enabled && <button className="button" type="button" onClick={() => voice.current?.play(latest.id, reply, true)}>
             Reproduzir resposta
           </button>}
         </details>}
@@ -638,6 +747,7 @@ export function Console() {
             <button type="button" aria-haspopup="dialog" onClick={() => openPanel("settings")}>Configurações</button>
             <button type="button" aria-haspopup="dialog" onClick={() => openPanel("usage")}>Uso</button>
             <button type="button" aria-haspopup="dialog" onClick={() => openPanel("memory")}>Memória</button>
+            <button type="button" aria-haspopup="dialog" onClick={() => { setResearchFocus(null); openPanel("research"); }}>Pesquisas</button>
           </div>
         </div>
       </header>
@@ -673,11 +783,11 @@ export function Console() {
                       (notice.chatText || (notice.type === "generation_warning" && current.active?.turnId === turn.id))).map((notice) =>
                       <div className="notice progress" key={notice.id}><span className="signal"/><p>{notice.chatText ?? notice.text}</p></div>)}
                   {turn.response && <div className="assistant-message"><span className="kicker">VOID{turn.model ? " · " + turn.model : ""}</span>
-                    {turn.executionId ? <DelegatedReply text={turn.response}/> : <p className="prewrap">{turn.response}</p>}
+                    {turn.executionId ? <DelegatedReply text={turn.response}/> : <DirectReply text={turn.response} note={turn.research} openNote={openNote}/>}
                     {voiceState && reply && <button type="button" className="button reply-play"
                       disabled={!voiceState.enabled || voiceState.volume === 0 ||
                         (voiceState.provider === "local" && !voiceState.voices.length)}
-                      onClick={() => voice.current?.play(turn.id, reply)}>Reproduzir resposta</button>}
+                      onClick={() => voice.current?.play(turn.id, reply, true)}>Reproduzir resposta</button>}
                   </div>}
                   {/* What the turn changed in the memory stays under the answer. It arrives after the reply is recorded. */}
                   {current.notices.filter((notice) => notice.turnId === turn.id && notice.type === "memory").map((notice) =>

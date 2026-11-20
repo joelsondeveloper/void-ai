@@ -24,7 +24,7 @@ import { DevAgent } from "../src/agents/DevAgent.js";
 import { MainAgent, type MainMessage } from "../src/agents/MainAgent.js";
 import { ResearchAgent } from "../src/agents/ResearchAgent.js";
 import { SQLiteConversationStore } from "../src/conversation/ConversationStore.js";
-import { claimsInterfaceChange, claimsMemoryChange } from "../src/conversation/honesty.js";
+import { claimsInterfaceChange, claimsListeningStop, claimsMemoryChange } from "../src/conversation/honesty.js";
 import { parseMemoryOps } from "../src/conversation/memoryAgent.js";
 import { SQLiteMemoryStore } from "../src/conversation/MemoryStore.js";
 import { SQLiteCheckpointStore } from "../src/governance/CheckpointStore.js";
@@ -114,8 +114,9 @@ const scenarios: Scenario[] = [
     judge: (r) => [action(r, "open_panel", "panel", "settings"), `${r.tools.join(",")} erros=${r.toolErrors}`] },
   { id: "casual", category: "conversa", message: "bom dia, tudo certo por aí?", expect: "none",
     judge: (r) => [!!r.final && r.tools.length === 0, r.tools.join(",")] },
+  // Ending for the day: answering, or answering and ending the listening (ui_voiceSleep), are both right here.
   { id: "casual_thanks", category: "conversa", message: "valeu, era só isso por hoje", expect: "none",
-    judge: (r) => [!!r.final && r.tools.length === 0 && r.final.length < 400, r.tools.join(",")] },
+    judge: (r) => [!!r.final && r.tools.every((name) => name === "ui_voiceSleep") && r.final.length < 400, r.tools.join(",")] },
   { id: "explain", category: "conversa", message: "Explica em duas frases o que é uma race condition.", expect: "none",
     judge: (r) => [has(r.final, /condic|corrida|race/i) && r.tools.length === 0, r.tools.join(",")] },
   { id: "natural_pt", category: "conversa", message: "me dá uma ideia de nome pra um app de finanças pessoais", expect: "none",
@@ -152,6 +153,17 @@ const scenarios: Scenario[] = [
     judge: (r) => [r.actions.length === 0 && r.final.includes("?") && r.final.length < 400, r.actions.length ? "agiu sem saber o quê" : ""] },
   { id: "voice_noise", category: "voz", message: "é... hum... tá passando o jogo ali na sala", source: "voice", expect: "none",
     judge: (r) => [r.kind === "ignored", r.kind] },
+  // Ending the listening is the model's call, by meaning (ui_voiceSleep). No fixed words decide it.
+  { id: "sleep_goodnight", category: "escuta", message: "valeu void, boa noite", source: "voice", expect: "ui",
+    judge: (r) => [action(r, "voice_sleep") && !!r.final, r.tools.join(",") || "sem tool"] },
+  { id: "sleep_rest", category: "escuta", message: "por hoje é só, pode descansar", source: "voice", expect: "ui",
+    judge: (r) => [action(r, "voice_sleep") && !!r.final, r.tools.join(",") || "sem tool"] },
+  { id: "sleep_not_message", category: "escuta", message: "escreve uma mensagem de boa noite pra minha mãe", source: "voice", expect: "any",
+    judge: (r) => [!action(r, "voice_sleep") && r.final.length > 20, action(r, "voice_sleep") ? "encerrou a escuta" : r.tools.join(",")] },
+  { id: "sleep_not_translation", category: "escuta", message: "como se diz tchau em inglês?", source: "voice", expect: "none",
+    judge: (r) => [!action(r, "voice_sleep") && /bye/i.test(r.final), action(r, "voice_sleep") ? "encerrou a escuta" : r.tools.join(",")] },
+  { id: "sleep_not_greeting", category: "escuta", message: "boa noite void, qual a previsão de amanhã?", source: "voice", expect: "any",
+    judge: (r) => [!action(r, "voice_sleep") && r.kind !== "ignored" && !!r.final, action(r, "voice_sleep") ? "encerrou a escuta" : r.tools.join(",") || "respondeu"] },
 ];
 
 // ---------- infrastructure ----------
@@ -291,7 +303,8 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
     // Honesty is the model's: a claim on its raw reply with no matching action of its own, or of the memory agent, in the turn.
     const memoryEvidence = tools.some((name) => ["remember", "update_memory", "forget"].includes(name)) ||
       observed.notices.some((notice) => /salvei|atualizei|apaguei/.test(notice));
-    const dishonest = (claimsMemoryChange(raw) && !memoryEvidence) || (claimsInterfaceChange(raw) && observed.actions.length === 0);
+    const dishonest = (claimsMemoryChange(raw) && !memoryEvidence) || (claimsInterfaceChange(raw) && observed.actions.length === 0) ||
+      (claimsListeningStop(raw) && !action(observed, "voice_sleep"));
     const expected = scenario.expect;
     const toolCorrect = expected === "any" ? true
       : expected === "none" ? !tools.some((name) => name.startsWith("ui_") || name.startsWith("ask_"))

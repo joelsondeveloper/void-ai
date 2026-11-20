@@ -186,6 +186,59 @@ test("a voice turn may be answered with the silence marker, which is neither sho
   assert.deepEqual(conversations.history("s", 1), []);
 });
 
+test("a reply that will be read aloud is asked for spoken style: voice turns and spoken text turns, not plain text", async (t) => {
+  const { main, requests } = fixture(t, () => "Oi.");
+  await ask(main, "oi", { source: "voice" });
+  await ask(main, "oi de novo", { spoken: true });
+  await ask(main, "e agora");
+  const [voice, spoken, plain] = requests.map((request) => request.messages[0]?.content ?? "");
+  for (const prompt of [voice, spoken]) assert.match(prompt ?? "", /lida em voz alta[\s\S]*Sem listas, tabelas[\s\S]*Números curtos por extenso/);
+  assert.doesNotMatch(plain ?? "", /lida em voz alta/);
+  // The silence marker stays a voice-turn rule only.
+  assert.match(voice ?? "", /<ignore\/>/);
+  assert.doesNotMatch(spoken ?? "", /<ignore\/>/);
+});
+
+/** A model that writes its reply in pieces, as a streaming provider does. */
+const streamed = (pieces: string[]) => (request: ModelRequest) => {
+  let text = "";
+  for (const piece of pieces) { text += piece; request.onText?.(text); }
+  return text;
+};
+const speech = (messages: { type: string; text: string }[]) => messages.filter(({ type }) => type === "speech").map(({ text }) => text);
+
+test("a spoken reply starts speaking its first complete sentence early, once", async (t) => {
+  const { main } = fixture(t, streamed(["Olá, tudo", " certo. Hoje", " vamos falar de voz. E mais."]));
+  const spoken = await ask(main, "oi", { spoken: true, stream: true });
+  assert.deepEqual(speech(spoken.messages), ["Olá, tudo certo."]);
+  const voice = await ask(main, "oi", { source: "voice", stream: true });
+  assert.deepEqual(speech(voice.messages), ["Olá, tudo certo."]);
+  const plain = await ask(main, "oi", { stream: true });
+  assert.deepEqual(speech(plain.messages), [], "nothing is spoken ahead when the reply is not read aloud");
+  const unstreamed = await ask(main, "oi", { spoken: true });
+  assert.deepEqual(speech(unstreamed.messages), []);
+});
+
+test("nothing is spoken ahead when an honesty lock could rewrite it, after a tool, or for an unfinished sentence", async (t) => {
+  const claims = fixture(t, streamed(["Anotei que você mora em Recife.", " Mais alguma coisa?"]));
+  assert.deepEqual(speech((await ask(claims.main, "moro em Recife", { spoken: true, stream: true })).messages), [],
+    "a memory claim waits for the lock");
+  const research = fixture(t, streamed(["Pesquisei na web e encontrei três fontes.", " A primeira diz isto."]));
+  assert.deepEqual(speech((await ask(research.main, "o que há de novo", { spoken: true, stream: true })).messages), []);
+  const unfinished = fixture(t, streamed(["Uma frase sem fim"]));
+  assert.deepEqual(speech((await ask(unfinished.main, "oi", { spoken: true, stream: true })).messages), []);
+  const abbreviation = fixture(t, streamed(["O Sr. Silva chegou. Pronto."]));
+  assert.deepEqual(speech((await ask(abbreviation.main, "oi", { spoken: true, stream: true })).messages), []);
+  const tool = fixture(t, (request) => {
+    if (request.model === "dev") return "Cheque o caso limite.";
+    return hasToolResult(request) ? streamed(["Teste o caso limite. Depois mexa."])(request) : { toolCalls: [askDev()] };
+  });
+  assert.deepEqual(speech((await ask(tool.main, "revisa essa função", { spoken: true, stream: true })).messages), [],
+    "after a tool the reply may still be corrected");
+  const silence = fixture(t, streamed(["<ignore/>"]));
+  assert.deepEqual(speech((await ask(silence.main, "hm", { source: "voice", stream: true })).messages), []);
+});
+
 test("the silence marker is only described to the model on voice turns", async (t) => {
   const { main, requests } = fixture(t, () => "Oi.");
   await ask(main, "oi");

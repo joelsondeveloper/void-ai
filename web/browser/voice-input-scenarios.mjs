@@ -1,12 +1,18 @@
 export function mockInput() {
-  const mock = { level: 0, pending: "", live: 0, spoken: [], recognition: null, requests: 0, starts: 0,
+  const mock = { level: 0, pending: "", alternatives: [], finalDelay: 0, live: 0, spoken: [], recognition: null, requests: 0, starts: 0,
     permission: sessionStorage.getItem("mic-test-permission") ?? "prompt",
     pack: sessionStorage.getItem("mic-test-pack") ?? "available", deferred: false, audioError: sessionStorage.getItem("mic-test-audio-error") === "on",
-    captureError: "", localFailure: "" };
+    captureError: "", localFailure: "", constraints: [], phrases: null };
   window.inputMock = mock;
+  // A partial result, as a recognizer with interimResults delivers it while the person is still talking.
+  mock.interim = (text) => {
+    const recognition = mock.recognition;
+    if (recognition?.interimResults) recognition.onresult?.({ resultIndex: 0, results: [{ isFinal: false, length: 1, 0: { transcript: text } }] });
+  };
   navigator.permissions.query = async () => ({ state: mock.permission });
-  navigator.mediaDevices.getUserMedia = async () => {
+  navigator.mediaDevices.getUserMedia = async (constraints) => {
     mock.requests++;
+    mock.constraints.push(constraints);
     if (mock.deferred) await new Promise((resolve, reject) => { mock.grant = resolve; mock.reject = reject; });
     if (mock.captureError) throw new DOMException("", mock.captureError);
     mock.permission = "granted";
@@ -29,16 +35,26 @@ export function mockInput() {
       if (this.lang !== "pt-BR" || (this.processLocally ? track?.readyState !== "live" : track !== undefined)) throw new Error("unexpected STT input");
       mock.recognition = this;
       mock.starts++;
+      if (this.phrases?.length) mock.phrases = [...this.phrases].map(({ phrase, boost }) => [phrase, boost]);
       if (this.processLocally && mock.localFailure) this.onerror?.({ error: mock.localFailure });
       else this.onstart?.();
     }
     stop() {
       const transcript = mock.pending;
+      const alternatives = mock.alternatives;
       mock.pending = "";
-      const event = { resultIndex: 0, results: [{ isFinal: true, 0: { transcript } }] };
-      this.onresult?.(event);
-      this.onresult?.(event);
-      this.onend?.();
+      mock.alternatives = [];
+      const result = { isFinal: true, length: 1 + alternatives.length, 0: { transcript } };
+      alternatives.forEach((text, index) => { result[index + 1] = { transcript: text }; });
+      const event = { resultIndex: 0, results: [result] };
+      const deliver = () => {
+        this.onresult?.(event);
+        this.onresult?.(event);
+        this.onend?.();
+      };
+      // A slow recognizer delivers the last final result some time after stop().
+      if (mock.finalDelay) setTimeout(deliver, mock.finalDelay);
+      else deliver();
     }
     abort() { if (mock.recognition === this) mock.recognition = null; }
   };
@@ -52,9 +68,17 @@ export function voiceInputTests(test, open, assert, command) {
       page.on("request", (request) => {
         if (request.method() === "POST" && request.url().endsWith("/messages") && request.postDataJSON().source === "voice") sent.push(request.postDataJSON());
       });
+      // This scenario pins the playback guard with barge-in off (VOID_BARGE_IN=off): the microphone closes while VOID
+      // speaks. With the default (on), voice-listening-scenarios.mjs covers the open microphone and the interruption.
+      await page.route("**/api/system?*", async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        await route.fulfill({ response, json: { ...json, listening: { ...json.listening, bargeIn: false } } });
+      });
       await page.addInitScript(mockInput);
       await page.addInitScript(() => {
         localStorage.setItem("void:voice-pause", "0.5");
+        // 5 minutes is the shortest awake window; a saved 1 goes back to it.
         localStorage.setItem("void:voice-idle", "1");
         const engine = new EventTarget();
         engine.getVoices = () => [{ name: "Daniel", lang: "pt-BR", voiceURI: "daniel", localService: true }];
@@ -76,7 +100,10 @@ export function voiceInputTests(test, open, assert, command) {
     const finishAudio = async () => {
       await page.locator('.singularity[data-voice="speaking"]').waitFor();
       assert.equal(await live(), 0);
-      await page.evaluate(() => window.inputMock.spoken.at(-1).onend());
+      // The local voice now speaks one sentence at a time: end each one until the reply is over.
+      for (let i = 0; i < 30 && !(await page.locator('.singularity[data-voice="idle"]').count()); i++) {
+        await page.evaluate(() => { const last = window.inputMock.spoken.at(-1); if (last && !last.ended) { last.ended = true; last.onend(); } });
+      }
       await page.locator('.singularity[data-voice="idle"]').waitFor();
     };
 
@@ -95,6 +122,8 @@ export function voiceInputTests(test, open, assert, command) {
     assert.equal(sent.length, 1);
     await talk("VOID");
     await mic.getByText("Escutando · fale agora").waitFor();
+    // Awake: the countdown of the window, at least 5 minutes even with a shorter value saved.
+    await mic.locator(".voice-awake").getByText("Ouvindo · 5:00").waitFor();
     assert.equal(sent.length, 1);
     await talk("Pode continuar");
     await mic.getByText("Pode continuar", { exact: true }).waitFor();
@@ -106,8 +135,11 @@ export function voiceInputTests(test, open, assert, command) {
     await finishAudio();
     await page.clock.runFor(500);
     await mic.getByText("Escutando · fale agora").waitFor();
-    await page.clock.fastForward(61_000);
+    await page.clock.fastForward(60_000);
+    await mic.locator(".voice-awake").getByText("Ouvindo · 4:00").waitFor();
+    await page.clock.fastForward(241_000);
     await mic.getByText(/diga “VOID”/).waitFor();
+    assert.equal(await mic.locator(".voice-awake").count(), 0, "asleep: no countdown");
     await talk("VOID, diga olá");
     await mic.getByText("diga olá", { exact: true }).waitFor();
     const requestsBeforeResume = await page.evaluate(() => window.inputMock.requests);
@@ -253,7 +285,8 @@ export function voiceInputTests(test, open, assert, command) {
     await settings.waitFor();
     assert.equal(await preference.isChecked(), false);
     assert.equal(await requests(), 0);
-    assert.equal(await settings.getByRole("slider", { name: /Pausa entre falas/ }).inputValue(), "1.5");
+    // The pause is now a ceiling for the adaptive pause, and its default went from 1 s to 2 s: one step right is 2.5 s.
+    assert.equal(await settings.getByRole("slider", { name: /Pausa entre falas/ }).inputValue(), "2.5");
     assert.equal(await settings.getByRole("slider", { name: /Inatividade/ }).inputValue(), "6");
   });
 
@@ -328,6 +361,13 @@ export function voiceInputTests(test, open, assert, command) {
     await fallback.check();
     await page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true }).click();
     await page.getByText(/Serviço do navegador · diga/).waitFor();
+    // A dropped connection is retried three times, the microphone open; the fourth in a row gives up with the reason.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const starts = await page.evaluate(() => window.inputMock.starts);
+      await page.evaluate(() => window.inputMock.recognition.onerror({ error: "network" }));
+      await page.waitForFunction((before) => window.inputMock.starts > before && window.inputMock.recognition, starts);
+      assert.equal(await page.evaluate(() => window.inputMock.live), 1, "still open after a retried network error");
+    }
     await page.evaluate(() => window.inputMock.recognition.onerror({ error: "network" }));
     await page.getByText(/serviço de reconhecimento do navegador não respondeu/).waitFor();
     assert.equal(await page.evaluate(() => window.inputMock.live), 0);

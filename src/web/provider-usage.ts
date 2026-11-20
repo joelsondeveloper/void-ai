@@ -1,12 +1,15 @@
 import type { DatabaseSync } from "node:sqlite";
 import { openLocalDatabase } from "../governance/CheckpointStore.js";
 import type { OpenRouterDiagnostic } from "../models/providers/OpenRouterProvider.js";
+import type { SearchCallEvent } from "../research/researchTools.js";
 import { quota, type LimitSignal, type ProviderId, type ProviderModel, type ProviderTotals } from "./provider-contracts.js";
 
 const minute = 60_000, day = 86_400_000;
 const retention = 7 * day;
 const lease = 15_000;
-export const voiceCaps = { perResponse: 2_000, daily: 6_000, minute: 6, concurrent: 1 };
+/** The defaults. VOID_VOICE_RESPONSE_CHARS, VOID_VOICE_DAILY_CHARS and VOID_VOICE_MINUTE_REQUESTS change them (voiceCapsFrom). */
+export const voiceCaps = Object.freeze({ perResponse: 2_000, daily: 6_000, minute: 6, concurrent: 1 });
+export interface VoiceCaps { perResponse: number; daily: number; minute: number; concurrent: number }
 
 const aggregate = `
   count(*) attempts, count(CASE WHEN outcome = 'failed' THEN 1 END) failed,
@@ -27,7 +30,7 @@ export interface VoiceOutcome {
 
 export class ProviderUsage {
   private readonly db: DatabaseSync;
-  constructor(filename: string, private readonly now = Date.now) {
+  constructor(filename: string, private readonly now = Date.now, private readonly caps: VoiceCaps = voiceCaps) {
     this.db = openLocalDatabase(filename);
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS provider_attempts (
@@ -61,6 +64,16 @@ export class ProviderUsage {
       event.httpStatus ?? null, event.apiCode ?? null, event.usage?.inputTokens ?? null, event.usage?.outputTokens ?? null,
       event.costUsd ?? null, event.failure === "rate_limited" ? "rate" : null, event.retryAt ?? null,
       event.limitEvidence ? JSON.stringify(event.limitEvidence) : null);
+    this.prune(at);
+  }
+
+  /** One web search by the research agent. The model column holds the role ("research"); the query is never stored. */
+  search(event: Readonly<SearchCallEvent>) {
+    const at = this.now();
+    this.db.prepare(`
+      INSERT INTO provider_attempts (at, provider, model, outcome, http, limit_kind)
+      VALUES (?, ?, 'research', ?, ?, ?)
+    `).run(at, event.provider, event.failed ? "failed" : "ok", event.httpStatus ?? null, event.rateLimited ? "rate" : null);
     this.prune(at);
   }
 
@@ -106,9 +119,9 @@ export class ProviderUsage {
       SELECT max(retry_at) retryAt FROM provider_attempts WHERE provider = 'elevenlabs' AND retry_at > ?
     `).get(at);
     return {
-      daily: quota(chars, voiceCaps.daily, Math.max(0, voiceCaps.daily - chars), "daily", dayStart + day),
-      minute: quota(calls, voiceCaps.minute, Math.max(0, voiceCaps.minute - calls), "minute", minuteStart + minute),
-      perResponse: voiceCaps.perResponse, concurrent: voiceCaps.concurrent,
+      daily: quota(chars, this.caps.daily, Math.max(0, this.caps.daily - chars), "daily", dayStart + day),
+      minute: quota(calls, this.caps.minute, Math.max(0, this.caps.minute - calls), "minute", minuteStart + minute),
+      perResponse: this.caps.perResponse, concurrent: this.caps.concurrent,
       retryAt: (latest?.retryAt as number | null) ?? null,
     };
   }

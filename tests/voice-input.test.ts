@@ -10,7 +10,7 @@ test("quiet final transcripts wake VOID without VAD, deduplicate and stop withou
   let tracksStopped = 0;
   const track = Object.assign(new EventTarget(), { readyState: "live", stop() { tracksStopped++; } });
   class RecognitionMock {
-    lang = ""; processLocally = false; continuous = false; interimResults = false;
+    lang = ""; processLocally = false; continuous = false; interimResults = false; maxAlternatives = 1;
     onstart: (() => void) | null = null;
     onend: (() => void) | null = null;
     onerror: ((event: { error: string }) => void) | null = null;

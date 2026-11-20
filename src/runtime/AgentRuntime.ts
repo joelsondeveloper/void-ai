@@ -1,5 +1,6 @@
 import { currentGenerationTrace, withGenerationTrace } from "../models/generationTrace.js";
 import { isUiAction } from "../web/ui-contracts.js";
+import { isResearchReport } from "../types/research.js";
 import { AgentRegistry } from "./AgentRegistry.js";
 import type { AgentTask, AgentResult } from "../types/task.js";
 import type { AgentContext } from "../types/context.js";
@@ -162,6 +163,7 @@ export class AgentRuntime {
         agentId: task.agentId,
         result: output.content,
         ...(output.action ? { action: output.action } : {}),
+        ...(isResearchReport(output.research) ? { research: output.research } : {}),
         status: "completed",
         createdAt: new Date(),
         updatedAt: new Date(),

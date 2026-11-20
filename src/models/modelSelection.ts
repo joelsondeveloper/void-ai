@@ -21,12 +21,20 @@ export const freeModelIds = {
  */
 export const freeFallbackModels = [freeModelIds.particle, freeModelIds.superVl, freeModelIds.dots] as const;
 
+/**
+ * The researcher's default and its own fallbacks, in the order `npm run eval:research` ranked them
+ * (docs/research-model-eval.md). They go on each research request (ModelRequest.fallbackModels): the provider-wide
+ * list never applies to a capped request, and the researcher always caps its output.
+ */
+export const researchModel = freeModelIds.superVl;
+export const researchFallbackModels = [freeModelIds.ultra, freeModelIds.particle] as const;
+
 type AgentRouteDefinition = { id: string; model?: { configKey: string; fallback: string } };
 
 // Defaults for standalone callers that do not supply a channel registry.
 const standaloneAgents = [
   { id: "dev-agent", model: { configKey: "DEV", fallback: freeModelIds.north } },
-  { id: "research-agent", model: { configKey: "RESEARCH", fallback: freeModelIds.ultra } },
+  { id: "research-agent", model: { configKey: "RESEARCH", fallback: researchModel } },
 ];
 
 export function isModelLabel(value: unknown): value is string {
@@ -61,13 +69,14 @@ export function selectOpenRouterRoutes(effort: ExplicitEffort, env: NodeJS.Proce
     const configuredOutput = config("MAX_OUTPUT_TOKENS");
     const maxOutputTokens = configuredOutput === undefined ? undefined : Number(configuredOutput);
     const reasoningMax = config("REASONING_MAX_TOKENS");
-    const suppressReasoning = model === freeModelIds.ultra &&
-      (role === "RESEARCH" || (role === "SYNTHESIS" && effort === "medium"));
+    const suppressReasoning = model === freeModelIds.ultra && role === "SYNTHESIS" && effort === "medium";
     const requestedEffort = config("REASONING_EFFORT");
     // Ultra as the conversation model was measured with reasoning off, which the catalog lists as optional for it.
-    const quickStructuredRoute = (role === "MAIN" || role === "SYNTHESIS" || role === "MEMORY") &&
+    // The researcher's chain was measured the same way (docs/research-model-eval.md).
+    const quickStructuredRoute = ((role === "MAIN" || role === "SYNTHESIS" || role === "MEMORY") &&
       (model === freeModelIds.superVl || ((role === "MAIN" || role === "MEMORY") && model === freeModelIds.ultra) ||
-        ((effort === "low" || effort === "medium") && (model === freeModelIds.dots || model === freeModelIds.lightning)));
+        ((effort === "low" || effort === "medium") && (model === freeModelIds.dots || model === freeModelIds.lightning)))) ||
+      (role === "RESEARCH" && (model === researchModel || researchFallbackModels.some((id) => id === model)));
     const disableReasoning = quickStructuredRoute && requestedEffort === undefined && reasoningMax === undefined;
     const reasoningEffort = requestedEffort ??
       (suppressReasoning && reasoningMax === undefined ? "none" : undefined);

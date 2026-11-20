@@ -15,7 +15,9 @@ import { AgentRuntime } from "../src/runtime/AgentRuntime.js";
 import type { ModelRequest, ModelToolCall } from "../src/types/model.js";
 import { ComponentRegistry } from "../src/web/ComponentRegistry.js";
 import { interfaceCommand, interfaceIntent } from "../src/web/ui-intents.js";
-import { UiRuntimeService } from "../src/web/ui-runtime.js";
+import { UiRuntimeService, voiceSleepFarewell } from "../src/web/ui-runtime.js";
+import { applyUiAction, initialLayout, isUiAction } from "../src/web/ui-contracts.js";
+import { claimsListeningStop, honesty } from "../src/conversation/honesty.js";
 
 const providerId = "test-local";
 const call = (name: string, args: unknown, id = "call_1"): ModelToolCall => ({ id, name, arguments: JSON.stringify(args) });
@@ -75,7 +77,7 @@ test("the interface tools carry real schemas, so the model knows which arguments
   assert.match(mode.description, /workspace/i);
   assert.match(mode.description, /conversa, sessões, configurações e painel de uso/);
   const open = specs.get("ui_openWindow")?.parameters as { properties: { component: { enum: string[] } } };
-  assert.deepEqual(open.properties.component.enum, ["settings", "usage", "sessions", "operations", "memory"]);
+  assert.deepEqual(open.properties.component.enum, ["settings", "usage", "sessions", "operations", "memory", "research"]);
   assert.match(requests[0]?.messages[0]?.content ?? "", /Você controla esta interface/);
 });
 
@@ -127,6 +129,10 @@ test("a short imperative interface command is recognized by the host, and anythi
     ["abra sessões", "ui.openWindow", { component: "sessions" }],
     ["mostre operações", "ui.openWindow", { component: "operations" }],
     ["abre a memória", "ui.openWindow", { component: "memory" }],
+    ["abre as pesquisas", "ui.openWindow", { component: "research" }],
+    ["abre o painel de pesquisas", "ui.openWindow", { component: "research" }],
+    ["mostra as pesquisas guardadas", "ui.openWindow", { component: "research" }],
+    ["fecha as pesquisas", "ui.closeWindow", { component: "research" }],
     ["fecha as configurações", "ui.closeWindow", { component: "settings" }],
     ["fecha o painel", "ui.closeWindow", { component: "current" }],
     ["fechar janela", "ui.closeWindow", { component: "current" }],
@@ -222,7 +228,7 @@ test("an interface request is recognized inside a longer or polite message, and 
 });
 
 const required = (request: ModelRequest) => request.toolChoice === "required";
-const clock = () => new Date(2026, 10, 20, 14, 5);
+const clock = () => new Date(2026, 10, 20, 14, 5).getTime();
 
 for (const source of [undefined, "voice"] as const) {
   test(`[${source ?? "texto"}] without the shortcut, a refusal to an interface request gets one retry that must call an interface tool`, async (t) => {
@@ -284,4 +290,83 @@ test("no retry when the model acted, when the message is not an interface reques
   const plain = fixture(t, () => ({ content: "Não consigo." }));
   await plain.ask("abre o workspace");
   assert.equal(plain.requests.length, 1);
+});
+
+// ---------- ui.voiceSleep: ending continuous listening, decided by the model, never by fixed words ----------
+
+test("ui_voiceSleep is offered with an empty schema, a Portuguese summary and the persona line about when to use it", async (t) => {
+  const { ask, requests } = fixture(t, () => ({ content: "Oi." }));
+  await ask("oi");
+  const sleep = (requests[0]?.tools ?? []).find(({ name }) => name === "ui_voiceSleep");
+  assert.ok(sleep, "ui_voiceSleep must be offered");
+  assert.deepEqual(sleep.parameters, { type: "object", additionalProperties: false, properties: {} });
+  assert.match(sleep.description, /^Encerra a escuta contínua: o VOID volta a esperar a palavra de ativação\./);
+  const prompt = requests[0]?.messages[0]?.content ?? "";
+  assert.match(prompt, /ui_voiceSleep/);
+  assert.match(prompt, /despedida curta/);
+  assert.match(prompt, /Não chame quando/);
+});
+
+test("the model ends listening with ui_voiceSleep on voice and text turns: a voice_sleep action and a short farewell", async (t) => {
+  for (const source of ["voice", undefined] as const) {
+    const { ask, conversations } = fixture(t, (request) => hasResult(request)
+      ? { content: "Boa noite! Até amanhã." } : { toolCalls: [call("ui_voiceSleep", {})] });
+    const messages = await ask("valeu void, boa noite", undefined, source);
+    assert.deepEqual(messages.filter(({ type }) => type === "ui" || type === "final"), [
+      { type: "ui", text: "Escuta contínua encerrada: o VOID volta a esperar a palavra de ativação.", action: { type: "voice_sleep" } },
+      { type: "final", text: "Boa noite! Até amanhã." }], String(source));
+    // Not an interface turn: the farewell stays in the chat and is spoken (interface turns are neither).
+    const turn = conversations.turns("s").at(-1);
+    assert.equal(turn?.response, "Boa noite! Até amanhã.");
+    assert.equal(turn?.ui, 0, "the farewell is a conversation turn");
+  }
+});
+
+test("the honesty lock: saying listening ended without the call is corrected; with the call it stands", async (t) => {
+  for (const claim of ["Boa noite! Encerrei a escuta.", "Pronto, desliguei o microfone.", "Vou parar de te ouvir agora.",
+    "Até mais. Volto a esperar a palavra VOID.", "Tchau! Vou descansar."]) {
+    const { ask } = fixture(t, () => ({ content: claim }));
+    const final = (await ask("valeu, tchau", undefined, "voice")).find(({ type }) => type === "final");
+    assert.match(final?.text ?? "", new RegExp("^" + honesty.listening.replace(/[.]/g, "\.")), claim);
+  }
+  const { ask } = fixture(t, (request) => hasResult(request)
+    ? { content: "Boa noite! Encerrei a escuta." } : { toolCalls: [call("ui_voiceSleep", {})] });
+  const final = (await ask("pode descansar", undefined, "voice")).find(({ type }) => type === "final");
+  assert.equal(final?.text, "Boa noite! Encerrei a escuta.", "true after the real call");
+  for (const reply of ["Boa noite!", "Descanse bem.", "Encerrei a execução do teste.", "Vou desligar a luz da sala? Não consigo.",
+    "Não encerrei a escuta.", "Fico esperando sua resposta."]) {
+    assert.equal(claimsListeningStop(reply), false, reply);
+  }
+});
+
+test("no fixed words end listening: farewells are never a host shortcut, they go to the model", () => {
+  for (const text of ["valeu void, boa noite", "pode descansar", "tchau por hoje", "boa noite", "void, dorme", "encerra a escuta"]) {
+    assert.equal(interfaceCommand(text), undefined, text);
+  }
+  assert.equal(isUiAction({ type: "voice_sleep" }), true);
+  assert.equal(isUiAction({ type: "voice_sleep", extra: 1 }), false);
+  assert.deepEqual(applyUiAction(initialLayout, { type: "voice_sleep" }), initialLayout, "the layout does not change");
+});
+
+// Measured with the current free model (eval sleep_rest): it called ui_voiceSleep and then wrote nothing. The turn showed
+// "Fala ignorada" and no farewell was heard. A voice turn answered with the silence marker after the call lost the
+// action too. When listening ended, the host says goodbye itself.
+test("ui_voiceSleep followed by an empty reply or the silence marker still says goodbye and ends listening", async (t) => {
+  for (const [content, source] of [["", undefined], ["   ", "voice"], ["<ignore/>", "voice"]] as const) {
+    const { ask, conversations } = fixture(t, (request) => hasResult(request)
+      ? { content } : { toolCalls: [call("ui_voiceSleep", {})] });
+    const messages = await ask("por hoje é só, pode descansar", undefined, source);
+    const label = JSON.stringify(content) + " " + String(source);
+    assert.deepEqual(messages.filter(({ type }) => type === "ui").map((m) => m.type === "ui" && m.action), [{ type: "voice_sleep" }], label);
+    const final = messages.find(({ type }) => type === "final");
+    assert.equal(final?.text, voiceSleepFarewell, label);
+    assert.equal(conversations.turns("s").at(-1)?.response, voiceSleepFarewell, label);
+  }
+  // A reply the model did write is kept.
+  const { ask } = fixture(t, (request) => hasResult(request) ? { content: "Boa noite!" } : { toolCalls: [call("ui_voiceSleep", {})] });
+  assert.equal((await ask("pode descansar")).find(({ type }) => type === "final")?.text, "Boa noite!");
+  // Only ending the listening gets the host's words: an empty reply after any other tool is still an error.
+  const other = fixture(t, (request) => hasResult(request) ? { content: "" } : { toolCalls: [call("ui_switchMode", { mode: "workspace" })] });
+  const failed = (await other.ask("quero ver tudo")).find(({ type }) => type === "error");
+  assert.equal(failed?.type === "error" && failed.failure.code, "empty_reply");
 });

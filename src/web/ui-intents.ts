@@ -24,6 +24,7 @@ const panels: readonly (readonly [BuiltinWindow, string])[] = [
   ["sessions", "(?:sessoes|conversas|historico)"],
   ["operations", "(?:operacoes|execucoes|atividade dos agentes)"],
   ["memory", "(?:memoria|memorias|lembrancas)"],
+  ["research", "(?:pesquisas|pesquisas guardadas|cofre de pesquisas|cofre)"],
 ];
 
 const whole = (body: string) => new RegExp("^" + body + "$");

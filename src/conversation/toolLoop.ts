@@ -1,4 +1,5 @@
 import { describeFailure, ExecutionError } from "../types/failure.js";
+import { extractWrittenToolCalls } from "./writtenToolCalls.js";
 import type { ModelMessage, ModelResponse, ModelToolCall, ModelToolSpec, ModelUsage } from "../types/model.js";
 
 /** A tool the model may call. `run` receives already-parsed JSON arguments and returns text for the model. */
@@ -38,6 +39,8 @@ export interface ToolLoopOptions {
    * nothing leaves the first answer as it was.
    */
   readonly insist?: { readonly tools: readonly string[]; when(content: string): boolean };
+  /** The reply when the model ends with no text, if the caller has one (what the tools did says it); else empty_reply. */
+  emptyReply?(): string | undefined;
 }
 
 export interface ToolLoopResult {
@@ -57,6 +60,20 @@ function describeToolError(error: unknown, signal: AbortSignal): string {
   // Specialist failures carry a safe, already-localized message. Anything else stays generic.
   return error instanceof ExecutionError || (error instanceof Error && error.name === "ToolInputError")
     ? error.message : describeFailure(error, signal).message;
+}
+
+const retryWithTools = "Sua última resposta escreveu uma chamada de ferramenta como texto: isso não executa nada e o usuário não pode ver. " +
+  "Use o mecanismo de chamada de ferramentas (tool calling) ou, se não precisar de ferramenta, responda em texto normal.";
+const retryInText = "Sua última resposta escreveu uma chamada de ferramenta como texto, mas nesta rodada não há mais ferramentas. " +
+  "Responda agora em texto normal, com o que já tem, sem escrever chamadas de ferramenta.";
+
+/** Shown to the user when the model keeps writing calls as text. Never the raw markup. */
+export const writtenCallMessage = "Não consegui concluir esta resposta: o modelo escreveu uma chamada de ferramenta como texto em vez de executá-la. Tente de novo.";
+
+function writtenFailure(cause?: unknown): ExecutionError {
+  const error = new ExecutionError({ category: "invalid_response", code: "written_tool_call", message: writtenCallMessage, retryable: true });
+  if (cause instanceof ExecutionError && cause.usage) error.usage = cause.usage;
+  return error;
 }
 
 export class ToolInputError extends Error {
@@ -98,35 +115,57 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
     }
   };
 
+  const count = (response: ModelResponse) => {
+    if (!response.usage) return;
+    usage.inputTokens += response.usage.inputTokens;
+    usage.outputTokens += response.usage.outputTokens;
+    reasoning += response.usage.reasoningTokens ?? 0;
+  };
+  let retried = false;
+
   for (let iteration = 0; iteration < options.maxIterations; iteration++) {
     signal.throwIfAborted();
     const last = iteration >= options.maxIterations - 1 || !!options.forceFinal?.(iteration);
-    let response = await options.generate({
-      messages: [...messages], tools: specs, toolChoice: last || specs.length === 0 ? "none" : "auto", iteration,
-    });
+    const toolChoice = last || specs.length === 0 ? "none" : "auto";
+    let response = await options.generate({ messages: [...messages], tools: specs, toolChoice, iteration });
     signal.throwIfAborted();
-    if (response.usage) {
-      usage.inputTokens += response.usage.inputTokens;
-      usage.outputTokens += response.usage.outputTokens;
-      reasoning += response.usage.reasoningTokens ?? 0;
+    count(response);
+
+    // A call written as text is made for real when it can be read and tools are on this round. Otherwise the model
+    // gets one more chance, and the text is never shown: the user would see raw call markup.
+    for (let attempt = 0; specs.length && !response.toolCalls?.length; attempt++) {
+      const written = extractWrittenToolCalls(response.content, specs);
+      if (!written.calls.length && !written.malformed) break;
+      if (written.calls.length && !written.malformed && toolChoice === "auto") {
+        response = { ...response, content: written.rest,
+          toolCalls: written.calls.map((call, index) => ({ id: `written_${iteration}_${index}`, name: call.name, arguments: call.arguments })) };
+        break;
+      }
+      if (attempt > 0 || retried) throw writtenFailure();
+      retried = true;
+      try {
+        response = await options.generate({ iteration, tools: specs, toolChoice,
+          messages: [...messages, { role: "user", content: toolChoice === "auto" ? retryWithTools : retryInText }] });
+      } catch (error) {
+        signal.throwIfAborted();
+        throw writtenFailure(error);
+      }
+      signal.throwIfAborted();
+      count(response);
     }
 
     let requested = response.toolCalls;
     if (!requested?.length && !last && !insisted && options.insist?.when(response.content.trim())) {
       insisted = true;
-      const forced = await retryWithTools(options, messages, iteration);
-      if (forced?.usage) {
-        usage.inputTokens += forced.usage.inputTokens;
-        usage.outputTokens += forced.usage.outputTokens;
-        reasoning += forced.usage.reasoningTokens ?? 0;
-      }
+      const forced = await insistOnTools(options, messages, iteration);
+      if (forced) count(forced);
       if (forced?.toolCalls?.length) {
         requested = forced.toolCalls;
         response = forced;
       }
     }
     if (!requested?.length) {
-      const content = response.content.trim();
+      const content = response.content.trim() || options.emptyReply?.()?.trim() || "";
       if (!content) throw failure("empty_reply", "O modelo terminou sem uma resposta em texto.");
       return { content, messages, iterations: iteration + 1, toolCalls,
         usage: reasoning ? { ...usage, reasoningTokens: reasoning } : usage };
@@ -147,7 +186,7 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
 }
 
 /** The insisted call: only the named tools, a call required. Undefined when it cannot be made or fails. */
-async function retryWithTools(options: ToolLoopOptions, messages: readonly ModelMessage[], iteration: number): Promise<ModelResponse | undefined> {
+async function insistOnTools(options: ToolLoopOptions, messages: readonly ModelMessage[], iteration: number): Promise<ModelResponse | undefined> {
   const wanted = new Set(options.insist?.tools ?? []);
   const specs = options.tools.map(({ spec }) => spec).filter(({ name }) => wanted.has(name));
   if (!specs.length) return undefined;

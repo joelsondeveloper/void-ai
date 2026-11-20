@@ -10,7 +10,7 @@ export const uiTools: readonly Omit<ModelTool, "prepare">[] = [
     name, description: `${name}: Open or close the named panel as indicated by the tool name. Settings contains preferences, voice and behavior. Panels ${JSON.stringify(builtinWindows.map(id => ({ id, title: panelRegistry[id] })))}.`,
     example: { name, arguments: { component: "settings" } },
     summary: name === "ui.openWindow"
-      ? "Abre um painel da interface: configurações, uso e limites, sessões, operações ou memória (o que o VOID guarda sobre o usuário)."
+      ? "Abre um painel da interface: configurações, uso e limites, sessões, operações, memória (o que o VOID guarda sobre o usuário) ou pesquisas (as pesquisas na web guardadas, com fontes e detalhes)."
       : "Fecha um painel da interface que esteja aberto. Use current para fechar o que estiver na tela.",
     parameters: { type: "object", additionalProperties: false, required: ["component"], properties: {
       component: { type: "string", enum: name === "ui.closeWindow" ? [...builtinWindows, "current"] : builtinWindows, description: "Painel: " +
@@ -28,6 +28,11 @@ export const uiTools: readonly Omit<ModelTool, "prepare">[] = [
     summary: "Restaura o layout inicial (modo focus), fechando o painel atual.",
     parameters: { type: "object", additionalProperties: false, properties: {} },
     accepts: (value) => isLocalUiToolCall(value) && value.name === "ui.resetLayout" },
+  { name: "ui.voiceSleep", description: "End continuous voice listening: VOID goes back to waiting for its wake word.",
+    example: { name: "ui.voiceSleep", arguments: {} },
+    summary: "Encerra a escuta contínua: o VOID volta a esperar a palavra de ativação.",
+    parameters: { type: "object", additionalProperties: false, properties: {} },
+    accepts: (value) => isLocalUiToolCall(value) && value.name === "ui.voiceSleep" },
   { name: "ui.render", description: "Create, reopen or revise a visual component via AgentRenderer. Arguments: brief, optional key (slug), display (DisplaySchema), revise (boolean). The renderer can request an isolated interactive React component. Network is unavailable.",
     example: { name: "ui.render", arguments: { brief: "User's interface request", key: "component-key" } },
     summary: "Cria, reabre ou revisa um componente visual (tabela, gráfico, formulário, tela) pedido pelo usuário.",
@@ -40,6 +45,9 @@ export const uiTools: readonly Omit<ModelTool, "prepare">[] = [
 
 export interface UiCommand { response: string; action?: UiAction }
 
+/** The host's goodbye when listening ended (ui.voiceSleep) and the model wrote nothing to say. */
+export const voiceSleepFarewell = "Até mais. Quando precisar, é só dizer VOID.";
+
 export class UiRuntimeService {
   private readonly events = new Map<string, UiEvent>();
 
@@ -48,6 +56,9 @@ export class UiRuntimeService {
     if (value.name === "ui.switchMode") return { response: `Modo ${value.arguments.mode === "workspace" ? "Workspace" : "Focus"} ativado.`,
       action: { type: "switch_mode", mode: value.arguments.mode } };
     if (value.name === "ui.resetLayout") return { response: "Layout restaurado.", action: { type: "reset_layout" } };
+    if (value.name === "ui.voiceSleep") {
+      return { response: "Escuta contínua encerrada: o VOID volta a esperar a palavra de ativação.", action: { type: "voice_sleep" } };
+    }
     if (value.name === "ui.openWindow") {
       const panel = value.arguments.component;
       return { response: panelRegistry[panel] + " na tela.", action: { type: "open_panel", panel } };

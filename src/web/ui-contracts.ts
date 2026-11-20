@@ -6,6 +6,7 @@ export const panelRegistry = {
   sessions: "Sessões",
   operations: "Operações",
   memory: "Memória",
+  research: "Pesquisas",
   display: "Visualização",
   generated: "Componente",
 } as const;
@@ -20,7 +21,9 @@ export type WindowToolCall =
 export type LayoutToolCall =
   | { name: "ui.switchMode"; arguments: { mode: UiMode } }
   | { name: "ui.resetLayout"; arguments: Record<string, never> };
-export type LocalUiToolCall = WindowToolCall | LayoutToolCall;
+/** Ends continuous listening: the browser goes back to waiting for the wake word. The model decides when, by meaning. */
+export type VoiceToolCall = { name: "ui.voiceSleep"; arguments: Record<string, never> };
+export type LocalUiToolCall = WindowToolCall | LayoutToolCall | VoiceToolCall;
 
 export interface RenderToolCall {
   name: "ui.render";
@@ -41,7 +44,9 @@ export type UiAction =
   | { type: "update_panel"; panel: "display"; schema: DisplaySchema }
   | { type: "open_component"; window: GeneratedWindow }
   | { type: "close_current" }
-  | { type: "reset_layout" };
+  | { type: "reset_layout" }
+  /** Not a layout change: the microphone stops sending without the wake word once the farewell has been spoken. */
+  | { type: "voice_sleep" };
 
 export interface UiEvent { turnId: string; action: UiAction }
 export interface UiLayout { mode: UiMode; panel: PanelId | null; display: DisplaySchema | null; generated: GeneratedWindow | null }
@@ -57,6 +62,7 @@ export function applyUiAction(layout: UiLayout, action: UiAction): UiLayout {
     case "update_panel": return { ...layout, panel: "display", display: action.schema };
     case "open_component": return { ...layout, panel: "generated", generated: action.window };
     case "reset_layout": return initialLayout;
+    case "voice_sleep": return layout;
   }
 }
 
@@ -112,7 +118,7 @@ export function isWindowToolCall(value: unknown): value is WindowToolCall {
 export function isLocalUiToolCall(value: unknown): value is LocalUiToolCall {
   if (isWindowToolCall(value)) return true;
   if (!record(value) || !keys(value, "name", "arguments") || !record(value.arguments)) return false;
-  if (value.name === "ui.resetLayout") return keys(value.arguments);
+  if (value.name === "ui.resetLayout" || value.name === "ui.voiceSleep") return keys(value.arguments);
   return value.name === "ui.switchMode" && keys(value.arguments, "mode") &&
     (value.arguments.mode === "focus" || value.arguments.mode === "workspace");
 }
@@ -131,6 +137,7 @@ export function isUiAction(value: unknown): value is UiAction {
   if (!record(value)) return false;
   switch (value.type) {
     case "reset_layout":
+    case "voice_sleep":
     case "close_current": return keys(value, "type");
     case "switch_mode": return keys(value, "type", "mode") && (value.mode === "focus" || value.mode === "workspace");
     case "open_panel":

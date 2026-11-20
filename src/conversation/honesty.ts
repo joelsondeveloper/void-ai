@@ -31,9 +31,38 @@ const sentences = (reply: string) => reply.split(/(?<=[.!?…])\s+/);
 /** True when the reply says something was saved, updated or forgotten in the memory. */
 export const claimsMemoryChange = (reply: string) => sentences(reply).some((sentence) => claims(memoryClaim, sentence));
 
+// "Encerrei a escuta", "desliguei o microfone", "vou parar de te ouvir", "volto a esperar a palavra VOID", "vou descansar":
+// true only when ui.voiceSleep ran in the turn. A verb alone ("encerrei a execução") is not about listening.
+const listeningVerb = new RegExp(start + "(?:encerr(?:ei|ando|ad[oa])|deslig(?:uei|ando|ad[oa])|par(?:ei|ando) de (?:te )?(?:ouvir|escutar)|" +
+  "vou (?:encerrar|desligar|parar de (?:te )?(?:ouvir|escutar))|volt(?:o|ei|ando) a (?:esperar|aguardar)|fico (?:em espera|aguardando))" + boundary, "iu");
+const listeningNoun = new RegExp(start + "(?:escuta|escutar|ouvir|microfone|palavra de ativa[çc][ãa]o|void|modo de espera)" + boundary, "iu");
+const restClaim = new RegExp(start + "(?:vou (?:dormir|descansar|me desligar)|(?:estou|t[ôo]) indo (?:dormir|descansar))" + boundary, "iu");
+
+/** True when the reply says VOID stopped (or is stopping) listening. */
+export const claimsListeningStop = (reply: string) => sentences(reply).some((sentence) =>
+  claims(restClaim, sentence) || (claims(listeningVerb, sentence) && listeningNoun.test(sentence)));
+
 /** True when the reply says something on the screen was opened, closed or switched. */
 export const claimsInterfaceChange = (reply: string) =>
   sentences(reply).some((sentence) => claims(interfaceVerb, sentence) && interfaceNoun.test(sentence));
+
+// "Pesquisei", "busquei na web", "segundo a minha pesquisa": claims that the web was consulted in this turn. Phrases
+// about "as fontes" or "a página" are left out on purpose: the user may have pasted them into the message.
+const researchClaim = new RegExp(start + "(?:pesquisei|pesquisamos|fiz (?:uma|a) (?:pesquisa|busca)|" +
+  "(?:busquei|procurei|pesquisei|verifiquei|chequei|encontrei|vi)\\s+(?:na|pela|em|online|nos)\\s*(?:web|internet|rede|google|online|sites)?|" +
+  "consultei (?:a web|a internet|sites|os sites)|" +
+  "(?:segundo|conforme|de acordo com) (?:a|minha|minhas|as) (?:pesquisa|pesquisas|busca|buscas)(?! (?:que|do|da) (?:voc[êe]|o usu[áa]rio)))" + boundary, "iu");
+const researchPlace = /(?:web|internet|rede|google|online|sites|pesquis|busca)/iu;
+
+/** True when the reply says the web was searched or read in this turn. */
+export const claimsResearch = (reply: string) => sentences(reply).some((sentence) => {
+  for (const match of sentence.matchAll(new RegExp(researchClaim.source, researchClaim.flags + "g"))) {
+    if (negated.test(sentence.slice(0, match.index))) continue;
+    // "busquei na memória" or "vi no seu histórico" are not web claims; the bare verbs "pesquisei" and "fiz uma pesquisa" are.
+    if (/^(?:pesquisei|pesquisamos|fiz)/iu.test(match[0]) || researchPlace.test(match[0])) return true;
+  }
+  return false;
+});
 
 /** The reply without the sentences that make the claim, opened by a short true statement of what happened. */
 export function honestReply(reply: string, claims: (sentence: string) => boolean, truth: string): string {
@@ -45,4 +74,6 @@ export const honesty = Object.freeze({
   memory: "Não consegui gravar isso na memória.",
   secret: "Não guardo esse tipo de dado na memória.",
   interface: "Não consegui fazer isso na interface.",
+  listening: "A escuta continua ligada.",
+  research: "Não pesquisei na web nesta resposta.",
 });

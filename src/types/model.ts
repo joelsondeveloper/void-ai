@@ -34,6 +34,8 @@ export interface ModelRequest {
     signal?: AbortSignal;
     onText?: (content: string) => void;
     validateContent?: (content: string) => void;
+    /** Free models to try, in order, when this one fails before answering. Replaces the provider's own list. */
+    fallbackModels?: readonly string[];
 }
 
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";

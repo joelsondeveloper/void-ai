@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { createWebApi } from "../src/web/api.js";
 import { createVoiceService } from "../src/web/voice.js";
+import { voiceCaps } from "../src/web/provider-usage.js";
 import type { Execution, Session, Snapshot } from "../src/web/contracts.js";
 import { createWebRuntime, type WebRuntime } from "../src/web/runtime.js";
 import { freeModelIds, liveModelRoutes } from "../src/models/modelSelection.js";
@@ -32,7 +33,7 @@ class Capture extends EventEmitter {
     this.headersSent = true;
     for (const [name, value] of Object.entries(headers)) this.setHeader(name, value);
   }
-  write(chunk: string) { void this.writer.write(this.encoder.encode(chunk)).catch(() => {}); }
+  write(chunk: string | Uint8Array) { void this.writer.write(typeof chunk === "string" ? this.encoder.encode(chunk) : chunk).catch(() => {}); }
   end(chunk?: string | Uint8Array) {
     if (typeof chunk === "string") this.write(chunk);
     else if (chunk) void this.writer.write(chunk).catch(() => {});
@@ -48,9 +49,9 @@ class Capture extends EventEmitter {
   response() { return new Response(this.channel.readable, { status: this.statusCode, headers: this.headers }); }
 }
 
-async function serve(runtime: WebRuntime, voice?: ReturnType<typeof createVoiceService>) {
+async function serve(runtime: WebRuntime, voice?: ReturnType<typeof createVoiceService>, voiceLog?: (line: string) => void) {
   const port = 3030;
-  const api = createWebApi(runtime, () => port, voice);
+  const api = createWebApi(runtime, () => port, voice, voiceLog);
   const origin = "http://127.0.0.1:" + port;
   async function dispatch(path: string, method: "GET" | "POST", payload?: object, from?: string, signal?: AbortSignal,
     headers: Record<string, string> = {}) {
@@ -125,7 +126,8 @@ test("ignored voice turns finish quietly, stay idempotent and are omitted from m
     calls++;
     return { model, content: '{"mode":"ignore"}', usage: { inputTokens: 2, outputTokens: 1 } };
   } } });
-  const api = await serve(runtime, async () => assert.fail("Ignored turns must not be synthesized"));
+  const never = async (): Promise<never> => assert.fail("Ignored turns must not be synthesized");
+  const api = await serve(runtime, Object.assign(never, { stream: never, caps: voiceCaps, cacheSize: () => 0 }));
   t.after(api.close);
   const path = await api.session();
   const input = { ...message("fala ao fundo"), source: "voice" };
@@ -137,6 +139,8 @@ test("ignored voice turns finish quietly, stay idempotent and are omitted from m
   assert.equal((await api.post(path + "/messages", input)).status, 202);
   assert.equal((await api.post(path + "/messages/" + input.id + "/voice", {})).status, 404);
   assert.equal((await api.post(path + "/messages", { ...input, source: "other" })).status, 400);
+  assert.equal((await api.post(path + "/messages", { ...message("lido em voz alta"), spoken: false })).status, 400);
+  assert.equal((await api.post(path + "/messages", { ...message("lido em voz alta"), spoken: "yes" })).status, 400);
   assert.equal(calls, 1);
 });
 
@@ -147,11 +151,12 @@ test("voice API accepts only final replies from the same local session and retur
   const service = createVoiceService({ ELEVENLABS_API_KEY: "test-secret", ELEVENLABS_VOICE_ID: "BrazilVoice" },
     async (url, init) => {
       calls++;
-      assert.equal(url, "https://api.elevenlabs.io/v1/text-to-speech/BrazilVoice?output_format=mp3_44100_128");
+      assert.equal(url, "https://api.elevenlabs.io/v1/text-to-speech/BrazilVoice/stream?output_format=mp3_44100_128");
       assert.equal(new Headers(init?.headers).get("xi-api-key"), "test-secret");
       assert.equal(init?.redirect, "error");
       assert.deepEqual(JSON.parse(String(init?.body)), {
         text: "Resposta final.", model_id: "eleven_flash_v2_5", language_code: "pt",
+        voice_settings: { stability: 0.45, similarity_boost: 0.75, style: 0, use_speaker_boost: true, speed: 1 },
       });
       return new Response(audio, { headers: { "Content-Type": "audio/mpeg", "xi-api-key": "test-secret" } });
     });
@@ -182,6 +187,122 @@ test("voice API accepts only final replies from the same local session and retur
   assert.equal(response.headers.get("xi-api-key"), null);
   assert.deepEqual(new Uint8Array(await response.arrayBuffer()), audio);
   assert.equal(calls, 1);
+});
+
+test("voice API speaks a reply in stitched parts, a short summary over the limit, and a fixed sample", async (t) => {
+  const runtime = demoRuntime();
+  const bodies: Record<string, unknown>[] = [];
+  const service = createVoiceService({ ELEVENLABS_API_KEY: "test", ELEVENLABS_VOICE_ID: "Voice", VOID_VOICE_RESPONSE_CHARS: "300" },
+    async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(new Uint8Array([bodies.length]), { headers: { "Content-Type": "audio/mpeg", "request-id": "req_" + bodies.length } });
+    });
+  const api = await serve(runtime, service);
+  t.after(api.close);
+  const path = await api.session();
+  const session = path.split("/").at(-1)!;
+  const record = (reply: string) => {
+    const id = randomUUID();
+    runtime.conversations.beginTurn(session, id, "Pergunta");
+    runtime.conversations.recordDirect(session, "Pergunta", reply, id);
+    return path + "/messages/" + id + "/voice";
+  };
+  const short = record("Primeira frase. " + "Segunda frase com mais texto. ".repeat(3).trim());
+  const first = await api.post(short, {});
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("x-voice-part"), "0");
+  assert.equal(first.headers.get("x-voice-parts"), "2");
+  assert.deepEqual(new Uint8Array(await first.arrayBuffer()), new Uint8Array([1]));
+  assert.equal(bodies[0]?.text, "Primeira frase.");
+  assert.match(String(bodies[0]?.next_text), /^Segunda frase/);
+  const second = await api.post(short, { part: 1 });
+  assert.equal(second.status, 200);
+  assert.deepEqual(bodies[1]?.previous_request_ids, ["req_1"], "stitched to the part just spoken");
+  assert.match(String(bodies[1]?.text), /^Segunda frase com mais texto\./);
+  assert.equal((await api.post(short, { part: 2 })).status, 404);
+  for (const payload of [{ part: -1 }, { part: 1.5 }, { part: "1" }, { part: 40 }, { ahead: false }, { text: "Arbitrário" }]) {
+    assert.equal((await api.post(short, payload)).status, 400, JSON.stringify(payload));
+  }
+  assert.equal((await api.post(short, { ahead: true })).status, 404, "nothing to speak ahead once the turn ended");
+  // Over VOID_VOICE_RESPONSE_CHARS (300 here): a short summary, never a 422.
+  const long = record("Ponto principal da resposta. Outro ponto importante. " + "Detalhe extenso para a tela. ".repeat(30));
+  const summary = await api.post(long, {});
+  assert.equal(summary.status, 200);
+  const total = Number(summary.headers.get("x-voice-parts"));
+  for (let part = 1; part < total; part++) assert.equal((await api.post(long, { part })).status, 200);
+  const spoken = bodies.slice(2).map(({ text }) => String(text)).join(" ");
+  assert.match(spoken, /^Ponto principal da resposta\. Outro ponto importante\./);
+  assert.match(spoken, /A resposta completa está na tela\.$/);
+  assert.ok(spoken.length <= 300, "within the per-response limit: " + spoken.length);
+  // The voice panel's sample: a fixed text, cached after the first time.
+  const before = bodies.length;
+  assert.equal((await api.post("/api/voice/sample", {})).status, 200);
+  const cached = await api.post("/api/voice/sample", {});
+  assert.equal(cached.headers.get("x-voice-cache"), "hit");
+  assert.equal(bodies.length, before + 1);
+  assert.match(String(bodies.at(-1)?.text), /^Olá, eu sou o Vóid\./);
+  assert.equal((await api.post("/api/voice/sample", { text: "Outro texto" })).status, 400);
+  assert.equal((await api.get("/api/voice/sample")).status, 404);
+});
+
+// With concurrent=1, a request that arrives while the previous one is still streaming (the browser cut the sentence
+// spoken ahead and asked for the final reply at once) was refused as voice_usage_limit, and the browser fell back to
+// its own voice. The newer request now supersedes the older one and waits for its reservation to close.
+test("voice API: a newer voice request supersedes the one still streaming instead of hitting the concurrency cap", async (t) => {
+  const runtime = demoRuntime();
+  let calls = 0, cancelled = 0;
+  const service = createVoiceService({ ELEVENLABS_API_KEY: "test", ELEVENLABS_VOICE_ID: "Voice" }, async () => {
+    calls++;
+    if (calls > 1) return new Response(new Uint8Array([9]), { headers: { "Content-Type": "audio/mpeg" } });
+    // The first audio never ends by itself: still streaming when the second request arrives.
+    return new Response(new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array([1])); }, cancel() { cancelled++; } }),
+      { headers: { "Content-Type": "audio/mpeg" } });
+  });
+  const api = await serve(runtime, service);
+  t.after(api.close);
+  const path = await api.session();
+  const session = path.split("/").at(-1)!;
+  const id = randomUUID();
+  runtime.conversations.beginTurn(session, id, "Pergunta");
+  runtime.conversations.recordDirect(session, "Pergunta", "Primeira frase. Segunda frase com mais texto para outra parte.", id);
+  const route = path + "/messages/" + id + "/voice";
+  const first = api.post(route, {});
+  for (let i = 0; i < 50 && calls === 0; i++) await setImmediate();
+  for (let i = 0; i < 5; i++) await setImmediate();
+  const second = await api.post(route, { part: 1 });
+  assert.equal(second.status, 200, "not refused as concurrent");
+  assert.deepEqual(new Uint8Array(await second.arrayBuffer()), new Uint8Array([9]));
+  await first;
+  assert.equal(cancelled, 1, "the superseded provider stream was cancelled");
+});
+
+test("VOID_DEBUG_VOICE=1: the server logs each voice request without the reply's text or the key", async (t) => {
+  const runtime = demoRuntime();
+  let calls = 0;
+  const service = createVoiceService({ ELEVENLABS_API_KEY: "test-secret-key", ELEVENLABS_VOICE_ID: "Voice", VOID_VOICE_DAILY_CHARS: "40" },
+    async () => { calls++; return new Response(new Uint8Array([calls]), { headers: { "Content-Type": "audio/mpeg" } }); });
+  const logs: string[] = [];
+  const api = await serve(runtime, service, (line) => logs.push(line));
+  t.after(api.close);
+  const path = await api.session();
+  const session = path.split("/").at(-1)!;
+  const id = randomUUID();
+  runtime.conversations.beginTurn(session, id, "Pergunta");
+  runtime.conversations.recordDirect(session, "Pergunta", "Primeira frase. Segunda frase com mais texto para outra parte.", id);
+  const route = path + "/messages/" + id + "/voice";
+  assert.equal((await api.post(route, {})).status, 200);
+  assert.equal((await api.post(route, {})).status, 200, "the same part again comes from the cache");
+  assert.equal((await api.post(route, { part: 1 })).status, 429, "over the 40-character daily cap");
+  assert.equal((await api.post(route, { part: 7 })).status, 404);
+  const turn = id.slice(0, 8);
+  assert.match(logs[0] ?? "", new RegExp(`^VOID \\[voz\\] turno=${turn} parte=0 http=200 cache=miss 1º byte=\\d+ ms$`));
+  assert.match(logs[1] ?? "", /parte=0 http=200 cache=hit/);
+  assert.match(logs[2] ?? "", /parte=1 http=429 erro=voice_usage_limit/);
+  assert.match(logs[3] ?? "", /parte=7 http=404 erro=not_found/);
+  assert.equal(logs.length, 4);
+  assert.ok(logs.every((line) => !/Primeira|Segunda|Pergunta|test-secret-key|Voice\b/.test(line)), "no reply text or key: " + logs.join(" | "));
+  // Without VOID_DEBUG_VOICE the runtime gives the API no voice log.
+  assert.equal(demoRuntime().voiceDebug, false);
 });
 
 test("voice API sends a safe fallback error without a key and aborts on disconnect", async (t) => {
