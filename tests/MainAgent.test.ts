@@ -93,6 +93,17 @@ test("the MainAgent can ignore voice noise in one decision without emitting or r
   assert.equal(typed.kind, "error");
 });
 
+test("the JSON decision asks for a spoken direct response on voice and spoken turns only", async (t) => {
+  const { main, requests } = fixture(t, () => JSON.stringify({ mode: "direct", response: "Oi." }));
+  await main.run({ sessionId: "one", message: "oi", source: "voice", context: context() }, () => {});
+  await main.run({ sessionId: "one", message: "oi", spoken: true, context: context() }, () => {});
+  await main.run({ sessionId: "one", message: "oi", context: context() }, () => {});
+  const prompts = requests.map((request) => request.messages[0]?.content ?? "");
+  assert.match(prompts[0] ?? "", /read aloud: short sentences/);
+  assert.match(prompts[1] ?? "", /read aloud: short sentences/);
+  assert.doesNotMatch(prompts[2] ?? "", /read aloud/);
+});
+
 test("the versioned persona scopes its style to direct response text and can be disabled", async (t) => {
   const reply = "A premissa precisa de um teste. Sem os dados, ainda é hipótese.";
   const { main, open, requests } = fixture(t, () => direct(reply), { persona: "void-v1", historyTurns: 0 });

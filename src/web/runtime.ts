@@ -24,6 +24,7 @@ import { ProviderUsage } from "./provider-usage.js";
 import { createAccountReader, emptyAccount } from "./provider-accounts.js";
 import type { ProviderDashboard } from "./provider-contracts.js";
 import { createVoiceService, voiceConfiguration } from "./voice.js";
+import { listeningConfiguration } from "./voice-listening.js";
 
 import { interfaceCommand } from "./ui-intents.js";
 import { UiRuntimeService } from "./ui-runtime.js";
@@ -41,13 +42,14 @@ export function createWebRuntime(options: {
   const mode: SystemInfo["mode"] = options.live ? "LIVE" : "MOCK";
   const local = options.mock ?? demoProvider(options.mockDelay ?? 850);
   const usage = options.live ? new UsageWindows(options.filename) : undefined;
-  const providerUsage = new ProviderUsage(options.filename);
   const voiceEnv = options.voiceEnv ?? {};
   const voiceConfig = voiceConfiguration(voiceEnv);
+  const providerUsage = new ProviderUsage(options.filename, Date.now, voiceConfig.caps);
+  const listening = listeningConfiguration(voiceEnv);
   const voiceAllowed = voiceEnv.VOID_ELEVENLABS_TTS?.trim() === "1";
   const voiceEnabled = voiceAllowed && voiceConfig.valid;
   const voiceStatus = { enabled: voiceEnabled, issue: voiceEnabled ? null : voiceAllowed
-    ? "Confira a chave, o ID da voz e o modelo da ElevenLabs no servidor."
+    ? voiceConfig.issue ?? "Confira a chave, o ID da voz e o modelo da ElevenLabs no servidor."
     : "ElevenLabs desativada no servidor. Para usar a síntese externa, configure VOID_ELEVENLABS_TTS=1." };
   const account = createAccountReader({
     ...(options.key ? { openrouter: options.key } : {}),
@@ -151,6 +153,8 @@ export function createWebRuntime(options: {
     main, ui, conversations, memory, research, components, permissions, limits, live: !!options.live, available: !!provider,
     usage: () => ({ mode: "observe", windows: usage?.snapshot() ?? [] }),
     voice,
+    /** VOID_DEBUG_VOICE=1: the API logs each voice request in the server terminal. */
+    voiceDebug: listening.debug,
     providerDashboard,
     async refreshProviderDashboard(): Promise<ProviderDashboard> {
       const dashboard = providerDashboard();
@@ -164,10 +168,10 @@ export function createWebRuntime(options: {
       const { effort } = governance.effortLimits(requested, limits);
       try {
         const models = routes(effort);
-        return { mode, voice: voiceStatus, available: !!provider, issue: provider ? null : "Configure OPENROUTER_API_KEY no servidor para usar o modo LIVE.",
+        return { mode, voice: voiceStatus, listening, available: !!provider, issue: provider ? null : "Configure OPENROUTER_API_KEY no servidor para usar o modo LIVE.",
           models, effort, demoCap: mode === "MOCK" ? options.maxCalls ?? null : null };
       } catch {
-        return { mode, voice: voiceStatus, available: false, issue: "A configuração dos modelos para este esforço é inválida ou inclui uma rota paga.",
+        return { mode, voice: voiceStatus, listening, available: false, issue: "A configuração dos modelos para este esforço é inválida ou inclui uma rota paga.",
           models: null, effort, demoCap: null };
       }
     },

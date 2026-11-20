@@ -10,8 +10,39 @@ import { failureCategories, isOutputLimit, type ExecutionFailure, type FailureCa
 import { efforts, isFailureDetail, type FailureDetail, type ActionName, type Effort, type Execution, type Extension, type Notice, type Snapshot } from "./contracts.js";
 import { previewDocument } from "./component-preview.js";
 import type { WebRuntime } from "./runtime.js";
-import { VoiceError, type createVoiceService } from "./voice.js";
-import { finalReply, speakableText } from "./voice-text.js";
+import { VoiceError, type VoiceAudio, type VoiceService } from "./voice.js";
+import { finalReply, speakableText, voiceParts, voiceScript } from "./voice-text.js";
+
+/** What the voice panel's "ouvir exemplo" speaks. Fixed text: the cache makes repeated tests free. */
+export const voiceSample = "Olá, eu sou o VOID. É assim que eu vou ler as respostas para você.";
+
+/** Streams audio as it arrives, with backpressure. Errors after the headers close the connection. True when sent to the end. */
+async function sendAudio(response: Response, audio: VoiceAudio, headers: Record<string, string>, signal: AbortSignal) {
+  const iterator = audio.chunks[Symbol.asyncIterator]();
+  // An abort lets go of the audio at once, also while a chunk is still being awaited: the reservation is free then.
+  const letGo = () => void iterator.return?.();
+  signal.addEventListener("abort", letGo, { once: true });
+  let sent = false;
+  try {
+    response.writeHead(200, { "Content-Type": "audio/mpeg", ...headers, ...(audio.cached ? { "X-Voice-Cache": "hit" } : {}) });
+    for (;;) {
+      if (signal.aborted || response.destroyed) break;
+      const next = await iterator.next();
+      if (next.done) break;
+      if (response.write(next.value) === false) {
+        await new Promise<void>((resolve) => { response.once("drain", resolve); response.once("close", resolve); });
+      }
+    }
+    if (!response.destroyed && !signal.aborted) { response.end(); sent = true; }
+    else if (!response.destroyed) response.end();
+  } catch {
+    response.destroy();
+  } finally {
+    signal.removeEventListener("abort", letGo);
+    await iterator.return?.();
+  }
+  return sent;
+}
 
 type Request = Pick<IncomingMessage, "url" | "method" | "headers"> & Pick<Readable, "iterator" | "resume">;
 interface Response {
@@ -20,9 +51,10 @@ interface Response {
   readonly writableLength: number;
   setHeader(name: string, value: string): unknown;
   writeHead(status: number, headers: Record<string, string>): unknown;
-  write(chunk: string): unknown;
+  /** false asks the caller to wait for "drain" (Node backpressure). */
+  write(chunk: string | Uint8Array): unknown;
   end(chunk?: string | Uint8Array): unknown;
-  once(event: "close", listener: () => void): unknown;
+  once(event: "close" | "drain", listener: () => void): unknown;
   destroy(): unknown;
 }
 const sessionPattern = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -131,11 +163,72 @@ function project(checkpoint: ExecutionCheckpoint, active: boolean): Execution {
   };
 }
 
-type Job = { turnId: string; executionId: string | null; controller: AbortController; draft?: string };
+type Job = { turnId: string; executionId: string | null; controller: AbortController; draft?: string; speech?: string };
 
-export function createWebApi(runtime: WebRuntime, port: () => number, voice: ReturnType<typeof createVoiceService> | undefined = runtime.voice) {
+/**
+ * `voiceLog`: VOID_DEBUG_VOICE=1, one line per voice request in the server terminal (turn, part, HTTP status, error
+ * code, cache, time to the first byte). Never the text being spoken, never the key.
+ */
+export function createWebApi(runtime: WebRuntime, port: () => number, voice: VoiceService | undefined = runtime.voice,
+  voiceLog: ((line: string) => void) | undefined = runtime.voiceDebug ? (line) => console.log(line) : undefined) {
   const { main, conversations, memory, ui, research } = runtime;
   const jobs = new Map<string, Job>();
+  // ElevenLabs request ids of the parts already spoken, per turn, for stitching the next part. Small and in memory.
+  const stitches = new Map<string, (string | null)[]>();
+  const stitchesFor = (key: string) => {
+    let ids = stitches.get(key);
+    if (!ids) {
+      ids = [];
+      stitches.set(key, ids);
+      for (const oldest of stitches.keys()) { if (stitches.size <= 64) break; stitches.delete(oldest); }
+    }
+    return ids;
+  };
+  // ElevenLabs takes one synthesis at a time (VoiceCaps.concurrent). The browser asks for the next part as soon as it
+  // cuts the current one (the final reply after the sentence spoken ahead, Reproduzir): the newer request supersedes
+  // the one still streaming and waits for its reservation to close, instead of being refused as voice_usage_limit.
+  let speaking: { abort: AbortController; done: Promise<void> } | undefined;
+  async function exclusiveVoice(abort: AbortController, run: () => Promise<void>) {
+    const previous = speaking;
+    let release!: () => void;
+    const entry = { abort, done: new Promise<void>((resolve) => { release = resolve; }) };
+    speaking = entry;
+    try {
+      if (previous) {
+        previous.abort.abort();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([previous.done, new Promise<void>((resolve) => { timer = setTimeout(resolve, 2_000); })]);
+        clearTimeout(timer);
+      }
+      await run();
+    } finally {
+      release();
+      if (speaking === entry) speaking = undefined;
+    }
+  }
+  /**
+   * Runs one voice request and, with VOID_DEBUG_VOICE=1, logs its outcome. `heard(cached)`: the provider's first chunk
+   * arrived; `heard(cached, sent)`: the audio was sent to the end (or cut).
+   */
+  async function logVoice(turn: string, entry: { part: string; ahead: boolean },
+    run: (heard: (cached: boolean, sent?: boolean) => void) => Promise<void>) {
+    if (!voiceLog) { await run(() => {}); return; }
+    const startedAt = performance.now();
+    let first: { cached: boolean; ms: number; sent?: boolean } | undefined;
+    const line = (outcome: string) => voiceLog(`VOID [voz] turno=${turn} parte=${entry.part}${entry.ahead ? " antecipada" : ""} ${outcome}`);
+    try {
+      await run((cached, sent) => {
+        if (!first) first = { cached, ms: Math.round(performance.now() - startedAt) };
+        if (sent !== undefined) first.sent = sent;
+      });
+      if (first) line(`http=${first.sent === false ? "abortado" : 200} cache=${first.cached ? "hit" : "miss"} 1º byte=${first.ms} ms`);
+      else line("http=abortado");
+    } catch (error) {
+      const known = error instanceof HttpError || error instanceof VoiceError;
+      line(`http=${known ? error.status : 500} erro=${known ? error.code : "internal_error"}`);
+      throw error;
+    }
+  }
   const subscribers = new Map<string, Set<Response>>();
   const notices = new Map<string, Notice[]>();
   let sequence = 0;
@@ -175,7 +268,8 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Ret
     }
     const uiEvent = ui.latest(sessionId);
     return { sessionId, turns, executions, ...(uiEvent ? { ui: uiEvent } : {}), notices: notices.get(sessionId) ?? [],
-      active: active ? { turnId: active.turnId, executionId: active.executionId, ...(active.draft ? { draft: active.draft } : {}) } : null };
+      active: active ? { turnId: active.turnId, executionId: active.executionId, ...(active.draft ? { draft: active.draft } : {}),
+        ...(active.speech ? { speech: active.speech } : {}) } : null };
   }
 
   function writeEvent(response: Response, id: string, current: Snapshot) {
@@ -232,6 +326,9 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Ret
         ui.publish(sessionId, { turnId, action: message.action });
       } else if (message.type === "draft") {
         job.draft = message.text;
+      } else if (message.type === "speech") {
+        // Only the first one counts: the browser may already be speaking it.
+        job.speech ??= message.text;
       } else if (message.type === "error") {
         delete job.draft;
         fail(message.failure.category, publicDetail(message.failure));
@@ -347,6 +444,22 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Ret
           }
           json(response, 200, { id: recordId });
         } else throw new HttpError(405, "method_not_allowed", "Método indisponível.");
+      } else if (resource === "voice") {
+        // POST /api/voice/sample: the voice panel's test. A fixed text, never one the client sends.
+        if (method !== "POST" || sessionId !== "sample" || subresource !== undefined) missing();
+        const fetchSite = request.headers["sec-fetch-site"];
+        if (fetchSite && fetchSite !== "same-origin") throw new HttpError(403, "invalid_origin", "Origem da solicitação não autorizada.");
+        await logVoice("amostra", { part: "0", ahead: false }, async (heard) => {
+          if (Object.keys(await body(request, 1024)).length) invalid();
+          if (!voice) throw new VoiceError(503, "voice_not_configured", "ElevenLabs sem configuração válida.");
+          const abort = new AbortController();
+          response.once("close", () => abort.abort());
+          await exclusiveVoice(abort, async () => {
+            const audio = await voice.stream({ text: speakableText(voiceSample) }, abort.signal);
+            heard(audio.cached);
+            heard(audio.cached, await sendAudio(response, audio, { "X-Voice-Part": "0", "X-Voice-Parts": "1" }, abort.signal));
+          });
+        });
       } else if (resource === "research") {
         // /api/research, /api/research/:id and /api/research/:id/pin. The vault of web researches: its own store, never the memory.
         const noteId = sessionId;
@@ -415,12 +528,12 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Ret
         else if (method === "GET" && subresource === "events" && id === undefined) stream(sessionId, response);
         else if (method === "POST" && subresource === "messages" && id === undefined) {
           const data = await body(request);
-          const { id, message, source } = data;
+          const { id, message, source, spoken } = data;
           const level = effort(data.effort);
           if (typeof id !== "string" || !uuid.test(id) || typeof message !== "string" ||
               !message.trim() || message.length > 16_000 ||
-              (source !== undefined && source !== "voice") ||
-              Object.keys(data).some((key) => !["id", "message", "effort", "source"].includes(key))) invalid();
+              (source !== undefined && source !== "voice") || (spoken !== undefined && spoken !== true) ||
+              Object.keys(data).some((key) => !["id", "message", "effort", "source", "spoken"].includes(key))) invalid();
           const text = message.trim();
           const existing = conversations.turns(sessionId).find((turn) => turn.id === id);
           if (existing) {
@@ -432,7 +545,7 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Ret
             start(sessionId, id, null, async (signal, sink) => {
               const result = await main.run({
                 sessionId, message: text, turnId: id, context: context(sessionId, signal), effort: level,
-                limits: runtime.limits, stream: runtime.live, ...(source === "voice" ? { source } : {}),
+                limits: runtime.limits, stream: runtime.live, ...(source === "voice" ? { source } : {}), ...(spoken ? { spoken } : {}),
               }, sink);
               if (result.kind === "ignored") conversations.recordDirect(sessionId, text, "", id);
               return result;
@@ -450,19 +563,52 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Ret
           if (fetchSite && fetchSite !== "same-origin") {
             throw new HttpError(403, "invalid_origin", "Origem da solicitação não autorizada.");
           }
-          if (Object.keys(await body(request, 1024)).length) invalid();
-          if (!voice) throw new VoiceError(503, "voice_not_configured", "ElevenLabs sem configuração válida.");
-          const current = snapshot(sessionId);
-          const turn = current.turns.find((item) => item.id === id);
-          const reply = turn && finalReply(current, turn);
-          if (!reply) missing();
-          const abort = new AbortController();
-          if (response.destroyed) return;
-          response.once("close", () => abort.abort());
-          const audio = await voice(speakableText(reply), abort.signal);
-          if (abort.signal.aborted) return;
-          response.writeHead(200, { "Content-Type": "audio/mpeg", "Content-Length": String(audio.byteLength) });
-          response.end(audio);
+          const entry = { part: "?", ahead: false };
+          await logVoice(id.slice(0, 8), entry, async (heard) => {
+            // { part?: n, ahead?: true }. The text always comes from the server: the final reply (or, ahead, the first
+            // sentence of the reply still being written). The client only says which part.
+            const data = await body(request, 1024);
+            const requested: unknown = data.part ?? 0;
+            const part = typeof requested === "number" ? requested : -1;
+            entry.part = Number.isSafeInteger(part) && part >= 0 && part <= 32 ? String(part) : "?";
+            entry.ahead = data.ahead === true;
+            if (!Number.isSafeInteger(part) || part < 0 || part > 32 || (data.ahead !== undefined && data.ahead !== true) ||
+              Object.keys(data).some((key) => key !== "part" && key !== "ahead")) invalid();
+            if (!voice) throw new VoiceError(503, "voice_not_configured", "ElevenLabs sem configuração válida.");
+            let script: string;
+            if (data.ahead) {
+              const job = jobs.get(sessionId);
+              if (!job || job.turnId !== id || !job.speech || part !== 0) missing();
+              script = speakableText(job.speech);
+            } else {
+              const current = snapshot(sessionId);
+              const turn = current.turns.find((item) => item.id === id);
+              const reply = turn && finalReply(current, turn);
+              if (!reply) missing();
+              // Over the per-response limit, a short summary is spoken (the researcher's RESUMO when there is one).
+              const note = turn.research ? research.get(turn.research) : undefined;
+              script = voiceScript(speakableText(reply), voice.caps.perResponse, note?.summary);
+            }
+            const parts = data.ahead ? [script] : voiceParts(script);
+            const text = parts[part];
+            if (!text) missing();
+            const ids = stitchesFor(sessionId + "/" + id);
+            const abort = new AbortController();
+            if (response.destroyed) return;
+            response.once("close", () => abort.abort());
+            await exclusiveVoice(abort, async () => {
+              const audio = await voice.stream({
+                text,
+                ...(part > 0 ? { previousText: parts[part - 1] } : {}),
+                ...(parts[part + 1] ? { nextText: parts[part + 1] } : {}),
+                previousRequestIds: ids.slice(0, part).filter((item): item is string => !!item),
+              }, abort.signal);
+              ids[part] = audio.requestId;
+              heard(audio.cached);
+              if (abort.signal.aborted) { heard(audio.cached, false); await audio.chunks[Symbol.asyncIterator]().return?.(); return; }
+              heard(audio.cached, await sendAudio(response, audio, { "X-Voice-Part": String(part), "X-Voice-Parts": String(parts.length) }, abort.signal));
+            });
+          });
         } else if (subresource === "executions" && id && uuid.test(id)) {
           if (method === "GET" && operation === undefined) json(response, 200, execution(sessionId, id) ?? missing());
           else if (method === "POST" && operation === "action") {

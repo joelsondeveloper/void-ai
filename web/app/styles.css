@@ -246,6 +246,11 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
 .provider-model p { margin-top: 6px; }
 
 .voice-indicator { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; color: var(--muted); font-size: 12px; }
+.voice-skip { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; color: var(--text, inherit); }
+.voice-source { opacity: 0.75; }
+.voice-skip-focus .voice-source { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.voice-skip-focus { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); max-width: min(560px, calc(100% - 32px));
+  font-size: 13px; text-align: center; }
 .composer-actions .send { margin-left: auto; }
 .settings-pane { min-height: 0; overflow-y: auto; width: min(100%, 820px); margin-inline: auto; padding: 24px clamp(14px, 4vw, 34px); }
 .settings-pane fieldset { min-width: 0; display: grid; gap: 12px; margin: 20px 0; padding: 16px; border: 1px solid var(--border); border-radius: 8px; }

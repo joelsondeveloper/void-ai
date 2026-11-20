@@ -9,6 +9,7 @@ import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
 import { voiceTests } from "./voice-scenarios.mjs";
 import { voiceInputTests } from "./voice-input-scenarios.mjs";
+import { voiceListeningTests } from "./voice-listening-scenarios.mjs";
 
 let server, generatedServer, generatedBase, liveServer, browser, directory, base;
 const captures = process.env.VOID_WEB_SCREENSHOTS;
@@ -296,6 +297,7 @@ test("tablet and mobile · switch views, navigate sessions, and preserve a parti
 
 voiceTests(test, openWorkspace, assert, enterWorkspace);
 voiceInputTests(test, openWorkspace, assert, command);
+voiceListeningTests(test, openWorkspace, assert);
 
 test("Focus · ring only, real windows, drag, resize, maximize, minimize, and Workspace by command", { timeout: 50_000 }, async (t) => {
   const page = await open(t, { width: 1440, height: 900 });

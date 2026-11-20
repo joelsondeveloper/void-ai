@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ConversationStore, ConversationTurn } from "../conversation/ConversationStore.js";
 import { parseDecision, validateDelegations, type MainDecision } from "../conversation/mainDecision.js";
-import { claimsInterfaceChange, claimsMemoryChange, claimsResearch, honestReply, honesty } from "../conversation/honesty.js";
+import { claimsInterfaceChange, claimsListeningStop, claimsMemoryChange, claimsResearch, honestReply, honesty } from "../conversation/honesty.js";
 import { renderSources, stripSourcesSection } from "../research/citations.js";
 import { ageNotice, compactResult, consultTool, evidenceOf, inventedMethod, methodCorrection, noResearchYet, noteEvidence, renderMethod,
   renderNoteDetails, renderNoteSources, shortenPrompt, sourcesLine, sourcesLinePattern, tooLong, withoutInventedMethod } from "../research/desk.js";
@@ -34,10 +34,13 @@ import type { ModelMessage, ModelRequest, ModelRoute, ModelRoutes, ServedModel }
 
 import type { GenerateComponent } from "../web/render-operations.js";
 import { isUiAction, type UiAction } from "../web/ui-contracts.js";
+import { voiceSleepFarewell } from "../web/ui-runtime.js";
 
 export type MainMessage =
   | { type: "ui"; text: string; action: UiAction; executionId?: undefined }
   | { type: "draft"; text: string; executionId?: undefined }
+  /** A spoken turn may start speaking this first sentence while the rest is still being written (see firstSpeakable). */
+  | { type: "speech"; text: string; executionId?: undefined }
   | { type: "generation_warning"; text: string; executionId?: undefined }
   /** What the turn changed in the persistent memory, so the user can see it and correct it. */
   | { type: "memory"; text: string; executionId?: undefined }
@@ -57,6 +60,8 @@ export interface MainRequest {
   sessionId: string;
   message: string;
   source?: "voice";
+  /** The reply will be read aloud (automatic reading is on). Voice turns are always spoken. */
+  spoken?: boolean;
   context: AgentContext;
   effort?: Effort;
   turnId?: string;
@@ -234,6 +239,18 @@ function reportFromNote(note: ResearchNote): ResearchReport {
 const researchFallback = (reports: readonly ResearchReport[]) =>
   [...new Set(reports.map(({ summary, answer }) => summary ?? answer ?? "").filter(Boolean))].join("\n\n");
 
+/**
+ * The first sentence of a reply that is still being written, when it is complete (more text follows it) and safe to
+ * speak before the turn ends: no claim the honesty lock could rewrite, no markup, no silence marker, no abbreviation cut.
+ */
+export function firstSpeakable(text: string): string | undefined {
+  const sentence = /^\s*([^\n]*?[\p{L}\p{N}][^\n]*?[.!?])(?=\s+\S)/u.exec(text)?.[1]?.trim();
+  if (!sentence || sentence.length > 250 || /^[{[<#|>`*-]/u.test(sentence) || /<ignore/iu.test(sentence)) return;
+  if (/(?:^|\s)(?:Sr|Sra|Srta|Dr|Dra|Prof|etc|ex|aprox|nº|vs)\.$/iu.test(sentence)) return;
+  if (claimsResearch(sentence) || claimsMemoryChange(sentence) || claimsInterfaceChange(sentence) || claimsListeningStop(sentence)) return;
+  return sentence;
+}
+
 function directPreview(content: string): string {
   // Preview only the response field. Persist only the fully validated decision.
   const prefix = /^\s*\{\s*"mode"\s*:\s*"direct"\s*,\s*"response"\s*:\s*"((?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*)/u.exec(content);
@@ -385,6 +402,9 @@ export class MainAgent {
               "The latest user message is a speech transcript. Interpret likely recognition errors from context.",
               'Return {"mode":"ignore"} only for clear background speech, filler with no conversational intent, or noise. Short answers and follow-ups can be intentional.',
             ] : []),
+            ...(input.source === "voice" || input.spoken ? [
+              "The direct response will be read aloud: short sentences, one idea per sentence, no lists, tables, headings, Markdown or emoji; short numbers in words.",
+            ] : []),
             "Return JSON only. For a direct answer use {\"mode\":\"direct\",\"response\":\"...\"}.",
             "Interpret the user's intent and conversation context semantically; tool availability is not a keyword match.",
             "Distinguish requests for action (including polite questions and indirect requests) from informational questions, negations and hypotheticals. Ask when the target is ambiguous.",
@@ -470,8 +490,9 @@ export class MainAgent {
         signal.throwIfAborted();
         const { response, action } = this.toolOutcome(result);
         const text = await this.closeTurn({ sessionId: input.sessionId, turnId: input.turnId, message, route: memoryRoute, limits, trace,
-          emit, reply: response, acted: !!action });
-        this.conversations.recordDirect(input.sessionId, message, text, input.turnId, planning.servedModel, !!action);
+          emit, reply: response, acted: !!action, slept: action?.type === "voice_sleep" });
+        // voice_sleep is no layout change: the farewell stays a conversation turn, shown and spoken.
+        this.conversations.recordDirect(input.sessionId, message, text, input.turnId, planning.servedModel, !!action && action.type !== "voice_sleep");
         if (action) emit({ type: "ui", text: response, action });
         emit({ type: "final", text });
         return { kind: "direct" };
@@ -607,7 +628,7 @@ export class MainAgent {
     }
 
     const toolNames = tools.map(({ spec }) => spec.name);
-    const system = chatSystemPrompt(this.persona, { voice, tools: toolNames, today: new Date().toLocaleDateString("sv-SE"),
+    const system = chatSystemPrompt(this.persona, { voice, spoken: voice || !!input.spoken, tools: toolNames, today: new Date().toLocaleDateString("sv-SE"),
       ...(memory ? { memory: { block: memoryPrompt, tools: !!memoryTurn } } : {}) });
 
     let draft = "";
@@ -618,9 +639,20 @@ export class MainAgent {
     const show = (text: string) => {
       if (input.stream && text !== draft) { draft = text; lastPreviewAt = performance.now(); emit({ type: "draft", text }); }
     };
+    // Speaking ahead: the first complete sentence of a spoken reply, once, before any tool ran and only when no
+    // honesty lock would touch it. If the final reply starts differently, the browser stops and speaks the final.
+    let toolStarted = false, spokeAhead = false;
+    const speakAhead = (visible: string) => {
+      if (spokeAhead || toolStarted || opening.length || !input.stream || !(voice || input.spoken)) return;
+      const sentence = firstSpeakable(visible);
+      if (!sentence) return;
+      spokeAhead = true;
+      emit({ type: "speech", text: sentence });
+    };
     const preview = (content: string) => {
       // The silence marker of a voice turn must never flash on screen.
       if (voice && ignoreSentinel.startsWith(content.trim())) return;
+      speakAhead(draftWithoutCalls(content, toolNames));
       if (content && draft && performance.now() - lastPreviewAt < 100) return;
       // A call written out as text is dropped from the preview too, while it is still being typed.
       show(draftWithoutCalls(content, toolNames));
@@ -675,8 +707,10 @@ export class MainAgent {
         messages: [{ role: "system", content: system }, ...history, { role: "user", content: message }, ...opening],
         tools, signal, maxIterations: Math.min(this.options.maxToolIterations ?? 6, limits.calls),
         forceFinal: () => budget.remaining <= 1,
-        onToolStart: (tool) => show(tool.status ?? `Usando ${tool.label}…`),
+        onToolStart: (tool) => { toolStarted = true; show(tool.status ?? `Usando ${tool.label}…`); },
         generate: generateTurn,
+        // Listening ended and the model wrote nothing: the host says goodbye instead of failing the turn.
+        emptyReply: () => actions.some(({ action }) => action.type === "voice_sleep") ? voiceSleepFarewell : undefined,
       }));
       this.reportDecision({ trace, requestedModel: route.model, ...(returnedModel ? { returnedModel } : {}),
         outcome: result.toolCalls > 0 ? "tool" : "direct" });
@@ -721,11 +755,16 @@ export class MainAgent {
       const note = notes.at(-1);
       // Only the code writes the sources line: a copied or invented one never stays.
       answered = note ? withoutSourcesInBody(answered) : withoutCodeLines(answered) || answered;
+      // Listening ended (ui.voiceSleep) but the model wrote no farewell, or the silence marker: the host says goodbye,
+      // so the turn is not shown as ignored speech and the action is not lost. Measured with a free model.
+      if (actions.some(({ action }) => action.type === "voice_sleep") && (!answered.trim() || answered.trim() === ignoreSentinel)) {
+        answered = voiceSleepFarewell;
+      }
       // Background noise leaves no trace: no history and nothing the memory tools staged.
       if (voice && answered === ignoreSentinel) return { kind: "ignored" };
 
       let content = await this.closeTurn({ sessionId: input.sessionId, turnId: input.turnId, message, route: c.memoryRoute, limits, trace,
-        emit, reply: answered, acted: actions.length > 0, exhausted: budget.remaining <= 0, research: reports, ...(memoryTurn ? { staged: memoryTurn } : {}) });
+        emit, reply: answered, acted: actions.length > 0, slept: actions.some(({ action }) => action.type === "voice_sleep"), exhausted: budget.remaining <= 0, research: reports, ...(memoryTurn ? { staged: memoryTurn } : {}) });
       // The last line is the code's: how many sources and from when. The interface makes it a link to the note.
       if (note && vault) {
         const age = ageNotice(note.createdAt, now());
@@ -735,7 +774,9 @@ export class MainAgent {
         }
       }
       try {
-        this.conversations.recordDirect(input.sessionId, message, content, input.turnId, servedModel, actions.length > 0);
+        // voice_sleep is no layout change: the farewell stays a conversation turn, shown and spoken.
+        this.conversations.recordDirect(input.sessionId, message, content, input.turnId, servedModel,
+          actions.some(({ action }) => action.type !== "voice_sleep"));
       } catch { this.issue("history"); }
       for (const { text, action } of actions) emit({ type: "ui", text, action });
       emit({ type: "final", text: content });
@@ -1181,7 +1222,7 @@ export class MainAgent {
    * said, and makes the reply honest. Returns the reply, corrected when it claims something that did not happen.
    * Never called for a turn that failed or for a voice turn dismissed as noise.
    */
-  private async closeTurn(c: MemoryScope & { emit: Emit; reply: string; acted: boolean; staged?: MemoryTurn; exhausted?: boolean;
+  private async closeTurn(c: MemoryScope & { emit: Emit; reply: string; acted: boolean; slept?: boolean; staged?: MemoryTurn; exhausted?: boolean;
     research?: readonly ResearchReport[] }): Promise<string> {
     let reply = withRefusals(withResearchSources(c.reply, c.research ?? []), c.research ?? []);
     // "Pesquisei" is true only when the researcher searched or read a page in this turn.
@@ -1194,6 +1235,11 @@ export class MainAgent {
     if (this.options.tool && !c.acted && claimsInterfaceChange(reply)) {
       reply = honestReply(reply, claimsInterfaceChange, honesty.interface);
       this.diagnose(`VOID [honesty] sessão=${c.sessionId} interface: a resposta afirmou uma ação que não aconteceu`);
+    }
+    // "Encerrei a escuta" is true only when ui.voiceSleep ran in this turn.
+    if (this.options.tool && !c.slept && claimsListeningStop(reply)) {
+      reply = honestReply(reply, claimsListeningStop, honesty.listening);
+      this.diagnose(`VOID [honesty] sessão=${c.sessionId} escuta: a resposta afirmou encerrar a escuta sem a ferramenta`);
     }
     const { memory } = this.options;
     if (!memory) return reply;

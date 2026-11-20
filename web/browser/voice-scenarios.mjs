@@ -73,7 +73,8 @@ export function voiceTests(test, open, assert, enterWorkspace) {
     const toggle = page.getByRole("checkbox", { name: "Ativar voz" });
     assert.equal(await toggle.isChecked(), true);
     const provider = page.getByLabel("Provedor de voz");
-    await page.waitForFunction(() => document.querySelector('.settings-pane select')?.value === "elevenlabs");
+    // The recognition engine select now comes first in the pane; look for the provider by its value.
+    await page.waitForFunction(() => [...document.querySelectorAll(".settings-pane select")].some((select) => select.value === "elevenlabs"));
     assert.deepEqual(await page.evaluate(() => [window.remoteVoiceCalls.length, window.speechMock.spoken.length]), [0, 0]);
     await page.getByLabel(/^Voz do sistema/).selectOption("daniel");
     await page.getByRole("slider", { name: "Volume" }).press("ArrowLeft");
@@ -87,6 +88,8 @@ export function voiceTests(test, open, assert, enterWorkspace) {
     await page.getByText(final.response, { exact: true }).waitFor();
     const ring = page.locator('.singularity[data-voice="speaking"]');
     await ring.waitFor();
+    // Which voice spoke, and why it was the system voice.
+    await page.locator(".voice-source").filter({ hasText: /^Voz: Sistema · ElevenLabs informou cota esgotada\.$/ }).first().waitFor();
     await settings();
     await page.getByText(/ElevenLabs informou cota esgotada. Usando voz local pt-BR/).waitFor();
     await focus();
@@ -179,7 +182,8 @@ export function voiceTests(test, open, assert, enterWorkspace) {
     await toggle.waitFor();
     assert.equal(await toggle.isChecked(), true);
     const provider = page.getByLabel("Provedor de voz");
-    await page.waitForFunction(() => document.querySelector('.settings-pane select')?.value === "elevenlabs");
+    // The recognition engine select now comes first in the pane; look for the provider by its value.
+    await page.waitForFunction(() => [...document.querySelectorAll(".settings-pane select")].some((select) => select.value === "elevenlabs"));
     assert.equal(await provider.locator('option[value="local"]').isDisabled(), true);
     await focus();
     await composer.fill("Explique concorrência e paralelismo.");
@@ -187,10 +191,95 @@ export function voiceTests(test, open, assert, enterWorkspace) {
     await page.getByText(/Reproduza a resposta para ouvir/).waitFor();
     await page.getByRole("button", { name: "Reproduzir resposta" }).click();
     await page.locator(".voice-indicator").getByText(/Falando/).waitFor();
+    await page.locator(".voice-source").filter({ hasText: /^Voz: ElevenLabs$/ }).first().waitFor();
     assert.equal(await page.evaluate(() => window.remoteVoiceCalls), 1);
     await page.locator('.singularity[data-voice="speaking"]').waitFor();
     await page.getByRole("button", { name: "Parar", exact: true }).click();
     await page.locator('.singularity[data-voice="idle"]').waitFor();
     assert.equal(await page.evaluate(() => window.audioStops), 1);
+  });
+
+  test("voice · the first sentence is spoken ahead, a corrected reply starts over, and the panel plays a sample", { timeout: 30_000 }, async (t) => {
+    const history = { id: "old", request: "Histórico", response: "Uma resposta anterior.", failure: null, executionId: null, model: null };
+    const page = await open(t, { width: 1280, height: 820 }, async (page) => {
+      await page.route("**/api/sessions", (route) => route.fulfill({ json: [{ id: "one", title: "Sessão um" }] }));
+      await page.route("**/api/sessions/one/messages", async (route) => {
+        const { id } = route.request().postDataJSON();
+        await page.waitForFunction(({ turnId, history }) => window.pushSnapshot({
+          sessionId: "one", turns: [history, { id: turnId, ui: true }], active: null, notices: [], executions: [],
+          ui: { turnId, action: { type: "switch_mode", mode: "workspace" } },
+        }), { turnId: id, history });
+        await route.fulfill({ status: 202, json: { id } });
+      });
+      await page.addInitScript(() => {
+        localStorage.setItem("void:session", "one");
+        const sources = [];
+        let sequence = 0;
+        window.EventSource = class extends EventTarget {
+          constructor(url) { super(); this.url = url; sources.push(this); }
+          close() { this.closed = true; }
+        };
+        window.pushSnapshot = (snapshot) => {
+          const source = sources.findLast((item) => !item.closed && item.url.includes("/" + snapshot.sessionId + "/"));
+          if (!source) return false;
+          source.dispatchEvent(new MessageEvent("snapshot", { data: JSON.stringify(snapshot), lastEventId: String(++sequence) }));
+          return true;
+        };
+        const spoken = [];
+        window.speechMock = { spoken, cancelled: 0 };
+        const engine = new EventTarget();
+        engine.getVoices = () => [{ name: "Daniel", lang: "pt-BR", voiceURI: "daniel", localService: true }];
+        engine.speak = (utterance) => { spoken.push(utterance); utterance.onstart?.(); };
+        engine.cancel = () => { window.speechMock.cancelled++; };
+        Object.defineProperty(window, "speechSynthesis", { configurable: true, value: engine });
+        window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+      });
+    });
+    page.setDefaultTimeout(8_000);
+    const push = (turns, active = null) => page.waitForFunction((snapshot) => window.pushSnapshot(snapshot),
+      { sessionId: "one", turns, active, notices: [], executions: [] });
+    const spoken = () => page.evaluate(() => window.speechMock.spoken.map(({ text }) => text));
+    const end = () => page.evaluate(() => window.speechMock.spoken.at(-1).onend());
+    await push([history]);
+    await page.getByText(history.response, { exact: true }).waitFor();
+    const pending = { id: "new", request: "Pergunta", response: null, failure: null, executionId: null, model: null };
+    await push([history, pending], { turnId: "new", executionId: null, draft: "Primeira frase. Seg", speech: "Primeira frase." });
+    await page.locator('.singularity[data-voice="speaking"]').waitFor();
+    assert.deepEqual(await spoken(), ["Primeira frase."], "spoken while the reply is still being written");
+    await push([history, { ...pending, response: "Primeira frase. Custa R$ 10 na v2.1." }]);
+    await end();
+    assert.deepEqual(await spoken(), ["Primeira frase.", "Custa dez reais na versão 2 ponto 1."], "the rest of the final follows, normalized");
+    await end();
+    await page.locator('.singularity[data-voice="idle"]').waitFor();
+    // A reply corrected after its first sentence was spoken: stop and speak the final one from the start.
+    const corrected = { ...pending, id: "fixed" };
+    await push([history, corrected], { turnId: "fixed", executionId: null, speech: "Anotei tudo." });
+    await page.waitForFunction(() => window.speechMock.spoken.length === 3);
+    await push([history, { ...corrected, response: "Não anotei nada ainda. Quer que eu guarde?" }]);
+    await page.waitForFunction(() => window.speechMock.cancelled >= 1);
+    assert.deepEqual((await spoken()).slice(2), ["Anotei tudo.", "Não anotei nada ainda."]);
+    await end();
+    await end();
+    await page.locator('.singularity[data-voice="idle"]').waitFor();
+    await page.getByText("Não anotei nada ainda. Quer que eu guarde?", { exact: true }).waitFor();
+    // The voice panel: speed, then "Ouvir exemplo" with the chosen voice.
+    await page.getByRole("button", { name: "Configurações", exact: true }).click();
+    const settings = page.getByRole("dialog", { name: "Configurações" });
+    await settings.getByRole("slider", { name: /Velocidade/ }).press("ArrowRight");
+    await settings.getByRole("button", { name: "Ouvir exemplo" }).click();
+    await page.waitForFunction(() => window.speechMock.spoken.at(-1)?.text === "Olá, eu sou o Vóid.");
+    assert.deepEqual(await page.evaluate(() => { const { voice, rate } = window.speechMock.spoken.at(-1); return [voice.voiceURI, rate]; }), ["daniel", 1.05]);
+    await end();
+    // A reply that is not spoken says why, with Reproduzir, instead of silence.
+    await settings.getByRole("checkbox", { name: "Ativar voz" }).uncheck();
+    await settings.getByRole("button", { name: "Fechar", exact: true }).click();
+    const before = (await spoken()).length;
+    await push([history, { ...pending, id: "muted", response: "Esta não toca sozinha." }]);
+    const notice = page.locator(".voice-skip").filter({ hasText: "Voz desligada nas Configurações." });
+    await notice.waitFor();
+    assert.equal((await spoken()).length, before);
+    await notice.getByRole("button", { name: "Reproduzir" }).click();
+    await page.waitForFunction(() => window.speechMock.spoken.at(-1)?.text === "Esta não toca sozinha.");
+    await notice.waitFor({ state: "detached" });
   });
 }
