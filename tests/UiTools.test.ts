@@ -15,7 +15,7 @@ import { AgentRuntime } from "../src/runtime/AgentRuntime.js";
 import type { ModelRequest, ModelToolCall } from "../src/types/model.js";
 import { ComponentRegistry } from "../src/web/ComponentRegistry.js";
 import { interfaceCommand } from "../src/web/ui-intents.js";
-import { UiRuntimeService } from "../src/web/ui-runtime.js";
+import { UiRuntimeService, voiceSleepFarewell } from "../src/web/ui-runtime.js";
 import { applyUiAction, initialLayout, isUiAction } from "../src/web/ui-contracts.js";
 import { claimsListeningStop, honesty } from "../src/conversation/honesty.js";
 
@@ -246,4 +246,27 @@ test("no fixed words end listening: farewells are never a host shortcut, they go
   assert.equal(isUiAction({ type: "voice_sleep" }), true);
   assert.equal(isUiAction({ type: "voice_sleep", extra: 1 }), false);
   assert.deepEqual(applyUiAction(initialLayout, { type: "voice_sleep" }), initialLayout, "the layout does not change");
+});
+
+// Measured with the current free model (eval sleep_rest): it called ui_voiceSleep and then wrote nothing. The turn showed
+// "Fala ignorada" and no farewell was heard. A voice turn answered with the silence marker after the call lost the
+// action too. When listening ended, the host says goodbye itself.
+test("ui_voiceSleep followed by an empty reply or the silence marker still says goodbye and ends listening", async (t) => {
+  for (const [content, source] of [["", undefined], ["   ", "voice"], ["<ignore/>", "voice"]] as const) {
+    const { ask, conversations } = fixture(t, (request) => hasResult(request)
+      ? { content } : { toolCalls: [call("ui_voiceSleep", {})] });
+    const messages = await ask("por hoje é só, pode descansar", undefined, source);
+    const label = JSON.stringify(content) + " " + String(source);
+    assert.deepEqual(messages.filter(({ type }) => type === "ui").map((m) => m.type === "ui" && m.action), [{ type: "voice_sleep" }], label);
+    const final = messages.find(({ type }) => type === "final");
+    assert.equal(final?.text, voiceSleepFarewell, label);
+    assert.equal(conversations.turns("s").at(-1)?.response, voiceSleepFarewell, label);
+  }
+  // A reply the model did write is kept.
+  const { ask } = fixture(t, (request) => hasResult(request) ? { content: "Boa noite!" } : { toolCalls: [call("ui_voiceSleep", {})] });
+  assert.equal((await ask("pode descansar")).find(({ type }) => type === "final")?.text, "Boa noite!");
+  // Only ending the listening gets the host's words: an empty reply after any other tool is still an error.
+  const other = fixture(t, (request) => hasResult(request) ? { content: "" } : { toolCalls: [call("ui_switchMode", { mode: "workspace" })] });
+  const failed = (await other.ask("quero ver tudo")).find(({ type }) => type === "error");
+  assert.equal(failed?.type === "error" && failed.failure.code, "empty_reply");
 });

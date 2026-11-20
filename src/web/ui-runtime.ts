@@ -45,6 +45,9 @@ export const uiTools: readonly Omit<ModelTool, "prepare">[] = [
 
 export interface UiCommand { response: string; action?: UiAction }
 
+/** The host's goodbye when listening ended (ui.voiceSleep) and the model wrote nothing to say. */
+export const voiceSleepFarewell = "Até mais. Quando precisar, é só dizer VOID.";
+
 export class UiRuntimeService {
   private readonly events = new Map<string, UiEvent>();
 

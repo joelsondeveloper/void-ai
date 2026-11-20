@@ -33,6 +33,8 @@ export interface ToolLoopOptions {
   readonly signal: AbortSignal;
   generate(turn: ToolLoopTurn): Promise<ModelResponse>;
   onToolStart?(tool: LoopTool, call: ModelToolCall): void;
+  /** The reply when the model ends with no text, if the caller has one (what the tools did says it); else empty_reply. */
+  emptyReply?(): string | undefined;
 }
 
 export interface ToolLoopResult {
@@ -147,7 +149,7 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
 
     const requested = response.toolCalls;
     if (!requested?.length) {
-      const content = response.content.trim();
+      const content = response.content.trim() || options.emptyReply?.()?.trim() || "";
       if (!content) throw failure("empty_reply", "O modelo terminou sem uma resposta em texto.");
       return { content, messages, iterations: iteration + 1, toolCalls,
         usage: reasoning ? { ...usage, reasoningTokens: reasoning } : usage };

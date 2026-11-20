@@ -34,6 +34,7 @@ import type { ModelMessage, ModelRequest, ModelRoute, ModelRoutes, ServedModel }
 
 import type { GenerateComponent } from "../web/render-operations.js";
 import { isUiAction, type UiAction } from "../web/ui-contracts.js";
+import { voiceSleepFarewell } from "../web/ui-runtime.js";
 
 export type MainMessage =
   | { type: "ui"; text: string; action: UiAction; executionId?: undefined }
@@ -708,6 +709,8 @@ export class MainAgent {
         forceFinal: () => budget.remaining <= 1,
         onToolStart: (tool) => { toolStarted = true; show(tool.status ?? `Usando ${tool.label}…`); },
         generate: generateTurn,
+        // Listening ended and the model wrote nothing: the host says goodbye instead of failing the turn.
+        emptyReply: () => actions.some(({ action }) => action.type === "voice_sleep") ? voiceSleepFarewell : undefined,
       }));
       this.reportDecision({ trace, requestedModel: route.model, ...(returnedModel ? { returnedModel } : {}),
         outcome: result.toolCalls > 0 ? "tool" : "direct" });
@@ -752,6 +755,11 @@ export class MainAgent {
       const note = notes.at(-1);
       // Only the code writes the sources line: a copied or invented one never stays.
       answered = note ? withoutSourcesInBody(answered) : withoutCodeLines(answered) || answered;
+      // Listening ended (ui.voiceSleep) but the model wrote no farewell, or the silence marker: the host says goodbye,
+      // so the turn is not shown as ignored speech and the action is not lost. Measured with a free model.
+      if (actions.some(({ action }) => action.type === "voice_sleep") && (!answered.trim() || answered.trim() === ignoreSentinel)) {
+        answered = voiceSleepFarewell;
+      }
       // Background noise leaves no trace: no history and nothing the memory tools staged.
       if (voice && answered === ignoreSentinel) return { kind: "ignored" };
 
