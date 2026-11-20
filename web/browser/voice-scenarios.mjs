@@ -88,6 +88,8 @@ export function voiceTests(test, open, assert, enterWorkspace) {
     await page.getByText(final.response, { exact: true }).waitFor();
     const ring = page.locator('.singularity[data-voice="speaking"]');
     await ring.waitFor();
+    // Which voice spoke, and why it was the system voice.
+    await page.locator(".voice-source").filter({ hasText: /^Voz: Sistema · ElevenLabs informou cota esgotada\.$/ }).first().waitFor();
     await settings();
     await page.getByText(/ElevenLabs informou cota esgotada. Usando voz local pt-BR/).waitFor();
     await focus();
@@ -189,6 +191,7 @@ export function voiceTests(test, open, assert, enterWorkspace) {
     await page.getByText(/Reproduza a resposta para ouvir/).waitFor();
     await page.getByRole("button", { name: "Reproduzir resposta" }).click();
     await page.locator(".voice-indicator").getByText(/Falando/).waitFor();
+    await page.locator(".voice-source").filter({ hasText: /^Voz: ElevenLabs$/ }).first().waitFor();
     assert.equal(await page.evaluate(() => window.remoteVoiceCalls), 1);
     await page.locator('.singularity[data-voice="speaking"]').waitFor();
     await page.getByRole("button", { name: "Parar", exact: true }).click();

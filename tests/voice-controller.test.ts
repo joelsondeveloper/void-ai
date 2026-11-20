@@ -244,20 +244,19 @@ test("queues one chunk at a time and ignores old callbacks after stop, mute or r
   controller.dispose();
 });
 
-test("waits for a gesture before requesting synthesis and honors mute on server refresh", async () => {
+// It used to wait for navigator.userActivation before asking for audio. That guess refused replies the browser would
+// have played; now synthesis is requested at once and only a real NotAllowedError is reported (voice-skip.test.ts).
+test("requests synthesis without guessing autoplay and honors mute on server refresh", async () => {
   const engine = new SpeechMock();
-  let activated = false, requests = 0;
+  let requests = 0;
   let state!: VoiceState;
   const controller = new VoiceController(engine, (text) => ({ text }) as SpeechSynthesisUtterance,
     (next) => { state = next; }, async () => { requests++; return audioMock(); },
-    { enabled: true, waitForServer: true, canPlay: () => activated });
+    { enabled: true, waitForServer: true });
   controller.selectSession("a");
   controller.setRemoteStatus({ enabled: true, issue: null });
   controller.play("new", "Resposta.");
-  assert.match(state.error, /bloqueou/);
-  assert.equal(requests, 0);
-  activated = true;
-  controller.play("new", "Resposta.");
+  assert.equal(state.error, "");
   assert.equal(requests, 1);
   controller.configure({ enabled: false });
   controller.setRemoteStatus({ enabled: true, issue: null });
@@ -277,6 +276,9 @@ test("reports autoplay blocking and permits a manual retry", () => {
   engine.spoken[0]!.onerror?.({ error: "not-allowed" } as SpeechSynthesisErrorEvent);
   assert.match(state().error, /bloqueou/);
   assert.equal(state().playback, "idle");
+  // After a real refusal, automatic reading waits for a gesture; the Reproduzir buttons ask explicitly (force).
   controller.play("a", "Resposta.");
+  assert.equal(engine.spoken.length, 1, "not retried automatically");
+  controller.play("a", "Resposta.", true);
   assert.equal(engine.spoken.length, 2);
 });

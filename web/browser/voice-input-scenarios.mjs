@@ -78,6 +78,7 @@ export function voiceInputTests(test, open, assert, command) {
       await page.addInitScript(mockInput);
       await page.addInitScript(() => {
         localStorage.setItem("void:voice-pause", "0.5");
+        // 5 minutes is the shortest awake window; a saved 1 goes back to it.
         localStorage.setItem("void:voice-idle", "1");
         const engine = new EventTarget();
         engine.getVoices = () => [{ name: "Daniel", lang: "pt-BR", voiceURI: "daniel", localService: true }];
@@ -121,6 +122,8 @@ export function voiceInputTests(test, open, assert, command) {
     assert.equal(sent.length, 1);
     await talk("VOID");
     await mic.getByText("Escutando · fale agora").waitFor();
+    // Awake: the countdown of the window, at least 5 minutes even with a shorter value saved.
+    await mic.locator(".voice-awake").getByText("Ouvindo · 5:00").waitFor();
     assert.equal(sent.length, 1);
     await talk("Pode continuar");
     await mic.getByText("Pode continuar", { exact: true }).waitFor();
@@ -132,8 +135,11 @@ export function voiceInputTests(test, open, assert, command) {
     await finishAudio();
     await page.clock.runFor(500);
     await mic.getByText("Escutando · fale agora").waitFor();
-    await page.clock.fastForward(61_000);
+    await page.clock.fastForward(60_000);
+    await mic.locator(".voice-awake").getByText("Ouvindo · 4:00").waitFor();
+    await page.clock.fastForward(241_000);
     await mic.getByText(/diga “VOID”/).waitFor();
+    assert.equal(await mic.locator(".voice-awake").count(), 0, "asleep: no countdown");
     await talk("VOID, diga olá");
     await mic.getByText("diga olá", { exact: true }).waitFor();
     const requestsBeforeResume = await page.evaluate(() => window.inputMock.requests);
@@ -355,6 +361,13 @@ export function voiceInputTests(test, open, assert, command) {
     await fallback.check();
     await page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true }).click();
     await page.getByText(/Serviço do navegador · diga/).waitFor();
+    // A dropped connection is retried three times, the microphone open; the fourth in a row gives up with the reason.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const starts = await page.evaluate(() => window.inputMock.starts);
+      await page.evaluate(() => window.inputMock.recognition.onerror({ error: "network" }));
+      await page.waitForFunction((before) => window.inputMock.starts > before && window.inputMock.recognition, starts);
+      assert.equal(await page.evaluate(() => window.inputMock.live), 1, "still open after a retried network error");
+    }
     await page.evaluate(() => window.inputMock.recognition.onerror({ error: "network" }));
     await page.getByText(/serviço de reconhecimento do navegador não respondeu/).waitFor();
     assert.equal(await page.evaluate(() => window.inputMock.live), 0);

@@ -38,6 +38,8 @@ type VoiceJob = {
   /** Set once the job falls back to the local voice; it stays there. */
   local?: boolean;
   fallback?: string;
+  /** Why the system voice speaks this job when ElevenLabs was the choice (fallback or server off). Shown, even when silent. */
+  why?: string;
 };
 export type VoiceState = {
   enabled: boolean;
@@ -54,6 +56,8 @@ export type VoiceState = {
   remoteIssue: string | null;
   /** The last reply that was not heard and why. The interface shows the reason with a Reproduzir button. */
   skipped: { key: string; reason: string } | null;
+  /** Which voice spoke the last reply that was heard, and why the system voice did when ElevenLabs was expected. */
+  spokenBy: { provider: VoiceProvider; reason: string } | null;
 };
 
 const unavailable = "Nenhuma voz local pt-BR disponível neste dispositivo.";
@@ -67,6 +71,8 @@ const reasons = {
 };
 /** The voice panel's local test. The ElevenLabs test speaks the server's fixed sample. */
 export const localSample = "Olá, eu sou o VOID. É assim que eu vou ler as respostas para você.";
+/** Barge-in lowers the voice to this share of its volume while it checks for real words (duck). */
+const duckGain = 0.3;
 const quotaCodes = new Set(["voice_quota", "voice_usage_limit", "voice_cooldown", "voice_rate_limit"]);
 export class RemoteVoiceError extends Error {
   constructor(message: string, readonly code = "") { super(message); }
@@ -86,6 +92,13 @@ export class VoiceController {
   private preferLocal: boolean;
   /** The quota notice is shown once; later quota fallbacks are silent. */
   private quotaNoticed = false;
+  /**
+   * The browser refused to play without a gesture (NotAllowedError, "not-allowed"). Set only by a real refusal, never
+   * guessed beforehand: until the next click or key (unlock()), replies are not tried again, only offered.
+   */
+  private autoplayBlocked = false;
+  /** Barge-in: the voice is lowered while the microphone checks whether the user is really talking. */
+  private ducked = false;
   /** The reply behind state.skipped, for replay(). */
   private skippedSource: { key: string; source: string } | undefined;
   /** VOID_DEBUG_VOICE=1: one line per decision, in this browser's console. */
@@ -95,7 +108,7 @@ export class VoiceController {
     private readonly utterance: (text: string) => SpeechSynthesisUtterance,
     private readonly update: (state: VoiceState) => void,
     private readonly loadRemote?: LoadRemoteVoice,
-    private readonly options: { enabled?: boolean; preferLocal?: boolean; waitForServer?: boolean; canPlay?: () => boolean;
+    private readonly options: { enabled?: boolean; preferLocal?: boolean; waitForServer?: boolean;
       debug?: (line: string) => void } = {}) {
     const remoteSupported = !!loadRemote && !options.waitForServer;
     this.preferLocal = !!options.preferLocal;
@@ -104,6 +117,7 @@ export class VoiceController {
       enabled: options.enabled ?? false, provider: remoteSupported && !this.preferLocal ? "elevenlabs" : "local", playingProvider: null,
       localSupported: !!engine, remoteSupported,
       voices: [], voiceURI: "", volume: 1, rate: 1, playback: "idle", error: "", remoteIssue: null, skipped: null,
+      spokenBy: null,
     };
     engine?.addEventListener("voiceschanged", this.refreshVoices);
     this.refreshVoices();
@@ -180,6 +194,27 @@ export class VoiceController {
 
   setDebug(debug: ((line: string) => void) | undefined) { this.debug = debug; }
 
+  /** The share of the volume while ducked. */
+  private get gain() { return this.ducked ? duckGain : 1; }
+
+  /**
+   * Barge-in: lowers the voice (on) while the microphone listens for real words over it, or restores it. ElevenLabs
+   * audio changes at once; the local voice cannot change a sentence already playing, so the next ones come out lower.
+   */
+  duck(on: boolean) {
+    if (on === this.ducked) return;
+    this.ducked = on;
+    const remote = this.active?.remote;
+    if (remote) remote.audio.volume = this.state.volume * this.gain;
+  }
+
+  /** What VOID is saying now and the part before it: barge-in compares what the microphone hears with them (echo). */
+  speaking(): string[] {
+    const job = this.active;
+    if (!job) return [];
+    return [job.parts[job.index], job.parts[job.index - 1]].filter((part): part is string => !!part);
+  }
+
   private get providerLabel() {
     return this.state.provider === "elevenlabs" && this.loadRemote && this.sessionId ? "elevenlabs" : "local";
   }
@@ -198,7 +233,7 @@ export class VoiceController {
   /** The first sentence of a reply still being written (see MainAgent firstSpeakable). */
   private speakAhead(key: string, speech: string) {
     const reason = !this.state.enabled ? reasons.disabled : this.state.volume === 0 ? reasons.muted
-      : this.active ? "outra resposta ainda está tocando" : this.options.canPlay?.() === false ? blocked : "";
+      : this.active ? "outra resposta ainda está tocando" : this.autoplayBlocked ? blocked : "";
     const text = reason ? "" : speakableText(speech);
     if (reason || !text) {
       this.decide(false, reason || reasons.empty, "primeira frase antecipada");
@@ -219,7 +254,7 @@ export class VoiceController {
     if (!force && !this.state.enabled) { this.skip(key, source, reasons.disabled); return; }
     const current = this.active;
     if (current?.key === key && current.ahead) { current.source = source; this.continueWith(current, text); return; }
-    if (!force && this.options.canPlay?.() === false) {
+    if (!force && this.autoplayBlocked) {
       this.set({ error: blocked });
       this.skip(key, source, blocked);
       return;
@@ -231,6 +266,23 @@ export class VoiceController {
     this.stop();
     this.decide(true, force ? "pedido do usuário" : "resposta final");
     this.begin({ key, source, parts: voiceParts(text), index: 0, ahead: false });
+  }
+
+  /** The first click or key on the page: a reply the browser refused to autoplay is played now, inside the gesture. */
+  unlock() {
+    if (!this.autoplayBlocked) return;
+    this.autoplayBlocked = false;
+    const job = this.active;
+    if (job?.retry && this.state.playback === "blocked") job.retry();
+    else if (this.skippedSource && this.state.skipped?.reason === blocked) this.replay();
+  }
+
+  /** Playback started: autoplay is allowed, and a notice about this reply no longer applies. */
+  private started(job: VoiceJob, provider: VoiceProvider) {
+    job.started = true;
+    this.autoplayBlocked = false;
+    this.set({ playback: "speaking", playingProvider: provider, spokenBy: { provider, reason: provider === "local" ? job.why ?? "" : "" },
+      ...(this.state.skipped?.key === job.key ? { skipped: null } : {}) });
   }
 
   /** "Reproduzir" next to a skipped reply. */
@@ -248,11 +300,16 @@ export class VoiceController {
 
   private begin(job: VoiceJob) {
     this.active = job;
+    this.ducked = false;
     if (!job.sample) this.skippedSource = undefined;
     this.set({ playback: "pending", playingProvider: null, error: "", ...(job.sample ? {} : { skipped: null }) });
     if (this.state.provider === "elevenlabs" && this.loadRemote && (this.sessionId || job.sample)) {
       void this.playRemote(job, this.loadRemote);
-    } else this.playLocal(job);
+    } else {
+      // Not a fallback when the system voice was chosen; otherwise the server's or the browser's reason.
+      job.why = this.preferLocal ? "" : this.state.remoteIssue ?? "";
+      this.playLocal(job);
+    }
   }
 
   /**
@@ -299,6 +356,8 @@ export class VoiceController {
     const abort = new AbortController();
     job.abort = abort;
     const index = job.index;
+    // Captured now: the final reply may arrive (and clear job.ahead) while this request is still loading.
+    const ahead = job.ahead;
     const fallback = (reason: string, code = "") => {
       if (this.active !== job || abort.signal.aborted || job.local) return;
       job.remote?.dispose();
@@ -306,6 +365,7 @@ export class VoiceController {
       // The sentence spoken ahead could not be synthesized (the turn may already be over): wait for the final reply
       // and speak it from its start, still with ElevenLabs, instead of switching the whole reply to the browser voice.
       if (job.ahead && !job.started) { job.restart = job.waiting = true; return; }
+      job.why = reason;
       // A spent quota is announced once; after that the browser's voice takes over without a word.
       const quota = quotaCodes.has(code);
       const notice = quota && this.quotaNoticed ? "" : reason;
@@ -314,18 +374,18 @@ export class VoiceController {
     };
     try {
       const playback = await load(this.sessionId, job.key, AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]),
-        { part: index, ...(job.ahead ? { ahead: true } : {}), ...(job.sample ? { sample: true } : {}) });
+        { part: index, ...(ahead ? { ahead: true } : {}), ...(job.sample ? { sample: true } : {}) });
       if (this.active !== job || job.index !== index) { playback.dispose(); return; }
       job.remote?.dispose();
       job.remote = playback;
-      if (playback.parts && !job.ahead) job.remoteParts = playback.parts;
+      // The ahead request only knows its own sentence (1 part): its count never limits the final reply.
+      if (playback.parts && !ahead) job.remoteParts = playback.parts;
       const { audio } = playback;
-      audio.volume = this.state.volume;
+      audio.volume = this.state.volume * this.gain;
       audio.playbackRate = this.state.rate;
       audio.onplaying = () => {
         if (this.active !== job || job.remote !== playback) return;
-        job.started = true;
-        this.set({ playback: "speaking", playingProvider: "elevenlabs" });
+        this.started(job, "elevenlabs");
       };
       audio.onended = () => { if (job.remote === playback) this.next(job); };
       audio.onerror = () => {
@@ -341,6 +401,7 @@ export class VoiceController {
         catch (error) {
           if (this.active !== job || job.remote !== playback) return;
           if (error instanceof DOMException && error.name === "NotAllowedError") {
+            this.autoplayBlocked = true;
             job.retry = () => void play();
             this.set({ playback: "blocked", error: blocked });
             this.skip(job.key, job.source, blocked);
@@ -389,17 +450,17 @@ export class VoiceController {
       job.utterance = utterance;
       utterance.voice = voice;
       utterance.lang = "pt-BR";
-      utterance.volume = volume;
+      utterance.volume = volume * this.gain;
       utterance.rate = rate;
       const current = () => this.active === job && job.utterance === utterance;
       utterance.onstart = () => {
         if (!current()) return;
-        job.started = true;
-        this.set({ playback: "speaking", playingProvider: "local" });
+        this.started(job, "local");
       };
       utterance.onend = () => { if (current()) this.next(job); };
       utterance.onerror = (event) => {
         if (!current()) return;
+        if (event.error === "not-allowed") this.autoplayBlocked = true;
         const reason = event.error === "not-allowed" ? blocked : "O navegador não conseguiu reproduzir esta resposta.";
         this.finish(job, [job.fallback, reason].filter(Boolean).join(" "));
       };
@@ -422,6 +483,7 @@ export class VoiceController {
         this.set({ skipped: null });
       }
     }
+    this.ducked = false;
     const job = this.active;
     if (!job) return;
     this.active = undefined;
@@ -453,7 +515,7 @@ export function browserVoice(update: (state: VoiceState) => void, enabled: boole
   if (!local && !remote) return;
   return new VoiceController(local ? engine : undefined, (text) => new window.SpeechSynthesisUtterance(text), update,
     remote ? loadElevenLabs : undefined,
-    { enabled, preferLocal, waitForServer: true, canPlay: () => navigator.userActivation?.hasBeenActive ?? true });
+    { enabled, preferLocal, waitForServer: true });
 }
 
 async function loadElevenLabs(sessionId: string, turnId: string, signal: AbortSignal, request: RemoteRequest): Promise<RemotePlayback> {

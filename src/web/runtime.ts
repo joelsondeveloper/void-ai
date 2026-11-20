@@ -153,6 +153,8 @@ export function createWebRuntime(options: {
     main, ui, conversations, memory, research, components, permissions, limits, live: !!options.live, available: !!provider,
     usage: () => ({ mode: "observe", windows: usage?.snapshot() ?? [] }),
     voice,
+    /** VOID_DEBUG_VOICE=1: the API logs each voice request in the server terminal. */
+    voiceDebug: listening.debug,
     providerDashboard,
     async refreshProviderDashboard(): Promise<ProviderDashboard> {
       const dashboard = providerDashboard();

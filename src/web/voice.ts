@@ -98,10 +98,13 @@ async function readLimited(response: Response, max: number) {
   return Buffer.concat(chunks, size);
 }
 
-async function* limited(response: Response, max: number): AsyncGenerator<Uint8Array> {
+/** `cancel`: stops a read that is still waiting, which a generator's return() cannot do while it is suspended in it. */
+async function* limited(response: Response, max: number, cancel?: AbortSignal): AsyncGenerator<Uint8Array> {
   const reader = response.body?.getReader();
   if (!reader) return;
   let size = 0, done = false;
+  const stop = () => void reader.cancel().catch(() => {});
+  cancel?.addEventListener("abort", stop, { once: true });
   try {
     for (;;) {
       const next = await reader.read();
@@ -111,6 +114,7 @@ async function* limited(response: Response, max: number): AsyncGenerator<Uint8Ar
       yield next.value;
     }
   } finally {
+    cancel?.removeEventListener("abort", stop);
     if (!done) void reader.cancel().catch(() => {});
     reader.releaseLock();
   }
@@ -218,26 +222,41 @@ export function createVoiceService(env: NodeJS.ProcessEnv, send: typeof fetch = 
         throw new Error("Tipo de áudio inválido.");
       }
       const requestId = response.headers.get("request-id")?.trim() ?? "";
-      const source = limited(response, maxAudio);
+      const drop = new AbortController();
+      const source = limited(response, maxAudio, drop.signal);
       // The first chunk arrives before the caller answers its own client: an empty or broken stream is an error here,
       // where the reply can still fall back, and not halfway through playback.
       const first = await source.next();
       if (first.done || !first.value.byteLength) throw new Error("Áudio vazio.");
       handedOver = true;
-      const chunks = (async function* () {
-        const parts: Uint8Array[] = [first.value];
-        let complete = false;
-        try {
-          yield first.value;
-          for await (const chunk of { [Symbol.asyncIterator]: () => source }) { parts.push(chunk); yield chunk; }
-          complete = true;
-          outcome.failed = false;
-        } finally {
-          if (!complete) void source.return(undefined).catch(() => {});
-          usage.finishVoice(reservation.id, outcome);
-          if (complete) cache.set(id, Buffer.concat(parts), requestIdPattern.test(requestId) ? requestId : null);
-        }
-      })();
+      // An explicit iterator, not an async generator: a generator's return() before its first next() never runs its
+      // body, so a reservation closed there stayed pending when the caller let go early (an aborted request).
+      const parts: Uint8Array[] = [first.value];
+      let sentFirst = false, closed = false;
+      const close = (complete: boolean) => {
+        if (closed) return;
+        closed = true;
+        if (complete) outcome.failed = false;
+        else { drop.abort(); void source.return(undefined).catch(() => {}); }
+        usage.finishVoice(reservation.id, outcome);
+        if (complete) cache.set(id, Buffer.concat(parts), requestIdPattern.test(requestId) ? requestId : null);
+      };
+      const finished = { done: true, value: undefined } as const;
+      const iterator: AsyncIterator<Uint8Array> = {
+        async next() {
+          if (closed) return finished;
+          if (!sentFirst) { sentFirst = true; return { done: false, value: first.value }; }
+          try {
+            const next = await source.next();
+            if (closed) return finished;
+            if (next.done) { close(true); return finished; }
+            parts.push(next.value);
+            return { done: false, value: next.value };
+          } catch (error) { close(false); throw error; }
+        },
+        async return() { close(false); return finished; },
+      };
+      const chunks: AsyncIterable<Uint8Array> = { [Symbol.asyncIterator]: () => iterator };
       return { requestId: requestIdPattern.test(requestId) ? requestId : null, cached: false, chunks };
     } catch (error) {
       if (error instanceof VoiceError) throw error;

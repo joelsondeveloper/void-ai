@@ -218,6 +218,9 @@ export function chatSystemPrompt(persona: Persona | undefined, options: { voice:
       "- Você controla esta interface. Para abrir o workspace (conversa, sessões, configurações e uso), painéis ou componentes, chame as ferramentas ui_*. Nunca diga que não consegue abrir a interface: chame a ferramenta e confirme só depois que ela responder.",
       "- Se uma ferramenta devolver erro, corrija os argumentos usando o exemplo do erro e tente de novo uma vez. Se ainda falhar, diga que não conseguiu; nunca afirme sucesso depois de um erro.",
     ] : []),
+    ...(options.tools.includes("ui_voiceSleep") ? [
+      "- Quando o usuário claramente quiser encerrar a conversa ou a escuta (uma despedida, \"valeu, boa noite\", \"pode descansar\"), responda só com uma despedida curta e chame ui_voiceSleep. Não chame quando \"boa noite\" ou \"tchau\" fizer parte de outro pedido (escrever uma mensagem, traduzir, contar algo) nem quando for só um cumprimento antes de um pedido: aí atenda o pedido. Só diga que parou de ouvir depois que a ferramenta responder.",
+    ] : []),
     "- Navegação na web, arquivos e shell não existem aqui, a menos que uma ferramenta liste isso.",
     ...(options.tools.includes("ask_research") ? [
       "- Para fatos atuais, preços, versões, notícias, \"o que há de novo\", comparações que dependem de dados de fora ou qualquer coisa que você não saiba com segurança, chame ask_research em vez de responder de memória. Conversa e explicação de conceitos estáveis você responde direto.",

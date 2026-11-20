@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  applyCorrections, defaultWakeWords, finalWaitMs, listeningConfiguration, matchWake, NoiseGate, parseCorrections,
+  applyCorrections, bargeVerdict, defaultWakeWords, finalWaitMs, listeningConfiguration, matchWake, NoiseGate, parseCorrections,
   parseWakeMode, parseWakeWords, pauseFor, utteranceShape, vocabulary,
 } from "../src/web/voice-listening.js";
 
@@ -161,4 +161,32 @@ test("listening configuration from the environment: barge-in on by default, debu
   assert.ok(custom.corrections.some(([from, to]) => from === "x y" && to === "Z"));
   assert.equal(listeningConfiguration({ VOID_BARGE_IN: "on" }).bargeIn, true);
   assert.equal(listeningConfiguration({ VOID_DEBUG_VOICE: "true" }).debug, false);
+});
+
+// Barge-in commits only on what would be sent as a message, and never on VOID's own voice coming back.
+test("barge-in: words commit; noise, nothing, the wake word alone and VOID's own echo do not", () => {
+  const speaking = ["Era uma vez um castelo muito antigo no alto da montanha.", "Vou te contar uma história para dormir."];
+  const commit = ["para, já entendi", "espera", "Void, para com isso", "muda de assunto", "chega"];
+  for (const text of commit) assert.deepEqual(bargeVerdict(text, speaking), { commit: true }, text);
+  const refused: [string, string][] = [
+    ["", "sem palavras"], ["   ", "sem palavras"], ["...", "sem palavras"],
+    ["hum", "ruído"], ["é... ahn... hmm", "ruído"], ["a", "ruído"],
+    ["void", "wake"], ["ei vóide", "wake"],
+    // The echo: what VOID says now or said just before, heard back, accents and case aside.
+    ["era uma vez um CASTELO", "eco"], ["castelo muito antigo", "eco"], ["história pra dormir", "eco"],
+    ["vou te contar uma historia", "eco"], ["no alto da montanha", "eco"],
+  ];
+  for (const [text, reason] of refused) assert.deepEqual(bargeVerdict(text, speaking), { commit: false, reason }, text);
+  // A few of VOID's words inside a real request are not an echo.
+  assert.deepEqual(bargeVerdict("para, me conta outra coisa", speaking), { commit: true });
+  assert.deepEqual(bargeVerdict("castelo", []), { commit: true }, "nothing being spoken: no echo to compare with");
+  // The configured wake words count, and only as the whole utterance.
+  assert.deepEqual(bargeVerdict("jarvis", [], parseWakeWords("jarvis")), { commit: false, reason: "wake" });
+  assert.deepEqual(bargeVerdict("void", [], parseWakeWords("jarvis")), { commit: true });
+});
+
+test("VOID_BARGE_CONFIRM_MS: how long a duck waits for words, 1.5 s by default, bounded", () => {
+  assert.equal(listeningConfiguration({}).bargeConfirmMs, 1_500);
+  assert.equal(listeningConfiguration({ VOID_BARGE_CONFIRM_MS: "2500" }).bargeConfirmMs, 2_500);
+  for (const raw of ["0", "100", "99999", "abc", "1.5"]) assert.equal(listeningConfiguration({ VOID_BARGE_CONFIRM_MS: raw }).bargeConfirmMs, 1_500, raw);
 });

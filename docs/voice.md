@@ -38,10 +38,27 @@ O que mudou na voz v2, como funciona e o que dá para configurar. A auditoria qu
 ### Barge-in (interromper o Void falando)
 
 - Só no modo mãos livres. `VOID_BARGE_IN=on|off`, padrão **on**.
-- Enquanto o Void fala, o microfone fica aberto com `echoCancellation`, `noiseSuppression` e `autoGainControl`, **sem reconhecimento** (a voz do próprio Void nunca vira mensagem). Só o detector de volume roda.
-- Janela de proteção: os primeiros **700 ms** depois que o áudio começa a sair são ignorados (cauda do alto-falante). Depois, som acima de `max(limiar × 2, 0,025)` por **280 ms** seguidos interrompe: a voz para na hora e o reconhecimento começa já acordado (não precisa dizer "Void").
-- As primeiras sílabas de quem interrompe (os ~280 ms de detecção) podem não entrar na transcrição.
+- Enquanto o Void fala, o microfone fica aberto com `echoCancellation`, `noiseSuppression` e `autoGainControl`. Só o detector de volume roda, até haver som.
+- Janela de proteção: os primeiros **700 ms** depois que o áudio começa a sair são ignorados (cauda do alto-falante). Depois, há três estados:
+  - **duck**: som acima de `max(limiar × 2, 0,025)` por **280 ms** seguidos não para nada. A voz cai para **0,3** do volume (o `<audio>` da ElevenLabs na hora; a voz do sistema a partir da próxima frase, porque o navegador não muda o volume de uma frase já tocando) e o reconhecimento começa sobre a mesma captura.
+  - **commit**: sai um texto que passaria pelo envio normal (palavras reais, não só hesitação, não só a palavra de ativação) e que **não é eco**: comparado sem acento e sem caixa, por palavras, com a parte que o Void fala agora e a anterior; 60% ou mais das palavras ouvidas ali é eco. Aí a voz para ("interrompida", com **Reproduzir**) e o que foi dito vira a próxima mensagem, sem precisar de "Void".
+  - **restore**: nada disso em `VOID_BARGE_CONFIRM_MS` (padrão **1.500 ms**): o volume volta, o reconhecimento desliga e nada é enviado.
+- `VOID_DEBUG_VOICE=1` mostra `[voz] barge: duck`, `barge: commit` e `barge: restore (sem palavras | ruído | wake | eco | fim da fala)`.
 - Com `VOID_BARGE_IN=off`, o comportamento antigo volta: microfone fechado enquanto o Void fala.
+
+### Janela acordada
+
+- Depois de "Void", o Void fica acordado por **Inatividade** (Configurações, 5 a 30 min, padrão 5; um valor salvo menor volta a 5) e envia tudo o que for dito sem pedir a palavra de novo. Cada mensagem enviada renova a janela; enquanto o Void processa ou fala, ela fica parada.
+- O indicador mostra **Ouvindo · m:ss**. Ao fim, volta a "diga VOID" e nada é enviado sem a palavra.
+- A janela não cai por reinício do reconhecedor, por falhas recuperáveis (início recusado, conexão do serviço do navegador, fins rápidos repetidos, início lento: até 3 novas tentativas, cada uma um pouco depois), por troca de motor local ↔ navegador, por reabrir o microfone, por barge-in nem por uma sessão nova criada por voz. Uma pausa do microfone (aba oculta, Configurações abertas) mantém a janela se durar até **2 minutos**.
+- Encerram antes: o modelo chamar `ui_voiceSleep` (abaixo), desligar o microfone ou o modo mãos livres, a aba oculta por mais de 2 minutos e um erro irrecuperável (permissão negada, microfone perdido).
+- `VOID_DEBUG_VOICE=1` mostra cada mudança: `[voz] acordado: sim, 5:00 (wake | mensagem enviada | fim do processamento | …)` e `acordado: não (expirou | ui.voiceSleep | aba oculta por muito tempo | microfone desligado | erro · …)`.
+
+### Encerrar a escuta pelo sentido
+
+- O orquestrador tem a ferramenta `ui_voiceSleep` ("Encerra a escuta contínua: o VOID volta a esperar a palavra de ativação."), nos turnos de voz e de texto. Ele a chama quando o usuário claramente quer encerrar ("valeu void, boa noite", "pode descansar"), não quando "boa noite" ou "tchau" fazem parte de outro pedido. Não há lista de palavras nem atalho fixo.
+- A despedida é falada até o fim; depois, a janela fecha e o Void volta a esperar "Void". O microfone continua aberto no modo mãos livres.
+- A trava de honestidade corrige "encerrei a escuta", "desliguei o microfone", "vou descansar" e parecidos quando a ferramenta não rodou no turno ("A escuta continua ligada.").
 
 ### Diagnóstico
 
@@ -105,16 +122,24 @@ Uma resposta nunca fica muda sem explicação. Se não for falada, aparece ao la
 
 | Motivo mostrado | Quando |
 | --- | --- |
-| O navegador bloqueou a leitura automática. | a página ainda não recebeu nenhum gesto (`navigator.userActivation`), ou o `<audio>` recusou tocar |
+| O navegador bloqueou a leitura automática. | o navegador recusou tocar sem um gesto (`NotAllowedError` do `<audio>`, `not-allowed` da voz do sistema). O Void sempre tenta antes; o primeiro clique ou tecla na página toca a resposta bloqueada |
 | Voz desligada nas Configurações. | "Ativar voz" desmarcado |
 | Volume da voz em zero. | volume no mínimo |
 | Nenhuma voz local pt-BR disponível neste dispositivo. | voz do sistema sem voz pt-BR local (ou ElevenLabs falhou e não há voz local) |
-| A resposta foi interrompida porque o microfone ouviu fala durante a leitura. | barge-in: o microfone ouviu som por cima da resposta |
+| A resposta foi interrompida porque o microfone ouviu fala durante a leitura. | barge-in: palavras reais (não eco) por cima da resposta |
 | Esta resposta não tem texto para ler em voz alta. | a resposta é só código, tabela ou links |
 
 **Reproduzir** fala a resposta mesmo com "Ativar voz" desmarcado (foi um pedido explícito). Uma resposta falada depois limpa o aviso; **Parar** não gera aviso.
 
 Com `VOID_DEBUG_VOICE=1`, cada decisão vira uma linha no console do navegador: `[voz] falar: sim|não, provedor: elevenlabs|local, motivo: … (resposta | primeira frase antecipada)`. Nada é enviado ao servidor.
+
+### Qual voz falou
+
+Ao lado do indicador (e no Focus, abaixo do anel) fica a última voz que falou: **Voz: ElevenLabs** ou **Voz: Sistema · motivo**. O motivo aparece quando a ElevenLabs era a escolha e não falou (cota, limite local, erro do provedor, ElevenLabs desligada no servidor); com a voz do sistema escolhida nas Configurações, não há motivo. Depois do primeiro aviso de cota, o fallback não repete o aviso, mas o motivo continua visível aqui.
+
+No servidor, `VOID_DEBUG_VOICE=1` escreve no terminal uma linha por pedido de voz: `VOID [voz] turno=<8 primeiros caracteres do id> parte=<n> [antecipada] http=<status> [erro=<código>] cache=hit|miss 1º byte=<ms> ms`. Nunca o texto falado, nunca a chave.
+
+Um pedido de voz novo substitui o que ainda está em andamento (a ElevenLabs aceita um de cada vez) em vez de ser recusado como `voice_usage_limit`.
 
 ### Painel de voz
 
@@ -128,7 +153,8 @@ Configurações → Voz de saída: ativar voz, provedor (ElevenLabs ou voz do si
 | `VOID_WAKE_MODE` | servidor → navegador | `anywhere` | `start` só acorda com o wake no começo da frase |
 | `VOID_VOICE_CORRECTIONS` | servidor → navegador | — | correções extras `de=para;de=para` |
 | `VOID_BARGE_IN` | servidor → navegador | `on` | `off` fecha o microfone enquanto o Void fala |
-| `VOID_DEBUG_VOICE` | servidor → navegador | — | `1` liga os traços no console do navegador: o que foi ouvido, o wake e cada decisão de falar |
+| `VOID_BARGE_CONFIRM_MS` | servidor → navegador | `1500` | quanto tempo o duck espera palavras reais antes do restore (500 a 5.000) |
+| `VOID_DEBUG_VOICE` | servidor e navegador | — | `1` liga os traços no console do navegador (o que foi ouvido, wake, barge, janela acordada, cada decisão de falar) e uma linha por pedido de voz no terminal do servidor |
 | `VOID_ELEVENLABS_TTS` | servidor | — | `1` permite a ElevenLabs |
 | `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL_ID` | servidor | —, —, flash | chave, voz e modelo |
 | `ELEVENLABS_STABILITY`, `_SIMILARITY_BOOST`, `_STYLE`, `_SPEAKER_BOOST`, `_SPEED` | servidor | ver tabela acima | voice_settings |
@@ -139,4 +165,4 @@ As variáveis de escuta chegam ao navegador em `GET /api/system` (`listening`). 
 
 ## Privacidade
 
-Áudio e transcrições não vão para logs. A transcrição enviada vira uma mensagem da conversa, como uma digitada, e nada além disso: o servidor não registra texto de voz em log; `provider_attempts` guarda só modelo, caracteres, resultado e limites. O cache de áudio fica só na memória do processo. O modo `VOID_DEBUG_VOICE=1` escreve apenas no console do navegador local.
+Áudio e transcrições não vão para logs. A transcrição enviada vira uma mensagem da conversa, como uma digitada, e nada além disso: o servidor não registra texto de voz em log; `provider_attempts` guarda só modelo, caracteres, resultado e limites. O cache de áudio fica só na memória do processo. O modo `VOID_DEBUG_VOICE=1` escreve o texto reconhecido apenas no console do navegador local; no terminal do servidor, só turno, parte, status, código, cache e tempo.
