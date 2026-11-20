@@ -3,6 +3,7 @@ import type { IncomingMessage } from "node:http";
 import type { Readable } from "node:stream";
 import type { MainMessageSink } from "../agents/MainAgent.js";
 import { isMemoryId, memoryLimits } from "../conversation/MemoryStore.js";
+import { isNoteId } from "../research/ResearchVault.js";
 import type { ExecutionCheckpoint } from "../governance/checkpoint.js";
 import { positiveInteger, safetyCaps, validateLimits } from "../governance/effort.js";
 import { failureCategories, isOutputLimit, type ExecutionFailure, type FailureCategory } from "../types/failure.js";
@@ -32,6 +33,8 @@ const extensionKeys = { calls: "calls", steps: "steps", time: "timeMs", tokens: 
 const actionNames = ["pause", "cancel", "resume", "approve"] as const;
 /** Body required by DELETE /api/memory, so that erasing everything is never a side effect of a stray request. */
 export const clearMemoryConfirmation = "apagar-tudo";
+/** Body required by DELETE /api/research, for the same reason. */
+export const clearResearchConfirmation = "apagar-tudo";
 
 function allowedExtension(reason: ExecutionCheckpoint["pauseReason"]): keyof Extension | null {
   switch (reason) {
@@ -131,7 +134,7 @@ function project(checkpoint: ExecutionCheckpoint, active: boolean): Execution {
 type Job = { turnId: string; executionId: string | null; controller: AbortController; draft?: string };
 
 export function createWebApi(runtime: WebRuntime, port: () => number, voice: ReturnType<typeof createVoiceService> | undefined = runtime.voice) {
-  const { main, conversations, memory, ui } = runtime;
+  const { main, conversations, memory, ui, research } = runtime;
   const jobs = new Map<string, Job>();
   const subscribers = new Map<string, Set<Response>>();
   const notices = new Map<string, Notice[]>();
@@ -165,6 +168,11 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Ret
         ...(introduction ? { introduction } : {}),
         ...(isFailureDetail(detail) ? { failureDetail: detail } : {}) }];
     });
+    const researchTurns = research.turnNotes(sessionId);
+    for (const turn of turns) {
+      const note = researchTurns.get(turn.id);
+      if (note) Object.assign(turn, { research: note });
+    }
     const uiEvent = ui.latest(sessionId);
     return { sessionId, turns, executions, ...(uiEvent ? { ui: uiEvent } : {}), notices: notices.get(sessionId) ?? [],
       active: active ? { turnId: active.turnId, executionId: active.executionId, ...(active.draft ? { draft: active.draft } : {}) } : null };
@@ -316,7 +324,7 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Ret
       const url = new URL(request.url ?? "/", "http://" + host);
       const [, api, resource, sessionId, subresource, id, operation, ...extra] = url.pathname.split("/");
       if (api !== "api" || extra.length) missing();
-      if (method === "DELETE" && resource !== "memory") throw new HttpError(405, "method_not_allowed", "Método indisponível.");
+      if (method === "DELETE" && resource !== "memory" && resource !== "research") throw new HttpError(405, "method_not_allowed", "Método indisponível.");
       if (resource === "memory") {
         // /api/memory and /api/memory/:id. The memory belongs to the host's user, not to a session.
         const recordId = sessionId;
@@ -338,6 +346,40 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Ret
             throw new HttpError(404, "not_found", "Registro de memória não encontrado.");
           }
           json(response, 200, { id: recordId });
+        } else throw new HttpError(405, "method_not_allowed", "Método indisponível.");
+      } else if (resource === "research") {
+        // /api/research, /api/research/:id and /api/research/:id/pin. The vault of web researches: its own store, never the memory.
+        const noteId = sessionId;
+        if (noteId === "" || id !== undefined || (subresource !== undefined && subresource !== "pin")) missing();
+        const sameSite = () => {
+          const fetchSite = request.headers["sec-fetch-site"];
+          if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+            throw new HttpError(403, "invalid_origin", "Origem da solicitação não autorizada.");
+          }
+        };
+        const absent = () => { throw new HttpError(404, "not_found", "Pesquisa não encontrada."); };
+        if (subresource === "pin") {
+          if (method !== "POST") throw new HttpError(405, "method_not_allowed", "Método indisponível.");
+          const data = await body(request, 1024);
+          if (typeof data.pinned !== "boolean" || Object.keys(data).length !== 1) invalid('Envie {"pinned": true} ou {"pinned": false}.');
+          if (!isNoteId(noteId) || !research.setPinned(noteId, data.pinned)) absent();
+          json(response, 200, { id: noteId, pinned: data.pinned });
+        } else if (method === "GET" && noteId === undefined) {
+          sameSite();
+          json(response, 200, { notes: research.list(), limits: research.limits });
+        } else if (method === "GET") {
+          sameSite();
+          const note = (isNoteId(noteId) ? research.get(noteId) : undefined) ?? absent();
+          json(response, 200, { note, pages: research.pages(note.id) });
+        } else if (method === "DELETE" && noteId === undefined) {
+          const data = await body(request, 1024);
+          if (data.confirm !== clearResearchConfirmation || Object.keys(data).length !== 1) {
+            invalid(`Para apagar todas as pesquisas, envie {"confirm":"${clearResearchConfirmation}"}.`);
+          }
+          json(response, 200, { deleted: research.clear() });
+        } else if (method === "DELETE") {
+          if (!isNoteId(noteId) || !research.delete(noteId)) absent();
+          json(response, 200, { id: noteId });
         } else throw new HttpError(405, "method_not_allowed", "Método indisponível.");
       } else if (resource === "system" && sessionId === undefined && method === "GET") {
         json(response, 200, runtime.system(effort(url.searchParams.get("effort") ?? "auto")));

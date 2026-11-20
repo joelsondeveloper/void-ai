@@ -2,6 +2,9 @@ import type { Snapshot, Turn } from "./contracts.js";
 
 export function speakableText(text: string): string {
   return text.replace(/\r\n?/g, "\n")
+    // The fixed sources line under a researched reply is for the screen, not for the voice.
+    .replace(/^Fontes: \d+ · pesquisa de \d{2}\/\d{2}\/\d{4}\.[^\n]*$/gmu, "")
+    .replace(/^Esta pesquisa é de há \d+ dias?\. Diga "atualiza" para pesquisar de novo\.$/gmu, "")
     .replace(/^ {0,3}(~{3,}|\x60{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[ \t]*$|(?![\s\S]))/gm, "\n")
     .replace(/^(?: {4}|\t).+$/gm, "")
     .replace(/^.*\|.*\n[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)+\|?[ \t]*(?:\n.*\|.*)*/gm, "")

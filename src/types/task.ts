@@ -1,5 +1,6 @@
 import type { UiAction } from "../web/ui-contracts.js";
 import type { ExecutionFailure } from "./failure.js";
+import type { ResearchReport } from "./research.js";
 
 export type TaskStatus = "running" | "pending" | "completed" | "failed" | "cancelled";
 type resultStatus = "completed" | "failed";
@@ -20,6 +21,7 @@ export interface AgentResult {
     agentId: string;
     result: unknown;
     action?: UiAction;
+    research?: ResearchReport;
     status: resultStatus;
     error?: string;
     failure?: ExecutionFailure;

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { openLocalDatabase } from "../governance/CheckpointStore.js";
 import type { OpenRouterDiagnostic } from "../models/providers/OpenRouterProvider.js";
+import type { SearchCallEvent } from "../research/researchTools.js";
 import { quota, type LimitSignal, type ProviderId, type ProviderModel, type ProviderTotals } from "./provider-contracts.js";
 
 const minute = 60_000, day = 86_400_000;
@@ -61,6 +62,16 @@ export class ProviderUsage {
       event.httpStatus ?? null, event.apiCode ?? null, event.usage?.inputTokens ?? null, event.usage?.outputTokens ?? null,
       event.costUsd ?? null, event.failure === "rate_limited" ? "rate" : null, event.retryAt ?? null,
       event.limitEvidence ? JSON.stringify(event.limitEvidence) : null);
+    this.prune(at);
+  }
+
+  /** One web search by the research agent. The model column holds the role ("research"); the query is never stored. */
+  search(event: Readonly<SearchCallEvent>) {
+    const at = this.now();
+    this.db.prepare(`
+      INSERT INTO provider_attempts (at, provider, model, outcome, http, limit_kind)
+      VALUES (?, ?, 'research', ?, ?, ?)
+    `).run(at, event.provider, event.failed ? "failed" : "ok", event.httpStatus ?? null, event.rateLimited ? "rate" : null);
     this.prune(at);
   }
 

@@ -283,26 +283,33 @@ test("a tool call written out as text is removed from the reply; ordinary bracke
   for (const text of ["Use o array [1, 2, 3] no exemplo.", "Posso lembrar disso com remember.", '[ask_dev "analise"] fica como veio', "[remembering] não é chamada"]) {
     assert.equal(withoutToolEcho(text, tools), text);
   }
-  assert.equal(withoutToolEcho('[remember "x"]', tools), '[remember "x"]', "a reply that is only the echo is not emptied");
+  // A reply that is only the echo is emptied: the caller shows a plain message instead, never the raw call.
+  assert.equal(withoutToolEcho('[remember "x"]', tools), "");
+  assert.equal(withoutToolEcho("<tool_call><function=remember><parameter=text>x</parameter></function></tool_call> Anotei.", tools), "Anotei.");
   assert.equal(withoutToolEcho('[remember "x"] Anotei.', []), '[remember "x"] Anotei.', "nothing to recognize without tools");
 });
 
-test("when the model writes the call instead of making it, the user sees a clean reply and the fact is saved anyway", async (t) => {
+test("when the model writes the call instead of making it, the call runs for real and the user sees a clean reply", async (t) => {
   // What the real model answered when asked to remember, with no tool call at all.
   const echoed = '[remember "Prefere respostas curtas e diretas", "profile"] Anotei. Quer alguma coisa agora?';
   const { ask, memory } = agent(t, file(), (request) => {
+    if (request.messages.some(({ role }) => role === "tool")) return "Anotei. Quer alguma coisa agora?";
     for (let length = 1; length <= echoed.length; length += 7) request.onText?.(echoed.slice(0, length));
     return echoed;
   });
   const { messages, request } = await ask("lembra que eu prefiro respostas curtas e diretas", { stream: true });
-  assert.equal(usedTool(request), false, "no real tool call happened");
+  // The written call was turned into a real remember call and its result went back to the model.
+  assert.ok(request?.messages.some(({ role, toolCalls }) => role === "assistant" && toolCalls?.[0]?.name === "remember"), "the written call ran");
   const drafts = messages.flatMap((message) => message.type === "draft" ? [message.text] : []);
-  assert.ok(drafts.length > 0);
+  assert.ok(drafts.length > 0, "the reply streamed");
   assert.ok(drafts.every((text) => !/[[\]]|remember/.test(text)), "the written call never flashes on screen");
+  // The model's own call is what saves now (its text and kind); the fixed rules only mark it with a topic.
   assert.deepEqual(messages.filter(({ type }) => type !== "draft"), [
-    { type: "memory", text: "Memória: salvei “O usuário prefere respostas curtas e diretas.”." },
+    { type: "memory", text: "Memória: salvei “Prefere respostas curtas e diretas”." },
     { type: "final", text: "Anotei. Quer alguma coisa agora?" }]);
-  assert.deepEqual(stored(memory), [["fact", "explicit", "prefere:respostas-curtas-e-diretas", "O usuário prefere respostas curtas e diretas."]]);
+  const saved = stored(memory);
+  assert.equal(saved.length, 1, "one record, not a duplicate from the fixed rules");
+  assert.match(String(saved[0]?.at(-1)), /respostas curtas e diretas/);
 });
 
 test("the tool-calling conversation runs on its own route; the JSON coordinator and the tools fallback keep theirs", async (t) => {

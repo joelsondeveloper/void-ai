@@ -75,7 +75,7 @@ test("the interface tools carry real schemas, so the model knows which arguments
   assert.match(mode.description, /workspace/i);
   assert.match(mode.description, /conversa, sessões, configurações e painel de uso/);
   const open = specs.get("ui_openWindow")?.parameters as { properties: { component: { enum: string[] } } };
-  assert.deepEqual(open.properties.component.enum, ["settings", "usage", "sessions", "operations", "memory"]);
+  assert.deepEqual(open.properties.component.enum, ["settings", "usage", "sessions", "operations", "memory", "research"]);
   assert.match(requests[0]?.messages[0]?.content ?? "", /Você controla esta interface/);
 });
 
@@ -127,6 +127,10 @@ test("a short imperative interface command is recognized by the host, and anythi
     ["abra sessões", "ui.openWindow", { component: "sessions" }],
     ["mostre operações", "ui.openWindow", { component: "operations" }],
     ["abre a memória", "ui.openWindow", { component: "memory" }],
+    ["abre as pesquisas", "ui.openWindow", { component: "research" }],
+    ["abre o painel de pesquisas", "ui.openWindow", { component: "research" }],
+    ["mostra as pesquisas guardadas", "ui.openWindow", { component: "research" }],
+    ["fecha as pesquisas", "ui.closeWindow", { component: "research" }],
     ["fecha as configurações", "ui.closeWindow", { component: "settings" }],
     ["fecha o painel", "ui.closeWindow", { component: "current" }],
     ["fechar janela", "ui.closeWindow", { component: "current" }],

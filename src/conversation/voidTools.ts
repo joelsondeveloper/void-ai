@@ -3,6 +3,7 @@ import type { ModelTool } from "../runtime/AgentOperation.js";
 import type { AgentRegistry } from "../runtime/AgentRegistry.js";
 import type { AgentContext } from "../types/context.js";
 import { ExecutionError, type ExecutionFailure } from "../types/failure.js";
+import type { ResearchReport } from "../types/research.js";
 import type { AgentResult, AgentTask } from "../types/task.js";
 import { isRecord } from "./mainDecision.js";
 import { asksToRemember, covers, exclusiveTopic, overlap } from "./memoryExtractor.js";
@@ -61,6 +62,8 @@ export function specialistTools(input: {
   budget: CallBudget;
   maxDelegations: number;
   actions: TurnAction[];
+  /** What researching specialists actually did in this turn, for the honesty lock and the source list. */
+  research?: ResearchReport[];
 }): LoopTool[] {
   const used = new Set<string>();
   const tools: LoopTool[] = [];
@@ -94,6 +97,7 @@ export function specialistTools(input: {
         if (result.status !== "completed") throw new ExecutionError(result.failure ?? fallbackFailure);
         const text = typeof result.result === "string" ? result.result : JSON.stringify(result.result ?? "");
         if (result.action) input.actions.push({ text, action: result.action });
+        if (result.research) input.research?.push({ ...result.research, answer: text });
         return text;
       },
     });
@@ -197,6 +201,20 @@ export function groundedInUserText(text: string, userText: readonly string[]): b
 
 const kindLabels: Record<MemoryKind, string> = { profile: "perfil", fact: "fato", summary: "resumo" };
 
+const foldText = (text: string) => text.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase();
+const lookUp = "(?:comparar|pesquisar|buscar|procurar|saber|descobrir|verificar|checar|conferir|consultar)";
+const eventVerbs = new RegExp("(?<![a-z])(?:pesquis(?:ou|ando|ara)|perguntou|pergunta(?:va)? (?:sobre|se|qual|quanto|como)|buscou|procurou|consultou|comparou" +
+  "|pediu (?:uma |para |pra )?(?:pesquisa|pesquisar|buscar|busca|comparar|comparacao|informac(?:ao|oes)|detalhes)" +
+  `|(?:quer|queria|quis|deseja|desejava|gostaria de|precisa(?:va)?(?: de)?) ${lookUp}` +
+  "|esta (?:pesquisando|comparando|procurando|buscando))(?![a-z])");
+
+/**
+ * "O usuário pesquisou sobre X", "perguntou o preço de Y", "quer comparar X e Y hoje": something that happened or was
+ * asked in the conversation, not a fact about the user. Measured live: asked "o que você lembra de mim?", the memory
+ * agent reread the session and saved "O usuário quer comparar Next.js e Remix hoje.".
+ */
+export const conversationEvent = (text: string) => eventVerbs.test(foldText(text));
+
 /**
  * remember, recall, forget and update_memory, plus the stage they write through. Writes are staged and applied by
  * commit() after the turn, so a turn that fails or a voice turn that turns out to be noise leaves the memory
@@ -235,6 +253,12 @@ export function memoryTools(input: {
       try { existing = store.check({ kind, text }); }
       catch (error) { refuse(error); }
       if (!groundedInUserText(text, input.userText)) throw ungrounded();
+      // A capture the user did not ask for never records a conversation event ("o usuário pesquisou X"). Measured
+      // live: the memory agent saved the subject of a research request, and a record like that is how an old
+      // conclusion ("X não existe") could stand in for a new research.
+      if (origin === "extracted" && conversationEvent(text)) {
+        throw new ToolInputError("Não gravei: o que o usuário pediu, pesquisou ou perguntou não é um fato durável sobre ele.");
+      }
       if (existing) {
         if (topic && existing.topic === undefined) store.adoptTopic(existing.id, topic);
         known++;

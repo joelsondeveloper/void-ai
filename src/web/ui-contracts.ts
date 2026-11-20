@@ -6,6 +6,7 @@ export const panelRegistry = {
   sessions: "Sessões",
   operations: "Operações",
   memory: "Memória",
+  research: "Pesquisas",
   display: "Visualização",
   generated: "Componente",
 } as const;
