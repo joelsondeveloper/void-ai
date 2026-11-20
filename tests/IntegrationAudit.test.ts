@@ -278,3 +278,28 @@ test("the browser bootstrap plans a dashboard through the Renderer and tracks De
   assert.equal(app.components.catalog(sessionId)[0]?.version, 1, "only the reviewed artifact is published");
   assert.equal(app.conversations.turns(sessionId).at(-1)?.ui, 1);
 });
+
+// The requests of the v0.1 checklist, in the MOCK server as it ships: the host recognizes every plain one, text or
+// voice, with no model call. The mixed request goes to the model (in MOCK, the scripted one), which is covered with a
+// scripted tool-calling model in UiTools.test.ts.
+test("MOCK runtime: every plain workspace and panel request of the checklist reaches the interface, by text and by voice", async (t) => {
+  const app = createWebRuntime({ filename: ":memory:", mockDelay: 0 });
+  t.after(() => app.close());
+  const cases: [string, object][] = [
+    ["abre o workspace", { type: "switch_mode", mode: "workspace" }], ["abra o workspace", { type: "switch_mode", mode: "workspace" }],
+    ["workspace", { type: "switch_mode", mode: "workspace" }], ["modo workspace", { type: "switch_mode", mode: "workspace" }],
+    ["muda pro workspace", { type: "switch_mode", mode: "workspace" }], ["quero ver o workspace", { type: "switch_mode", mode: "workspace" }],
+    ["abre ai o worksapce pfv", { type: "switch_mode", mode: "workspace" }], ["me mostra as sessões", { type: "open_panel", panel: "sessions" }],
+    ["abre as configurações", { type: "open_panel", panel: "settings" }], ["abre o painel de uso", { type: "open_panel", panel: "usage" }],
+    ["fecha isso", { type: "close_current" }], ["volta pro modo foco", { type: "switch_mode", mode: "focus" }],
+  ];
+  for (const source of [undefined, "voice"] as const) {
+    for (const [message, action] of cases) {
+      const sessionId = `mock-${source ?? "text"}`;
+      const events: MainMessage[] = [];
+      await app.main.run({ sessionId, message, ...(source ? { source } : {}), context: { executionId: sessionId, permissions: app.permissions,
+        signal: new AbortController().signal, budgetLimit: 0, metadata: {} } }, (event) => { events.push(event); });
+      assert.deepEqual(events.find((event) => event.type === "ui")?.action, action, `${source ?? "texto"}: ${message}`);
+    }
+  }
+});

@@ -15,7 +15,7 @@ export interface LoopTool {
 export interface ToolLoopTurn {
   readonly messages: ModelMessage[];
   readonly tools: readonly ModelToolSpec[];
-  readonly toolChoice: "auto" | "none";
+  readonly toolChoice: "auto" | "none" | "required";
   readonly iteration: number;
 }
 
@@ -32,6 +32,12 @@ export interface ToolLoopOptions {
   readonly signal: AbortSignal;
   generate(turn: ToolLoopTurn): Promise<ModelResponse>;
   onToolStart?(tool: LoopTool, call: ModelToolCall): void;
+  /**
+   * One more try when the model answered in text but should have acted. When `when` holds for a text answer, the
+   * same turn is asked again once, offering only `tools` and requiring a call. A retry that fails or still calls
+   * nothing leaves the first answer as it was.
+   */
+  readonly insist?: { readonly tools: readonly string[]; when(content: string): boolean };
 }
 
 export interface ToolLoopResult {
@@ -75,6 +81,7 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
   const usage: ModelUsage = { inputTokens: 0, outputTokens: 0 };
   let reasoning = 0;
   let toolCalls = 0;
+  let insisted = false;
 
   const run = async (call: ModelToolCall): Promise<string> => {
     const tool = byName.get(call.name);
@@ -94,7 +101,7 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
   for (let iteration = 0; iteration < options.maxIterations; iteration++) {
     signal.throwIfAborted();
     const last = iteration >= options.maxIterations - 1 || !!options.forceFinal?.(iteration);
-    const response = await options.generate({
+    let response = await options.generate({
       messages: [...messages], tools: specs, toolChoice: last || specs.length === 0 ? "none" : "auto", iteration,
     });
     signal.throwIfAborted();
@@ -104,7 +111,20 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
       reasoning += response.usage.reasoningTokens ?? 0;
     }
 
-    const requested = response.toolCalls;
+    let requested = response.toolCalls;
+    if (!requested?.length && !last && !insisted && options.insist?.when(response.content.trim())) {
+      insisted = true;
+      const forced = await retryWithTools(options, messages, iteration);
+      if (forced?.usage) {
+        usage.inputTokens += forced.usage.inputTokens;
+        usage.outputTokens += forced.usage.outputTokens;
+        reasoning += forced.usage.reasoningTokens ?? 0;
+      }
+      if (forced?.toolCalls?.length) {
+        requested = forced.toolCalls;
+        response = forced;
+      }
+    }
     if (!requested?.length) {
       const content = response.content.trim();
       if (!content) throw failure("empty_reply", "O modelo terminou sem uma resposta em texto.");
@@ -124,4 +144,21 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
     });
   }
   throw failure("tool_loop_exhausted", "O limite de iterações terminou sem uma resposta.");
+}
+
+/** The insisted call: only the named tools, a call required. Undefined when it cannot be made or fails. */
+async function retryWithTools(options: ToolLoopOptions, messages: readonly ModelMessage[], iteration: number): Promise<ModelResponse | undefined> {
+  const wanted = new Set(options.insist?.tools ?? []);
+  const specs = options.tools.map(({ spec }) => spec).filter(({ name }) => wanted.has(name));
+  if (!specs.length) return undefined;
+  try {
+    const response = await options.generate({ messages: [...messages], tools: specs, toolChoice: "required", iteration });
+    options.signal.throwIfAborted();
+    // Only calls to the offered tools count: a model that ignores the list gets no second chance here.
+    return response.toolCalls?.every(({ name }) => wanted.has(name)) ? response : undefined;
+  } catch (error) {
+    // A cancel still cancels the turn. A model or route that refuses a required tool call keeps the first answer.
+    options.signal.throwIfAborted();
+    return undefined;
+  }
 }

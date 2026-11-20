@@ -14,7 +14,7 @@ import { AgentRegistry } from "../src/runtime/AgentRegistry.js";
 import { AgentRuntime } from "../src/runtime/AgentRuntime.js";
 import type { ModelRequest, ModelToolCall } from "../src/types/model.js";
 import { ComponentRegistry } from "../src/web/ComponentRegistry.js";
-import { interfaceCommand } from "../src/web/ui-intents.js";
+import { interfaceCommand, interfaceIntent } from "../src/web/ui-intents.js";
 import { UiRuntimeService } from "../src/web/ui-runtime.js";
 
 const providerId = "test-local";
@@ -51,9 +51,9 @@ function fixture(t: TestContext, handle: (request: ModelRequest) => Scripted | P
     tool: (value, resources, context, maxTasks) => runtime.invokeTool("main-agent", value, resources, context, { maxTasks }),
     ...overrides });
   const permissions = registry.capabilities();
-  const ask = async (message: string, allowed: ReadonlySet<string> = permissions) => {
+  const ask = async (message: string, allowed: ReadonlySet<string> = permissions, source?: "voice") => {
     const messages: MainMessage[] = [];
-    await main.run({ sessionId: "s", message, context: { executionId: "s", signal: new AbortController().signal,
+    await main.run({ sessionId: "s", message, ...(source ? { source } : {}), context: { executionId: "s", signal: new AbortController().signal,
       permissions: allowed, budgetLimit: 0, metadata: {} } }, (m) => { messages.push(m); });
     return messages;
   };
@@ -184,4 +184,104 @@ test("asking what VOID knows about the user is a question for the model, not a c
   for (const message of ["o que você sabe sobre mim?", "o que você sabe de mim", "o que você lembra de mim"]) {
     assert.equal(interfaceCommand(message), undefined, message);
   }
+});
+
+// Natural requests that reached the model and came back as text, or as "não consigo controlar a interface".
+test("the host shortcut also takes a typo, a split word from speech, a filler and \"me mostra\"", () => {
+  const cases: [string, string, object][] = [
+    ["abre ai o worksapce pfv", "ui.switchMode", { mode: "workspace" }],
+    ["abre aí o workspce", "ui.switchMode", { mode: "workspace" }],
+    ["void abre o work space", "ui.switchMode", { mode: "workspace" }],
+    ["muda pro workspace", "ui.switchMode", { mode: "workspace" }],
+    ["quero ver o workspace", "ui.switchMode", { mode: "workspace" }],
+    ["me leva pro workspace", "ui.switchMode", { mode: "workspace" }],
+    ["me mostra as sessões", "ui.openWindow", { component: "sessions" }],
+    ["abre aí as cofigurações", "ui.openWindow", { component: "settings" }],
+    ["volta pro modo foco", "ui.switchMode", { mode: "focus" }],
+    ["fecha isso", "ui.closeWindow", { component: "current" }],
+  ];
+  for (const [message, name, args] of cases) assert.deepEqual(interfaceCommand(message), { name, arguments: args }, message);
+  // A typo correction must not turn a question or another word into a command.
+  for (const message of ["workspace?", "abre o worksapce?", "workshop", "abre o workshop", "me fala do workspace"]) {
+    assert.equal(interfaceCommand(message), undefined, message);
+  }
+});
+
+test("an interface request is recognized inside a longer or polite message, and a question about the interface is not one", () => {
+  for (const message of ["abre o workspace", "abre o workspace e me diz que horas são", "pode abrir o workspace?",
+    "você consegue me mostrar as sessões?", "abre o workspace, por favor, e depois fecha as configurações",
+    "volta pro foco e depois me conta uma piada", "abre ai o worksapce pfv"]) {
+    assert.equal(interfaceIntent(message), true, message);
+  }
+  for (const message of ["o que é o workspace?", "o que é o workspace e pra que serve?", "como abre o workspace?",
+    "não abre o workspace", "se eu abrir o workspace o que acontece", "o workspace tá lento", "explica o modo workspace",
+    "abre aquele negócio lá", "abre o painel secreto", "abre o arquivo de configurações do nginx", "bom dia",
+    "quero trabalhar com minhas conversas e sessões", "eu gosto do modo foco e do workspace"]) {
+    assert.equal(interfaceIntent(message), false, message);
+  }
+});
+
+const required = (request: ModelRequest) => request.toolChoice === "required";
+const clock = () => new Date(2026, 10, 20, 14, 5);
+
+for (const source of [undefined, "voice"] as const) {
+  test(`[${source ?? "texto"}] without the shortcut, a refusal to an interface request gets one retry that must call an interface tool`, async (t) => {
+    const { ask, requests } = fixture(t, (request) => {
+      if (hasResult(request)) return { content: "Pronto, workspace aberto." };
+      if (required(request)) return { toolCalls: [call("ui_switchMode", { mode: "workspace" })] };
+      return { content: "Desculpe, não consigo controlar a interface." };
+    }, { interfaceIntent });
+    const messages = await ask(source ? "void abre o work space" : "abre ai o worksapce pfv", undefined, source);
+    assert.deepEqual(messages.filter(({ type }) => type === "ui" || type === "final"), [
+      { type: "ui", text: "Modo Workspace ativado.", action: { type: "switch_mode", mode: "workspace" } },
+      { type: "final", text: "Pronto, workspace aberto." }]);
+    assert.deepEqual(requests.map(({ toolChoice }) => toolChoice), ["auto", "required", "auto"]);
+    const offered = requests[1]?.tools?.map(({ name }) => name) ?? [];
+    assert.ok(offered.length > 0 && offered.every((name) => name.startsWith("ui_") && name !== "ui_render"),
+      "the retry offers only the interface operations: " + offered.join(","));
+  });
+}
+
+test("a mixed request: the retry opens the workspace and the final answer tells the time from the host clock", async (t) => {
+  const { ask, requests } = fixture(t, (request) => {
+    if (hasResult(request)) return { content: "Workspace aberto. São 14:05." };
+    if (required(request)) return { toolCalls: [call("ui_switchMode", { mode: "workspace" })] };
+    return { content: "São 14:05." };
+  }, { interfaceIntent, now: clock });
+  const messages = await ask("abre o workspace e me diz que horas são");
+  assert.deepEqual(messages.flatMap((message) => message.type === "ui" ? [message.action] : []), [{ type: "switch_mode", mode: "workspace" }]);
+  assert.match(requests[0]?.messages[0]?.content ?? "", /Agora: sexta-feira, 20\/11\/2026,? 14:05/);
+});
+
+test("when the retry also answers in text, there is no third call and a claimed success is corrected", async (t) => {
+  const { ask, requests } = fixture(t, () => ({ content: "Abri o workspace pra você." }), { interfaceIntent });
+  const messages = await ask("abre o workspace");
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1]?.toolChoice, "required");
+  assert.deepEqual(messages.filter(({ type }) => type === "ui"), []);
+  assert.equal(messages.find(({ type }) => type === "final")?.text, "Não consegui fazer isso na interface.");
+});
+
+test("a model route that refuses a required tool call keeps the first answer, honestly, and the turn does not fail", async (t) => {
+  const { ask, requests } = fixture(t, (request) => {
+    if (required(request)) throw new Error("tool_choice required is not supported");
+    return { content: "O workspace está aberto." };
+  }, { interfaceIntent });
+  const messages = await ask("abre o workspace");
+  assert.equal(requests.length, 2);
+  assert.equal(messages.find(({ type }) => type === "error"), undefined);
+  assert.equal(messages.find(({ type }) => type === "final")?.text, "Não consegui fazer isso na interface.");
+});
+
+test("no retry when the model acted, when the message is not an interface request, or when the host has no intent check", async (t) => {
+  const acted = fixture(t, (request) => hasResult(request) ? { content: "Pronto." } : { toolCalls: [call("ui_switchMode", { mode: "workspace" })] },
+    { interfaceIntent });
+  await acted.ask("abre o workspace");
+  assert.ok(!acted.requests.some(required), "acted on the first call");
+  const chat = fixture(t, () => ({ content: "O workspace é a tela completa." }), { interfaceIntent });
+  await chat.ask("o que é o workspace?");
+  assert.equal(chat.requests.length, 1);
+  const plain = fixture(t, () => ({ content: "Não consigo." }));
+  await plain.ask("abre o workspace");
+  assert.equal(plain.requests.length, 1);
 });

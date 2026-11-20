@@ -29,7 +29,8 @@ export interface ModelRequest {
     responseFormat?: "json_object";
     reasoning?: ModelReasoning;
     tools?: readonly ModelToolSpec[];
-    toolChoice?: "auto" | "none";
+    /** required: the model must call one of the offered tools (the host's one retry for an interface request). */
+    toolChoice?: "auto" | "none" | "required";
     signal?: AbortSignal;
     onText?: (content: string) => void;
     validateContent?: (content: string) => void;
