@@ -199,7 +199,7 @@ export function Console() {
     const controller = browserVoiceInput(setInputState, (text) => submitSpeech(text), () => {
       voicePreference(microphoneSetupKey, "granted");
       setMicrophoneSetup(true);
-    }, () => voice.current?.stop());
+    }, () => voice.current?.stop(undefined, "interrupted"));
     input.current = controller;
     const pause = voiceNumber("void:voice-pause", 2, 0.5, 4);
     const idle = voiceNumber("void:voice-idle", 5, 1, 30);
@@ -270,6 +270,8 @@ export function Console() {
         setSystem(info);
         voice.current?.setRemoteStatus(info.voice);
         if (info.listening) input.current?.configureListening(info.listening);
+        // VOID_DEBUG_VOICE=1: every speak decision (yes/no, provider, reason) in this browser's console. Nothing is sent.
+        voice.current?.setDebug(info.listening?.debug ? (line) => console.debug("[voz] " + line) : undefined);
       }
     }).catch((failure) => {
       if (!ignore) { setSystem(null); setError(report(failure)); }
@@ -588,6 +590,11 @@ export function Console() {
     <span>{error || system?.issue || "Conexão interrompida. O servidor pode continuar a execução."}</span>
     {(error || waiting) && <button className="button" onClick={() => { setError(""); setReload((value) => value + 1); }}>Reconectar</button>}
       </div>;
+  // A reply that was not heard says why, next to a way to hear it. Never silence without an explanation.
+  const voiceSkipNotice = voiceState?.skipped && <span className="voice-skip">
+    <span role="status">{voiceState.skipped.reason}</span>
+    <button type="button" className="button" onClick={() => voice.current?.replay()}>Reproduzir</button>
+  </span>;
   const commandForm = <>
     <form className="composer" onSubmit={send}>
       <label htmlFor="composer" className="sr-only">Mensagem para o VOID</label>
@@ -612,6 +619,7 @@ export function Console() {
       <span role="status">{[micStatus, engineStatus, audioStatus].filter(Boolean).join(" · ")}</span>
       {inputState?.partial && (micPhase === "listening" || micPhase === "wake" || micPhase === "transcribing") &&
         <span className="voice-partial" aria-live="off">“{inputState.partial}”</span>}
+      {voiceState?.skipped && voiceSkipNotice}
       {inputState?.suggestBrowser && <>
         <span role="status">{localMissesMessage}</span>
         <button type="button" className="button" onClick={() => chooseEngine(true)}>Usar o serviço do navegador</button>
@@ -662,6 +670,7 @@ export function Console() {
         </button>
       </div>
       <span className="sr-only" role="status">{ringLabels[state]} · {micStatus}</span>
+      {!commandOpen && voiceState?.skipped && <div className="voice-skip-focus">{voiceSkipNotice}</div>}
       {/* The one manual way out of Focus. It asks no model anything. */}
       <button className="focus-enter" type="button" onClick={() => applyLayout({ type: "switch_mode", mode: "workspace" })}>
         <Icon name="workspace"/> Abrir workspace

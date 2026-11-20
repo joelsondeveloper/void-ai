@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   applyCorrections, defaultWakeWords, finalWaitMs, listeningConfiguration, matchWake, NoiseGate, parseCorrections,
-  parseWakeWords, pauseFor, utteranceShape, vocabulary,
+  parseWakeMode, parseWakeWords, pauseFor, utteranceShape, vocabulary,
 } from "../src/web/voice-listening.js";
 
 test("the wake word is accepted in its pt-BR variants, alone, with greetings, and the rest stays the command", () => {
@@ -24,13 +24,52 @@ test("the wake word is accepted in its pt-BR variants, alone, with greetings, an
   assert.equal(matchWake("Vóide abre")?.wake, "Vóide");
 });
 
-test("the wake word is refused inside other words and in the middle of ordinary sentences", () => {
+test("the wake word is refused inside other words, and weak forms are refused in the middle, in both modes", () => {
   const refused = [
-    "avoid", "a gente quer avoid isso", "devoide", "voidance", "o void do TypeScript é estranho",
-    "eu falei void ontem", "retorna void", "fala sério", "ei você", "oi tudo bem", "boiada no pasto", "ok vamos",
-    "a função void", "", "   ", "e aí", "voiture",
+    "avoid", "avoid isso", "a gente quer avoid isso", "devoide", "voidance", "fala sério", "ei você", "oi tudo bem",
+    "boiada no pasto", "ok vamos", "", "   ", "e aí", "voiture", "o boi do pasto", "eu vi um boi", "vamos de voy",
+    "o boid voou", "esse voi aí", "isso é voyd",
   ];
-  for (const text of refused) assert.equal(matchWake(text), null, "refused: " + text);
+  for (const mode of ["anywhere", "start"] as const) {
+    for (const text of refused) assert.equal(matchWake(text, undefined, mode), null, mode + " refused: " + text);
+  }
+});
+
+test("anywhere (the default): a strong form in the middle of a sentence wakes and the whole sentence is sent", () => {
+  const inside = [
+    "você poderia me ajudar num projeto void", "projeto void", "me ajuda void", "o void do TypeScript é estranho",
+    "eu falei void ontem", "retorna void", "a função void", "me explica o Vóide, por favor", "isso é do voide",
+  ];
+  for (const text of inside) {
+    const match = matchWake(text);
+    assert.ok(match, "anywhere accepted: " + text);
+    assert.equal(match.position, "inside");
+    assert.equal(match.command, text.trim(), "the whole sentence, wake word included: " + text);
+  }
+  // At the start the wake word is still dropped, in both modes.
+  for (const mode of ["anywhere", "start"] as const) {
+    assert.deepEqual(matchWake("void", undefined, mode), { command: "", wake: "void", greeting: null, position: "start" });
+    assert.equal(matchWake("ei void, conta uma piada", undefined, mode)?.command, "conta uma piada");
+    assert.equal(matchWake("boi, que horas são", undefined, mode)?.command, "que horas são", "a weak form at the start still wakes");
+  }
+  assert.equal(matchWake("ei void me ajuda num projeto void")?.command, "me ajuda num projeto void", "the start rule wins");
+});
+
+test("start: a wake word in the middle of a sentence never wakes", () => {
+  for (const text of ["você poderia me ajudar num projeto void", "projeto void", "me ajuda void", "o void do TypeScript é estranho"]) {
+    assert.equal(matchWake(text, undefined, "start"), null, "start refused: " + text);
+  }
+});
+
+test("VOID_WAKE_MODE: anywhere by default, start only when asked; custom strong words wake anywhere", () => {
+  assert.equal(parseWakeMode(undefined), "anywhere");
+  assert.equal(parseWakeMode(""), "anywhere");
+  assert.equal(parseWakeMode("START"), "start");
+  assert.equal(parseWakeMode("qualquer"), "anywhere");
+  assert.equal(listeningConfiguration({}).wakeMode, "anywhere");
+  assert.equal(listeningConfiguration({ VOID_WAKE_MODE: "start" }).wakeMode, "start");
+  assert.equal(matchWake("me chama o jarvis", parseWakeWords("jarvis"))?.command, "me chama o jarvis");
+  assert.equal(matchWake("o boi do pasto", parseWakeWords("void,boi")), null, "boi stays weak in a custom list");
 });
 
 test("VOID_WAKE_WORDS replaces the list; empty or malformed keeps the defaults", () => {

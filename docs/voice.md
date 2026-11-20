@@ -6,11 +6,16 @@ O que mudou na voz v2, como funciona e o que dá para configurar. A auditoria qu
 
 ### Palavra de ativação
 
-- **Política:** o wake é a **primeira palavra** do que foi dito, ou a primeira depois de um **cumprimento no início** ("ei", "oi", "olá", "fala", "e aí", "ok", "hey", "alô", "opa"). Palavras inteiras, sem diferenciar acento e maiúsculas. O que vem depois é o comando.
-- Aceitos (padrão): `void, voide, vóide, voy, voyd, boid, boide, boi, voi`. Ex.: "ei vóide, abre o uso" envia "abre o uso"; "void" sozinho só acorda.
-- Recusados: "avoid", "devoide", "o void do TypeScript é estranho", "eu falei void ontem". A palavra no meio de uma frase nunca acorda.
+- **Modo** (`VOID_WAKE_MODE`, padrão `anywhere`):
+  - **No começo** (os dois modos): o wake é a primeira palavra do que foi dito, ou a primeira depois de um **cumprimento no início** ("ei", "oi", "olá", "fala", "e aí", "ok", "hey", "alô", "opa"). O wake (e o cumprimento) sai e **o resto é o comando**: "ei vóide, abre o uso" envia "abre o uso"; "void" sozinho só acorda.
+  - **No meio** (só `anywhere`): uma forma **forte** em qualquer posição acorda e **a frase inteira é enviada, com "void"**: "você poderia me ajudar num projeto void" vai exatamente assim.
+  - `VOID_WAKE_MODE=start` volta à regra antiga: no meio da frase nunca acorda.
+- **Formas fortes** (acordam em qualquer posição no modo `anywhere`): `void, voide, vóide`. **Formas fracas** (palavras reais ou confusões comuns, só no começo ou depois de cumprimento, nos dois modos): `voy, voyd, boid, boide, boi, voi`. "o boi do pasto" nunca acorda; "boi, que horas são" acorda.
+- Sempre palavra inteira, sem diferenciar acento e maiúsculas: "avoid", "avoid isso", "devoide", "voidance" nunca acordam.
+- Vale para resultado parcial (mostra "Escutando" mais cedo) e final (decide o envio), em qualquer das alternativas do reconhecedor. Dentro da janela acordada (inatividade), nada disso é exigido de novo.
+- **Custo do modo `anywhere`:** no modo mãos livres, citar "void" numa conversa perto do microfone ("o void do TypeScript é estranho", "esse projeto void") **passa a enviar a frase** ao Void. Quem fala muito de `void` em código ou tem conversas ao fundo deve usar `VOID_WAKE_MODE=start`.
 - O reconhecedor devolve até **3 alternativas** (`maxAlternatives = 3`). Esperando o wake, vale a primeira alternativa que tiver o wake; já acordado, vale a melhor alternativa.
-- `VOID_WAKE_WORDS` (servidor) **substitui** a lista: separada por vírgula, até 32 entradas de até 32 caracteres; pode ter mais de uma palavra ("hey void"). Vazia ou inválida mantém o padrão.
+- `VOID_WAKE_WORDS` (servidor) **substitui** a lista: separada por vírgula, até 32 entradas de até 32 caracteres; pode ter mais de uma palavra ("hey void"). Vazia ou inválida mantém o padrão. Entradas novas são fortes; as da lista de formas fracas acima continuam fracas.
 - Risco conhecido: "boi" e "voi" são palavras comuns. Uma frase que **começa** com "boi" acorda o Void. Se isso incomodar, tire-os da lista com `VOID_WAKE_WORDS`.
 
 ### Vocabulário
@@ -94,6 +99,23 @@ No turno de voz (`source: "voice"`) e quando a leitura automática está ligada 
 - Cota local ou da ElevenLabs esgotada: o primeiro aviso aparece uma vez ("… Usando voz local pt-BR."); depois a voz do navegador assume em silêncio. Se uma parte do meio falhar, a voz do navegador continua **de onde parou**, sem repetir.
 - Voz do navegador: a mesma escolha de voz pt-BR por nome; agora fala **uma frase por vez** (frases longas são cortadas em vírgula ou espaço, até 280 caracteres) em vez de blocos fixos de 200.
 
+### Quando a voz não toca
+
+Uma resposta nunca fica muda sem explicação. Se não for falada, aparece ao lado do indicador de voz (e no Focus, abaixo do anel) uma mensagem curta com o motivo e o botão **Reproduzir**:
+
+| Motivo mostrado | Quando |
+| --- | --- |
+| O navegador bloqueou a leitura automática. | a página ainda não recebeu nenhum gesto (`navigator.userActivation`), ou o `<audio>` recusou tocar |
+| Voz desligada nas Configurações. | "Ativar voz" desmarcado |
+| Volume da voz em zero. | volume no mínimo |
+| Nenhuma voz local pt-BR disponível neste dispositivo. | voz do sistema sem voz pt-BR local (ou ElevenLabs falhou e não há voz local) |
+| A resposta foi interrompida porque o microfone ouviu fala durante a leitura. | barge-in: o microfone ouviu som por cima da resposta |
+| Esta resposta não tem texto para ler em voz alta. | a resposta é só código, tabela ou links |
+
+**Reproduzir** fala a resposta mesmo com "Ativar voz" desmarcado (foi um pedido explícito). Uma resposta falada depois limpa o aviso; **Parar** não gera aviso.
+
+Com `VOID_DEBUG_VOICE=1`, cada decisão vira uma linha no console do navegador: `[voz] falar: sim|não, provedor: elevenlabs|local, motivo: … (resposta | primeira frase antecipada)`. Nada é enviado ao servidor.
+
 ### Painel de voz
 
 Configurações → Voz de saída: ativar voz, provedor (ElevenLabs ou voz do sistema), voz do sistema, volume, velocidade (com o valor) e **Ouvir exemplo**, que fala uma frase fixa com a voz e a velocidade escolhidas (na ElevenLabs, `POST /api/voice/sample`, que o cache torna gratuito a partir da segunda vez).
@@ -103,9 +125,10 @@ Configurações → Voz de saída: ativar voz, provedor (ElevenLabs ou voz do si
 | Variável | Onde | Padrão | Efeito |
 | --- | --- | --- | --- |
 | `VOID_WAKE_WORDS` | servidor → navegador | lista padrão | palavras de ativação, separadas por vírgula |
+| `VOID_WAKE_MODE` | servidor → navegador | `anywhere` | `start` só acorda com o wake no começo da frase |
 | `VOID_VOICE_CORRECTIONS` | servidor → navegador | — | correções extras `de=para;de=para` |
 | `VOID_BARGE_IN` | servidor → navegador | `on` | `off` fecha o microfone enquanto o Void fala |
-| `VOID_DEBUG_VOICE` | servidor → navegador | — | `1` liga os traços no console do navegador |
+| `VOID_DEBUG_VOICE` | servidor → navegador | — | `1` liga os traços no console do navegador: o que foi ouvido, o wake e cada decisão de falar |
 | `VOID_ELEVENLABS_TTS` | servidor | — | `1` permite a ElevenLabs |
 | `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL_ID` | servidor | —, —, flash | chave, voz e modelo |
 | `ELEVENLABS_STABILITY`, `_SIMILARITY_BOOST`, `_STYLE`, `_SPEAKER_BOOST`, `_SPEED` | servidor | ver tabela acima | voice_settings |

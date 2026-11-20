@@ -57,12 +57,20 @@ async function listeningPage(t, open, { system, phrases = false } = {}) {
 }
 
 export function voiceListeningTests(test, open, assert) {
-  test("listening · wake variants and greetings in any alternative; a mention mid-sentence stays silent", { timeout: 40_000 }, async (t) => {
+  test("listening · wake anywhere in the sentence, variants, greetings and alternatives; weak forms and other words stay silent", { timeout: 60_000 }, async (t) => {
     const { page, mic, sent, logs, talk, finishAudio } = await listeningPage(t, open, { system: { debug: true }, phrases: true });
     await mic.getByRole("button", { name: "Permitir microfone" }).click();
     await mic.getByText(/diga “VOID”/).waitFor();
-    for (const text of ["a gente quer avoid isso", "o void do TypeScript é estranho", "devoide"]) await talk(text);
-    assert.deepEqual(sent, [], "a mention inside a sentence is not the wake word");
+    for (const text of ["a gente quer avoid isso", "devoide", "o boi do pasto"]) await talk(text);
+    assert.deepEqual(sent, [], "avoid, devoide and a weak form in the middle never wake");
+    // VOID_WAKE_MODE=anywhere (default): "void" at the end wakes and the whole sentence is the message.
+    await talk("você poderia me ajudar num projeto void");
+    await mic.getByText("você poderia me ajudar num projeto void", { exact: true }).waitFor();
+    assert.deepEqual(sent, ["você poderia me ajudar num projeto void"]);
+    await finishAudio();
+    assert.ok(logs.some((line) => /\[voz\] falar: sim, provedor: local/.test(line)), "speak decision in the debug log");
+    await page.clock.fastForward(61_000);
+    await mic.getByText(/diga “VOID”/).waitFor();
     // The first alternative misheard the name; the second one has it.
     await talk("boy qual é a boa", { alternatives: ["void qual é a boa"] });
     await mic.getByText("qual é a boa", { exact: true }).waitFor();
@@ -71,7 +79,8 @@ export function voiceListeningTests(test, open, assert) {
     await mic.getByText(/diga “VOID”/).waitFor();
     await talk("ei vóide, conta uma novidade");
     await mic.getByText("conta uma novidade", { exact: true }).waitFor();
-    assert.deepEqual(sent, ["qual é a boa", "conta uma novidade"]);
+    assert.deepEqual(sent, ["você poderia me ajudar num projeto void", "qual é a boa", "conta uma novidade"]);
+    assert.ok(logs.some((line) => line.includes("projeto void") && /wake aceito no meio da frase/.test(line)), "debug log says where the wake was");
     // Contextual biasing where the browser offers it, with a moderate boost.
     const phrases = await page.evaluate(() => window.inputMock.phrases);
     assert.ok(phrases?.some(([phrase, boost]) => phrase === "Void" && boost > 1 && boost <= 5), "vocabulary hints sent");
@@ -83,6 +92,17 @@ export function voiceListeningTests(test, open, assert) {
     const settings = page.getByRole("dialog", { name: "Configurações" });
     await settings.getByText(/Última frase reconhecida · ei vóide, conta uma novidade/).waitFor();
     await settings.getByText(/Motor em uso · reconhecimento local/).waitFor();
+  });
+
+  test("listening · VOID_WAKE_MODE=start: a mention in the middle stays silent, the start still wakes", { timeout: 30_000 }, async (t) => {
+    const { mic, sent, talk } = await listeningPage(t, open, { system: { wakeMode: "start" } });
+    await mic.getByRole("button", { name: "Permitir microfone" }).click();
+    await mic.getByText(/diga “VOID”/).waitFor();
+    for (const text of ["o void do TypeScript é estranho", "você poderia me ajudar num projeto void"]) await talk(text);
+    assert.deepEqual(sent, []);
+    await talk("void, diga oi");
+    await mic.getByText("diga oi", { exact: true }).waitFor();
+    assert.deepEqual(sent, ["diga oi"]);
   });
 
   test("listening · next to a fan, the adaptive noise floor still ends the utterance", { timeout: 30_000 }, async (t) => {
@@ -142,6 +162,8 @@ export function voiceListeningTests(test, open, assert) {
     await page.clock.runFor(500);
     await page.locator('.singularity[data-voice="idle"]').waitFor();
     assert.ok(await page.evaluate(() => window.inputMock.cancelled >= 1), "the voice was cancelled");
+    // The cut reply says why and can be heard again.
+    await mic.locator(".voice-skip").filter({ hasText: /interrompida/ }).getByRole("button", { name: "Reproduzir" }).waitFor();
     await page.evaluate(() => { window.inputMock.level = 0; });
     await page.clock.runFor(2_400);
     await mic.getByText("para, já entendi", { exact: true }).waitFor();

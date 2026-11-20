@@ -21,11 +21,14 @@ Com o indicador em "Escuta local · diga “VOID”", diga cada uma, espere a re
 | "Fala Void" (sozinho) | acorda ("Escutando · fale agora"), envia a próxima frase |
 | "E aí Void, abre o uso" | abre o painel de uso |
 | "Ok Void, abre as pesquisas" | abre Pesquisas |
+| "Você poderia me ajudar num projeto void" | envia a frase inteira, com "void", e o Void responde a ela |
+| "Me ajuda void" | envia "Me ajuda void" |
+| "O void do TypeScript é estranho" | envia a frase inteira (modo `anywhere`); com `VOID_WAKE_MODE=start`, nada |
 | "A gente quer avoid isso" | nada |
-| "O void do TypeScript é estranho" | nada |
+| "O boi do pasto" | nada ("boi" é forma fraca: só vale no começo) |
 | conversa de fundo sem "Void" | nada |
 
-Com `VOID_DEBUG_VOICE=1`, o console mostra "wake aceito"/"wake recusado" e as alternativas. Se uma variante sua não acordar, veja o texto bruto e acrescente em `VOID_WAKE_WORDS` (lembre que a variável **substitui** a lista: inclua as padrão que quiser manter).
+Lembre do custo do modo `anywhere`: em mãos livres, falar "void" numa conversa perto do microfone envia a frase. Repita as três primeiras linhas com `VOID_WAKE_MODE=start` e confirme que não acordam. Com `VOID_DEBUG_VOICE=1`, o console mostra "wake aceito" (com "no meio da frase" quando for o caso), "wake recusado (modo …)" e as alternativas. Se uma variante sua não acordar, veja o texto bruto e acrescente em `VOID_WAKE_WORDS` (lembre que a variável **substitui** a lista: inclua as padrão que quiser manter).
 
 ## 2. Frases que cortavam
 
@@ -75,6 +78,16 @@ Peça respostas que contenham (ou escreva e use "Reproduzir resposta"): "Node v2
 
 Configurações → Voz de saída: mude a velocidade e a voz, clique **Ouvir exemplo**. Esperado: a frase de exemplo com a voz e a velocidade escolhidas, com "VOID" lido como "Vóid". Com a ElevenLabs, o segundo clique não gasta créditos (cache).
 
+## 11. A voz fala toda resposta, ou diz por que não falou
+
+Rode com `VOID_DEBUG_VOICE=1` e o console do navegador aberto (nível "Verbose").
+
+1. Pergunta digitada ("me conta algo curto"). Esperado: a voz fala. No console, `[voz] falar: sim, provedor: elevenlabs, …`. Se não falar, deve aparecer ao lado do indicador uma mensagem com o motivo e **Reproduzir**; anote a mensagem e a linha `falar: não` do console.
+2. Pergunta por voz em mãos livres ("void, me conta algo curto"). Mesmo esperado.
+3. Desmarque "Ativar voz" e pergunte algo. Esperado: "Voz desligada nas Configurações." + **Reproduzir**; o botão fala a resposta.
+4. Com a caixa de som alta e o microfone perto, deixe o Void responder sem falar nada. Se a voz for cortada, deve aparecer "A resposta foi interrompida porque o microfone ouviu fala durante a leitura." + **Reproduzir**: é o eco do próprio áudio disparando o barge-in. Repita com `VOID_BARGE_IN=off` para confirmar.
+5. Recarregue a página e, sem clicar em nada, espere uma resposta chegar (por exemplo, a de uma pergunta enviada em outra aba). Esperado: "O navegador bloqueou a leitura automática." + **Reproduzir**.
+
 ## O que anotar no relatório
 
-Navegador e versão, dispositivo de áudio, motor de reconhecimento, para cada item ok/falhou, e para falhas da escuta a "Última frase reconhecida" do painel ou a linha do console de depuração. Não cole áudio nem transcrições de conversas privadas.
+Navegador e versão, dispositivo de áudio, motor de reconhecimento, para cada item ok/falhou, e para falhas da escuta a "Última frase reconhecida" do painel ou a linha do console de depuração; para falhas da fala, a mensagem mostrada e a linha `[voz] falar: …`. Não cole áudio nem transcrições de conversas privadas.
