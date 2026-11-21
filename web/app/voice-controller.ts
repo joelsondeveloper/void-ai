@@ -1,6 +1,6 @@
 import type { ApiError, Snapshot, VoiceAvailability } from "../../src/web/contracts.js";
 import { finalReply, sentenceChunks, speakableText, voiceParts } from "../../src/web/voice-text.ts";
-import { detach as detachLevel, meterElement, speechBoundary } from "./audio-level";
+import { detach as detachLevel, meterElement, speechBoundary } from "./audio-level.ts";
 export { finalReply, speakableText } from "../../src/web/voice-text.ts";
 
 type SpeechEngine = Pick<SpeechSynthesis, "getVoices" | "addEventListener" | "removeEventListener" | "speak" | "cancel">;
