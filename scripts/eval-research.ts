@@ -324,6 +324,8 @@ if (process.env.VOID_EVAL_LIVE === "1") {
   process.exit(0);
 }
 
+// See eval-orchestrator.ts: keeps Node alive while a stalled stream waits on its unref'd idle timer.
+const keepAlive = setInterval(() => {}, 5_000);
 const all: Outcome[] = [];
 const dropped = new Map<string, string>();
 for (const candidate of list) {
@@ -357,6 +359,8 @@ for (const candidate of list) {
   }
   if (gone) { dropped.set(candidate.id, gone); console.log(JSON.stringify({ model: candidate.id, dropped: gone })); }
 }
+
+clearInterval(keepAlive);
 
 // ---------- score ----------
 
