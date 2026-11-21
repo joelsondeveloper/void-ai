@@ -441,6 +441,16 @@ export class VoiceInput {
     this.set({ phase: "off", mode: null, engine: null, error, code, partial: "" });
   }
 
+  private micLevel = { rms: 0, at: -Infinity };
+
+  /**
+   * The microphone's level right now, 0 to 1, from the same analyser the capture reads (the particle core shows it
+   * while listening). Zero when no capture has sampled in the last 300 ms.
+   */
+  level(): number {
+    return performance.now() - this.micLevel.at > 300 ? 0 : Math.min(1, this.micLevel.rms * 8);
+  }
+
   dispose() {
     this.disposed = true;
     this.stop();
@@ -792,6 +802,7 @@ export class VoiceInput {
     for (const value of capture.samples) sum += value * value;
     const rms = Math.sqrt(sum / capture.samples.length);
     const now = performance.now();
+    this.micLevel = { rms, at: now };
     const loud = capture.gate.observe(rms, now - capture.openedAt);
     if (capture.monitoring) {
       if (capture.barge) {

@@ -162,7 +162,8 @@ export class ParticleEngine {
       const from = this.mode;
       this.mode = input.mode;
       if (input.mode !== "sleep") this.kick = 1;
-      this.options.onMode?.(from, input.mode);
+      // A sound that fails (no Web Audio, a partial implementation) never stops the animation.
+      try { this.options.onMode?.(from, input.mode); } catch { /* Silent. */ }
     }
     const target = coreParams[this.mode];
     const slow = Math.max(speed, 0.01);
@@ -314,6 +315,7 @@ export class ParticleEngine {
 
 /** The short wake and sleep sounds of the prototype (Web Audio, no files): two notes up, two notes down. */
 export function chime(context: AudioContext, up: boolean): void {
+  if (typeof context.createGain !== "function" || typeof context.createOscillator !== "function") return;
   const t0 = context.currentTime + 0.02;
   const master = context.createGain();
   master.gain.value = 0.35;

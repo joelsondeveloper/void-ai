@@ -1,5 +1,6 @@
 import type { ApiError, Snapshot, VoiceAvailability } from "../../src/web/contracts.js";
 import { finalReply, sentenceChunks, speakableText, voiceParts } from "../../src/web/voice-text.ts";
+import { detach as detachLevel, meterElement, speechBoundary } from "./audio-level";
 export { finalReply, speakableText } from "../../src/web/voice-text.ts";
 
 type SpeechEngine = Pick<SpeechSynthesis, "getVoices" | "addEventListener" | "removeEventListener" | "speak" | "cancel">;
@@ -513,7 +514,14 @@ export function browserVoice(update: (state: VoiceState) => void, enabled: boole
   const remote = typeof window.Audio === "function" && typeof window.fetch === "function" &&
     typeof URL.createObjectURL === "function" && typeof AbortSignal.any === "function" && typeof AbortSignal.timeout === "function";
   if (!local && !remote) return;
-  return new VoiceController(local ? engine : undefined, (text) => new window.SpeechSynthesisUtterance(text), update,
+  // The particle core reacts to the real voice: each word the system voice starts is a level impulse.
+  const utterance = (text: string) => {
+    const spoken = new window.SpeechSynthesisUtterance(text);
+    spoken.addEventListener?.("boundary", speechBoundary);
+    spoken.addEventListener?.("end", detachLevel);
+    return spoken;
+  };
+  return new VoiceController(local ? engine : undefined, utterance, update,
     remote ? loadElevenLabs : undefined,
     { enabled, preferLocal, waitForServer: true });
 }
@@ -530,6 +538,8 @@ async function loadElevenLabs(sessionId: string, turnId: string, signal: AbortSi
   if (response.headers.get("content-type") !== "audio/mpeg") throw new Error("Áudio indisponível.");
   const parts = Number(response.headers.get("x-voice-parts")) || undefined;
   const audio = new Audio();
+  // The particle core reads this element's own stream while it plays (audio-level.ts); playback is untouched.
+  audio.addEventListener?.("playing", () => meterElement(audio));
   const streamed = streamInto(audio, response, signal);
   let url: string;
   if (streamed) url = streamed.url;
@@ -542,6 +552,7 @@ async function loadElevenLabs(sessionId: string, turnId: string, signal: AbortSi
   return {
     audio, ...(parts ? { parts } : {}),
     dispose() {
+      detachLevel();
       streamed?.cancel();
       audio.onplaying = audio.onended = audio.onerror = null;
       audio.pause();

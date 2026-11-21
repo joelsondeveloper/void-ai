@@ -13,6 +13,14 @@ import { MemoryPanel } from "./memory-panel";
 import { ResearchPanel } from "./research-panel";
 import { browserVoice, finalReply, type VoiceController, type VoiceState } from "./voice-controller";
 import { browserVoiceInput, localMissesMessage, type InputState, type VoiceInput } from "./voice-input";
+import { outputLevel } from "./audio-level";
+import { coreModes, type CoreDim, type CoreMode, type CoreTone } from "./particle-core";
+import { VoidCore } from "./void-core";
+
+const coreDimKey = "void:core-dim";
+const coreSoundKey = "void:core-sound";
+/** After a reply, the core stays awake (listening) this long, so the answer stays on screen in Focus. */
+const awakeAfterReplyMs = 20_000;
 
 const handsFreeKey = "void:voice-hands-free";
 const microphoneSetupKey = "void:voice-hands-free-mic";
@@ -138,6 +146,12 @@ export function Console() {
   const [preferBrowserEngine, setPreferBrowserEngine] = useState(false);
   const [pageReturn, setPageReturn] = useState(0);
   const [voicePause, setVoicePause] = useState(2);
+  const [barOpen, setBarOpen] = useState(false);
+  const [barDraft, setBarDraft] = useState("");
+  const [coreDim, setCoreDim] = useState<CoreDim>("2d");
+  const [coreSound, setCoreSound] = useState(true);
+  const [awakeUntil, setAwakeUntil] = useState(0);
+  const bar = useRef<HTMLInputElement>(null);
   const [voiceIdle, setVoiceIdle] = useState(5);
   const pendingUi = useRef<{ sessionId: string; turnId: string } | null>(null);
   const voice = useRef<VoiceController>(undefined);
@@ -190,6 +204,62 @@ export function Console() {
   const micIdle = !micBlocked && !playing && (!sessionId || !!current);
   const canListen = micReady && micIdle;
   const canRequestMic = !!inputState?.browserSupported && !captureIssue && inputState.status !== "checking";
+
+  // ---------- the particle core (Part D): its state follows the real state of VOID ----------
+  const latestTurn = chatTurns.at(-1);
+  const latestReply = latestTurn && current ? finalReply(current, latestTurn) : undefined;
+  const activeDraft = current?.active?.draft ?? "";
+  const researching = /pesquis|research|fontes|lendo /i.test(activeDraft);
+  const micAwake = micPhase === "listening" || micPhase === "transcribing" || micPhase === "barge" || awakeSeconds > 0;
+  const [clock, setClock] = useState(0);
+  const coreMode: CoreMode = waiting || (!system && !booting && !!error) ? "error"
+    : speaking ? "speak"
+      : activeTurnId || optimisticTurn ? (researching ? "research" : "think")
+        : micAwake || barOpen || awakeUntil > clock ? "listen" : "sleep";
+  const coreTone: CoreTone = latestTurn?.tone ?? "neutro";
+  const coreLevel = useEffectEvent(() => coreMode === "listen" ? input.current?.level() ?? 0 : coreMode === "speak" ? outputLevel() : 0);
+  useEffect(() => {
+    setCoreDim(voicePreference(coreDimKey) === "3d" ? "3d" : "2d");
+    setCoreSound(voicePreference(coreSoundKey) !== "off");
+  }, []);
+  // A reply that just arrived (or just finished speaking) keeps the core awake for a while.
+  useEffect(() => {
+    if (activeTurnId || speaking || !latestReply) return;
+    const until = Date.now() + awakeAfterReplyMs;
+    setAwakeUntil(until);
+    setClock(Date.now());
+    const timer = setTimeout(() => setClock(Date.now()), awakeAfterReplyMs + 50);
+    return () => clearTimeout(timer);
+  }, [activeTurnId, speaking, latestTurn?.id, latestReply]);
+  const focusCaption = coreMode === "error" ? coreModes.error.caption
+    : coreMode === "think" || coreMode === "research" ? (activeDraft.trim() ? activeDraft.slice(-240) : coreModes[coreMode].caption)
+      : coreMode === "speak" ? (latestReply ?? activeDraft).slice(-280)
+        : coreMode === "listen" ? (inputState?.partial ? "“" + inputState.partial + "”" : latestReply ? latestReply.slice(-280) : coreModes.listen.caption)
+          : coreModes.sleep.caption;
+  const openBar = (initial: string) => { setBarDraft(initial); setBarOpen(true); };
+  const closeBar = () => { setBarOpen(false); setBarDraft(""); };
+  // Typing with the tab in focus, or the space bar, opens the text bar under the core (Focus only).
+  const focusTyping = useEffectEvent((event: KeyboardEvent) => {
+    if (mode !== "focus" || barOpen || commandOpen || event.defaultPrevented || event.isComposing) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("input, textarea, select, [contenteditable=true], [role=dialog]")) return;
+    if (event.key === " " || event.code === "Space") {
+      if (target?.closest("button, a")) return;
+      event.preventDefault();
+      openBar("");
+    } else if (event.key.length === 1) {
+      event.preventDefault();
+      openBar(event.key);
+    }
+  });
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => focusTyping(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+  useEffect(() => { if (barOpen) bar.current?.focus(); }, [barOpen]);
+  useEffect(() => { if (mode !== "focus") closeBar(); }, [mode]);
 
   const submitSpeech = useEffectEvent((text: string) => { void sendMessage(text, "voice"); });
   const resumeHandsFree = useEffectEvent(() => {
@@ -600,6 +670,17 @@ export function Console() {
     </> : <span>Voz indisponível</span>}
     </fieldset>
     <fieldset>
+      <legend>Núcleo</legend>
+      <div role="radiogroup" aria-label="Visual do núcleo" className="core-dims">
+        {(["2d", "3d"] as const).map((value) => <label key={value}><input type="radio" name="core-dim" checked={coreDim === value}
+          onChange={() => { setCoreDim(value); voicePreference(coreDimKey, value); }}/> {value.toUpperCase()}</label>)}
+      </div>
+      <label><input type="checkbox" checked={coreSound} onChange={(event) => {
+        setCoreSound(event.target.checked); voicePreference(coreSoundKey, event.target.checked ? "on" : "off");
+      }}/> Sons de acordar e dormir</label>
+      <p>O núcleo de partículas mostra o estado do VOID e reage ao microfone e à voz da resposta. 2D é o padrão; a troca para 3D é suave.</p>
+    </fieldset>
+    <fieldset>
       <legend>Respostas</legend>
       <label>Esforço <select value={effort} onChange={(event) => {
     const next = efforts.find((level) => level === event.target.value);
@@ -685,24 +766,47 @@ export function Console() {
       src={`/api/sessions/${sessionId}/components/${component.id}/${component.version}`}/>}
   </FloatingWindow>;
 
+  const core = <VoidCore key="void-core" mode={coreMode} tone={coreTone} dim={coreDim} docked={mode !== "focus"} level={coreLevel}
+    sound={coreSound} onUndock={() => applyLayout({ type: "switch_mode", mode: "focus" })}/>;
+
   if (mode === "focus") {
     const latest = chatTurns.at(-1);
     const reply = latest && current ? finalReply(current, latest) : null;
-    return <main className="focus-shell">
+    // Minimal Focus: the core, the current sentence, a discreet hint while sleeping, and the text bar. History,
+    // notices and chips live in the Workspace. Two discreet controls keep everything else one step away.
+    return <>{core}<main className="focus-shell" data-core-mode={coreMode}>
       <span className="sr-only" aria-label="Estado do sistema">{system?.mode ?? "Inicializando"}</span>
-      <div className="focus-orbit">
-        <button ref={focusTrigger} className="focus-trigger" type="button" aria-label="Abrir comando de texto e voz"
-          aria-keyshortcuts="Control+K Meta+K" aria-expanded={commandOpen}
-          title="Texto e voz · Ctrl+K" onClick={() => setCommandOpen((value) => !value)}>
-          <SingularityRing state={state} speaking={speaking}/>
-        </button>
-      </div>
+      <header className="focus-top">
+        <span className="focus-brand" aria-hidden="true">VOID</span>
+        <span className="focus-state" role="status"><span className="focus-dot" aria-hidden="true"/>{coreModes[coreMode].label}</span>
+        <div className="focus-tools">
+          <button ref={focusTrigger} className="focus-tool" type="button" aria-label="Abrir comando de texto e voz"
+            aria-keyshortcuts="Control+K Meta+K" aria-expanded={commandOpen} title="Texto, microfone e voz · Ctrl+K"
+            onClick={() => setCommandOpen((value) => !value)}><Icon name="message"/><span className="sr-only">Comando</span></button>
+          {/* The one manual way out of Focus. It asks no model anything. */}
+          <button className="focus-tool focus-enter" type="button" onClick={() => applyLayout({ type: "switch_mode", mode: "workspace" })}>
+            <Icon name="workspace"/> Abrir workspace
+          </button>
+        </div>
+      </header>
       <span className="sr-only" role="status">{ringLabels[state]} · {micStatus}</span>
-      {!commandOpen && (voiceState?.skipped || voiceSource) && <div className="voice-skip-focus">{voiceSkipNotice}{voiceSource}</div>}
-      {/* The one manual way out of Focus. It asks no model anything. */}
-      <button className="focus-enter" type="button" onClick={() => applyLayout({ type: "switch_mode", mode: "workspace" })}>
-        <Icon name="workspace"/> Abrir workspace
-      </button>
+      <div className="focus-caption-wrap">
+        <p className="focus-caption" key={coreMode + (latestTurn?.id ?? "")} aria-live="polite">{focusCaption}</p>
+        {coreMode === "sleep" && !barOpen && <span className="focus-hint">fale “VOID” · ou aperte espaço para escrever</span>}
+      </div>
+      {barOpen && <form className="focus-bar" onSubmit={(event) => {
+        event.preventDefault();
+        const text = barDraft.trim();
+        if (!text) { closeBar(); return; }
+        closeBar();
+        void sendMessage(text, "text");
+      }}>
+        <label htmlFor="focus-bar" className="sr-only">Escreva para o VOID</label>
+        <input ref={bar} id="focus-bar" value={barDraft} maxLength={16_000} autoComplete="off" placeholder="Escreva para o VOID…"
+          onChange={(event) => setBarDraft(event.target.value)}
+          onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeBar(); } }}/>
+        <button type="submit" className="focus-send" aria-label="Enviar" disabled={textBlocked}><Icon name="arrow" size={18}/></button>
+      </form>}
       {commandOpen && <section className="command-overlay" aria-label="Comando de texto e voz">
         <div className="command-heading">
           <h1>Comando</h1>
@@ -726,10 +830,10 @@ export function Console() {
         </details>}
       </section>}
       {windows}
-    </main>;
+    </main></>;
   }
 
-  return <div className="shell wide" data-mobile-pane={mobilePane}>
+  return <>{core}<div className="shell wide" data-mobile-pane={mobilePane}>
     <aside className={"sidebar" + (showSessions ? " drawer-open" : "")} aria-label="Sessões">
       <div className="brand"><div className="brand-mark" aria-hidden="true"/><div><strong>V<span>O</span>ID</strong><small>SINGULARITY OS</small></div>
         <button className="icon-button close-drawer" aria-label="Fechar sessões" onClick={() => setShowSessions(false)}><Icon name="close"/></button></div>
@@ -813,5 +917,5 @@ export function Console() {
       </main>
     </div>
     {windows}
-  </div>;
+  </div></>;
 }

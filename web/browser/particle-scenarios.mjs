@@ -1,0 +1,227 @@
+// Part D (0.2): the particle core in Focus, its states, the Workspace transition, the text bar and the mixed turn.
+// Shares the mock server of singularity.test.mjs. Snapshots are pushed through a fake EventSource, as in
+// voice-scenarios.mjs, so every state is deterministic; the core itself is the real one.
+import { join } from "node:path";
+
+/** Fake EventSource and system voice, before the page loads. The voice speaks until `endSpeech()` and emits word boundaries. */
+function stubs() {
+  localStorage.setItem("void:session", "one");
+  const sources = [];
+  let sequence = 0;
+  window.EventSource = class extends EventTarget {
+    constructor(url) { super(); this.url = url; sources.push(this); }
+    close() { this.closed = true; }
+  };
+  window.breakStream = () => sources.findLast((item) => !item.closed)?.onerror?.();
+  window.pushSnapshot = (snapshot) => {
+    const source = sources.findLast((item) => !item.closed && item.url.includes("/" + snapshot.sessionId + "/"));
+    if (!source) return false;
+    source.dispatchEvent(new MessageEvent("snapshot", { data: JSON.stringify(snapshot), lastEventId: String(++sequence) }));
+    return true;
+  };
+  const spoken = [];
+  let current;
+  window.speechMock = { spoken, boundaries: 0 };
+  const engine = new EventTarget();
+  engine.getVoices = () => [{ name: "Daniel", lang: "pt-BR", voiceURI: "daniel", localService: true }];
+  engine.speak = (utterance) => {
+    spoken.push(utterance.text);
+    current = utterance;
+    utterance.onstart?.();
+    // Real boundary events, as the system voice sends them for each word.
+    utterance.timer = setInterval(() => { window.speechMock.boundaries++; utterance.dispatchEvent(new Event("boundary")); }, 180);
+  };
+  engine.cancel = () => { if (current) clearInterval(current.timer); };
+  window.endSpeech = () => { if (current) { clearInterval(current.timer); current.onend?.(); current.dispatchEvent(new Event("end")); } };
+  Object.defineProperty(window, "speechSynthesis", { configurable: true, value: engine });
+  window.SpeechSynthesisUtterance = class extends EventTarget { constructor(text) { super(); this.text = text; } };
+}
+
+const core = (page) => page.locator(".void-core");
+const coreMode = (page) => core(page).getAttribute("data-mode");
+
+export function particleTests(test, open, assert, captures) {
+  const capture = async (page, name) => { if (captures) await page.screenshot({ path: join(captures, "void-core-" + name + ".png") }); };
+  const sessions = (page) => page.route("**/api/sessions", (route) => route.fulfill({ json: [{ id: "one", title: "Sessão um" }] }));
+  const push = (page, turns, active = null, extra = {}) => page.waitForFunction((snapshot) => window.pushSnapshot(snapshot),
+    { sessionId: "one", turns, active, notices: [], executions: [], ...extra });
+  const turn = (id, request, response, extra = {}) => ({ id, request, response, failure: null, executionId: null, model: null, ...extra });
+
+  test("particle core · every state follows the real state: sleeping, thinking, researching, speaking (real voice level), listening, no connection", { timeout: 45_000 }, async (t) => {
+    let turnId = "";
+    const page = await open(t, { width: 1280, height: 800 }, async (page) => {
+      await sessions(page);
+      await page.route("**/api/sessions/one/messages", async (route) => {
+        turnId = route.request().postDataJSON().id;
+        await route.fulfill({ status: 202, json: { id: turnId } });
+      });
+      await page.addInitScript(stubs);
+    });
+    page.setDefaultTimeout(8_000);
+    await push(page, []);
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "sleep");
+    await page.getByText("fale “VOID” · ou aperte espaço para escrever").waitFor();
+    assert.equal(await page.locator(".focus-shell [role=status]").first().textContent(), "Dormindo");
+    // No history, notices or chips in Focus.
+    assert.equal(await page.locator(".focus-shell .turn, .focus-shell .notice, .focus-shell .sources-chip").count(), 0);
+    await capture(page, "sleep");
+
+    // Sent from the text bar, as a user would: the voice now expects this reply.
+    await page.keyboard.type("quanto é 15% de 80?");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelector(".focus-bar") === null);
+    const ask = turn(turnId, "quanto é 15% de 80?", null);
+    await push(page, [ask], { turnId, draft: "" });
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "think");
+    await page.getByText("Pensando…", { exact: true }).waitFor();
+    await capture(page, "think");
+
+    await push(page, [ask], { turnId, draft: "Pesquisando…" });
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "research");
+    await capture(page, "research");
+
+    // The reply arrives: the system voice speaks it, and the core reads the voice's real word boundaries.
+    await push(page, [{ ...ask, response: "12.", tone: "neutro" }]);
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "speak");
+    await page.waitForFunction(() => window.speechMock.boundaries >= 3);
+    await page.getByText("12.", { exact: true }).waitFor();
+    await capture(page, "speak");
+    assert.deepEqual(await page.evaluate(() => window.speechMock.spoken), ["12."]);
+
+    // Done speaking: the core stays awake (listening) with the answer on screen.
+    await page.evaluate(() => window.endSpeech());
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "listen");
+    await capture(page, "listen");
+
+    // The event stream drops: no connection.
+    await page.evaluate(() => window.breakStream());
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "error");
+    await page.getByText("Perdi a conexão. Tentando de novo…").waitFor();
+    await capture(page, "error");
+  });
+
+  test("particle core · the tone of the reply reaches the core; 2D is the default and 3D is a setting", { timeout: 30_000 }, async (t) => {
+    const page = await open(t, { width: 1280, height: 800 }, async (page) => {
+      await sessions(page);
+      await page.addInitScript(stubs);
+    });
+    await push(page, [turn("t1", "passei na prova!!", "Aprovado. Bem feito.", { tone: "animado" })]);
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.tone === "animado");
+    assert.equal(await core(page).getAttribute("data-dim"), "2d");
+    await page.getByRole("button", { name: "Abrir workspace" }).click();
+    await page.getByRole("button", { name: "Configurações", exact: true }).click();
+    await page.getByRole("radio", { name: "3D" }).check();
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.dim === "3d");
+    assert.equal(await page.evaluate(() => localStorage.getItem("void:core-dim")), "3d");
+    const sound = page.getByRole("checkbox", { name: "Sons de acordar e dormir" });
+    assert.equal(await sound.isChecked(), true);
+    await sound.uncheck();
+    assert.equal(await page.evaluate(() => localStorage.getItem("void:core-sound")), "off");
+  });
+
+  test("particle core · the Workspace grows out of the core: it docks as a small orb in the corner and grows back to Focus", { timeout: 30_000 }, async (t) => {
+    const page = await open(t, { width: 1280, height: 800 }, async (page) => {
+      await sessions(page);
+      await page.addInitScript(stubs);
+    });
+    await push(page, [turn("t1", "oi", "Presente. Diga.")]);
+    const full = await core(page).boundingBox();
+    assert.ok(full && full.width >= 1270 && full.height >= 790, "full screen in Focus");
+    await page.getByRole("button", { name: "Abrir workspace" }).click();
+    await page.locator(".shell.wide").waitFor();
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.docked === "true");
+    // reducedMotion: the transition is instant here; with motion it takes 0.7 s.
+    await page.waitForFunction(() => document.querySelector(".void-core").getBoundingClientRect().width < 120);
+    const orb = await core(page).boundingBox();
+    assert.ok(orb && orb.x > 1100 && orb.y > 650, "docked in the bottom-right corner: " + JSON.stringify(orb));
+    // The Workspace keeps the conversation as before, and the orb keeps showing the state.
+    await page.getByText("Presente. Diga.", { exact: true }).waitFor();
+    assert.match(await page.getByRole("button", { name: /^VOID · .+\. Voltar ao modo foco$/ }).getAttribute("aria-label"), /Ouvindo|Dormindo/);
+    await capture(page, "workspace");
+    await page.getByRole("button", { name: /Voltar ao modo foco/ }).click();
+    await page.locator(".focus-shell").waitFor();
+    await page.waitForFunction(() => document.querySelector(".void-core").getBoundingClientRect().width > 1200);
+  });
+
+  test("particle core · space or typing opens the text bar under the core, Enter sends and Esc closes", { timeout: 30_000 }, async (t) => {
+    const sent = [];
+    const page = await open(t, { width: 1280, height: 800 }, async (page) => {
+      await sessions(page);
+      await page.route("**/api/sessions/one/messages", async (route) => {
+        const { id, message } = route.request().postDataJSON();
+        sent.push(message);
+        await route.fulfill({ status: 202, json: { id } });
+      });
+      await page.addInitScript(stubs);
+    });
+    await push(page, []);
+    const bar = page.getByRole("textbox", { name: "Escreva para o VOID" });
+    await page.keyboard.press("Space");
+    await bar.waitFor();
+    assert.equal(await bar.evaluate((element) => element === document.activeElement), true, "the bar takes the focus");
+    assert.equal(await core(page).getAttribute("data-mode"), "listen", "the core wakes while the bar is open");
+    await capture(page, "text-bar");
+    await page.keyboard.press("Escape");
+    await bar.waitFor({ state: "detached" });
+    await page.keyboard.type("q");
+    await bar.waitFor();
+    assert.equal(await bar.inputValue(), "q", "typing opens the bar with that letter");
+    await page.keyboard.type("ue horas são?");
+    await page.keyboard.press("Enter");
+    await bar.waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "think");
+    assert.deepEqual(sent, ["que horas são?"]);
+    // The full command (microphone, stop, last reply) stays one shortcut away, without polluting the screen.
+    await page.keyboard.press("Control+k");
+    await page.getByRole("region", { name: "Comando de texto e voz" }).waitFor();
+  });
+
+  test("item 10 · a mixed turn (interface action + content) opens the Workspace and is shown and spoken", { timeout: 30_000 }, async (t) => {
+    const page = await open(t, { width: 1280, height: 800 }, async (page) => {
+      await sessions(page);
+      await page.route("**/api/sessions/one/messages", async (route) => {
+        const { id } = route.request().postDataJSON();
+        const request = "abre o workspace e me diz que horas são";
+        // As the server does: the active turn first, then the final reply with the interface action.
+        await page.waitForFunction(({ turnId, request }) => window.pushSnapshot({ sessionId: "one", notices: [], executions: [],
+          active: { turnId, draft: "" }, turns: [{ id: turnId, request, response: null, failure: null, executionId: null, model: null }] }),
+        { turnId: id, request });
+        await route.fulfill({ status: 202, json: { id } });
+        await page.waitForFunction(({ turnId, request }) => window.pushSnapshot({ sessionId: "one", active: null, notices: [], executions: [],
+          turns: [{ id: turnId, request, response: "Abri o workspace. São 14h32.", failure: null, executionId: null, model: null, tone: "neutro" }],
+          ui: { turnId, action: { type: "switch_mode", mode: "workspace" } } }), { turnId: id, request });
+      });
+      await page.addInitScript(stubs);
+    });
+    page.setDefaultTimeout(8_000);
+    await push(page, []);
+    await page.keyboard.type("abre o workspace e me diz que horas são");
+    await page.keyboard.press("Enter");
+    await page.locator(".shell.wide").waitFor();
+    await page.locator(".turn").getByText("Abri o workspace. São 14h32.", { exact: true }).waitFor();
+    // Spoken in parts, written for the ear ("uórk spêis", the time in full): the first part is the reply's start.
+    await page.waitForFunction(() => window.speechMock.spoken.some((text) => text.startsWith("Abri o ")));
+  });
+
+  test("particle core · pauses with the tab hidden, keeps a smooth frame rate, and fits a phone", { timeout: 30_000 }, async (t) => {
+    const page = await open(t, { width: 390, height: 844 }, async (page) => {
+      await sessions(page);
+      await page.addInitScript(stubs);
+    });
+    await push(page, []);
+    await page.waitForFunction(() => Number(document.querySelector(".void-core")?.dataset.fps) > 0);
+    // Headless Edge on this machine; the 60 fps target is for a real notebook. Here it must at least not stall.
+    const fps = Number(await core(page).getAttribute("data-fps"));
+    assert.ok(fps >= 20, "frame rate " + fps);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "no horizontal scroll");
+    await page.keyboard.press("Space");
+    const bar = await page.locator(".focus-bar").boundingBox();
+    assert.ok(bar && bar.width <= 390 && bar.y > 700, "the bar sits at the bottom on a phone: " + JSON.stringify(bar));
+    await capture(page, "mobile");
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.running === "false");
+  });
+}

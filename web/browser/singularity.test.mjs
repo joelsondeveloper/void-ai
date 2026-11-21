@@ -10,6 +10,7 @@ import { chromium } from "playwright-core";
 import { voiceTests } from "./voice-scenarios.mjs";
 import { voiceInputTests } from "./voice-input-scenarios.mjs";
 import { voiceListeningTests } from "./voice-listening-scenarios.mjs";
+import { particleTests } from "./particle-scenarios.mjs";
 
 let server, generatedServer, generatedBase, liveServer, browser, directory, base;
 const captures = process.env.VOID_WEB_SCREENSHOTS;
@@ -297,20 +298,21 @@ test("tablet and mobile · switch views, navigate sessions, and preserve a parti
 
 voiceTests(test, openWorkspace, assert, enterWorkspace);
 voiceInputTests(test, openWorkspace, assert, command);
+particleTests(test, open, assert, captures);
 voiceListeningTests(test, openWorkspace, assert);
 
-test("Focus · ring only, real windows, drag, resize, maximize, minimize, and Workspace by command", { timeout: 50_000 }, async (t) => {
+test("Focus · core only, real windows, drag, resize, maximize, minimize, and Workspace by command", { timeout: 50_000 }, async (t) => {
   const page = await open(t, { width: 1440, height: 900 });
-  const focus = page.locator(".focus-orbit .singularity");
+  // 0.2: the particle core fills Focus (the ring of 0.1 is gone from Focus; Workspace keeps it).
+  const focus = page.locator('.void-core[data-docked="false"]');
   const field = page.getByRole("textbox", { name: "Mensagem para o VOID" });
   const dialog = page.getByRole("dialog");
   const settings = page.getByRole("dialog", { name: "Configurações" });
   await focus.waitFor();
   assert.equal(await page.locator(".topbar, .sidebar, .messages, .composer, .menu").count(), 0);
   const ring = await focus.boundingBox();
-  assert.ok(ring.width >= 500);
-  assert.equal(ring.x + ring.width / 2, 720);
-  assert.equal(ring.y + ring.height / 2, 450);
+  assert.deepEqual(ring, { x: 0, y: 0, width: 1440, height: 900 }, "the core's canvas fills the screen; its circle is drawn centered");
+  assert.equal(await page.locator(".focus-shell .turn, .focus-shell .notice").count(), 0, "no history or notices in Focus");
   if (captures) await page.screenshot({ path: join(captures, "void-focus.png") });
 
   await page.getByRole("button", { name: "Abrir comando de texto e voz" }).click();
@@ -385,19 +387,19 @@ test("Focus · narrow viewport clamps the window and renders the validated displ
   assert.ok(await noOverflow(page));
   if (captures) await page.screenshot({ path: join(captures, "void-mobile-window.png") });
   await page.reload();
-  await page.locator(".focus-orbit .singularity").waitFor();
+  await page.locator('.void-core[data-docked="false"]').waitFor();
   assert.equal(await display.count(), 0);
 });
 
 test("Focus · the workspace opens by the control on the screen and by a plain sentence the simulator has no script for", { timeout: 40_000 }, async (t) => {
   const page = await open(t, { width: 1280, height: 800 });
-  await page.locator(".focus-orbit .singularity").waitFor();
+  await page.locator('.void-core[data-docked="false"]').waitFor();
   // The control is on the Focus screen itself: no overlay, no model.
   await page.getByRole("button", { name: "Abrir workspace" }).click();
   await page.locator(".shell.wide").waitFor();
   assert.ok(await page.locator(".topbar").isVisible());
   await page.getByRole("button", { name: "Focus" }).click();
-  await page.locator(".focus-orbit .singularity").waitFor();
+  await page.locator('.void-core[data-docked="false"]').waitFor();
   // The MOCK provider only knows "modo workspace". This sentence works because the host runs it, not the model.
   await command(page, "abre o workspace");
   await page.locator(".shell.wide").waitFor();
@@ -407,7 +409,7 @@ test("Focus · the workspace opens by the control on the screen and by a plain s
   await command(page, "fecha o painel");
   await page.getByRole("dialog").waitFor({ state: "detached" });
   await command(page, "volta pro focus");
-  await page.locator(".focus-orbit .singularity").waitFor();
+  await page.locator('.void-core[data-docked="false"]').waitFor();
 });
 
 test("Workspace · source links in an answer are clickable and open in a new tab", { timeout: 40_000 }, async (t) => {
