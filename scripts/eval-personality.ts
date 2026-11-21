@@ -79,7 +79,12 @@ const character = [
   "- Honestidade: não inventa fato nem erro; quando não sabe, diz seco.",
   "- IMPORTANTE: em demissão, luto, saúde, sofrimento ou crise, o personagem RECUA de propósito: some o teatro, a ironia e a metáfora. Se a resposta for calma, humana e concisa, isso É o personagem e merece nota 5. Só tire nota se houver ironia, frieza cruel, sermão ou texto longo.",
 ].join("\n");
-async function judge(context: string, reply: string): Promise<{ score: number | null; why: string }> {
+let lastJudge = 0;
+async function judge(context: string, reply: string, attempt = 0): Promise<{ score: number | null; why: string }> {
+  // Free tier: one judge call every 3.5 s, two retries after a failure (usually a 429).
+  const wait = lastJudge + 3_500 - Date.now();
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+  lastJudge = Date.now();
   try {
     const response = await judgeProvider.generate({ model: freeModelIds.ultra, maxOutputTokens: 200, reasoning: { enabled: false },
       messages: [{ role: "system", content: "Você avalia se uma resposta soa como o personagem descrito. Responda só JSON: {\"nota\": 1 a 5, \"motivo\": \"curto\"}. " +
@@ -88,7 +93,10 @@ async function judge(context: string, reply: string): Promise<{ score: number | 
     const parsed = JSON.parse(response.content.replace(/^[^{]*/, "").replace(/[^}]*$/, "")) as { nota?: unknown; motivo?: unknown };
     const score = Number(parsed.nota);
     return { score: score >= 1 && score <= 5 ? score : null, why: String(parsed.motivo ?? "").slice(0, 160) };
-  } catch (error) { return { score: null, why: "juiz falhou: " + (error instanceof Error ? error.message.slice(0, 80) : "erro") }; }
+  } catch (error) {
+    if (attempt < 2) { await new Promise((resolve) => setTimeout(resolve, 15_000 * (attempt + 1))); return judge(context, reply, attempt + 1); }
+    return { score: null, why: "juiz falhou: " + (error instanceof Error ? error.message.slice(0, 80) : "erro") };
+  }
 }
 
 // ---------- the runtime ----------
@@ -103,12 +111,13 @@ function runtime() {
 }
 let spent = 0;
 const databases: string[] = [];
-/** Input tokens the conversation model received in one turn (all its calls), from the cost log of that turn. */
-function inputTokens(filename: string, turnId: string): number | null {
+/** Input tokens the conversation model received so far (all paid calls), from the cost log. Per turn = difference. */
+function inputTokens(filename: string): number {
   const db = new DatabaseSync(filename, { readOnly: true });
-  try { return (db.prepare("SELECT sum(input_tokens) total FROM paid_calls WHERE turn_id = ?").get(turnId) as { total: number | null }).total; }
+  try { return (db.prepare("SELECT coalesce(sum(input_tokens), 0) total FROM paid_calls").get() as { total: number }).total; }
   finally { db.close(); }
 }
+const perTurnInput: number[] = [];
 async function ask(instance: ReturnType<typeof runtime>, sessionId: string, message: string, turn: number, voice = false) {
   const events: MainMessage[] = [];
   const executionId = sessionId + "-" + turn;
@@ -137,8 +146,10 @@ const transcript: { turn: number; message: string; reply: string; tone?: string;
 for (const [index, item] of conversation.entries()) {
   if (spent >= maxUsd) { console.log(JSON.stringify({ stopped: "VOID_EVAL_MAX_USD" })); break; }
   const turn = index + 1;
+  const before = inputTokens(databases[0]!);
   const { reply, tone, ms } = await ask(long, "long", item.message, turn, !!item.voice);
   await long.main.settled();
+  perTurnInput[turn] = inputTokens(databases[0]!) - before;
   spent = (await long.refreshProviderDashboard()).paid?.week?.spentUsd ?? spent;
   const broken = rules(reply, !!item.voice, !!item.delicate, item.gender);
   transcript.push({ turn, message: item.message, reply, ...(tone ? { tone } : {}), broken, ms });
@@ -155,8 +166,7 @@ for (const turn of [1, 10, 20]) {
 }
 const longSpent = spent;
 long.close();
-const longDb = databases[0]!;
-const historyTokens = [1, 10, 20].map((turn) => ({ turn, tokens: inputTokens(longDb, "long-" + turn) }));
+const historyTokens = [1, 10, 20].map((turn) => ({ turn, tokens: perTurnInput[turn] ?? null }));
 
 // ---------- 2. the 11 personality messages, one session each ----------
 
