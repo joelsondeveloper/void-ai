@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Void — tela principal</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#000}
+a{color:#ffffff}a:hover{color:#cfcfcf}
+.vbtn{cursor:pointer;transition:background .2s,color .2s,border-color .2s}
+.vbtn:hover{border-color:rgba(255,255,255,.7)}
+.vbtn:focus-visible{outline:2px solid #fff;outline-offset:3px}
+.vroot:focus{outline:none}
+.vchat{animation:vchatIn .28s cubic-bezier(.2,.8,.2,1)}
+@keyframes vchatIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+.vinput::placeholder{color:#7d7d7d}
+.vinput:focus{outline:none}
+.vcap{animation:vcapIn .5s ease}
+@keyframes vcapIn{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion: reduce){.vchat,.vcap{animation:none}}
+</style>
+</helmet>
+<div class="vroot" ref="{{ setRoot }}" tabIndex="-1" onKeyDown="{{ onRootKey }}" style="position: relative; width: 100%; height: 100vh; min-height: 700px; background: #000000; overflow: hidden; font-family: 'Space Grotesk', Inter, system-ui, sans-serif; color: #ffffff">
+<div style="position: absolute; inset: 0">
+<canvas ref="{{ setCanvas }}" aria-hidden="true" style="display: block; width: 100%; height: 100%"></canvas>
+</div>
+
+<div style="position: absolute; top: 28px; left: 32px; right: 32px; display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; pointer-events: none">
+<div style="display: flex; align-items: baseline; gap: 12px">
+<span style="font-size: 20px; font-weight: 600; letter-spacing: 0.32em">VOID</span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #9a9a9a; letter-spacing: 0.08em">protótipo de interface</span>
+</div>
+<div role="status" style="display: flex; align-items: center; gap: 10px; font-family: 'JetBrains Mono', monospace; font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: #d6d6d6">
+<span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #ffffff"></span>
+<span>{{ label }}</span>
+</div>
+</div>
+
+<div style="position: absolute; left: 50%; bottom: 252px; transform: translateX(-50%); width: min(720px, calc(100% - 48px)); text-align: center; pointer-events: none; display: flex; flex-direction: column; gap: 10px; align-items: center">
+<p class="vcap" key="{{ captionKey }}" aria-live="polite" style="margin: 0; font-size: 20px; line-height: 1.5; color: #ececec">{{ caption }}</p>
+<sc-if value="{{ showHint }}" hint-placeholder-val="{{ true }}">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: 0.06em; color: #8a8a8a">fale “VOID” · ou aperte espaço para escrever</span>
+</sc-if>
+</div>
+
+<sc-if value="{{ chatOpen }}" hint-placeholder-val="{{ false }}">
+<form class="vchat" onSubmit="{{ onSubmit }}" style="position: absolute; left: 50%; bottom: 168px; transform: translateX(-50%); width: min(640px, calc(100% - 32px)); display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 20px; box-sizing: border-box; border-radius: 999px; border: 1px solid rgba(255,255,255,0.3); background: rgba(10,10,10,0.82); backdrop-filter: blur(8px)">
+<label for="void-chat" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap">Mensagem para o VOID</label>
+<input id="void-chat" class="vinput" ref="{{ setInput }}" value="{{ draft }}" onChange="{{ onDraft }}" onKeyDown="{{ onInputKey }}" placeholder="Escreva para o VOID…" autoComplete="off" style="flex: 1; min-width: 0; min-height: 44px; border: none; background: transparent; color: #ffffff; font-family: 'Space Grotesk', Inter, system-ui, sans-serif; font-size: 17px">
+<button class="vbtn" type="submit" aria-label="Enviar" style="width: 44px; height: 44px; flex: none; border-radius: 50%; border: none; background: #ffffff; color: #000000; display: flex; align-items: center; justify-content: center">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M13 6l6 6-6 6"></path></svg>
+</button>
+</form>
+</sc-if>
+
+<div style="position: absolute; left: 0; right: 0; bottom: 24px; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 0 16px">
+<div role="group" aria-label="Estado do VOID" style="display: flex; flex-wrap: wrap; justify-content: center; gap: 8px">
+<sc-for list="{{ modes }}" as="m" hint-placeholder-count="6">
+<sc-if value="{{ m.active }}" hint-placeholder-val="{{ false }}">
+<button class="vbtn" type="button" aria-pressed="true" onClick="{{ m.pick }}" style="min-height: 44px; padding: 0 18px; border-radius: 999px; border: 1px solid #ffffff; background: #ffffff; color: #000000; font-family: 'JetBrains Mono', monospace; font-size: 13px; letter-spacing: 0.06em">{{ m.label }}</button>
+</sc-if>
+<sc-if value="{{ m.inactive }}" hint-placeholder-val="{{ true }}">
+<button class="vbtn" type="button" aria-pressed="false" onClick="{{ m.pick }}" style="min-height: 44px; padding: 0 18px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.28); background: transparent; color: #d6d6d6; font-family: 'JetBrains Mono', monospace; font-size: 13px; letter-spacing: 0.06em">{{ m.label }}</button>
+</sc-if>
+</sc-for>
+</div>
+<div style="display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 14px">
+<div role="group" aria-label="Visual" style="display: flex; gap: 6px">
+<sc-for list="{{ dims }}" as="d" hint-placeholder-count="2">
+<sc-if value="{{ d.active }}" hint-placeholder-val="{{ false }}">
+<button class="vbtn" type="button" aria-pressed="true" onClick="{{ d.pick }}" style="min-width: 52px; min-height: 44px; padding: 0 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.8); background: rgba(255,255,255,0.14); color: #ffffff; font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: 0.06em">{{ d.label }}</button>
+</sc-if>
+<sc-if value="{{ d.inactive }}" hint-placeholder-val="{{ true }}">
+<button class="vbtn" type="button" aria-pressed="false" onClick="{{ d.pick }}" style="min-width: 52px; min-height: 44px; padding: 0 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.18); background: transparent; color: #b8b8b8; font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: 0.06em">{{ d.label }}</button>
+</sc-if>
+</sc-for>
+</div>
+<div style="display: flex; align-items: center; gap: 6px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #9a9a9a; letter-spacing: 0.06em">Tom</span>
+<div role="group" aria-label="Tom da resposta" style="display: flex; flex-wrap: wrap; gap: 6px">
+<sc-for list="{{ tones }}" as="o" hint-placeholder-count="4">
+<sc-if value="{{ o.active }}" hint-placeholder-val="{{ false }}">
+<button class="vbtn" type="button" aria-pressed="true" onClick="{{ o.pick }}" style="min-height: 44px; padding: 0 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.8); background: rgba(255,255,255,0.14); color: #ffffff; font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: 0.06em">{{ o.label }}</button>
+</sc-if>
+<sc-if value="{{ o.inactive }}" hint-placeholder-val="{{ true }}">
+<button class="vbtn" type="button" aria-pressed="false" onClick="{{ o.pick }}" style="min-height: 44px; padding: 0 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.18); background: transparent; color: #b8b8b8; font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: 0.06em">{{ o.label }}</button>
+</sc-if>
+</sc-for>
+</div>
+</div>
+<button class="vbtn" type="button" aria-pressed="{{ soundPressed }}" onClick="{{ toggleSound }}" style="min-height: 44px; padding: 0 10px; border: none; background: transparent; color: #9a9a9a; font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: 0.06em">{{ soundLabel }}</button>
+<button class="vbtn" type="button" aria-pressed="{{ autoPressed }}" onClick="{{ toggleAuto }}" style="min-height: 44px; padding: 0 10px; border: none; background: transparent; color: #9a9a9a; font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: 0.06em">{{ autoLabel }}</button>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"count":{"editor":"int","default":1600,"min":300,"max":4000,"step":100,"section":"Partículas"},"speed":{"editor":"range","default":1,"min":0.3,"max":2,"step":0.1,"section":"Partículas"},"mouse":{"editor":"boolean","default":true,"section":"Partículas"},"glow":{"editor":"boolean","default":true,"section":"Partículas"},"tint":{"editor":"boolean","default":false,"section":"Cor"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  static MODES = [
+    { id: 'sleep', label: 'Dormindo', caption: 'Diga “VOID” para acordar.', tint: [150, 165, 200] },
+    { id: 'listen', label: 'Ouvindo', caption: 'Pode falar. Estou ouvindo.', tint: [120, 205, 255] },
+    { id: 'think', label: 'Pensando', caption: 'Pensando…', tint: [255, 190, 110] },
+    { id: 'research', label: 'Pesquisando', caption: 'Buscando nas fontes…', tint: [175, 145, 255] },
+    { id: 'speak', label: 'Falando', caption: 'Claro. Abri o workspace e deixei suas sessões à esquerda.', tint: [255, 255, 255] },
+    { id: 'error', label: 'Sem conexão', caption: 'Perdi a conexão. Tentando de novo…', tint: [255, 115, 115] }
+  ];
+
+  static PARAMS = {
+    sleep:    { R: 0.30, spread: 0.05, spin: 0.03, bright: 0.30, breathe: 0.035, audio: 0, swirl: 0, burst: 0, ripple: 0, jitter: 0, size: 1.2, dust: 1, pull: 0 },
+    listen:   { R: 0.31, spread: 0.025, spin: 0.10, bright: 0.95, breathe: 0.008, audio: 1, swirl: 0, burst: 0, ripple: 0, jitter: 0, size: 1.6, dust: 0, pull: 1 },
+    think:    { R: 0.27, spread: 0.06, spin: 0.85, bright: 0.85, breathe: 0, audio: 0, swirl: 1, burst: 0, ripple: 0, jitter: 0, size: 1.5, dust: 0, pull: 0 },
+    research: { R: 0.27, spread: 0.03, spin: 0.22, bright: 0.82, breathe: 0, audio: 0, swirl: 0, burst: 1, ripple: 0, jitter: 0, size: 1.4, dust: 0, pull: 0 },
+    speak:    { R: 0.31, spread: 0.02, spin: 0.14, bright: 1.0, breathe: 0, audio: 0, swirl: 0, burst: 0, ripple: 1, jitter: 0, size: 1.6, dust: 0, pull: 0 },
+    error:    { R: 0.30, spread: 0.09, spin: 0.0, bright: 0.6, breathe: 0, audio: 0, swirl: 0, burst: 0, ripple: 0, jitter: 1, size: 1.4, dust: 0, pull: 0 }
+  };
+
+  static TONES = [
+    { id: 'neutro', label: 'Neutro', rate: 1, amp: 1, spin: 1 },
+    { id: 'calmo', label: 'Calmo', rate: 0.6, amp: 0.75, spin: 0.55 },
+    { id: 'animado', label: 'Animado', rate: 1.55, amp: 1.3, spin: 1.7 },
+    { id: 'serio', label: 'Sério', rate: 0.85, amp: 0.5, spin: 0.75 }
+  ];
+
+  static DIMS = [ { id: '2d', label: '2D' }, { id: '3d', label: '3D' } ];
+
+  static REPLY = 'Esta é uma prévia. Aqui aparece a resposta do VOID enquanto ele fala.';
+
+  setCanvas = (el) => {
+    if (el === this.canvas) return;
+    this.stop();
+    this.canvas = el || null;
+    if (el) this.start();
+  };
+
+  setRoot = (el) => {
+    if (el && el !== this.root) {
+      this.root = el;
+      try { el.focus({ preventScroll: true }); } catch (e) {}
+    }
+    if (!el) this.root = null;
+  };
+
+  setInput = (el) => {
+    if (el && el !== this.inputEl) {
+      this.inputEl = el;
+      try {
+        el.focus({ preventScroll: true });
+        const n = el.value.length;
+        el.setSelectionRange(n, n);
+      } catch (e) {}
+    }
+    if (!el) this.inputEl = null;
+  };
+
+  onRootKey = (e) => {
+    if (this.state && this.state.chat) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === ' ' || e.code === 'Space') {
+      if (tag === 'BUTTON') return;
+      e.preventDefault();
+      this.openChat('');
+    } else if (e.key && e.key.length === 1) {
+      e.preventDefault();
+      this.openChat(e.key);
+    }
+  };
+
+  onInputKey = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.closeChat();
+    }
+  };
+
+  onDraft = (e) => { this.setState({ draft: e.target.value }); };
+
+  onSubmit = (e) => {
+    e.preventDefault();
+    const text = ((this.state && this.state.draft) || '').trim();
+    if (!text) { this.closeChat(); return; }
+    this.send();
+  };
+
+  componentWillUnmount() {
+    this.stop();
+    this.clearTimers();
+  }
+
+  modeId() { return (this.state && this.state.mode) || 'sleep'; }
+  toneId() { return (this.state && this.state.tone) || 'neutro'; }
+  dimId() { return (this.state && this.state.dim) || '2d'; }
+  soundOn() { return !(this.state && this.state.sound === false); }
+
+  clearTimers() {
+    (this.timers || []).forEach((id) => clearTimeout(id));
+    this.timers = [];
+  }
+
+  later(ms, fn) {
+    if (!this.timers) this.timers = [];
+    this.timers.push(setTimeout(fn, ms));
+  }
+
+  openChat(initial) {
+    this.audio();
+    this.clearTimers();
+    this.setState({ chat: true, draft: initial, auto: false, reply: '' });
+    if (this.modeId() === 'sleep' || this.modeId() === 'error') this.pick('listen');
+  }
+
+  closeChat() {
+    this.setState({ chat: false, draft: '' });
+    if (this.root) { try { this.root.focus({ preventScroll: true }); } catch (e) {} }
+  }
+
+  send() {
+    this.clearTimers();
+    this.setState({ chat: false, draft: '', reply: '' });
+    if (this.root) { try { this.root.focus({ preventScroll: true }); } catch (e) {} }
+    this.pick('think');
+    this.later(1600, () => {
+      this.setState({ reply: this.constructor.REPLY });
+      this.pick('speak');
+      this.later(5200, () => {
+        this.setState({ reply: '' });
+        this.pick('listen');
+      });
+    });
+  }
+
+  pick(id) {
+    const prev = this.mode || this.modeId();
+    if (prev === id) return;
+    this.mode = id;
+    this.setState({ mode: id });
+    if (id !== 'sleep') this.kick = 1;
+    if (prev === 'sleep' && id !== 'sleep') this.chime(true);
+    else if (prev !== 'sleep' && id === 'sleep') this.chime(false);
+  }
+
+  audio() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!this.ac) {
+      try { this.ac = new AC(); } catch (e) { return null; }
+    }
+    if (this.ac.state === 'suspended') this.ac.resume().catch(() => {});
+    return this.ac;
+  }
+
+  chime(up) {
+    if (!this.soundOn()) return;
+    const ac = this.audio();
+    if (!ac) return;
+    const t0 = ac.currentTime + 0.02;
+    const master = ac.createGain();
+    master.gain.value = 0.35;
+    master.connect(ac.destination);
+    const notes = up ? [523.25, 783.99] : [392.0, 261.63];
+    notes.forEach((f, i) => {
+      const start = t0 + i * 0.11;
+      [[f, 0.22, 'sine'], [f / 2, 0.08, 'triangle']].forEach(([freq, peak, type]) => {
+        const osc = ac.createOscillator();
+        const g = ac.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, start);
+        g.gain.setValueAtTime(0.0001, start);
+        g.gain.exponentialRampToValueAtTime(peak, start + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, start + (up ? 0.7 : 0.95));
+        osc.connect(g);
+        g.connect(master);
+        osc.start(start);
+        osc.stop(start + 1.1);
+      });
+    });
+  }
+
+  start() {
+    const C = this.constructor;
+    this.mode = this.modeId();
+    this.cur = Object.assign({}, C.PARAMS[this.mode]);
+    const tone = C.TONES.find((o) => o.id === this.toneId()) || C.TONES[0];
+    this.toneCur = { rate: tone.rate, amp: tone.amp, spin: tone.spin };
+    this.d3 = this.dimId() === '3d' ? 1 : 0;
+    this.color = [255, 255, 255];
+    this.rot = [0, 0, 0];
+    this.rot3 = 0;
+    this.level = 0;
+    this.kick = 0;
+    this.waves = [];
+    this.lastWave = 0;
+    this.t = 0;
+    this.ta = 0;
+    this.last = performance.now();
+    this.autoAt = 0;
+    this.ps = [];
+    this.mouse = { x: 0, y: 0, on: false, s: 0 };
+    this.reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const canvas = this.canvas;
+    this.onMove = (e) => {
+      const r = canvas.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      this.mouse.x = (e.clientX - r.left) * dpr;
+      this.mouse.y = (e.clientY - r.top) * dpr;
+      this.mouse.on = true;
+    };
+    this.onLeave = () => { this.mouse.on = false; };
+    canvas.addEventListener('pointermove', this.onMove);
+    canvas.addEventListener('pointerleave', this.onLeave);
+    this.moveTarget = canvas;
+    const tick = (now) => {
+      this.raf = requestAnimationFrame(tick);
+      this.frame(now);
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+
+  stop() {
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    if (this.moveTarget) {
+      this.moveTarget.removeEventListener('pointermove', this.onMove);
+      this.moveTarget.removeEventListener('pointerleave', this.onLeave);
+      this.moveTarget = null;
+    }
+  }
+
+  seed(n) {
+    const ps = [];
+    for (let i = 0; i < n; i++) {
+      const g = (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
+      ps.push({
+        a: Math.random() * Math.PI * 2, u: g, layer: i % 3, ph: Math.random(),
+        el: Math.asin(Math.random() * 2 - 1),
+        dx: Math.random(), dy: Math.random(), dv: 0.5 + Math.random(),
+        star: Math.random() < 0.03,
+        x: NaN, y: NaN, tw: Math.random() * 20
+      });
+    }
+    this.ps = ps;
+  }
+
+  frame(now) {
+    const canvas = this.canvas;
+    if (!canvas) return;
+    const C = this.constructor;
+    const props = this.props || {};
+    let dt = Math.min(0.05, (now - this.last) / 1000);
+    this.last = now;
+    const speed = (props.speed ?? 1) * (this.reduced ? 0.35 : 1);
+    dt *= speed;
+    this.t += dt;
+    const t = this.t;
+
+    const count = Math.max(100, Math.min(6000, props.count ?? 1600));
+    if (this.ps.length !== count) this.seed(count);
+
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cw = canvas.clientWidth, ch = canvas.clientHeight;
+    if (!cw || !ch) return;
+    if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
+      canvas.width = Math.round(cw * dpr);
+      canvas.height = Math.round(ch * dpr);
+    }
+    const ctx = canvas.getContext('2d');
+
+    if (this.state && this.state.auto) {
+      if (!this.autoAt) this.autoAt = t;
+      if (t - this.autoAt > 4) {
+        this.autoAt = t;
+        const ids = C.MODES.map((m) => m.id);
+        this.pick(ids[(ids.indexOf(this.mode) + 1) % ids.length]);
+      }
+    } else this.autoAt = 0;
+
+    const target = C.PARAMS[this.mode] || C.PARAMS.sleep;
+    const slow = Math.max(speed, 0.01);
+    const k = 1 - Math.exp(-dt * 2.6 / slow);
+    const kd = 1 - Math.exp(-dt * 1.3 / slow);
+    for (const key in target) {
+      const kk = key === 'dust' ? kd : k;
+      this.cur[key] += (target[key] - this.cur[key]) * kk;
+    }
+    const cur = this.cur;
+    this.d3 += ((this.dimId() === '3d' ? 1 : 0) - this.d3) * kd;
+    const d3 = this.d3;
+    this.kick *= Math.exp(-dt * 3.2);
+
+    const tone = C.TONES.find((o) => o.id === this.toneId()) || C.TONES[0];
+    for (const key of ['rate', 'amp', 'spin']) this.toneCur[key] += (tone[key] - this.toneCur[key]) * k;
+    const tc = this.toneCur;
+    this.ta += dt * tc.rate;
+    const ta = this.ta;
+
+    const modeDef = C.MODES.find((m) => m.id === this.mode) || C.MODES[0];
+    const want = props.tint ? modeDef.tint : [255, 255, 255];
+    for (let i = 0; i < 3; i++) this.color[i] += (want[i] - this.color[i]) * k;
+
+    let raw = 0;
+    if (this.mode === 'listen') {
+      const s = (Math.sin(ta * 7.3) + Math.sin(ta * 11.1 + 1) + Math.sin(ta * 3.1 + 2)) / 3 * 0.5 + 0.5;
+      const gate = Math.sin(ta * 0.7) > -0.35 ? 1 : 0.1;
+      raw = s * s * gate;
+    } else if (this.mode === 'speak') {
+      const syl = Math.pow(0.5 + 0.5 * Math.sin(ta * 12.5), 1.6);
+      const phrase = 0.55 + 0.45 * Math.sin(ta * 1.9);
+      raw = syl * phrase * (Math.sin(ta * 0.45) > -0.8 ? 1 : 0.15);
+    }
+    this.level += (raw * tc.amp - this.level) * (1 - Math.exp(-dt * 14));
+    const lev = this.level;
+
+    const dirs = [1, 1 - 3.2 * cur.swirl, 1 + 0.9 * cur.swirl];
+    for (let l = 0; l < 3; l++) this.rot[l] += dt * cur.spin * tc.spin * dirs[l] * (1 + l * 0.18);
+    this.rot3 += dt * (0.22 + cur.spin * 0.45) * tc.spin;
+
+    const w = canvas.width, h = canvas.height;
+    const cx = w / 2, cy = h * 0.40;
+    const base = Math.min(w, h) * cur.R;
+    const [cr, cg, cb] = this.color.map((v) => Math.round(v));
+
+    if (this.mode === 'speak' && lev > 0.5 && t - this.lastWave > 0.32) {
+      this.waves.push({ t0: t, a: Math.min(1, lev) });
+      this.lastWave = t;
+    }
+    if (this.mode === 'listen' && lev > 0.55 && t - this.lastWave > 0.5) {
+      this.waves.push({ t0: t, a: Math.min(1, lev) * 0.7, inward: true });
+      this.lastWave = t;
+    }
+    this.waves = this.waves.filter((wv) => t - wv.t0 < 1.4);
+
+    const m = this.mouse;
+    const useMouse = props.mouse !== false;
+    m.s += ((m.on && useMouse ? 1 : 0) - m.s) * (1 - Math.exp(-dt * 6));
+    const mRad = 110 * dpr;
+
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = 'rgba(0,0,0,0.24)';
+    ctx.fillRect(0, 0, w, h);
+
+    if (props.glow !== false) {
+      const glowA = 0.05 * cur.bright * (1 - cur.dust * 0.8) * (1 + lev * 0.8 + this.kick * 0.8);
+      if (glowA > 0.003) {
+        const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, base * 1.25);
+        g.addColorStop(0, 'rgba(' + cr + ',' + cg + ',' + cb + ',' + glowA.toFixed(3) + ')');
+        g.addColorStop(1, 'rgba(' + cr + ',' + cg + ',' + cb + ',0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(cx - base * 1.3, cy - base * 1.3, base * 2.6, base * 2.6);
+      }
+    }
+
+    ctx.lineWidth = 1 * dpr;
+    for (const wv of this.waves) {
+      const age = (t - wv.t0) / 1.4;
+      const rr = wv.inward ? base * (1.55 - age * 0.5) : base * (1.04 + age * 0.75);
+      const a = 0.22 * wv.a * (1 - age) * (1 - age);
+      if (a < 0.005) continue;
+      ctx.strokeStyle = 'rgba(' + cr + ',' + cg + ',' + cb + ',' + a.toFixed(3) + ')';
+      ctx.beginPath();
+      if (d3 > 0.02) ctx.ellipse(cx, cy, rr, rr * (1 - 0.18 * d3), 0, 0, Math.PI * 2);
+      else ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.globalCompositeOperation = props.glow !== false ? 'lighter' : 'source-over';
+
+    const follow = 1 - Math.exp(-dt * 9 / slow);
+    const breathe = cur.breathe * Math.sin(t * 1.6);
+    const size = cur.size * dpr;
+    const dust = cur.dust;
+    const ry = this.rot3, cry = Math.cos(ry), sry = Math.sin(ry);
+    const rx = (0.42 + 0.12 * Math.sin(t * 0.27)) * d3, crx = Math.cos(rx), srx = Math.sin(rx);
+    const P = base * 3.4;
+    const pullPhase = t * 1.1;
+
+    for (let i = 0; i < this.ps.length; i++) {
+      const p = this.ps[i];
+      let ang = p.a + this.rot[p.layer];
+      let r = base * (1 + cur.spread * p.u + breathe);
+      if (cur.swirl > 0.001) r *= 1 - cur.swirl * (0.22 + 0.2 * Math.sin(p.a * 3 + t * 2.2 + p.layer * 2.1));
+      if (cur.audio > 0.001) r += base * cur.audio * lev * 0.2 * (0.45 + 0.55 * Math.sin(p.a * 5 + ta * 6 + p.ph * 6));
+      if (cur.pull > 0.001) r *= 1 - cur.pull * 0.035 * Math.max(0, Math.sin(pullPhase - p.ph * 3));
+      if (cur.ripple > 0.001) r += base * cur.ripple * lev * (0.07 + 0.13 * Math.sin(p.a * 6 - ta * 7));
+      if (this.kick > 0.01) r *= 1 + this.kick * 0.24 * (0.4 + 0.6 * p.ph);
+      let glow = 1;
+      if (cur.burst > 0.001) {
+        const wv = Math.max(0, Math.sin(t * 1.35 - p.ph * Math.PI * 2));
+        const out = wv * wv * wv;
+        r *= 1 + cur.burst * 0.6 * out;
+        glow = 1 - cur.burst * 0.45 * out;
+      }
+      if (cur.jitter > 0.001) {
+        r += base * cur.jitter * 0.1 * (Math.random() - 0.5) * 2;
+        ang += cur.jitter * 0.06 * (Math.random() - 0.5);
+      }
+
+      const elev = p.el * d3;
+      const ce = Math.cos(elev), se = Math.sin(elev);
+      let X = r * ce * Math.cos(ang), Y = r * ce * Math.sin(ang), Z = r * se;
+      let depth = 0.5, f = 1;
+      if (d3 > 0.001) {
+        const rya = ry * d3, cy3 = d3 >= 0.999 ? cry : Math.cos(rya), sy3 = d3 >= 0.999 ? sry : Math.sin(rya);
+        const x1 = X * cy3 + Z * sy3;
+        const z1 = -X * sy3 + Z * cy3;
+        const y2 = Y * crx - z1 * srx;
+        const z2 = Y * srx + z1 * crx;
+        X = x1; Y = y2; Z = z2;
+        f = P / (P - Z);
+        depth = (Z / (r || 1) + 1) / 2;
+      }
+      let tx = cx + X * f;
+      let ty = cy + Y * f;
+
+      if (dust > 0.002) {
+        const ox = (p.dx + 0.03 * Math.sin(t * 0.13 * p.dv + p.tw)) * w;
+        const oy = (p.dy + 0.03 * Math.cos(t * 0.11 * p.dv + p.tw * 1.3)) * h;
+        let mix = (1 - dust) * 1.5 - p.ph * 0.5;
+        mix = mix < 0 ? 0 : mix > 1 ? 1 : mix;
+        mix = mix * mix * (3 - 2 * mix);
+        tx = ox + (tx - ox) * mix;
+        ty = oy + (ty - oy) * mix;
+      }
+
+      if (m.s > 0.01) {
+        const ddx = tx - m.x, ddy = ty - m.y;
+        const d = Math.sqrt(ddx * ddx + ddy * ddy);
+        if (d < mRad && d > 0.001) {
+          const fm = (1 - d / mRad);
+          const push = fm * fm * mRad * 0.55 * m.s;
+          tx += (ddx / d) * push;
+          ty += (ddy / d) * push;
+        }
+      }
+
+      if (Number.isNaN(p.x)) { p.x = tx; p.y = ty; }
+      p.x += (tx - p.x) * follow;
+      p.y += (ty - p.y) * follow;
+
+      let alpha = cur.bright * (0.35 + 0.65 * p.ph) * (0.72 + 0.28 * Math.sin(t * 2 + p.tw)) * glow;
+      if (d3 > 0.001) alpha *= 1 - d3 * 0.7 * (1 - depth);
+      if (dust > 0.002) alpha *= 1 - dust * 0.35;
+      if (cur.jitter > 0.001) alpha *= 1 - cur.jitter * 0.45 * Math.random();
+      if (p.star) alpha = Math.min(1, alpha * 1.6 + 0.15 * (0.5 + 0.5 * Math.sin(t * 3 + p.tw)));
+      if (props.glow !== false) alpha *= 0.82;
+      if (alpha <= 0.01) continue;
+      ctx.fillStyle = 'rgba(' + cr + ',' + cg + ',' + cb + ',' + Math.min(1, alpha).toFixed(3) + ')';
+      let s = size * (0.6 + 0.6 * p.ph) * (d3 > 0.001 ? (0.55 + 0.6 * depth) * f : 1);
+      if (p.star) s *= 1.9;
+      ctx.fillRect(p.x - s / 2, p.y - s / 2, s, s);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  renderVals() {
+    const C = this.constructor;
+    const st = this.state || {};
+    const mode = this.modeId();
+    const tone = this.toneId();
+    const dim = this.dimId();
+    const auto = !!st.auto;
+    const sound = this.soundOn();
+    const def = C.MODES.find((m) => m.id === mode) || C.MODES[0];
+    const caption = mode === 'speak' && st.reply ? st.reply : def.caption;
+    return {
+      setCanvas: this.setCanvas,
+      setRoot: this.setRoot,
+      setInput: this.setInput,
+      onRootKey: this.onRootKey,
+      onInputKey: this.onInputKey,
+      onDraft: this.onDraft,
+      onSubmit: this.onSubmit,
+      chatOpen: !!st.chat,
+      draft: st.draft || '',
+      showHint: mode === 'sleep' && !st.chat,
+      label: def.label,
+      caption,
+      captionKey: mode + ':' + (st.reply ? 'r' : 'c'),
+      modes: C.MODES.map((m) => ({
+        label: m.label,
+        active: m.id === mode,
+        inactive: m.id !== mode,
+        pick: () => { this.audio(); this.clearTimers(); this.setState({ auto: false, reply: '' }); this.pick(m.id); }
+      })),
+      dims: C.DIMS.map((d) => ({
+        label: d.label,
+        active: d.id === dim,
+        inactive: d.id !== dim,
+        pick: () => this.setState({ dim: d.id })
+      })),
+      tones: C.TONES.map((o) => ({
+        label: o.label,
+        active: o.id === tone,
+        inactive: o.id !== tone,
+        pick: () => this.setState({ tone: o.id })
+      })),
+      soundPressed: sound ? 'true' : 'false',
+      soundLabel: sound ? 'Sons: ligados' : 'Sons: desligados',
+      toggleSound: () => { this.audio(); this.setState({ sound: !sound }); },
+      autoPressed: auto ? 'true' : 'false',
+      autoLabel: auto ? 'Demonstração: ligada' : 'Demonstração: desligada',
+      toggleAuto: () => { this.audio(); this.clearTimers(); this.setState({ auto: !auto, reply: '' }); }
+    };
+  }
+}
+</script>
+</body>
+</html>
