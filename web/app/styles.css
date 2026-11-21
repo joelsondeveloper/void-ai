@@ -302,11 +302,14 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
   border: 1px solid transparent; border-radius: 999px; background: none; color: #a6a6a6; font: 12px/1.4 var(--mono); letter-spacing: .04em; }
 .focus-tool:hover, .focus-tool:focus-visible { color: #fff; border-color: #ffffff70; }
 .focus-tool:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
-.focus-caption-wrap { position: absolute; left: 50%; bottom: 228px; transform: translateX(-50%); width: min(720px, calc(100% - 48px));
+/* Under the core: its center is at 40% of the height and its radius 31% of the smaller side (particle-core.ts). */
+.focus-caption-wrap { position: absolute; left: 50%; top: min(calc(40dvh + 34vmin + 8px), calc(100dvh - 172px)); transform: translateX(-50%);
+  width: min(720px, calc(100% - 48px));
   display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; pointer-events: none; }
 .focus-caption { font-size: 20px; line-height: 1.5; color: #ececec; overflow-wrap: anywhere; }
 .focus-hint { font: 12px/1.4 var(--mono); letter-spacing: .06em; color: #9a9a9a; }
-.focus-bar { position: absolute; left: 50%; bottom: 152px; transform: translateX(-50%); width: min(640px, calc(100% - 32px));
+.focus-bar { position: absolute; left: 50%; top: min(calc(40dvh + 34vmin + 76px), calc(100dvh - 72px)); transform: translateX(-50%);
+  width: min(640px, calc(100% - 32px));
   display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 20px; border-radius: 999px; border: 1px solid #ffffff4d;
   background: #0a0a0ad1; backdrop-filter: blur(8px); }
 .focus-bar input { flex: 1; min-width: 0; min-height: 44px; border: 0; background: transparent; color: #fff; font-size: 17px; }
@@ -326,9 +329,8 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
   .focus-brand { font-size: 16px; }
   .focus-state { font-size: 11px; }
   .focus-enter .icon-label { display: none; }
-  .focus-caption-wrap { bottom: 150px; }
   .focus-caption { font-size: 17px; }
-  .focus-bar { bottom: max(16px, env(safe-area-inset-bottom)); }
+  .focus-bar { top: auto; bottom: max(16px, env(safe-area-inset-bottom)); }
 }
 .core-dims { display: flex; gap: 14px; }
 .command-overlay {

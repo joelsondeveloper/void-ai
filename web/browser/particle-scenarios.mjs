@@ -41,7 +41,12 @@ const core = (page) => page.locator(".void-core");
 const coreMode = (page) => core(page).getAttribute("data-mode");
 
 export function particleTests(test, open, assert, captures) {
-  const capture = async (page, name) => { if (captures) await page.screenshot({ path: join(captures, "void-core-" + name + ".png") }); };
+  // Prints only (VOID_WEB_SCREENSHOTS): a short wait so the particles settle into the state before the shot.
+  const capture = async (page, name) => {
+    if (!captures) return;
+    await page.waitForTimeout(1_500);
+    await page.screenshot({ path: join(captures, "void-core-" + name + ".png") });
+  };
   const sessions = (page) => page.route("**/api/sessions", (route) => route.fulfill({ json: [{ id: "one", title: "Sessão um" }] }));
   const push = (page, turns, active = null, extra = {}) => page.waitForFunction((snapshot) => window.pushSnapshot(snapshot),
     { sessionId: "one", turns, active, notices: [], executions: [], ...extra });
@@ -217,6 +222,9 @@ export function particleTests(test, open, assert, captures) {
     await page.keyboard.press("Space");
     const bar = await page.locator(".focus-bar").boundingBox();
     assert.ok(bar && bar.width <= 390 && bar.y > 700, "the bar sits at the bottom on a phone: " + JSON.stringify(bar));
+    const caption = await page.locator(".focus-caption-wrap").boundingBox();
+    // The core's circle ends at 40% of the height plus 31% of the smaller side; the caption starts below it.
+    assert.ok(caption && caption.y >= 844 * 0.4 + 390 * 0.31, "the caption sits under the core: " + JSON.stringify(caption));
     await capture(page, "mobile");
     await page.evaluate(() => {
       Object.defineProperty(document, "hidden", { configurable: true, get: () => true });

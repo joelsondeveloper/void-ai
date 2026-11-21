@@ -42,6 +42,23 @@ A personalidade é montada em camadas, descritas em `docs/personality.md`.
 - **Voz:** a sugestão de configuração da ElevenLabs para o personagem está em `docs/voice.md`. A voz não foi trocada.
 - **`npm run eval:personality`:** conversa longa de 20 turnos e 11 cenários, com regras e um juiz free.
 
+### Interface de partículas
+
+- **Modo foco** é uma tela preta com o núcleo de partículas. Ele é a reimplementação em React e canvas 2D do protótipo aprovado (`docs/design/void-particles-prototype.html`), com os mesmos estados, parâmetros e tons.
+- **Os estados seguem o VOID de verdade:** dormindo, ouvindo, pensando, pesquisando, falando e sem conexão. Ao acordar, a poeira se junta no círculo; ao dormir, se desfaz. Os sons curtos de acordar e dormir usam Web Audio e podem ser desligados.
+- **Reação real, sem simulação:**
+  - ouvindo: o nível do microfone, lido do analisador da captura;
+  - falando: o áudio da ElevenLabs, lido do stream do elemento, ou as palavras da voz do sistema.
+  
+  O tom da resposta muda o ritmo e a intensidade. As partículas desviam do mouse.
+- **Configurações:** 2D ou 3D (padrão 2D, com a transição suave do protótipo) e "Sons de acordar e dormir".
+- **Foco minimalista:** só a frase atual e uma dica discreta enquanto dorme.
+  - Digitar com a aba em foco ou apertar espaço abre a barra de texto embaixo do círculo. Enter envia, Esc fecha.
+  - O painel de comando (microfone, parar, última resposta) continua a um atalho (Ctrl+K) ou a um botão discreto.
+- **Workspace:** ao abrir, o núcleo encolhe para um orbe no canto, que continua mostrando o estado. Clicar no orbe volta ao foco.
+- **Desempenho e acessibilidade:** a animação pausa com a aba oculta, respeita `prefers-reduced-motion` e limita a densidade de pixels. Os controles são botões reais, com foco visível. No celular, o círculo é menor e a barra fica embaixo.
+- **Prints** dos estados, do workspace, da barra e do celular estão em `docs/design/v0.2/`.
+
 ### Próximos passos
 
 - Testar modelos mais sofisticados para a personalidade, com avaliação às cegas e roteamento híbrido: Luna nos turnos práticos e um modelo de personagem em opinião, conselho e conversa.
