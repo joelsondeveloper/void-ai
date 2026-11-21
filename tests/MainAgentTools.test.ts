@@ -82,6 +82,9 @@ test("a conversation turn is free text: no JSON envelope, the v3 personality, an
   assert.match(system, /^Você é o VOID: direto e calmo/);
   assert.match(system, /Exemplos do tom/);
   assert.doesNotMatch(system, /<!--/);
+  // 0.2: every paid candidate answered code reviews itself; the rule says when to delegate.
+  assert.match(system, /revisar, depurar ou escrever código .*chame ask_dev com o código inteiro/);
+  assert.match(system, /pedir para pesquisar, procurar ou buscar .*chame ask_research, mesmo que o assunto seja estável/);
   assert.match(system, /Comece toda resposta com o tom dela entre colchetes: \[tom:neutro\], \[tom:calmo\], \[tom:animado\], \[tom:serio\]/);
   assert.doesNotMatch(system, /VOID_DECISION|mode|JSON/);
   assert.deepEqual(conversations.history("s", 1).map(({ content }) => content), ["bom dia", reply]);

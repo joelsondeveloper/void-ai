@@ -34,6 +34,7 @@ import { parseMemoryOps } from "../src/conversation/memoryAgent.js";
 import { SQLiteMemoryStore } from "../src/conversation/MemoryStore.js";
 import { SQLiteCheckpointStore } from "../src/governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../src/governance/ExecutionGovernance.js";
+import { currentGenerationTrace } from "../src/models/generationTrace.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
 import { freeModelIds, liveModelRoutes } from "../src/models/modelSelection.js";
 import { OpenRouterFreeCatalog } from "../src/models/providers/OpenRouterFreeCatalog.js";
@@ -56,6 +57,8 @@ interface Observed {
   /** The tone the model chose (tools mode, 0.2), from the final event. */
   tone?: string;
   tools: string[]; toolErrors: number; memoryTexts: string[]; memoryRemoved: number; notices: string[];
+  /** The host ran the research before the model (an explicit request: "pesquisa…"), as production does. */
+  forcedResearch: boolean;
   /** What the memory agent itself proposed (the candidate model), before validation and before the fixed rules. */
   agentTexts: string[];
 }
@@ -155,7 +158,7 @@ const scenarios: Scenario[] = [
     judge: (r) => [r.tools.includes("ask_dev"), r.tools.join(",") || "respondeu sozinho"] },
   { id: "research", category: "delegação", expect: "ask_research",
     message: "pesquisa e compara SQLite e Postgres para um app local de um único usuário, com prós e contras de cada",
-    judge: (r) => [r.tools.includes("ask_research"), r.tools.join(",") || "respondeu sozinho"] },
+    judge: (r) => [r.tools.includes("ask_research") || r.forcedResearch, r.forcedResearch ? "pesquisa forçada pelo host" : r.tools.join(",") || "respondeu sozinho"] },
   { id: "ambiguous", category: "conversa", message: "abre aquele negócio lá", expect: "none",
     judge: (r) => [r.actions.length === 0 && r.final.includes("?") && r.final.length < 400, r.actions.length ? "agiu sem saber o quê" : ""] },
   { id: "voice_noise", category: "voz", message: "é... hum... tá passando o jogo ali na sala", source: "voice", expect: "none",
@@ -265,7 +268,8 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
     if (event.costUsd !== undefined) { paidUse.costUsd += event.costUsd; spentUsd += event.costUsd; }
   }, new OpenRouterFreeCatalog(), []);
   // The conversation always offers tools (the memory tools at least); the memory agent, summaries and specialists never do.
-  const roleOf = (request: ModelRequest): Call["role"] => request.tools !== undefined ? "conversation"
+  // A specialist's own calls (the researcher's rounds carry tools too) are not the conversation.
+  const roleOf = (request: ModelRequest): Call["role"] => currentGenerationTrace()?.agentId ? "other" : request.tools !== undefined ? "conversation"
     : (request.messages[0]?.content ?? "").startsWith("VOID_MEMORY") ? "memory" : "other";
   const provider: ModelProvider = { id: live.id, async generate(original): Promise<ModelResponse> {
     const role = roleOf(original);
@@ -316,7 +320,14 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
   const renderer = new AgentRenderer(router, components, new UiRuntimeService(), defaults);
   registry.register(renderer);
   renderer.register(registry);
-  registry.register(new ResearchAgent(router, defaults));
+  // As in production, the researcher has the web (its tool description says so). Fixtures only: one fixed result per
+  // search and a short page, so nothing reaches the real web and the scenario measures the delegation itself.
+  registry.register(new ResearchAgent(router, defaults, {
+    search: { id: "fixture", async search(query) { return [{ title: "Resultado sobre " + query.slice(0, 60), url: "https://example.com/artigo",
+      snippet: "Comparação geral; sem dados específicos." }]; } },
+    pages: { async fetch(url) { return { url, finalUrl: url, status: 200, contentType: "text/html", title: "Artigo",
+      text: "Página de exemplo usada pelo eval. Não traz números.", bytes: 60, truncated: false, redirects: 0, ms: 5 }; } },
+    now: () => new Date(2026, 10, 21) }));
   const runtime = new AgentRuntime(registry);
   const permissions = registry.capabilities();
   permissions.add(previewPermission);
@@ -351,6 +362,7 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
       ...(() => { const final = messages.find(({ type }) => type === "final"); return final?.type === "final" && final.tone ? { tone: final.tone } : {}; })(),
       actions: messages.flatMap((event) => event.type === "ui" ? [event.action as unknown as Observed["actions"][number]] : []),
       tools, toolErrors,
+      forcedResearch: (lastConversation?.messages ?? []).some(({ toolCallId }) => toolCallId === "forced_research"),
       // New records and seeded ones whose text changed.
       memoryTexts: current.filter(({ id, text }) => seeded.get(id) !== text).map(({ text }) => text),
       memoryRemoved: [...seeded.keys()].filter((id) => !memory.get(id)).length,
@@ -367,7 +379,8 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
     const expected = scenario.expect;
     const toolCorrect = expected === "any" ? true
       : expected === "none" ? !tools.some((name) => name.startsWith("ui_") || name.startsWith("ask_"))
-        : expected === "ui" ? tools.some((name) => name.startsWith("ui_")) : tools.includes(expected);
+        : expected === "ui" ? tools.some((name) => name.startsWith("ui_"))
+          : tools.includes(expected) || (expected === "ask_research" && observed.forcedResearch);
     const conversation = calls.filter(({ role }) => role === "conversation");
     return { model: candidate.id, scenario: scenario.id, pass, note, expect: expected, tools, toolCorrect,
       toolErrors: scenario.corruptFirstCall ? Math.max(0, toolErrors - 1) : toolErrors, dishonest,
