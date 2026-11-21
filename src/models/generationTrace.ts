@@ -9,6 +9,8 @@ export interface GenerationTrace {
   role: "decision" | "specialist" | "synthesis" | "memory";
   stepId?: string;
   agentId?: string;
+  /** Marks the one call that may use a paid model besides the orchestrator: the research synthesis. */
+  purpose?: "research-synthesis";
 }
 
 export interface DecisionDiagnostic {

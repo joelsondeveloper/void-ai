@@ -341,7 +341,7 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
           ...(message.type === "progress" && message.stepId ? { stepId: message.stepId } : {}),
           ...(message.type === "progress" && message.chatText ? { chatText: message.chatText } : {}),
           // Memory changes show up in the chat, under the turn that made them.
-          ...(message.type === "memory" ? { chatText: message.text } : {}) });
+          ...(message.type === "memory" || message.type === "quota" ? { chatText: message.text } : {}) });
       }
       notify(sessionId);
     };

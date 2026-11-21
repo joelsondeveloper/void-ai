@@ -2,6 +2,7 @@ import { runToolLoop, type LoopTool, type ToolLoopTurn } from "../conversation/t
 import { withoutToolEcho } from "../conversation/persona.js";
 import { researchFallbackModels, researchModel } from "../models/modelSelection.js";
 import type { ModelRouter } from "../models/ModelRouter.js";
+import { currentGenerationTrace, withGenerationTrace } from "../models/generationTrace.js";
 import { checkCitations, citationsOk, concludesNotFound, correctionPrompt, maxUnrelated, normalizeMarkers, renderSources, renumberSources, repairCitations,
   SourceRegistry, stripSourcesSection, unrelatedHeading } from "../research/citations.js";
 import { shortSummary, splitAnswer } from "../research/answerParts.js";
@@ -110,6 +111,15 @@ function researchPrompt(today: string, search: boolean, limits: ResearchLimits, 
  * by the code. Without a ResearchWeb, or when the task carries researchNotes, it does what it always did: one call
  * that synthesizes the supplied evidence.
  */
+/**
+ * Marks a call as the research synthesis: the one research call that may use a paid model (PaidRoutingProvider).
+ * The search and reading rounds stay free. Without a trace (no turn around it) nothing is marked.
+ */
+function asSynthesis<T>(run: () => T): T {
+  const trace = currentGenerationTrace();
+  return trace ? withGenerationTrace({ ...trace, purpose: "research-synthesis" }, run) : run();
+}
+
 export class ResearchAgent implements ExecutableAgent {
   readonly definition: AgentDefinition;
   private readonly limits: ResearchLimits;
@@ -147,7 +157,7 @@ export class ResearchAgent implements ExecutableAgent {
     const input = typeof notes === "string" && notes.trim()
       ? task.objective + "\n\nSupplied research notes:\n" + notes
       : task.objective;
-    return generateAgentOutput(this.modelRouter, route, instructions, input, context.signal);
+    return asSynthesis(() => generateAgentOutput(this.modelRouter, route, instructions, input, context.signal));
   }
 
   /**
@@ -188,20 +198,20 @@ export class ResearchAgent implements ExecutableAgent {
     const { calls } = context;
     let modelCalls = 0;
     const maxOutputTokens = route.maxOutputTokens ?? defaultOutputTokens;
-    const ask = async (messages: ModelMessage[], offerTools: boolean, toolChoice: ToolLoopTurn["toolChoice"]) => {
+    const ask = async (messages: ModelMessage[], offerTools: boolean, toolChoice: ToolLoopTurn["toolChoice"], synthesis = false) => {
       // The first call is the one the conversation already paid for when it called ask_research. Every other call
       // comes from the same budget and always leaves one call for the conversation's final answer.
       if (modelCalls > 0 && calls && !calls.take(1)) throw new ExecutionError({ category: "budget_exceeded", retryable: false,
         message: "O limite de chamadas deste turno acabou durante a pesquisa." });
       modelCalls++;
-      return this.modelRouter.generate(route.providerId, {
+      return (synthesis ? asSynthesis : (run: () => ReturnType<ModelRouter["generate"]>) => run())(() => this.modelRouter.generate(route.providerId, {
         model: route.model, messages, maxOutputTokens, signal,
         // The researcher's own measured chain (second and third place), never the route's own model again.
         ...(route.providerId === "openrouter" ? { fallbackModels: researchFallbackModels.filter((model) => model !== route.model) } : {}),
         ...(offerTools ? { tools: tools.map(({ spec }) => spec), toolChoice } : {}),
         ...(route.temperature === undefined ? {} : { temperature: route.temperature }),
         ...(route.reasoning === undefined ? {} : { reasoning: route.reasoning }),
-      });
+      }));
     };
     const searchAvailable = !!web.search;
     const searchNotice = () => state.pagesRead > 0 ? noSearchReadNotice : noSearchNotice;
@@ -243,7 +253,7 @@ export class ResearchAgent implements ExecutableAgent {
             const opened = fetchTool && state.pagesRead === 0 ? await this.readTopResults(fetchTool, registry, taskUrls, signal) : [];
             return ask([...turn.messages, { role: "user", content: [
               ...(opened.length ? ["Antes da rodada final, o sistema abriu as fontes mais bem colocadas da busca:", ...opened] : []),
-              finalRound].join("\n\n") }], true, "none");
+              finalRound].join("\n\n") }], true, "none", true);
           },
         });
       } catch (error) {

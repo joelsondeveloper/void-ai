@@ -29,7 +29,7 @@ export interface Notice {
   id: string;
   turnId: string;
   at: string;
-  type: "initial" | "progress" | "approval_required" | "action" | "generation_warning" | "memory";
+  type: "initial" | "progress" | "approval_required" | "action" | "generation_warning" | "memory" | "quota";
   text: string;
   executionId?: string;
   stepId?: string;

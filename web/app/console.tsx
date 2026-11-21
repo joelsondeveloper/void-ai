@@ -779,7 +779,7 @@ export function Console() {
                   <div className="user-message"><span className="kicker">Você</span><p className="prewrap">{turn.request}</p></div>
                   {turn.introduction && <div className="assistant-message"><span className="kicker">VOID</span><p>{turn.introduction}</p></div>}
                   {turn.response === null && !turn.failure &&
-                    current?.notices.filter((notice) => notice.turnId === turn.id && notice.type !== "memory" &&
+                    current?.notices.filter((notice) => notice.turnId === turn.id && notice.type !== "memory" && notice.type !== "quota" &&
                       (notice.chatText || (notice.type === "generation_warning" && current.active?.turnId === turn.id))).map((notice) =>
                       <div className="notice progress" key={notice.id}><span className="signal"/><p>{notice.chatText ?? notice.text}</p></div>)}
                   {turn.response && <div className="assistant-message"><span className="kicker">VOID{turn.model ? " · " + turn.model : ""}</span>
@@ -790,8 +790,8 @@ export function Console() {
                       onClick={() => voice.current?.play(turn.id, reply, true)}>Reproduzir resposta</button>}
                   </div>}
                   {/* What the turn changed in the memory stays under the answer. It arrives after the reply is recorded. */}
-                  {current.notices.filter((notice) => notice.turnId === turn.id && notice.type === "memory").map((notice) =>
-                    <div className="notice memory" key={notice.id} role="status"><span className="signal"/><p>{notice.text}</p></div>)}
+                  {current.notices.filter((notice) => notice.turnId === turn.id && (notice.type === "memory" || notice.type === "quota")).map((notice) =>
+                    <div className={"notice " + notice.type} key={notice.id} role="status"><span className="signal"/><p>{notice.text}</p></div>)}
                   {turn.response === "" && <p className="kicker">Fala ignorada</p>}
                   {!turn.response && !turn.failure && current?.active?.turnId === turn.id && current.active.draft &&
                     <div className="assistant-message"><span className="kicker">VOID · Gerando</span><p className="prewrap">{current.active.draft}</p></div>}
