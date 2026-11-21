@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0 — em andamento
+
+### Base
+
+- **Banco no lugar certo.** O servidor web grava em `.data/void-live.sqlite` (ou `void-mock.sqlite`) na raiz do projeto, calculado a partir do próprio código, não da pasta de onde foi iniciado. Na 0.1 o padrão era `web/.data`, relativo à pasta atual: copiar só a `.data` da raiz (que guarda os caches dos evals) deixava o banco para trás, e o servidor criava um novo, vazio. Um banco antigo em `web/.data` é avisado no terminal e nunca migrado. `VOID_WEB_DB` relativo é lido a partir da raiz.
+- **Turno misto aparece e é falado** (item 10 da 0.1). "abre o workspace e me diz que horas são" abre o workspace e responde a hora. Só fica como turno "de interface" (fora da conversa e da fala) a resposta que apenas confirma a ação.
+- O teste de barge-in roda com relógio falso e deixou de ser `todo`.
+- CI no GitHub Actions: `npm ci`, testes, typecheck, typecheck:web, lint e build:web em cada PR e push na main, Node 22.
+
 ## 0.1.0 — VOID protótipo
 
 Primeira versão fechada do VOID: um assistente pessoal em português, com conversa por texto e por voz, memória e pesquisa na web. Roda só com modelos gratuitos do OpenRouter.

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ConversationStore, ConversationTurn } from "../conversation/ConversationStore.js";
 import { parseDecision, validateDelegations, type MainDecision } from "../conversation/mainDecision.js";
-import { claimsInterfaceChange, claimsListeningStop, claimsMemoryChange, claimsResearch, honestReply, honesty } from "../conversation/honesty.js";
+import { claimsInterfaceChange, claimsListeningStop, claimsMemoryChange, claimsResearch, honestReply, honesty, onlyConfirmsInterface } from "../conversation/honesty.js";
 import { renderSources, stripSourcesSection } from "../research/citations.js";
 import { ageNotice, compactResult, consultTool, evidenceOf, inventedMethod, methodCorrection, noResearchYet, noteEvidence, renderMethod,
   renderNoteDetails, renderNoteSources, shortenPrompt, sourcesLine, sourcesLinePattern, tooLong, withoutInventedMethod } from "../research/desk.js";
@@ -788,9 +788,12 @@ export class MainAgent {
         }
       }
       try {
-        // voice_sleep is no layout change: the farewell stays a conversation turn, shown and spoken.
+        // voice_sleep is no layout change: the farewell stays a conversation turn, shown and spoken. A layout action
+        // makes an interface turn (hidden from the chat and the voice) only when the reply just confirms it: with
+        // content beyond that ("abre o workspace e me diz que horas são"), the answer is shown and spoken.
+        const layout = actions.filter(({ action }) => action.type !== "voice_sleep");
         this.conversations.recordDirect(input.sessionId, message, content, input.turnId, servedModel,
-          actions.some(({ action }) => action.type !== "voice_sleep"));
+          layout.length > 0 && onlyConfirmsInterface(content, layout.map(({ text }) => text)));
       } catch { this.issue("history"); }
       for (const { text, action } of actions) emit({ type: "ui", text, action });
       emit({ type: "final", text: content });

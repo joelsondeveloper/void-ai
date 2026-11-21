@@ -83,4 +83,4 @@ Sessão nova, `VOID_DEBUG_RESEARCH=1`, Tavily configurada. Faça na ordem; os pa
 ## Desligar
 
 - `VOID_WEB_RESEARCH=off` no `.env` e reinicie: o pesquisador volta a só sintetizar o que o Void passa na tarefa, e a descrição de `ask_research` deixa de falar em web.
-- Para a telemetria: as buscas aparecem na tabela `provider_attempts` do `web/.data/void-live.sqlite` com `provider` igual a `tavily` ou `brave` e `model` igual a `research`.
+- Para a telemetria: as buscas aparecem na tabela `provider_attempts` do `.data/void-live.sqlite` com `provider` igual a `tavily` ou `brave` e `model` igual a `research`.
