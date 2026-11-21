@@ -70,7 +70,8 @@ test("voice enforces configuration, text length, concurrency and character and r
   await assert.rejects(voice("acima do total diário", signal), { status: 429, code: "voice_usage_limit" });
   assert.equal(calls, 3);
   clock = 86_400_000;
-  for (let i = 0; i < 6; i++) await voice("Oi", signal);
+  // Distinct texts: a repeated one would come from the audio cache and spend no request.
+  for (let i = 0; i < 6; i++) await voice("Oi " + i, signal);
   await assert.rejects(voice("acima do total por minuto", signal), { status: 429, code: "voice_usage_limit" });
   clock += 60_000;
   await voice("Oi", signal);

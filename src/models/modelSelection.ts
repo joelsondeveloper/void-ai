@@ -10,16 +10,31 @@ export const freeModelIds = {
   dots: "dots-studio/dots-3-note-preview:free",
   ultra: "nvidia/nemotron-3-ultra-550b-a55b:free",
   north: "cohere/north-mini-code:free",
+  particle: "particle-ai/particle-1:free",
 } as const;
 
-export const freeFallbackModels = [freeModelIds.superVl, freeModelIds.dots, freeModelIds.gemma] as const;
+/**
+ * Tried in order when a route's own model fails before answering (catalog, reasoning or tools check, transport,
+ * 404, 5xx). The order follows docs/orchestrator-model-eval.md: second and third place after the conversation
+ * default, then Dots, which accepts response_format, for the JSON coordinator. Each one passes the same free-price,
+ * tools and format checks as a primary route, and a route never falls back to itself.
+ */
+export const freeFallbackModels = [freeModelIds.particle, freeModelIds.superVl, freeModelIds.dots] as const;
+
+/**
+ * The researcher's default and its own fallbacks, in the order `npm run eval:research` ranked them
+ * (docs/research-model-eval.md). They go on each research request (ModelRequest.fallbackModels): the provider-wide
+ * list never applies to a capped request, and the researcher always caps its output.
+ */
+export const researchModel = freeModelIds.superVl;
+export const researchFallbackModels = [freeModelIds.ultra, freeModelIds.particle] as const;
 
 type AgentRouteDefinition = { id: string; model?: { configKey: string; fallback: string } };
 
 // Defaults for standalone callers that do not supply a channel registry.
 const standaloneAgents = [
   { id: "dev-agent", model: { configKey: "DEV", fallback: freeModelIds.north } },
-  { id: "research-agent", model: { configKey: "RESEARCH", fallback: freeModelIds.ultra } },
+  { id: "research-agent", model: { configKey: "RESEARCH", fallback: researchModel } },
 ];
 
 export function isModelLabel(value: unknown): value is string {
@@ -54,12 +69,14 @@ export function selectOpenRouterRoutes(effort: ExplicitEffort, env: NodeJS.Proce
     const configuredOutput = config("MAX_OUTPUT_TOKENS");
     const maxOutputTokens = configuredOutput === undefined ? undefined : Number(configuredOutput);
     const reasoningMax = config("REASONING_MAX_TOKENS");
-    const suppressReasoning = model === freeModelIds.ultra &&
-      (role === "RESEARCH" || (role === "SYNTHESIS" && effort === "medium"));
+    const suppressReasoning = model === freeModelIds.ultra && role === "SYNTHESIS" && effort === "medium";
     const requestedEffort = config("REASONING_EFFORT");
-    const quickStructuredRoute = (role === "MAIN" || role === "SYNTHESIS") &&
-      (model === freeModelIds.superVl || ((effort === "low" || effort === "medium") &&
-        (model === freeModelIds.dots || model === freeModelIds.lightning)));
+    // Ultra as the conversation model was measured with reasoning off, which the catalog lists as optional for it.
+    // The researcher's chain was measured the same way (docs/research-model-eval.md).
+    const quickStructuredRoute = ((role === "MAIN" || role === "SYNTHESIS" || role === "MEMORY") &&
+      (model === freeModelIds.superVl || ((role === "MAIN" || role === "MEMORY") && model === freeModelIds.ultra) ||
+        ((effort === "low" || effort === "medium") && (model === freeModelIds.dots || model === freeModelIds.lightning)))) ||
+      (role === "RESEARCH" && (model === researchModel || researchFallbackModels.some((id) => id === model)));
     const disableReasoning = quickStructuredRoute && requestedEffort === undefined && reasoningMax === undefined;
     const reasoningEffort = requestedEffort ??
       (suppressReasoning && reasoningMax === undefined ? "none" : undefined);
@@ -83,6 +100,14 @@ export function selectOpenRouterRoutes(effort: ExplicitEffort, env: NodeJS.Proce
   const decision = route("MAIN", freeModelIds.superVl);
   return {
     decision,
+    // The tool-calling conversation has its own default, chosen by measurement (docs/orchestrator-model-eval.md):
+    // Ultra had the best weighted score of `npm run eval:orchestrator` over 14 free models. It stays out of
+    // `decision` because it does not accept response_format and failed the JSON coordinator. VOID_MAIN_MODEL
+    // overrides both.
+    conversation: route("MAIN", freeModelIds.ultra),
+    // The memory agent's short call after each turn. VOID_MEMORY_MODEL overrides it; by default it follows the
+    // conversation model that measured best.
+    memory: route("MEMORY", freeModelIds.ultra),
     synthesis: route("SYNTHESIS", freeModelIds.superVl),
     ...Object.fromEntries(agents.flatMap(({ id, model }) => model
       ? [[id, route(model.configKey, model.fallback)]] : [])),

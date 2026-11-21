@@ -9,6 +9,7 @@ import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
 import { voiceTests } from "./voice-scenarios.mjs";
 import { voiceInputTests } from "./voice-input-scenarios.mjs";
+import { voiceListeningTests } from "./voice-listening-scenarios.mjs";
 
 let server, generatedServer, generatedBase, liveServer, browser, directory, base;
 const captures = process.env.VOID_WEB_SCREENSHOTS;
@@ -296,6 +297,7 @@ test("tablet and mobile · switch views, navigate sessions, and preserve a parti
 
 voiceTests(test, openWorkspace, assert, enterWorkspace);
 voiceInputTests(test, openWorkspace, assert, command);
+voiceListeningTests(test, openWorkspace, assert);
 
 test("Focus · ring only, real windows, drag, resize, maximize, minimize, and Workspace by command", { timeout: 50_000 }, async (t) => {
   const page = await open(t, { width: 1440, height: 900 });
@@ -387,6 +389,56 @@ test("Focus · narrow viewport clamps the window and renders the validated displ
   assert.equal(await display.count(), 0);
 });
 
+test("Focus · the workspace opens by the control on the screen and by a plain sentence the simulator has no script for", { timeout: 40_000 }, async (t) => {
+  const page = await open(t, { width: 1280, height: 800 });
+  await page.locator(".focus-orbit .singularity").waitFor();
+  // The control is on the Focus screen itself: no overlay, no model.
+  await page.getByRole("button", { name: "Abrir workspace" }).click();
+  await page.locator(".shell.wide").waitFor();
+  assert.ok(await page.locator(".topbar").isVisible());
+  await page.getByRole("button", { name: "Focus" }).click();
+  await page.locator(".focus-orbit .singularity").waitFor();
+  // The MOCK provider only knows "modo workspace". This sentence works because the host runs it, not the model.
+  await command(page, "abre o workspace");
+  await page.locator(".shell.wide").waitFor();
+  assert.equal(await page.locator(".assistant-message, .user-message").count(), 0, "interface turns stay out of the chat");
+  await command(page, "abre o painel de uso");
+  await page.getByRole("dialog", { name: "Uso e limites" }).waitFor();
+  await command(page, "fecha o painel");
+  await page.getByRole("dialog").waitFor({ state: "detached" });
+  await command(page, "volta pro focus");
+  await page.locator(".focus-orbit .singularity").waitFor();
+});
+
+test("Workspace · source links in an answer are clickable and open in a new tab", { timeout: 40_000 }, async (t) => {
+  const page = await open(t, { width: 1280, height: 800 });
+  await enterWorkspace(page);
+  await command(page, "onde está a documentação?");
+  const link = page.locator(".assistant-message a[href='https://github.com/joelsondeveloper/void-ai#readme']");
+  await link.waitFor();
+  assert.equal(await link.getAttribute("target"), "_blank");
+  assert.match(await link.getAttribute("rel") ?? "", /noopener/);
+  assert.match(await page.locator(".assistant-message").first().innerText(), /\[1\] Documentação do VOID — https:\/\/github\.com/);
+});
+
+test("Workspace · what a turn saved to the memory stays visible under the answer", { timeout: 40_000 }, async (t) => {
+  const page = await open(t, { width: 1280, height: 800 });
+  await enterWorkspace(page);
+  await command(page, "eu moro em Recife");
+  await page.locator(".assistant-message").first().waitFor();
+  await page.locator(".notice.memory").getByText("Memória: salvei “O usuário mora em Recife.”.").waitFor();
+  await command(page, "bom dia");
+  await page.locator(".assistant-message").nth(1).waitFor();
+  assert.equal(await page.locator(".notice.memory").count(), 1, "the notice belongs to its turn and stays after the next one");
+  // The memory panel lists what was saved and deletes it.
+  await command(page, "abre a memória");
+  const panel = page.getByRole("dialog", { name: "Memória" });
+  await panel.getByText("O usuário mora em Recife.").waitFor();
+  await panel.getByText("captado da conversa").waitFor();
+  await panel.getByRole("button", { name: /^Apagar: O usuário mora em Recife/ }).click();
+  await panel.getByText("A memória está vazia.").waitFor();
+});
+
 test("LIVE without a provider rejects semantic chat dispatch", { timeout: 45_000 }, async (t) => {
   const live = await startServer(join(directory, "live.sqlite"), "LIVE");
   liveServer = live.server;
@@ -396,4 +448,95 @@ test("LIVE without a provider rejects semantic chat dispatch", { timeout: 45_000
   await command(page, "Abra as configurações.");
   assert.equal((await unavailable).status(), 503);
   assert.equal(await page.getByRole("dialog", { name: "Configurações" }).count(), 0);
+});
+
+// ---------- the research vault ----------
+
+/** A database with one stored research and one session whose reply rests on it, written before the server starts. */
+async function seedResearch(filename) {
+  const { SQLiteResearchVault } = await import("../../src/research/ResearchVault.ts");
+  const { SQLiteConversationStore } = await import("../../src/conversation/ConversationStore.ts");
+  const { sourcesLine } = await import("../../src/research/desk.ts");
+  const vault = new SQLiteResearchVault(filename);
+  const conversations = new SQLiteConversationStore(filename);
+  try {
+    const note = vault.save({ sessionId: "pesquisa-seed", query: "quanto custa o plano Pro do Nuvemix?", freshness: "volatile",
+      summary: "O plano Pro do Nuvemix custa R$ 39,90 por mês, com 2 TB.",
+      details: "O plano Pro custa R$ 39,90 por mês [1] e tem 2 TB [2].\n\nFontes:\n[1] Preços oficiais — https://oficial.example.com/precos (acesso em 2026-11-16)",
+      sources: [{ n: 1, title: "Preços oficiais", url: "https://oficial.example.com/precos", accessed: "2026-11-16", read: true },
+        { n: 2, title: "Blog do Nuvemix", url: "https://blog.example.org/pro", accessed: "2026-11-16", read: false }],
+      events: { provider: "tavily", searchAvailable: true, queries: ["preço plano pro nuvemix"], opened: [{ url: "https://oficial.example.com/precos", status: 200 }], refused: [] },
+      pages: [{ url: "https://oficial.example.com/precos", title: "Preços oficiais", text: "O plano Pro custa R$ 39,90 por mês e tem 2 TB.", fetchedAt: new Date().toISOString() }] });
+    vault.save({ sessionId: "outra", query: "qual a versão mais recente do Node.js", summary: "A Current é a v27.", details: "A Current é a v27 [1].",
+      sources: [], events: { provider: "tavily", searchAvailable: true, queries: ["node latest"], opened: [], refused: [] }, pages: [] });
+    conversations.createSession("pesquisa-seed");
+    const turnId = "00000000-0000-4000-8000-00000000a001";
+    const request = "pesquisa o preço do plano Pro do Nuvemix";
+    conversations.beginTurn("pesquisa-seed", turnId, request);
+    conversations.recordDirect("pesquisa-seed", request, "O Pro custa R$ 39,90 por mês, com 2 TB.\n\n" + sourcesLine(2, note.createdAt), turnId);
+    vault.linkTurn(turnId, "pesquisa-seed", note.id);
+    return note;
+  } finally { vault.close(); conversations.close(); }
+}
+
+test("Workspace · the Pesquisas panel lists, opens, pins and deletes stored researches", { timeout: 60_000 }, async (t) => {
+  const filename = join(directory, "research-panel.sqlite");
+  await seedResearch(filename);
+  const research = await startServer(filename);
+  const page = await open(t, { width: 1280, height: 800 }, undefined, research.base);
+  // After the page closes: stopping the server first would reset its open event stream and count as a browser error.
+  t.after(() => stopServer(research.server));
+  await enterWorkspace(page);
+  // By the interface shortcut, no model involved.
+  await command(page, "abre as pesquisas");
+  const panel = page.getByRole("dialog", { name: "Pesquisas" });
+  await panel.getByText("2 de 200 pesquisas").waitFor();
+  await panel.locator(".research-open", { hasText: "quanto custa o plano Pro do Nuvemix?" }).click();
+  await panel.getByText("O plano Pro do Nuvemix custa R$ 39,90 por mês, com 2 TB.").waitFor();
+  const source = panel.getByRole("link", { name: "Preços oficiais" });
+  assert.equal(await source.getAttribute("href"), "https://oficial.example.com/precos");
+  assert.equal(await source.getAttribute("target"), "_blank");
+  assert.match(await source.getAttribute("rel") ?? "", /noopener/);
+  await panel.getByText("só o trecho da busca", { exact: false }).waitFor();
+  await panel.getByText("Detalhes", { exact: true }).click();
+  await panel.getByText("O plano Pro custa R$ 39,90 por mês [1] e tem 2 TB [2].", { exact: false }).waitFor();
+  await panel.getByText("O que foi pesquisado").click();
+  await panel.getByText("Busca (tavily): “preço plano pro nuvemix”").waitFor();
+  await panel.getByText("Páginas guardadas (1)").click();
+  await panel.getByText("O plano Pro custa R$ 39,90 por mês e tem 2 TB.", { exact: true }).waitFor();
+  await panel.getByRole("button", { name: "Fixar" }).click();
+  await panel.getByRole("button", { name: "Desafixar" }).waitFor();
+  await panel.getByText(/· fixada$/).first().waitFor();
+  await panel.getByRole("button", { name: "Voltar à lista" }).click();
+  await panel.getByRole("button", { name: /^Apagar pesquisa: qual a versão mais recente do Node\.js/ }).click();
+  await panel.getByText("1 de 200 pesquisas").waitFor();
+  page.once("dialog", (dialog) => void dialog.accept());
+  await panel.getByRole("button", { name: "Apagar todas" }).click();
+  await panel.getByText("Nenhuma pesquisa guardada.").waitFor();
+  if (captures) await page.screenshot({ path: join(captures, "void-research-panel.png") });
+});
+
+test("Workspace · the sources line under a researched reply opens that note, and 'mostra as fontes' answers from the vault", { timeout: 60_000 }, async (t) => {
+  const filename = join(directory, "research-chip.sqlite");
+  await seedResearch(filename);
+  const research = await startServer(filename);
+  const page = await open(t, { width: 1280, height: 800 }, undefined, research.base);
+  t.after(() => stopServer(research.server));
+  await enterWorkspace(page);
+  await page.getByRole("button", { name: "pesquisa o preço do plano Pro do Nuvemix" }).click();
+  const chip = page.locator(".sources-chip");
+  await chip.waitFor();
+  assert.match(await chip.innerText(), /^Fontes: 2 · pesquisa de \d{2}\/\d{2}\/\d{4}\. Peça para ver as fontes ou os detalhes\.$/);
+  assert.doesNotMatch(await page.locator(".assistant-message").first().locator("p").first().innerText(), /Fontes:/, "the line is not repeated in the text");
+  await chip.click();
+  const panel = page.getByRole("dialog", { name: "Pesquisas" });
+  await panel.getByText("O plano Pro do Nuvemix custa R$ 39,90 por mês, com 2 TB.").waitFor();
+  await panel.getByRole("button", { name: "Fechar" }).click();
+  await panel.waitFor({ state: "detached" });
+  // A follow-up answered by the code from the vault, in MOCK as well: no model knows these sources.
+  await command(page, "mostra as fontes");
+  const reply = page.locator(".assistant-message").nth(1);
+  await reply.getByText(/Fontes da pesquisa de .* sobre “quanto custa o plano Pro do Nuvemix\?”:/).waitFor();
+  assert.equal(await reply.locator("a[href='https://oficial.example.com/precos']").count(), 1, "the source is a link");
+  await reply.locator(".sources-chip").waitFor();
 });

@@ -3,7 +3,10 @@ import { MainAgent } from "../agents/MainAgent.js";
 import { AgentRenderer } from "../agents/AgentRenderer.js";
 import { DevAgent } from "../agents/DevAgent.js";
 import { ResearchAgent } from "../agents/ResearchAgent.js";
+import { SQLiteResearchVault, vaultOptions } from "../research/ResearchVault.js";
+import { researchWebFromEnv, type ResearchWeb } from "../research/web.js";
 import { SQLiteConversationStore } from "../conversation/ConversationStore.js";
+import { SQLiteMemoryStore } from "../conversation/MemoryStore.js";
 import { SQLiteCheckpointStore } from "../governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../governance/ExecutionGovernance.js";
 import { resolveEffort, type ExplicitEffort } from "../governance/effort.js";
@@ -21,7 +24,9 @@ import { ProviderUsage } from "./provider-usage.js";
 import { createAccountReader, emptyAccount } from "./provider-accounts.js";
 import type { ProviderDashboard } from "./provider-contracts.js";
 import { createVoiceService, voiceConfiguration } from "./voice.js";
+import { listeningConfiguration } from "./voice-listening.js";
 
+import { interfaceCommand, interfaceIntent } from "./ui-intents.js";
 import { UiRuntimeService } from "./ui-runtime.js";
 import { ComponentRegistry } from "./ComponentRegistry.js";
 import { previewPermission } from "./render-contracts.js";
@@ -31,17 +36,20 @@ export { mockProviderId } from "./demo-provider.js";
 export function createWebRuntime(options: {
   filename: string; live?: boolean; key?: string; maxCalls?: number; mockDelay?: number; mock?: ModelProvider;
   voiceEnv?: NodeJS.ProcessEnv; accountFetch?: typeof fetch;
+  /** Overrides the research web (tests). null turns web research off. */
+  researchWeb?: ResearchWeb | null;
 }) {
   const mode: SystemInfo["mode"] = options.live ? "LIVE" : "MOCK";
   const local = options.mock ?? demoProvider(options.mockDelay ?? 850);
   const usage = options.live ? new UsageWindows(options.filename) : undefined;
-  const providerUsage = new ProviderUsage(options.filename);
   const voiceEnv = options.voiceEnv ?? {};
   const voiceConfig = voiceConfiguration(voiceEnv);
+  const providerUsage = new ProviderUsage(options.filename, Date.now, voiceConfig.caps);
+  const listening = listeningConfiguration(voiceEnv);
   const voiceAllowed = voiceEnv.VOID_ELEVENLABS_TTS?.trim() === "1";
   const voiceEnabled = voiceAllowed && voiceConfig.valid;
   const voiceStatus = { enabled: voiceEnabled, issue: voiceEnabled ? null : voiceAllowed
-    ? "Confira a chave, o ID da voz e o modelo da ElevenLabs no servidor."
+    ? voiceConfig.issue ?? "Confira a chave, o ID da voz e o modelo da ElevenLabs no servidor."
     : "ElevenLabs desativada no servidor. Para usar a síntese externa, configure VOID_ELEVENLABS_TTS=1." };
   const account = createAccountReader({
     ...(options.key ? { openrouter: options.key } : {}),
@@ -75,17 +83,45 @@ export function createWebRuntime(options: {
   const renderer = new AgentRenderer(router, components, ui, defaults);
   registry.register(renderer);
   renderer.register(registry);
-  registry.register(new ResearchAgent(router, defaults));
+  // LIVE researches on the web (VOID_WEB_RESEARCH=off turns it off). MOCK keeps the evidence synthesizer: its scripted
+  // provider has no tool calls and there is nothing to search.
+  const configuredWeb = options.researchWeb !== undefined ? options.researchWeb ?? undefined
+    : options.live ? researchWebFromEnv(process.env, { onSearchCall: (event) => providerUsage.search(event) }) : undefined;
+  // The research vault: what each web research found, kept for a short time in its own tables of the same file.
+  // It is not the user's memory and never reaches it. Expired notes go at startup and every few hours.
+  const research = new SQLiteResearchVault(options.filename, vaultOptions(process.env));
+  research.purgeExpired();
+  const purge = setInterval(() => { try { research.purgeExpired(); } catch { /* The next round tries again. */ } }, 6 * 3_600_000);
+  purge.unref();
+  const researchWeb = configuredWeb ? { ...configuredWeb, vault: configuredWeb.vault ?? research } : undefined;
+  registry.register(new ResearchAgent(router, defaults, researchWeb));
   const agentRuntime = new AgentRuntime(registry, (event) => components.trace(event));
   const permissions = registry.capabilities();
   permissions.add(previewPermission);
   const conversations = new SQLiteConversationStore(options.filename);
+  // The user's memory: local to this host, in the same SQLite file, plain text. Only the "tools" mode reads it.
+  const memory = new SQLiteMemoryStore(options.filename);
   const checkpoints = new SQLiteCheckpointStore(options.filename);
   const governance = new ExecutionGovernance(agentRuntime, checkpoints, {
     trustedLocalProviders: options.live ? [] : [local.id],
   });
   const main = new MainAgent(router, registry, governance, conversations, {
-    ...defaults, routesForEffort: routes, componentCatalog: (sessionId) => components.catalog(sessionId),
+    // The live server talks in free text with tool calling by default. VOID_CONVERSATION_MODE=decision restores the
+    // strict-JSON coordinator. MOCK keeps the coordinator because its local provider only understands that format.
+    ...(options.live && !process.env.VOID_CONVERSATION_MODE ? { conversationMode: "tools" as const } : {}),
+    ...defaults, routesForEffort: routes, componentCatalog: (sessionId) => components.catalog(sessionId), memory,
+    // Failures the user never sees (a summary that did not come, a memory write refused) at least reach the server log.
+    onCommunicationIssue: (kind) => { console.warn(`VOID web: falha interna (${kind}); a conversa seguiu sem essa parte.`); },
+    // Plain interface commands ("abre o workspace") always reach the interface: the host runs them when the model does not.
+    shortcut: interfaceCommand,
+    // And when the model answers an interface request without acting, it is asked once more, now required to act.
+    interfaceIntent,
+    // Every web research is stored in the vault; follow-ups ("mostra as fontes", "detalha") read it without a model.
+    research,
+    // With a real model behind it, the memory agent decides what to keep after each turn. MOCK keeps the fixed rules:
+    // its scripted provider cannot answer the agent.
+    memoryAgent: !!options.live,
+    specialist: (task, context, maxDelegations) => agentRuntime.execute(task, context, maxDelegations),
     tool: (call, resources, context, maxTasks) => agentRuntime.invokeTool("main-agent", call, resources, context, {
       maxTasks,
     }),
@@ -116,9 +152,11 @@ export function createWebRuntime(options: {
     };
   }
   return {
-    main, ui, conversations, components, permissions, limits, live: !!options.live, available: !!provider,
+    main, ui, conversations, memory, research, components, permissions, limits, live: !!options.live, available: !!provider,
     usage: () => ({ mode: "observe", windows: usage?.snapshot() ?? [] }),
     voice,
+    /** VOID_DEBUG_VOICE=1: the API logs each voice request in the server terminal. */
+    voiceDebug: listening.debug,
     providerDashboard,
     async refreshProviderDashboard(): Promise<ProviderDashboard> {
       const dashboard = providerDashboard();
@@ -132,14 +170,17 @@ export function createWebRuntime(options: {
       const { effort } = governance.effortLimits(requested, limits);
       try {
         const models = routes(effort);
-        return { mode, voice: voiceStatus, available: !!provider, issue: provider ? null : "Configure OPENROUTER_API_KEY no servidor para usar o modo LIVE.",
+        return { mode, voice: voiceStatus, listening, available: !!provider, issue: provider ? null : "Configure OPENROUTER_API_KEY no servidor para usar o modo LIVE.",
           models, effort, demoCap: mode === "MOCK" ? options.maxCalls ?? null : null };
       } catch {
-        return { mode, voice: voiceStatus, available: false, issue: "A configuração dos modelos para este esforço é inválida ou inclui uma rota paga.",
+        return { mode, voice: voiceStatus, listening, available: false, issue: "A configuração dos modelos para este esforço é inválida ou inclui uma rota paga.",
           models: null, effort, demoCap: null };
       }
     },
-    close() { conversations.close(); checkpoints.close(); usage?.close(); providerUsage.close(); components.close(); },
+    close() {
+      clearInterval(purge);
+      conversations.close(); memory.close(); research.close(); checkpoints.close(); usage?.close(); providerUsage.close(); components.close();
+    },
   };
 }
 

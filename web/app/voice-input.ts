@@ -1,14 +1,24 @@
+import {
+  applyCorrections, bargeVerdict, defaultListening, finalWaitMs, matchWake, NoiseGate, pauseFor, utteranceShape, vocabulary, vocabularyBoost,
+  type ListeningConfig,
+} from "../../src/web/voice-listening.ts";
+
 type Pack = "available" | "downloadable" | "downloading" | "unavailable";
 const permissionGesture = "Clique para retomar a escuta e confirme o acesso ao microfone se o navegador pedir.";
 const micDenied = "O acesso ao microfone foi recusado. Confira a permissão deste site no navegador e tente novamente.";
+const localMisses = "O reconhecimento local não entendeu as últimas falas. Você pode experimentar o serviço do navegador.";
 
 type PackOptions = { langs: string[]; processLocally: true };
+type Alternative = { transcript: string };
+type Result = { isFinal: boolean; length?: number; 0: Alternative; [index: number]: Alternative | undefined };
 type Recognition = {
   lang: string;
   processLocally: boolean;
   continuous: boolean;
   interimResults: boolean;
-  onresult: ((event: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+  maxAlternatives: number;
+  phrases?: unknown[];
+  onresult: ((event: { resultIndex: number; results: ArrayLike<Result> }) => void) | null;
   onstart: (() => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
@@ -21,19 +31,46 @@ type Speech = {
   available?(options: PackOptions): Promise<Pack>;
   install?(options: PackOptions): Promise<boolean>;
 };
+type PhraseConstructor = new (phrase: string, boost?: number) => unknown;
 
 const packOptions: PackOptions = { langs: ["pt-BR"], processLocally: true };
-const wakeWord = /^[\s\p{P}]*void(?![\p{L}\p{N}_])[\s\p{P}]*/iu;
 const speechText = /[\p{L}\p{N}]/u;
 const normalize = (text: string) => text.normalize("NFKC").toLocaleLowerCase("pt-BR")
   .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/** After playback starts, the speaker's own first syllables are not an interruption. */
+const bargeGuardMs = 700;
+/** Speech must last this long over the reply to interrupt it. */
+const bargeSustainMs = 280;
+const frameMs = 40;
+/** A recognizer hiccup (a refused start, a dropped connection, quick ends) is retried this many times, later each time. */
+const maxRetries = 3;
+const retryDelayMs = 400;
+/** A pause of the microphone (hidden tab, settings open) longer than this ends the awake window. */
+const hiddenGraceMs = 120_000;
+const clock = (ms: number) => {
+  const seconds = Math.max(0, Math.ceil(ms / 1000));
+  return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+};
 
 export type InputStatus = "checking" | "unavailable" | Pack;
-export type InputPhase = "off" | "starting" | "wake" | "listening" | "transcribing" | "paused";
+export type InputPhase = "off" | "starting" | "wake" | "listening" | "transcribing" | "paused" | "barge";
 export type InputState = {
   status: InputStatus; packError: string; phase: InputPhase; mode: "manual" | "hands-free" | null;
   engine: "local" | "browser" | null; browserSupported: boolean; captureIssue: string;
   permission: PermissionState | "unknown"; error: string; code: string;
+  /** What the recognizer is hearing right now (partial). Shown, never sent. */
+  partial: string;
+  /** The last final phrase the recognizer delivered, as heard. */
+  heard: string;
+  /** The last failure, kept for the diagnostics panel after the error itself is cleared. */
+  failure: string;
+  /** The local engine keeps returning nothing for real sound: the user may choose the browser engine. */
+  suggestBrowser: boolean;
+  /**
+   * What is left of the awake window, to the second; 0 asleep (only the wake word is heard). While VOID works or
+   * speaks the window is held, and this is the whole window.
+   */
+  awakeMs: number;
 };
 type PolicyDocument = Document & {
   permissionsPolicy?: { allowsFeature(feature: string): boolean; features?(): string[] };
@@ -47,40 +84,84 @@ function policyBlocks(feature: string) {
 async function microphonePermission() {
   return (await navigator.permissions?.query({ name: "microphone" as PermissionName }).catch(() => undefined))?.state ?? "unknown";
 }
-export type InputSettings = { pauseMs: number; idleMs: number };
+/**
+ * pauseMs is the ceiling of the adaptive pause: an unfinished sentence waits this long, a finished one less. idleMs is
+ * the awake window after the wake word, renewed by each message. hiddenGraceMs: a microphone pause longer than this
+ * (hidden tab, settings open) ends the window (2 minutes by default).
+ */
+export type InputSettings = { pauseMs: number; idleMs: number; hiddenGraceMs?: number };
+
+/** VOID's voice as barge-in sees it: lower it while checking (duck), stop it (commit), and what it is saying (echo). */
+export interface BargeVoice {
+  duck(on: boolean): void;
+  stop(): void;
+  speaking(): string[];
+}
+const silentVoice: BargeVoice = { duck() {}, stop() {}, speaking: () => [] };
 
 type Capture = {
   stream: MediaStream;
   source: MediaStreamAudioSourceNode;
   meter: AnalyserNode;
   samples: Float32Array<ArrayBuffer>;
+  gate: NoiseGate;
+  openedAt: number;
   recognition?: Recognition;
   timer?: ReturnType<typeof setInterval>;
   readyTimer?: ReturnType<typeof setTimeout>;
   endTimer?: ReturnType<typeof setTimeout>;
   restartTimer?: ReturnType<typeof setTimeout>;
   text: string[];
+  /** The open partial result, kept so the last fragment is never lost when the final does not come. */
+  partial: string;
   startedAt: number;
   lastSound: number;
   soundFrames: number;
+  /** The volume detector, not only the recognizer, heard speech in this utterance. */
+  heardSound: boolean;
+  /** The recognizer delivered words (even only the wake word) in this utterance. */
+  transcribed: boolean;
   closing: boolean;
   shortEnds: number;
+  /** Recoverable recognizer failures in a row, without a result in between. */
+  retries: number;
+  /** Barge-in watch while VOID speaks: only the volume detector runs, no recognition. */
+  monitoring: boolean;
+  monitorStart: number;
+  bargeFrames: number;
+  /**
+   * Sound over VOID's voice (duck): the voice is lowered and recognition runs on the open capture until real words
+   * arrive (commit) or `bargeConfirmMs` passes (restore). `reason`: why nothing committed yet, for the debug log.
+   */
+  barge?: { since: number; reason: string } | undefined;
 };
 
 export class VoiceInput {
   private state: InputState = {
     status: "checking", packError: "", phase: "off", mode: null, engine: null, browserSupported: false,
-    captureIssue: "", permission: "unknown", error: "", code: "",
+    captureIssue: "", permission: "unknown", error: "", code: "", partial: "", heard: "", failure: "", suggestBrowser: false,
+    awakeMs: 0,
   };
-  private settings: InputSettings = { pauseMs: 1_000, idleMs: 300_000 };
+  private settings: InputSettings = { pauseMs: 2_000, idleMs: 300_000 };
+  private listening: ListeningConfig = defaultListening();
   private capture: Capture | undefined;
   private audio: { context: AudioContext; ready: Promise<boolean> } | undefined;
   private browserFallback = false;
+  private preferBrowser = false;
+  private phrasesUnsupported = false;
   private generation = 0;
   private disposed = false;
+  /** The end of the awake window (performance.now() time), 0 asleep. Only wake() and sleep() change it. */
   private awakeUntil = 0;
+  private awakeTimer: ReturnType<typeof setInterval> | undefined;
+  /** The microphone was paused (stopActive) while awake: when, and whether the tab was hidden. */
+  private suspended: { at: number; hidden: boolean } | undefined;
+  /** ui.voiceSleep arrived: end the awake window once the turn is over and the farewell has been spoken. */
+  private sleepPending = false;
   private processing = false;
   private playback = false;
+  private audible = false;
+  private emptyEnds = 0;
   private resumeTimer: ReturnType<typeof setTimeout> | undefined;
   private previous: { text: string; at: number } | undefined;
 
@@ -89,6 +170,8 @@ export class VoiceInput {
     private readonly update: (state: InputState) => void,
     private readonly submit: (text: string) => void,
     private readonly authorizeHandsFree: () => void,
+    /** VOID's voice, for barge-in: lowered while checking, stopped when the user really talks over it. */
+    private readonly voice: BargeVoice = silentVoice,
   ) {
     this.set({
       browserSupported: !!speech,
@@ -101,8 +184,14 @@ export class VoiceInput {
 
   private set(change: Partial<InputState>) {
     if (this.disposed) return;
+    if (change.error) change.failure = change.error;
     this.state = { ...this.state, ...change };
     this.update(this.state);
+  }
+
+  /** VOID_DEBUG_VOICE=1 only: what was heard and why, in this browser's console. Nothing is stored or sent. */
+  private debug(...parts: unknown[]) {
+    if (this.listening.debug) console.debug("[voz]", ...parts);
   }
 
   private async checkPack(install = false) {
@@ -135,13 +224,83 @@ export class VoiceInput {
   }
 
   configure(settings: InputSettings) {
-    if (this.awakeUntil && this.state.mode === "hands-free") this.awakeUntil += settings.idleMs - this.settings.idleMs;
+    const previous = this.settings;
     this.settings = settings;
+    if (this.awakeUntil && this.state.mode === "hands-free" && settings.idleMs !== previous.idleMs) {
+      this.wake(this.awakeUntil + settings.idleMs - previous.idleMs, "configuração");
+    } else this.syncAwake();
+  }
+
+  /** Opens or renews the awake window until `until`: everything said is sent, without the wake word. */
+  private wake(until: number, reason: string) {
+    this.awakeUntil = until;
+    this.suspended = undefined;
+    this.debug("acordado: sim, " + clock(until - performance.now()) + " (" + reason + ")");
+    this.syncAwake();
+  }
+
+  /** Ends the awake window: VOID waits for its name again. */
+  private sleep(reason: string) {
+    if (this.awakeUntil) this.debug("acordado: não (" + reason + ")");
+    this.awakeUntil = 0;
+    this.suspended = undefined;
+    this.sleepPending = false;
+    if (this.state.mode === "hands-free" && this.state.phase === "listening") this.set({ phase: "wake" });
+    this.syncAwake();
+  }
+
+  /**
+   * The model ended the conversation (ui.voiceSleep). The farewell is still to be spoken: the window ends when the turn
+   * is over and VOID has finished speaking. The microphone stays on in hands-free mode, so the wake word still works.
+   */
+  sleepAfterReply() {
+    if (!this.awakeUntil) return;
+    this.sleepPending = true;
+    this.settleSleep();
+  }
+
+  private settleSleep() {
+    if (this.sleepPending && !this.processing && !this.playback) this.sleep("ui.voiceSleep");
+  }
+
+  /** The countdown the interface shows, to the second. Held (the whole window) while VOID works or speaks. */
+  private syncAwake() {
+    const held = this.processing || this.playback;
+    const left = !this.awakeUntil ? 0 : held ? this.settings.idleMs : Math.max(0, this.awakeUntil - performance.now());
+    const awakeMs = Math.ceil(left / 1000) * 1000;
+    if (awakeMs !== this.state.awakeMs) this.set({ awakeMs });
+    if (this.awakeUntil && !this.awakeTimer && !this.disposed) this.awakeTimer = setInterval(() => this.syncAwake(), 1_000);
+    else if (!this.awakeUntil && this.awakeTimer) { clearInterval(this.awakeTimer); this.awakeTimer = undefined; }
+  }
+
+  /** The server's listening configuration: wake words, corrections, barge-in and debug. */
+  configureListening(config: ListeningConfig) {
+    this.listening = config;
+    if (!config.bargeIn && this.capture?.monitoring) this.reconcile();
   }
 
   configureFallback(enabled: boolean) {
     this.browserFallback = enabled;
-    if (!enabled && this.state.engine === "browser") this.stop();
+    if (!enabled && this.state.engine === "browser" && !this.preferBrowser) this.halt();
+  }
+
+  /** The user's choice of engine. Switching to the browser engine restarts recognition on the open microphone. */
+  configureEngine(browser: boolean) {
+    if (browser === this.preferBrowser) return;
+    this.preferBrowser = browser;
+    this.emptyEnds = 0;
+    this.set({ suggestBrowser: false });
+    const capture = this.capture;
+    if (!this.state.mode) return;
+    if (!this.engine) { this.halt(); return; }
+    this.set({ engine: this.engine });
+    if (capture && !capture.monitoring) {
+      clearTimeout(capture.endTimer);
+      clearTimeout(capture.restartTimer);
+      this.detach(capture);
+      this.reset(capture);
+      this.recognize(capture);
+    }
   }
 
   private canStart() {
@@ -150,6 +309,7 @@ export class VoiceInput {
   }
 
   private get engine() {
+    if (this.preferBrowser && this.speech) return "browser";
     return this.state.status === "available" ? "local" : this.browserFallback ? "browser" : null;
   }
 
@@ -167,6 +327,11 @@ export class VoiceInput {
     if (!this.canStart()) return;
     const engine = this.engine;
     if (!engine && mode === "manual") return;
+    const paused = this.suspended;
+    if (paused && performance.now() - paused.at > (this.settings.hiddenGraceMs ?? hiddenGraceMs)) {
+      this.sleep(paused.hidden ? "aba oculta por muito tempo" : "microfone pausado por muito tempo");
+    }
+    this.suspended = undefined;
     try {
       if (engine) {
         // Unlock Web Audio in the click, before waiting for the permission prompt.
@@ -174,7 +339,7 @@ export class VoiceInput {
         const ready = context.resume().then(() => context.state === "running", () => false);
         this.audio = { context, ready };
       }
-      this.set({ mode, phase: "starting", engine, error: "", code: "" });
+      this.set({ mode, phase: "starting", engine, error: "", code: "", partial: "" });
       void this.open();
     } catch {
       this.stop("O navegador não conseguiu ativar o áudio. Clique para tentar novamente.", "Web Audio · inicialização");
@@ -184,25 +349,55 @@ export class VoiceInput {
   setProcessing(processing: boolean) {
     if (processing === this.processing) return;
     this.processing = processing;
-    if (!processing && this.awakeUntil && this.state.mode === "hands-free") this.awakeUntil = performance.now() + this.settings.idleMs;
+    if (!processing && this.awakeUntil && this.state.mode === "hands-free" && !this.sleepPending) {
+      this.wake(performance.now() + this.settings.idleMs, "fim do processamento");
+    } else this.syncAwake();
+    this.settleSleep();
     this.reconcile();
   }
 
-  setPlayback(playback: boolean) {
+  /** `playback`: VOID's voice is pending or playing. `audible`: sound is actually coming out, which restarts the echo guard. */
+  setPlayback(playback: boolean, audible = playback) {
+    const capture = this.capture;
+    if (audible && !this.audible && capture?.monitoring) capture.monitorStart = performance.now();
+    this.audible = playback && audible;
     if (playback === this.playback) return;
     this.playback = playback;
-    if (!playback && this.awakeUntil && this.state.mode === "hands-free") this.awakeUntil = performance.now() + this.settings.idleMs;
+    if (!playback && this.awakeUntil && this.state.mode === "hands-free" && !this.sleepPending) {
+      this.wake(performance.now() + this.settings.idleMs, "fim da fala do VOID");
+    } else this.syncAwake();
+    this.settleSleep();
     this.reconcile(playback ? 0 : 350);
+  }
+
+  /** Barge-in needs an open microphone during playback, which only the hands-free mode keeps. */
+  private get bargeIn() {
+    return this.listening.bargeIn && this.state.mode === "hands-free";
   }
 
   private reconcile(delay = 0) {
     if (!this.state.mode) return;
     clearTimeout(this.resumeTimer);
-    if (this.processing || this.playback) {
+    if (this.processing || (this.playback && !this.bargeIn)) {
       this.release();
-      this.set({ phase: "paused" });
-    } else if (!this.capture && this.state.phase === "paused") {
+      this.set({ phase: "paused", partial: "" });
+    } else if (this.playback) {
+      if (this.capture) this.monitor(this.capture);
+      else {
+        this.set({ phase: "barge", partial: "" });
+        this.resumeTimer = setTimeout(() => void this.resume(), 0);
+      }
+    } else if (this.capture?.monitoring) {
+      const capture = this.capture;
       // Keep a short guard interval after stopping output so speaker tails are not transcribed.
+      this.resumeTimer = setTimeout(() => {
+        if (this.capture !== capture || !capture.monitoring || this.playback || this.processing) return;
+        if (capture.barge) this.restoreBarge(capture, "fim da fala");
+        capture.monitoring = false;
+        this.reset(capture);
+        this.recognize(capture);
+      }, delay || 350);
+    } else if (!this.capture && (this.state.phase === "paused" || this.state.phase === "barge")) {
       this.resumeTimer = setTimeout(() => void this.resume(), delay || 350);
     }
   }
@@ -219,22 +414,31 @@ export class VoiceInput {
 
   private canOpen() {
     return !!this.state.mode && !this.disposed && !document.hidden &&
-      !this.capture && !this.processing && !this.playback;
+      !this.capture && !this.processing && (!this.playback || this.bargeIn);
   }
 
+  /** A pause of the microphone (hidden tab, settings open, another session): the awake window survives a short one. */
   stopActive() {
-    if (this.state.mode) this.stop();
-    else this.generation++;
+    if (this.state.mode) {
+      if (this.awakeUntil) this.suspended = { at: performance.now(), hidden: document.hidden };
+      this.halt();
+    } else this.generation++;
   }
 
+  /** Turns the microphone off and ends the awake window: the user's choice, or an error it cannot recover from. */
   stop(error = "", code = "") {
+    this.halt(error, code);
+    this.sleep(error ? "erro · " + (code || error) : "microfone desligado");
+  }
+
+  /** Turns the microphone off without ending the awake window. */
+  private halt(error = "", code = "") {
     clearTimeout(this.resumeTimer);
     this.release();
     void this.audio?.context.close().catch(() => {});
     this.audio = undefined;
-    this.awakeUntil = 0;
     this.previous = undefined;
-    this.set({ phase: "off", mode: null, engine: null, error, code });
+    this.set({ phase: "off", mode: null, engine: null, error, code, partial: "" });
   }
 
   dispose() {
@@ -247,6 +451,7 @@ export class VoiceInput {
     const capture = this.capture;
     this.capture = undefined;
     if (!capture) return;
+    if (capture.barge) { capture.barge = undefined; this.voice.duck(false); }
     clearInterval(capture.timer);
     clearTimeout(capture.readyTimer);
     clearTimeout(capture.endTimer);
@@ -264,13 +469,21 @@ export class VoiceInput {
     try { recognition.abort(); } catch { /* Already ended. */ }
   }
 
+  private reset(capture: Capture) {
+    capture.text = [];
+    capture.partial = "";
+    capture.startedAt = capture.lastSound = capture.soundFrames = 0;
+    capture.heardSound = capture.transcribed = false;
+    capture.closing = false;
+  }
+
   private async open() {
     if (!this.canOpen()) return;
     const generation = this.generation;
-    this.set({ phase: "starting" });
+    if (!this.playback) this.set({ phase: "starting" });
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     } catch (error) {
       if (generation !== this.generation || !this.canOpen()) return;
       const name = error instanceof Error ? error.name : "erro desconhecido";
@@ -301,8 +514,9 @@ export class VoiceInput {
       meter.fftSize = 1024;
       const source = audio.context.createMediaStreamSource(stream);
       source.connect(meter);
-      const capture: Capture = { stream, source, meter, samples: new Float32Array(meter.fftSize), text: [],
-        startedAt: 0, lastSound: 0, soundFrames: 0, closing: false, shortEnds: 0 };
+      const capture: Capture = { stream, source, meter, samples: new Float32Array(meter.fftSize), gate: new NoiseGate(),
+        openedAt: performance.now(), text: [], partial: "", startedAt: 0, lastSound: 0, soundFrames: 0, heardSound: false,
+        transcribed: false, closing: false, shortEnds: 0, retries: 0, monitoring: false, monitorStart: 0, bargeFrames: 0 };
       this.capture = capture;
       for (const track of stream.getTracks()) {
         track.addEventListener("ended", () => {
@@ -319,17 +533,86 @@ export class VoiceInput {
         this.stop("O navegador não conseguiu preparar o áudio. Clique para retomar.", "Web Audio · contexto suspenso");
         return;
       }
-      if (this.state.mode === "manual") this.awakeUntil = performance.now() + 12_000;
-      capture.timer = setInterval(() => this.sample(capture), 40);
-      this.recognize(capture);
+      if (this.state.mode === "manual") this.wake(performance.now() + 12_000, "clique para falar");
+      capture.openedAt = performance.now();
+      capture.timer = setInterval(() => this.sample(capture), frameMs);
+      if (this.playback) this.monitor(capture);
+      else this.recognize(capture);
     } catch {
       if (!this.capture) stream.getTracks().forEach((track) => track.stop());
       this.stop("O navegador não conseguiu conectar o microfone ao áudio. Verifique o dispositivo e tente novamente.", "Web Audio · conexão da captura");
     }
   }
 
+  /** While VOID speaks: no recognition (its own voice must not become a message), only the volume watch for barge-in. */
+  private monitor(capture: Capture) {
+    clearTimeout(capture.readyTimer);
+    clearTimeout(capture.endTimer);
+    clearTimeout(capture.restartTimer);
+    if (capture.barge) { capture.barge = undefined; this.voice.duck(false); }
+    this.detach(capture);
+    this.reset(capture);
+    capture.monitoring = true;
+    capture.monitorStart = performance.now();
+    capture.bargeFrames = 0;
+    this.set({ phase: "barge", partial: "" });
+  }
+
+  /**
+   * DUCK: sound over VOID's voice. Nothing stops yet: the voice goes down and recognition runs on the open capture.
+   * Only words that would be sent as a message, and are not VOID's own voice, interrupt (commitBarge).
+   */
+  private duck(capture: Capture) {
+    this.debug("barge: duck");
+    capture.barge = { since: performance.now(), reason: "sem palavras" };
+    capture.bargeFrames = 0;
+    this.reset(capture);
+    this.voice.duck(true);
+    this.recognize(capture);
+  }
+
+  /** What was heard over the voice so far: words commit; anything else is kept as the reason for a later restore. */
+  private checkBarge(capture: Capture) {
+    const heard = [...capture.text, capture.partial].filter(Boolean).join(" ");
+    const verdict = bargeVerdict(heard, this.voice.speaking(), this.listening.wakeWords, this.listening.wakeMode);
+    if (verdict.commit) this.commitBarge(capture);
+    else if (capture.barge) capture.barge.reason = verdict.reason;
+  }
+
+  /** COMMIT: the user is talking to VOID. The voice stops and what is being said becomes the next message, no wake word. */
+  private commitBarge(capture: Capture) {
+    const now = performance.now();
+    this.debug("barge: commit");
+    capture.barge = undefined;
+    capture.monitoring = false;
+    this.playback = this.audible = false;
+    clearTimeout(this.resumeTimer);
+    // Talking over a reply is talking to VOID: no wake word needed for what follows, even over a farewell.
+    this.sleepPending = false;
+    this.wake(now + this.settings.idleMs, "barge-in");
+    capture.startedAt ||= now;
+    capture.lastSound = now;
+    capture.heardSound = true;
+    this.set({ phase: "listening" });
+    this.voice.stop();
+  }
+
+  /** RESTORE: no real words in time (noise, echo, nothing). The voice goes back up; nothing is sent. */
+  private restoreBarge(capture: Capture, reason: string) {
+    this.debug("barge: restore (" + reason + ")");
+    capture.barge = undefined;
+    clearTimeout(capture.readyTimer);
+    clearTimeout(capture.restartTimer);
+    this.detach(capture);
+    this.reset(capture);
+    capture.bargeFrames = 0;
+    capture.monitorStart = performance.now();
+    this.voice.duck(false);
+    if (this.state.partial) this.set({ partial: "" });
+  }
+
   private recognize(capture: Capture) {
-    if (this.capture !== capture || capture.closing || !this.speech) return;
+    if (this.capture !== capture || capture.closing || (capture.monitoring && !capture.barge) || !this.speech) return;
     const local = this.state.engine === "local";
     try {
       const track = capture.stream.getAudioTracks()[0];
@@ -339,33 +622,74 @@ export class VoiceInput {
       recognition.lang = "pt-BR";
       if ("processLocally" in recognition) recognition.processLocally = local;
       recognition.continuous = true;
-      recognition.interimResults = false;
+      // Partial results only show the text and detect the wake word and speech early. Only finals are sent.
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 3;
+      const Phrase = (globalThis as { SpeechRecognitionPhrase?: PhraseConstructor }).SpeechRecognitionPhrase;
+      if (typeof Phrase === "function" && !this.phrasesUnsupported) {
+        try { recognition.phrases = vocabulary.map((phrase) => new Phrase(phrase, vocabularyBoost)); }
+        catch { this.phrasesUnsupported = true; }
+      }
       const seen = new Set<number>();
       const openedAt = performance.now();
       capture.readyTimer = setTimeout(() => {
-        if (capture.recognition === recognition) this.recognitionFailed(capture, "tempo limite", "O reconhecimento demorou para iniciar. Clique para retomar.");
+        if (capture.recognition === recognition) this.recognitionFailed(capture, "tempo limite", "O reconhecimento demorou para iniciar. Clique para retomar.", true);
       }, 8_000);
       recognition.onstart = () => {
         if (capture.recognition !== recognition) return;
         clearTimeout(capture.readyTimer);
-        if (!capture.closing) this.set({ phase: this.awakeUntil ? "listening" : "wake" });
+        if (!capture.closing && !capture.barge) this.set({ phase: this.awakeUntil ? "listening" : "wake" });
       };
       recognition.onresult = ({ resultIndex, results }) => {
         if (this.capture !== capture || capture.recognition !== recognition) return;
+        capture.retries = 0;
+        const partial: string[] = [];
         for (let i = resultIndex; i < results.length; i++) {
           const result = results[i];
-          if (!result?.isFinal || seen.has(i)) continue;
+          if (!result) continue;
+          if (!result.isFinal) {
+            const text = result[0]?.transcript.trim() ?? "";
+            if (speechText.test(text)) partial.push(text);
+            continue;
+          }
+          if (seen.has(i)) continue;
           seen.add(i);
-          const text = result[0].transcript.trim();
-          if (speechText.test(text)) {
-            // A final transcript is evidence of speech even below the VAD volume threshold.
-            // VAD still detects silence; it must not discard valid wake words or quiet commands.
-            const now = performance.now();
-            capture.startedAt ||= now;
-            if (!capture.closing) capture.lastSound = now;
-            capture.text.push(text);
+          const alternatives = Array.from({ length: Math.max(1, result.length ?? 1) }, (_, k) => result[k]?.transcript.trim() ?? "")
+            .filter((text) => speechText.test(text));
+          if (!alternatives.length) continue;
+          // Waiting for the wake word, any alternative that has it wins; awake, the recognizer's best guess is used.
+          const prefix = capture.text.join(" ");
+          const text = this.awakeUntil || capture.barge ? alternatives[0]! :
+            alternatives.find((item) => matchWake([prefix, item].filter(Boolean).join(" "), this.listening.wakeWords, this.listening.wakeMode)) ?? alternatives[0]!;
+          // A final transcript is evidence of speech even below the VAD volume threshold.
+          // VAD still detects silence; it must not discard valid wake words or quiet commands.
+          const now = performance.now();
+          capture.startedAt ||= now;
+          if (!capture.closing) capture.lastSound = now;
+          capture.text.push(text);
+          capture.transcribed = true;
+          capture.partial = "";
+          this.set({ heard: text });
+          const woke = this.awakeUntil || capture.barge ? undefined : matchWake([prefix, text].filter(Boolean).join(" "), this.listening.wakeWords, this.listening.wakeMode);
+          this.debug("final:", JSON.stringify(alternatives[0]), alternatives.length > 1 ? "alternativas: " + JSON.stringify(alternatives.slice(1)) : "",
+            this.awakeUntil ? "(acordado)" : woke ? "wake aceito" + (woke.position === "inside" ? " no meio da frase (envia a frase inteira)" : "")
+              : "wake recusado (modo " + (this.listening.wakeMode ?? "anywhere") + ")");
+        }
+        const open = partial.join(" ");
+        if (open && open !== capture.partial) {
+          const now = performance.now();
+          capture.startedAt ||= now;
+          if (!capture.closing) capture.lastSound = now;
+          if (!this.awakeUntil && !capture.closing && this.state.phase === "wake" &&
+            matchWake([capture.text.join(" "), open].filter(Boolean).join(" "), this.listening.wakeWords, this.listening.wakeMode)) {
+            // Shown as listening right away; the final result still decides what is sent.
+            this.set({ phase: "listening" });
           }
         }
+        capture.partial = open;
+        if (open !== this.state.partial) this.set({ partial: open });
+        // Over VOID's voice, the words decide: commit or keep waiting. The wake word is not needed there.
+        if (capture.barge) { this.checkBarge(capture); return; }
         this.detectWake(capture);
       };
       const ended = (reason: string) => {
@@ -378,12 +702,19 @@ export class VoiceInput {
         }
         capture.shortEnds = performance.now() - openedAt < 300 ? capture.shortEnds + 1 : 0;
         if (capture.shortEnds >= 3) {
-          this.recognitionFailed(capture, reason, "O reconhecimento encerrou repetidamente. Clique para retomar.");
+          this.recognitionFailed(capture, reason, "O reconhecimento encerrou repetidamente. Clique para retomar.", true);
         } else capture.restartTimer = setTimeout(() => this.recognize(capture), 250);
       };
       recognition.onerror = ({ error }) => {
         if (capture.recognition !== recognition) return;
         if (error === "no-speech" || error === "aborted") {
+          ended(error);
+          return;
+        }
+        if (error === "phrases-not-supported") {
+          // Vocabulary hints are optional: without them, the post-recognition corrections still apply.
+          this.phrasesUnsupported = true;
+          this.debug("o reconhecedor não aceita dicas de vocabulário; seguindo sem elas");
           ended(error);
           return;
         }
@@ -394,7 +725,9 @@ export class VoiceInput {
             ? "O navegador bloqueou o reconhecimento de fala " + engine + " após abrir o microfone. Verifique as permissões e políticas do navegador."
             : error === "audio-capture" ? "O reconhecimento perdeu a entrada de áudio. Verifique o dispositivo e tente novamente."
               : error === "network" ? "O serviço de reconhecimento do navegador não respondeu. Verifique a conexão e tente novamente."
-                : "O reconhecimento de fala foi interrompido. Clique para retomar.");
+                : "O reconhecimento de fala foi interrompido. Clique para retomar.",
+        // The browser service drops its connection now and then: start again before giving up.
+        error === "network" && !local);
         if (error === "language-not-supported" && local) void this.checkPack();
       };
       recognition.onend = () => ended("onend");
@@ -403,23 +736,40 @@ export class VoiceInput {
       else recognition.start();
     } catch (error) {
       const name = error instanceof Error ? error.name : "erro desconhecido";
+      // A refused start (InvalidStateError: the previous recognizer was not done yet) is retried; a blocked one is not.
       this.recognitionFailed(capture, "start · " + name, name === "NotAllowedError"
         ? "O navegador bloqueou o reconhecimento de fala após abrir o microfone. Clique para retomar."
-        : "Este navegador não conseguiu iniciar o reconhecimento. Confira as opções em Configurações.");
+        : "Este navegador não conseguiu iniciar o reconhecimento. Confira as opções em Configurações.", name !== "NotAllowedError");
     }
   }
 
-  private recognitionFailed(capture: Capture, reason: string, message: string) {
+  /**
+   * `recoverable`: a hiccup (a refused start, a dropped connection, quick ends, a slow start). It is retried on the same
+   * engine, a little later each time, with the microphone open and the awake window intact. After that, or for any
+   * other failure, the browser engine takes over when allowed; otherwise the microphone stops with the reason.
+   */
+  private recognitionFailed(capture: Capture, reason: string, message: string, recoverable = false) {
     const local = this.state.engine === "local";
     const code = (local ? "reconhecimento local" : "serviço do navegador") + " · " + reason;
+    if (recoverable && capture.retries < maxRetries) {
+      capture.retries++;
+      capture.shortEnds = 0;
+      clearTimeout(capture.readyTimer);
+      clearTimeout(capture.restartTimer);
+      this.detach(capture);
+      this.debug("reconhecimento: " + code + "; tentando de novo (" + capture.retries + "/" + maxRetries + ")");
+      if (capture.closing) { this.finish(capture); return; }
+      capture.restartTimer = setTimeout(() => this.recognize(capture), retryDelayMs * capture.retries);
+      return;
+    }
     if (local && this.browserFallback) {
       clearTimeout(capture.readyTimer);
       clearTimeout(capture.endTimer);
       this.detach(capture);
-      capture.text = [];
-      capture.startedAt = capture.lastSound = capture.soundFrames = capture.shortEnds = 0;
-      capture.closing = false;
-      if (this.state.mode === "hands-free") this.awakeUntil = 0;
+      this.reset(capture);
+      capture.shortEnds = capture.retries = 0;
+      // Another engine, the same conversation: the awake window stays.
+      this.debug("reconhecimento: " + code + "; trocando para o serviço do navegador");
       this.set({ engine: "browser", phase: "starting", code });
       this.recognize(capture);
     } else this.stop(message, code);
@@ -428,10 +778,10 @@ export class VoiceInput {
   private detectWake(capture: Capture) {
     if (this.awakeUntil) return;
     const text = capture.text.join(" ");
-    const match = wakeWord.exec(text);
+    const match = matchWake(text, this.listening.wakeWords, this.listening.wakeMode);
     if (!match) return;
-    this.awakeUntil = performance.now() + this.settings.idleMs;
-    capture.text = [text.slice(match[0].length)];
+    this.wake(performance.now() + this.settings.idleMs, "wake");
+    capture.text = match.command ? [match.command] : [];
     this.set({ phase: capture.closing ? "transcribing" : "listening" });
   }
 
@@ -440,18 +790,33 @@ export class VoiceInput {
     capture.meter.getFloatTimeDomainData(capture.samples);
     let sum = 0;
     for (const value of capture.samples) sum += value * value;
+    const rms = Math.sqrt(sum / capture.samples.length);
     const now = performance.now();
-    const loud = Math.sqrt(sum / capture.samples.length) >= 0.015;
+    const loud = capture.gate.observe(rms, now - capture.openedAt);
+    if (capture.monitoring) {
+      if (capture.barge) {
+        if (now - capture.barge.since >= this.listening.bargeConfirmMs) this.restoreBarge(capture, capture.barge.reason);
+        return;
+      }
+      if (now - capture.monitorStart < bargeGuardMs) { capture.bargeFrames = 0; return; }
+      // Over the reply, the bar is higher than for a quiet room: echo cancellation leaves some residue.
+      capture.bargeFrames = rms >= Math.max(capture.gate.threshold * 2, 0.025) ? capture.bargeFrames + 1 : 0;
+      if (capture.bargeFrames * frameMs >= bargeSustainMs) this.duck(capture);
+      return;
+    }
     capture.soundFrames = loud ? capture.soundFrames + 1 : 0;
     if (loud && (capture.startedAt || capture.soundFrames >= 3)) {
       capture.startedAt ||= now;
       capture.lastSound = now;
+      capture.heardSound = true;
     }
-    if (capture.startedAt && (now - capture.lastSound >= this.settings.pauseMs || now - capture.startedAt >= 45_000)) {
+    const words = [...capture.text, capture.partial].filter(Boolean).join(" ");
+    const pause = pauseFor(utteranceShape(words, !capture.partial && capture.text.length > 0), this.settings.pauseMs);
+    if (capture.startedAt && (now - capture.lastSound >= pause || now - capture.startedAt >= 45_000)) {
       this.endUtterance(capture);
     } else if (!capture.startedAt && this.awakeUntil && now >= this.awakeUntil) {
       if (this.state.mode === "hands-free") {
-        this.awakeUntil = 0;
+        this.sleep("expirou");
         capture.text = [];
         this.set({ phase: "wake" });
       } else this.stop("Nenhuma fala detectada. Clique para falar e tente novamente.");
@@ -462,7 +827,8 @@ export class VoiceInput {
     capture.closing = true;
     if (this.awakeUntil) this.set({ phase: "transcribing" });
     if (!capture.recognition) { this.finish(capture); return; }
-    capture.endTimer = setTimeout(() => this.finish(capture), 1_500);
+    // A recognizer still holding a partial result gets more time to deliver its final one.
+    capture.endTimer = setTimeout(() => this.finish(capture), finalWaitMs(!!capture.partial));
     try { capture.recognition.stop(); } catch { this.finish(capture); }
   }
 
@@ -472,28 +838,54 @@ export class VoiceInput {
     clearTimeout(capture.restartTimer);
     clearTimeout(capture.readyTimer);
     this.detach(capture);
-    const text = capture.text.join(" ").trim().slice(0, 16_000);
+    if (capture.partial) {
+      // The final never came: the last partial is the best transcript there is, and it is not dropped.
+      this.debug("final ausente; usando o parcial:", JSON.stringify(capture.partial));
+      capture.text.push(capture.partial);
+      this.set({ heard: capture.partial });
+      capture.partial = "";
+      this.detectWake(capture);
+    }
+    const text = applyCorrections(capture.text.join(" ").trim(), this.listening.corrections).slice(0, 16_000);
     const key = normalize(text);
     const now = performance.now();
     const duplicate = this.previous?.text === key && now - this.previous.at < 2_000;
+    this.noteMisses(capture, !!key || capture.transcribed);
     if (this.awakeUntil && key && !duplicate) {
       this.previous = { text: key, at: now };
-      this.awakeUntil = now + this.settings.idleMs;
+      this.wake(now + this.settings.idleMs, "mensagem enviada");
       if (this.state.mode === "manual") this.stop();
+      this.set({ partial: "" });
       this.submit(text);
       if (this.capture !== capture) return;
     } else if (this.state.mode === "manual") {
       this.stop("Nenhuma fala reconhecida. Clique para falar e tente novamente.");
       return;
     }
-    capture.text = [];
-    capture.startedAt = capture.lastSound = capture.soundFrames = 0;
-    capture.closing = false;
+    this.reset(capture);
+    if (this.state.partial) this.set({ partial: "" });
     this.recognize(capture);
+  }
+
+  /** Real sound, awake, and nothing recognized, three times in a row: the local engine is struggling. Suggest, never switch. */
+  private noteMisses(capture: Capture, recognized: boolean) {
+    if (recognized) { this.emptyEnds = 0; return; }
+    if (!capture.heardSound || !this.awakeUntil || this.state.engine !== "local" || !this.speech) return;
+    this.emptyEnds++;
+    this.debug("fala sem transcrição no motor local:", this.emptyEnds);
+    if (this.emptyEnds >= 3 && !this.state.suggestBrowser) this.set({ suggestBrowser: true });
+  }
+
+  dismissSuggestion() {
+    this.emptyEnds = 0;
+    this.set({ suggestBrowser: false });
   }
 }
 
-export function browserVoiceInput(update: (state: InputState) => void, submit: (text: string) => void, authorizeHandsFree: () => void) {
+export const localMissesMessage = localMisses;
+
+export function browserVoiceInput(update: (state: InputState) => void, submit: (text: string) => void, authorizeHandsFree: () => void,
+  voice?: BargeVoice) {
   const browser = window as Window & { SpeechRecognition?: Speech; webkitSpeechRecognition?: Speech };
-  return new VoiceInput(browser.SpeechRecognition ?? browser.webkitSpeechRecognition, update, submit, authorizeHandsFree);
+  return new VoiceInput(browser.SpeechRecognition ?? browser.webkitSpeechRecognition, update, submit, authorizeHandsFree, voice);
 }

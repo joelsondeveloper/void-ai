@@ -58,10 +58,13 @@ test("semantic fixtures reach real registered tools without vocabulary gates", a
     const events = await run(text);
     assert.equal(events.some(e => e.type === "ui"), false);
   }
-  for (const text of ["Abra configurações.", "Modo workspace."]) {
+  // Changed in v2 (docs/audit-v2.md): a short imperative interface command is run by the host before the model,
+  // because real free models answered such requests in text or opened the wrong panel. This used to assert that
+  // even familiar phrases go through the decision model. A request the host does not recognize still does.
+  for (const [text, modelCalls] of [["Abra configurações.", 0], ["Modo workspace.", 0], ["Quero acessar meus ajustes.", 1]] as const) {
     const calls = prompts.length;
-    assert.ok((await run(text)).some(e => e.type === "ui"));
-    assert.equal(prompts.length, calls + 1, "even familiar phrases go through the decision model");
+    assert.ok((await run(text)).some(e => e.type === "ui"), text);
+    assert.equal(prompts.length, calls + modelCalls, text);
   }
   assert.match((await run("Quais agentes estão disponíveis?")).at(-1)?.text ?? "", /AgentRenderer/);
   await run("O que o AgentRenderer consegue fazer?");
@@ -274,4 +277,29 @@ test("the browser bootstrap plans a dashboard through the Renderer and tracks De
   assert.deepEqual(result.checkpoint.steps[0]?.action, ui?.action);
   assert.equal(app.components.catalog(sessionId)[0]?.version, 1, "only the reviewed artifact is published");
   assert.equal(app.conversations.turns(sessionId).at(-1)?.ui, 1);
+});
+
+// The requests of the v0.1 checklist, in the MOCK server as it ships: the host recognizes every plain one, text or
+// voice, with no model call. The mixed request goes to the model (in MOCK, the scripted one), which is covered with a
+// scripted tool-calling model in UiTools.test.ts.
+test("MOCK runtime: every plain workspace and panel request of the checklist reaches the interface, by text and by voice", async (t) => {
+  const app = createWebRuntime({ filename: ":memory:", mockDelay: 0 });
+  t.after(() => app.close());
+  const cases: [string, object][] = [
+    ["abre o workspace", { type: "switch_mode", mode: "workspace" }], ["abra o workspace", { type: "switch_mode", mode: "workspace" }],
+    ["workspace", { type: "switch_mode", mode: "workspace" }], ["modo workspace", { type: "switch_mode", mode: "workspace" }],
+    ["muda pro workspace", { type: "switch_mode", mode: "workspace" }], ["quero ver o workspace", { type: "switch_mode", mode: "workspace" }],
+    ["abre ai o worksapce pfv", { type: "switch_mode", mode: "workspace" }], ["me mostra as sessões", { type: "open_panel", panel: "sessions" }],
+    ["abre as configurações", { type: "open_panel", panel: "settings" }], ["abre o painel de uso", { type: "open_panel", panel: "usage" }],
+    ["fecha isso", { type: "close_current" }], ["volta pro modo foco", { type: "switch_mode", mode: "focus" }],
+  ];
+  for (const source of [undefined, "voice"] as const) {
+    for (const [message, action] of cases) {
+      const sessionId = `mock-${source ?? "text"}`;
+      const events: MainMessage[] = [];
+      await app.main.run({ sessionId, message, ...(source ? { source } : {}), context: { executionId: sessionId, permissions: app.permissions,
+        signal: new AbortController().signal, budgetLimit: 0, metadata: {} } }, (event) => { events.push(event); });
+      assert.deepEqual(events.find((event) => event.type === "ui")?.action, action, `${source ?? "texto"}: ${message}`);
+    }
+  }
 });

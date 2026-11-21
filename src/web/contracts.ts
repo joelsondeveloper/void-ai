@@ -4,6 +4,7 @@ import type { FailureCategory } from "../types/failure.js";
 import type { ModelRoutes, ServedModel } from "../types/model.js";
 
 import type { UiEvent } from "./ui-contracts.js";
+import type { ListeningConfig } from "./voice-listening.js";
 
 export type { Effort, Extension };
 export const efforts = ["auto", "low", "medium", "high", "max"] as const;
@@ -19,12 +20,14 @@ export interface Turn {
   failure: FailureCategory | null;
   failureDetail?: FailureDetail;
   model: string | null;
+  /** The research note this turn created or used; the reply's sources line opens it. */
+  research?: string;
 }
 export interface Notice {
   id: string;
   turnId: string;
   at: string;
-  type: "initial" | "progress" | "approval_required" | "action" | "generation_warning";
+  type: "initial" | "progress" | "approval_required" | "action" | "generation_warning" | "memory";
   text: string;
   executionId?: string;
   stepId?: string;
@@ -57,14 +60,18 @@ export interface Snapshot {
   executions: Execution[];
   notices: Notice[];
   ui?: UiEvent;
-  active: { turnId: string; executionId: string | null; draft?: string } | null;
+  /** speech: the first sentence of a spoken reply still being written, safe to speak ahead (MainAgent firstSpeakable). */
+  active: { turnId: string; executionId: string | null; draft?: string; speech?: string } | null;
 }
 export type ActionName = "pause" | "cancel" | "resume" | "approve";
 export interface ExecutionAction { action: ActionName; revision: string; extension?: Extension }
 export interface SendMessage { id: string; message: string; effort: Effort }
 export interface VoiceAvailability { enabled: boolean; issue: string | null }
+export type { ListeningConfig };
 export interface SystemInfo {
   voice: VoiceAvailability;
+  /** Microphone settings from the server environment (VOID_WAKE_WORDS, VOID_BARGE_IN, VOID_DEBUG_VOICE...). */
+  listening: ListeningConfig;
   mode: "MOCK" | "LIVE";
   available: boolean;
   issue: string | null;

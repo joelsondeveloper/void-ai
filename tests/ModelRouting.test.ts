@@ -15,7 +15,7 @@ import { SQLiteCheckpointStore } from "../src/governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../src/governance/ExecutionGovernance.js";
 import { resolveEffort } from "../src/governance/effort.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
-import { freeModelIds, liveModelRoutes, selectOpenRouterRoutes } from "../src/models/modelSelection.js";
+import { freeFallbackModels, freeModelIds, liveModelRoutes, researchFallbackModels, researchModel, selectOpenRouterRoutes } from "../src/models/modelSelection.js";
 import { freeOnlyAuthorization } from "../src/models/costAuthorization.js";
 import { OpenRouterFreeCatalog } from "../src/models/providers/OpenRouterFreeCatalog.js";
 import { OpenRouterProvider } from "../src/models/providers/OpenRouterProvider.js";
@@ -45,8 +45,9 @@ test("free routing follows each effort and auto resolves conservatively", () => 
     const routes = liveModelRoutes(level, {});
     assert.equal(routes.decision.model, general);
     assert.equal(routes.synthesis.model, freeModelIds.superVl);
-    assert.equal(routes["research-agent"]?.model, freeModelIds.ultra);
-    assert.deepEqual(routes["research-agent"]?.reasoning, { effort: "none" });
+    assert.equal(routes["research-agent"]?.model, freeModelIds.superVl);
+    // The researcher runs with reasoning off, as eval:research measured it (docs/research-model-eval.md).
+    assert.deepEqual(routes["research-agent"]?.reasoning, { enabled: false });
     assert.equal(routes["dev-agent"]?.model, freeModelIds.north);
     assert.equal(resolveEffort(level).limits.calls, calls);
   }
@@ -55,6 +56,30 @@ test("free routing follows each effort and auto resolves conservatively", () => 
   assert.deepEqual(auto.reasoning, { enabled: false });
   assert.equal(liveModelRoutes("low", { VOID_MAIN_REASONING_EFFORT_LOW: "default" }).decision.reasoning, undefined);
   assert.equal(liveModelRoutes("high", {}).decision.maxOutputTokens, undefined);
+  // The tool-calling conversation has its own default, chosen by measurement (docs/model-routing.md), with reasoning
+  // off as measured. The JSON coordinator keeps its model: Ultra does not accept response_format.
+  for (const level of ["low", "medium", "high", "max"] as const) {
+    assert.deepEqual(liveModelRoutes(level, {}).conversation, { providerId: "openrouter", model: freeModelIds.ultra, reasoning: { enabled: false } });
+  }
+  // VOID_MAIN_MODEL is the user's choice for the MainAgent and applies to both.
+  const chosen = liveModelRoutes("low", { VOID_MAIN_MODEL: freeModelIds.north });
+  assert.deepEqual([chosen.decision.model, chosen.conversation?.model], [freeModelIds.north, freeModelIds.north]);
+  assert.throws(() => liveModelRoutes("low", { VOID_MAIN_MODEL: "vendor/paid" }), /modelo :free/);
+});
+
+test("the researcher's measured chain: free, distinct, reasoning off, and sent as the request's own fallbacks", async () => {
+  assert.equal(researchModel, liveModelRoutes("low", {})["research-agent"]?.model);
+  assert.ok([researchModel, ...researchFallbackModels].every((model) => model.endsWith(":free")));
+  assert.equal(new Set([researchModel, ...researchFallbackModels]).size, 1 + researchFallbackModels.length);
+  for (const model of researchFallbackModels) {
+    assert.deepEqual(liveModelRoutes("low", { VOID_RESEARCH_MODEL: model })["research-agent"]?.reasoning, { enabled: false });
+  }
+  const requests: ModelRequest[] = [];
+  const router = new ModelRouter([{ id: "openrouter", async generate(request) { requests.push(request); return { model: request.model, content: "ok" }; } }]);
+  const agent = new ResearchAgent(router, { providerId: "openrouter", model: researchFallbackModels[0] }, { pages: { async fetch() { throw new Error("x"); } } });
+  await agent.execute({ id: "t", agentId: "research-agent", objective: "oi", status: "pending", createdAt: new Date(), updatedAt: new Date() },
+    { executionId: "e", permissions: new Set(), budgetLimit: 0, signal: AbortSignal.timeout(5_000), metadata: {} } as never);
+  assert.deepEqual(requests[0]?.fallbackModels, researchFallbackModels.slice(1));
 });
 
 test("per-role, per-effort overrides stay isolated and reject unsafe configuration", () => {
@@ -65,7 +90,7 @@ test("per-role, per-effort overrides stay isolated and reject unsafe configurati
   assert.equal(high["dev-agent"]?.maxOutputTokens, 2345);
   assert.equal(high.decision.model, freeModelIds.superVl);
   assert.equal(high.synthesis.model, "openrouter/free");
-  assert.equal(high["research-agent"]?.model, freeModelIds.ultra);
+  assert.equal(high["research-agent"]?.model, freeModelIds.superVl);
   assert.equal(liveModelRoutes("low", env)["dev-agent"]?.model, "vendor/general:free");
   assert.equal(liveModelRoutes("low", { VOID_RESEARCH_MODEL: freeModelIds.dots })["research-agent"]?.reasoning, undefined);
   assert.equal(liveModelRoutes("medium", { VOID_RESEARCH_REASONING_EFFORT: "default" })["research-agent"]?.reasoning, undefined);
@@ -339,4 +364,14 @@ test("free catalog requires explicitly optional reasoning before disabling it", 
     if (mandatory === false) await check;
     else await assert.rejects(check, /não confirmou o controle/);
   }
+});
+
+test("the fallback order follows the orchestrator evaluation and holds only free models", () => {
+  // docs/orchestrator-model-eval.md: Ultra first (the conversation default), Particle second, Super VL third.
+  assert.deepEqual([...freeFallbackModels], [freeModelIds.particle, freeModelIds.superVl, freeModelIds.dots]);
+  assert.ok(freeFallbackModels.every((model) => model.endsWith(":free")));
+  assert.equal(liveModelRoutes("low", {}).conversation?.model, freeModelIds.ultra);
+  assert.deepEqual(liveModelRoutes("low", {}).memory, { providerId: "openrouter", model: freeModelIds.ultra, reasoning: { enabled: false } });
+  assert.equal(liveModelRoutes("low", { VOID_MEMORY_MODEL: freeModelIds.north }).memory?.model, freeModelIds.north);
+  assert.throws(() => liveModelRoutes("low", { VOID_MEMORY_MODEL: "vendor/paid" }), /modelo :free/);
 });

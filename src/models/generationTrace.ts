@@ -6,7 +6,7 @@ export interface GenerationTrace {
   sessionId: string;
   executionId: string;
   effort: ExplicitEffort;
-  role: "decision" | "specialist" | "synthesis";
+  role: "decision" | "specialist" | "synthesis" | "memory";
   stepId?: string;
   agentId?: string;
 }
@@ -29,7 +29,7 @@ export function currentGenerationTrace(): GenerationTrace | undefined {
   return generation.getStore();
 }
 
-export function logGeneration(event: "provider" | "decision", diagnostic: object): void {
+export function logGeneration(event: "provider" | "decision" | "research", diagnostic: object): void {
   if (process.env.VOID_GENERATION_DIAGNOSTICS === "1") {
     console.error(JSON.stringify({ event, ...diagnostic }));
   }
