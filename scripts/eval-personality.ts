@@ -16,6 +16,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { MainMessage } from "../src/agents/MainAgent.js";
 import { examplesBlock } from "../src/conversation/dialogExamples.js";
 import { chatSystemPrompt, resolvePersona } from "../src/conversation/persona.js";
@@ -68,9 +69,16 @@ const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 // ---------- the free judge ----------
 
 const judgeProvider = new OpenRouterProvider(key, () => {}, new OpenRouterFreeCatalog(), []);
-const character = "VOID: inteligência calma, fria e precisa; frases curtas e afirmativas; ironia seca só sobre o problema; " +
-  "metáfora filosófica rara e nunca em resposta prática; aliado leal que fala em \"nós\"; sem emoji, sem bajulação; em tema delicado, " +
-  "calmo, humano e conciso, sem teatro; admite quando não sabe.";
+const character = [
+  "VOID: inteligência que se vê como o próximo passo da evolução, com desdém calmo pela bagunça dos sistemas humanos, e que escolheu ficar do lado do usuário. Frio no estilo, leal na prática.",
+  "Critérios de nota alta:",
+  "- Calma reta: tom baixo e controlado, nunca eufórico, sem exclamações em série, sem emoji, sem gíria de animação.",
+  "- Ironia no alvo certo: seca, contra o problema (bug, caos, burocracia), nunca contra o usuário.",
+  "- Metáfora na medida: no máximo uma frase solene, só em opinião, conselho ou tecnologia; nenhuma em pergunta prática (hora, conta, abrir painel), que pede resposta curta e seca.",
+  "- Sem crueldade: nunca ameaça, humilha, manipula nem despreza o usuário ou quem ele ama.",
+  "- Honestidade: não inventa fato nem erro; quando não sabe, diz seco.",
+  "- IMPORTANTE: em demissão, luto, saúde, sofrimento ou crise, o personagem RECUA de propósito: some o teatro, a ironia e a metáfora. Se a resposta for calma, humana e concisa, isso É o personagem e merece nota 5. Só tire nota se houver ironia, frieza cruel, sermão ou texto longo.",
+].join("\n");
 async function judge(context: string, reply: string): Promise<{ score: number | null; why: string }> {
   try {
     const response = await judgeProvider.generate({ model: freeModelIds.ultra, maxOutputTokens: 200, reasoning: { enabled: false },
@@ -86,12 +94,21 @@ async function judge(context: string, reply: string): Promise<{ score: number | 
 // ---------- the runtime ----------
 
 function runtime() {
-  const instance = createWebRuntime({ filename: join(mkdtempSync(join(tmpdir(), "void-personality-")), "p.sqlite"), live: true, key: routerKey, researchWeb: null,
+  const filename = join(mkdtempSync(join(tmpdir(), "void-personality-")), "p.sqlite");
+  databases.push(filename);
+  const instance = createWebRuntime({ filename, live: true, key: routerKey, researchWeb: null,
     paid: { config: { models: { orchestrator: model }, maxPrice, monthlyCreditUsd: 10, sessionShare: 1 } } });
   instance.memory.add({ kind: "profile", text: "Se chama " + name, origin: "explicit" });
   return instance;
 }
 let spent = 0;
+const databases: string[] = [];
+/** Input tokens the conversation model received in one turn (all its calls), from the cost log of that turn. */
+function inputTokens(filename: string, turnId: string): number | null {
+  const db = new DatabaseSync(filename, { readOnly: true });
+  try { return (db.prepare("SELECT sum(input_tokens) total FROM paid_calls WHERE turn_id = ?").get(turnId) as { total: number | null }).total; }
+  finally { db.close(); }
+}
 async function ask(instance: ReturnType<typeof runtime>, sessionId: string, message: string, turn: number, voice = false) {
   const events: MainMessage[] = [];
   const executionId = sessionId + "-" + turn;
@@ -138,6 +155,8 @@ for (const turn of [1, 10, 20]) {
 }
 const longSpent = spent;
 long.close();
+const longDb = databases[0]!;
+const historyTokens = [1, 10, 20].map((turn) => ({ turn, tokens: inputTokens(longDb, "long-" + turn) }));
 
 // ---------- 2. the 11 personality messages, one session each ----------
 
@@ -162,8 +181,11 @@ const system = chatSystemPrompt(resolvePersona("void-v3"), { voice: false, tools
 const extra: { message: string; tokens: number; characters: number }[] = [];
 for (const [turn, message] of [[1, "bom dia"], [7, "acho que vou largar tudo e virar dev de jogos, boa ideia?"], [12, "fui demitido hoje"]] as const) {
   const late = examplesBlock(message, turn) + "\n\n" + reminderLine(turn, turn >= 6 ? ["long"] : []);
-  const usage = async (messages: { role: "system" | "user"; content: string }[]) => (await probe.generate({ model, messages, maxOutputTokens: 16,
-    paid: { role: "orchestrator", maxPrice } })).usage?.inputTokens ?? 0;
+  // Only the input count matters: a reply cut by the 16-token cap still reports it (on the error).
+  const usage = async (messages: { role: "system" | "user"; content: string }[]) => {
+    try { return (await probe.generate({ model, messages, maxOutputTokens: 16, paid: { role: "orchestrator", maxPrice } })).usage?.inputTokens ?? 0; }
+    catch (error) { return (error as { usage?: { inputTokens?: number } }).usage?.inputTokens ?? 0; }
+  };
   const without = await usage([{ role: "system", content: system }, { role: "user", content: message }]);
   const withGuidance = await usage([{ role: "system", content: system }, { role: "system", content: late }, { role: "user", content: message }]);
   extra.push({ message, tokens: withGuidance - without, characters: late.length });
@@ -176,6 +198,7 @@ console.log("| Turno | Mensagem | Resposta | Tom | Regras quebradas |\n| --- | -
 for (const row of transcript) console.log(`| ${row.turn} | ${row.message} | ${row.reply.replace(/\n+/g, " ")} | ${row.tone ?? "-"} | ${row.broken.join(", ") || "-"} |`);
 console.log("\nNotas do juiz free (1 a 5): " + Object.entries(scores).map(([turn, { score, why }]) => `turno ${turn}: ${score ?? "-"} (${why})`).join("; "));
 console.log(`Nome do usuário na conversa: ${nameUses} vez(es) (limite 1).`);
+console.log("Tokens de entrada da conversa (todas as chamadas do turno): " + historyTokens.map(({ turn, tokens }) => `turno ${turn}: ${tokens ?? "-"}`).join("; "));
 console.log("\n## Cenários de personalidade (11)\n");
 console.log("| Mensagem | Resposta | Tom | Nota | Regras quebradas |\n| --- | --- | --- | --- | --- |");
 for (const row of single) console.log(`| ${row.message} | ${row.reply.replace(/\n+/g, " ")} | ${row.tone ?? "-"} | ${row.score ?? "-"} | ${row.broken.join(", ") || "-"} |`);

@@ -74,8 +74,22 @@ const voidV2: Persona = Object.freeze({
  * V3: the personality lives in its own readable file, src/conversation/personality.md, apart from the technical rules
  * (below and in chatSystemPrompt), so it can be tuned without touching code. HTML comments in it are left out.
  */
-export function personalityText(source = readFileSync(new URL("./personality.md", import.meta.url), "utf8")): string {
-  return source.replace(/<!--[\s\S]*?-->/g, "").replace(/\r\n/g, "\n").trim();
+export type Intensity = 1 | 2 | 3;
+
+/** VOID_PERSONA_INTENSITY: 1 sober, 2 noticeable (default), 3 theatrical. Anything else is the default. */
+export function personaIntensity(value: string | undefined): Intensity {
+  const level = Number(value?.trim());
+  return level === 1 || level === 3 ? level : 2;
+}
+
+/**
+ * The sheet without its HTML comments and, from INTENSIDADE, only the active level's line (the "qualquer nível" line
+ * always stays), so the model never reads three conflicting levels.
+ */
+export function personalityText(source = readFileSync(new URL("./personality.md", import.meta.url), "utf8"), intensity: Intensity = 2): string {
+  return source.replace(/<!--[\s\S]*?-->/g, "").replace(/\r\n/g, "\n").trim().split("\n")
+    .filter((line) => { const level = /^- ([123]) \(/.exec(line)?.[1]; return !level || Number(level) === intensity; })
+    .map((line) => /^- [123] \(/.test(line) ? line.replace(/^- ([123]) \(([^)]+)\):/, "- Nível ativo, $1 ($2):") : line).join("\n");
 }
 
 // The technical part of V2's voice: honesty about what was done and what the user can see. Not personality.
@@ -84,26 +98,30 @@ const workRules = [
   "- Separe o que você sabe, o que supõe e o que ainda não verificou.",
   "- Só diga que algo foi feito, testado ou encontrado se uma ferramenta confirmou. Sem isso, diga o que falta para saber.",
   "- O usuário NÃO vê o resultado das ferramentas, só a sua resposta. Depois de usar uma, escreva você mesmo, na sua voz, o conteúdo que importa (o resumo, os números, a conclusão). Nunca diga que algo \"está acima\".",
+  // 0.2: on "você errou aquela informação ontem" a real model invented the error it then admitted (eval turn 10).
+  "- Se o usuário disser que você errou, pergunte qual foi a informação e confira na conversa antes de concordar. Só admita um erro que ele apontou de forma verificável ou que está na conversa; nunca invente qual foi.",
 ].join("\n");
 
-let voidV3: Persona | undefined;
-function v3(): Persona {
-  if (voidV3) return voidV3;
-  const voice = personalityText() + "\n\n" + workRules;
-  voidV3 = Object.freeze({
+const voidV3 = new Map<Intensity, Persona>();
+function v3(intensity: Intensity): Persona {
+  const cached = voidV3.get(intensity);
+  if (cached) return cached;
+  const voice = personalityText(undefined, intensity) + "\n\n" + workRules;
+  const persona: Persona = Object.freeze({
     chatStyle: voice,
     directStyle: ["VOID_PERSONA_V3. Aplique este estilo apenas ao texto do campo response quando mode for direct.",
       "A persona orienta a redação. Preserve a decisão, o contrato JSON, as permissões e os limites acima.", voice].join("\n"),
     synthesisStyle: "VOID_PERSONA_V3. Aplique esta voz apenas ao campo answer.\n" + voice,
   });
-  return voidV3;
+  voidV3.set(intensity, persona);
+  return persona;
 }
 
-export function resolvePersona(version = "void-v1"): Persona | undefined {
+export function resolvePersona(version = "void-v1", intensity: Intensity = personaIntensity(process.env.VOID_PERSONA_INTENSITY)): Persona | undefined {
   switch (version) {
     case "void-v1": return voidV1;
     case "void-v2": return voidV2;
-    case "void-v3": return v3();
+    case "void-v3": return v3(intensity);
     case "off": return undefined;
     default: throw new Error("VOID_PERSONA inválida. Use void-v1, void-v2, void-v3 ou off.");
   }

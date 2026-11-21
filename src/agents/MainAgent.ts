@@ -12,7 +12,7 @@ import { memoryAgentInput, memoryAgentPrompt, parseMemoryOps, stageMemoryOps, ty
 import { asksToRemember, extractMemories, stageExtracted } from "../conversation/memoryExtractor.js";
 import { detectSecret } from "../conversation/secrets.js";
 import { memoryLimits, searchTerms, type MemoryStore } from "../conversation/MemoryStore.js";
-import { chatSystemPrompt, decisionMemoryPrompt, draftWithoutCalls, ignoreSentinel, memoryBlockFor, resolvePersona, withoutToolEcho,
+import { chatSystemPrompt, decisionMemoryPrompt, draftWithoutCalls, ignoreSentinel, memoryBlockFor, personaIntensity, resolvePersona, withoutToolEcho,
   type MemoryBlock } from "../conversation/persona.js";
 import { parseSynthesis, renderResults } from "../conversation/synthesis.js";
 import { draftWithoutTone, extractTone, type Tone } from "../conversation/tone.js";
@@ -105,6 +105,8 @@ export interface MainAgentOptions {
    * fixed rules, with no model call. Channels that talk to a real model turn it on.
    */
   memoryAgent?: boolean;
+  /** VOID_PERSONA_INTENSITY: 1 sober, 2 noticeable (default), 3 theatrical. Only void-v3. */
+  personaIntensity?: 1 | 2 | 3;
   /** The paid-quota notice raised during a turn (PaidRoutingProvider), drained once by the turn that hit it. */
   quotaNotice?: (executionId: string) => string | undefined;
   componentCatalog?: (sessionId: string) => { key: string; title: string; version: number }[];
@@ -301,7 +303,7 @@ export class MainAgent {
     this.options = { ...options };
     this.mode = conversationMode(options.conversationMode ?? process.env.VOID_CONVERSATION_MODE);
     const personaVersion = options.persona ?? process.env.VOID_PERSONA ?? (this.mode === "tools" ? "void-v3" : "void-v1");
-    this.persona = resolvePersona(personaVersion);
+    this.persona = resolvePersona(personaVersion, personaIntensity(options.personaIntensity?.toString() ?? process.env.VOID_PERSONA_INTENSITY));
     this.layered = personaVersion === "void-v3";
     this.maxTokens = options.maxOutputTokens ?? 1600;
     this.historyTurns = options.historyTurns ?? (this.mode === "tools" ? 10 : 4);
@@ -615,7 +617,7 @@ export class MainAgent {
     try { userName = memory ? userNameFrom(memory.list("profile")) : undefined; } catch { this.issue("memory"); }
     const style: StyleContext = { voice, userName,
       nameUsed: !!userName && replies.some((reply) => new RegExp("(?<![\\p{L}])" + userName + "(?![\\p{L}])", "iu").test(reply)),
-      allowLong: asksForDetail(message) };
+      allowLong: asksForDetail(message), previous: replies.at(-1) };
     const lateGuidance = examplesBlock(message, turnNumber) + "\n\n" + reminderLine(turnNumber, this.styleDrift.get(input.sessionId) ?? []);
     this.styleDrift.delete(input.sessionId);
     // remember only accepts what the user said, so it is grounded in the user's own messages of this conversation.

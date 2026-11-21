@@ -3,7 +3,9 @@
  * usuário repetido, resposta longa demais, exclamações em série. Quando uma trava age, o desvio vira o lembrete do
  * turno seguinte, uma linha específica perto do fim do prompt.
  */
-export type Drift = "emoji" | "name" | "long" | "exclamations";
+import { exampleReplies } from "./dialogExamples.js";
+
+export type Drift = "emoji" | "name" | "long" | "exclamations" | "copy" | "repeat";
 
 export interface StyleContext {
   voice: boolean;
@@ -13,6 +15,8 @@ export interface StyleContext {
   nameUsed: boolean;
   /** Research, code or an explicit request for detail: no length cut. */
   allowLong: boolean;
+  /** The previous reply of this conversation, for the repetition check. */
+  previous?: string | undefined;
 }
 
 export const lengthLimits = Object.freeze({ text: 110, voice: 45 });
@@ -69,7 +73,30 @@ export function guardStyle(reply: string, context: StyleContext): { text: string
     const short = cut(text, context.voice ? lengthLimits.voice : lengthLimits.text);
     if (short !== text) { drift.push("long"); text = short; }
   }
+  // Detect only: the text stays, the next turn's reminder asks to vary.
+  if (copiesExample(text)) drift.push("copy");
+  if (context.previous && repeats(text, context.previous)) drift.push("repeat");
   return { text, drift };
+}
+
+const tokens = (text: string) => text.toLocaleLowerCase("pt-BR").replace(/[^\p{L}\p{N}\s]+/gu, " ").split(/\s+/).filter(Boolean);
+/** How many words in a row a reply must share with an example to count as a copy. */
+export const copyRun = 6;
+const grams = (words: readonly string[], n: number) => words.length < n ? [] : words.slice(0, words.length - n + 1).map((_, i) => words.slice(i, i + n).join(" "));
+const exampleGrams = new Set(exampleReplies.flatMap((reply) => grams(tokens(reply), copyRun)));
+
+/** Six or more words in a row taken from an example of the bank. */
+export const copiesExample = (reply: string) => grams(tokens(reply), copyRun).some((gram) => exampleGrams.has(gram));
+
+const sentencesOf = (text: string) => text.split(/(?<=[.!?…])\s+/).map((sentence) => tokens(sentence).join(" ")).filter(Boolean);
+
+/** The same opening ("Sinto muito", "Entendo") or the same closing line as the previous reply. */
+export function repeats(reply: string, previous: string): boolean {
+  const now = tokens(reply), before = tokens(previous);
+  if (now.length < 3 || before.length < 3) return false;
+  if (now.slice(0, 2).join(" ") === before.slice(0, 2).join(" ")) return true;
+  const last = sentencesOf(reply).at(-1), lastBefore = sentencesOf(previous).at(-1);
+  return !!last && last === lastBefore && last.split(" ").length >= 3;
 }
 
 const driftLines: Record<Drift, string> = {
@@ -77,6 +104,8 @@ const driftLines: Record<Drift, string> = {
   emoji: "sem emoji",
   exclamations: "exclamações demais; afirme com calma",
   name: "o nome do usuário já foi usado nesta conversa; não repita",
+  copy: "a última resposta copiou um exemplo; use o estilo com palavras suas",
+  repeat: "a última resposta abriu ou fechou igual à anterior; varie a abertura e a assinatura",
 };
 
 /** Camada 3: one specific line near the end of the prompt, adjusted to the drift from turn 6 or after a guard acted. */

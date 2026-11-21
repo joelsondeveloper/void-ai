@@ -79,17 +79,18 @@ test("a conversation turn is free text: no JSON envelope, the v3 personality, an
   assert.equal(request?.toolChoice, "auto");
   const system = request?.messages[0]?.content ?? "";
   // v3 (0.2): the personality file (src/conversation/personality.md) opens the prompt, without its HTML comments.
-  assert.match(system, /^Você é o VOID\.\n\nQuem você é:/);
+  assert.match(system, /^Você é o VOID\. Esta é a sua ficha\.[\s\S]*\nESSÊNCIA\n/);
   // Layers 2 and 3: the situation's examples and the reminder come after the history, right before the message.
   const late = request?.messages.at(-2);
   assert.equal(late?.role, "system");
-  assert.match(late?.content ?? "", /^Exemplos da sua voz[\s\S]*Usuário: (?:bom dia|oi void|e aí, tudo certo\?)[\s\S]*Lembrete: /);
+  assert.match(late?.content ?? "", /^Exemplos de ESTILO, não de texto[\s\S]*Usuário: (?:bom dia|oi void|e aí, tudo certo\?|boa noite|olá)[\s\S]*Lembrete: /);
   assert.doesNotMatch(system, /<!--/);
   // 0.2: every paid candidate answered code reviews itself; the rule says when to delegate.
   assert.match(system, /revisar, depurar ou escrever código .*chame ask_dev com o código inteiro/);
   assert.match(system, /pedir para pesquisar, procurar ou buscar .*chame ask_research, mesmo que o assunto seja estável/);
   assert.match(system, /Comece toda resposta com o tom dela entre colchetes: \[tom:neutro\], \[tom:calmo\], \[tom:animado\], \[tom:serio\]/);
-  assert.doesNotMatch(system, /VOID_DECISION|mode|JSON/);
+  // \bmode\b: the JSON envelope's field, not "moderação" in the character sheet.
+  assert.doesNotMatch(system, /VOID_DECISION|\bmode\b|JSON/);
   assert.deepEqual(conversations.history("s", 1).map(({ content }) => content), ["bom dia", reply]);
 });
 
