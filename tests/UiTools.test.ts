@@ -292,6 +292,34 @@ test("no retry when the model acted, when the message is not an interface reques
   assert.equal(plain.requests.length, 1);
 });
 
+// ---------- Mixed turns (CHANGELOG 0.1, item 10): an action plus content is a conversation turn ----------
+
+test("a mixed turn (interface action plus content) is a conversation turn: shown and spoken, not hidden as interface", async (t) => {
+  const { ask, conversations } = fixture(t, (request) => hasResult(request)
+    ? { content: "Abri o workspace. Agora são 14h32." } : { toolCalls: [call("ui_switchMode", { mode: "workspace" })] });
+  const messages = await ask("abre o workspace e me diz que horas são");
+  assert.deepEqual(messages.find(({ type }) => type === "ui"),
+    { type: "ui", text: "Modo Workspace ativado.", action: { type: "switch_mode", mode: "workspace" } });
+  const turn = conversations.turns("s").at(-1);
+  assert.equal(turn?.response, "Abri o workspace. Agora são 14h32.");
+  assert.equal(turn?.ui, 0, "content beyond the confirmation keeps the turn in the chat and in the voice");
+  for (const reply of ["Abri o workspace e agora são 14h32.", "Pronto! São 14h32.", "Workspace aberto. Quer que eu abra as sessões também?"]) {
+    const mixed = fixture(t, (request) => hasResult(request)
+      ? { content: reply } : { toolCalls: [call("ui_switchMode", { mode: "workspace" })] });
+    await mixed.ask("abre o workspace e me diz que horas são");
+    assert.equal(mixed.conversations.turns("s").at(-1)?.ui, 0, reply);
+  }
+});
+
+test("a turn whose reply only confirms the action stays an interface turn", async (t) => {
+  for (const reply of ["Pronto.", "Abri o workspace.", "Pronto, abri o workspace pra você!", "Modo Workspace ativado.", "Claro! Workspace aberto."]) {
+    const { ask, conversations } = fixture(t, (request) => hasResult(request)
+      ? { content: reply } : { toolCalls: [call("ui_switchMode", { mode: "workspace" })] });
+    await ask("abre o workspace");
+    assert.equal(conversations.turns("s").at(-1)?.ui, 1, JSON.stringify(reply));
+  }
+});
+
 // ---------- ui.voiceSleep: ending continuous listening, decided by the model, never by fixed words ----------
 
 test("ui_voiceSleep is offered with an empty schema, a Portuguese summary and the persona line about when to use it", async (t) => {
