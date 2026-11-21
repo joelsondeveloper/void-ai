@@ -63,6 +63,23 @@ test("a paid request skips the free-price check, caps the price, asks for usage 
   assert.equal(events[0]?.cachedTokens, 1000);
 });
 
+test("prompt caching: a paid Anthropic call marks the system prompt; other models and free calls send it as is", async (t) => {
+  const bodies: { messages: { role: string; content: unknown }[] }[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)));
+    return Response.json({ model: "m", choices: [{ finish_reason: "stop", message: { content: "Oi." } }], usage: { prompt_tokens: 1, completion_tokens: 1, cost: 0 } });
+  });
+  const provider = new OpenRouterProvider("k");
+  const messages = [{ role: "system" as const, content: "regras" }, { role: "user" as const, content: "oi" }];
+  const maxPrice = { prompt: 0.5, completion: 4 };
+  await provider.generate({ model: "anthropic/claude-haiku-5.5", messages, paid: { role: "orchestrator", maxPrice } });
+  await provider.generate({ model: "openai/gpt-6-luna", messages, paid: { role: "orchestrator", maxPrice } });
+  await provider.generate({ model: "anthropic/claude-haiku-5.5", messages });
+  assert.deepEqual(bodies[0]?.messages[0], { role: "system", content: [{ type: "text", text: "regras", cache_control: { type: "ephemeral" } }] });
+  assert.deepEqual(bodies[1]?.messages[0], { role: "system", content: "regras" });
+  assert.deepEqual(bodies[2]?.messages[0], { role: "system", content: "regras" });
+});
+
 // ---------- The web runtime: real wiring, fake /key, fake clock, a scripted OpenRouter ----------
 
 function liveRuntime(t: TestContext, config: PaidModelConfig, credit: KeyCredit, cost = 0.01) {

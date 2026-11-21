@@ -134,7 +134,10 @@ function collectApiError(value: unknown, diagnostic: OpenRouterDiagnostic): stri
   return details.join(", ") || "API error without a recognized code";
 }
 
-const toolNamePattern = /^[a-zA-Z0-9_-]{1,64}$/;
+/** Providers whose prompt cache needs an explicit cache_control breakpoint (OpenRouter prompt caching). */
+const explicitCache = (model: string) => model.startsWith("anthropic/");
+
+const toolNamePattern =/^[a-zA-Z0-9_-]{1,64}$/;
 const maxToolCalls = 8;
 const maxToolArguments = 32_000;
 
@@ -379,7 +382,11 @@ export class OpenRouterProvider implements ModelProvider {
             ...(message.toolCalls ? { tool_calls: message.toolCalls.map(({ id, name, arguments: args }) =>
               ({ id, type: "function", function: { name, arguments: args } })) } : {}),
             ...(message.toolCallId ? { tool_call_id: message.toolCallId } : {}),
-          } : message),
+          } : paid && message.role === "system" && explicitCache(request.model)
+            // Prompt caching: the system prompt is the stable prefix of every turn. Anthropic needs an explicit
+            // breakpoint; OpenAI, DeepSeek, Gemini and the others cache a repeated prefix on their own.
+            ? { role: "system", content: [{ type: "text", text: message.content, cache_control: { type: "ephemeral" } }] }
+            : message),
           max_tokens: maxOutputTokens,
           ...(tools ? {
             tools: tools.map(({ name, description, parameters }) => ({ type: "function", function: { name, description, parameters } })),
