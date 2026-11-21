@@ -403,6 +403,9 @@ const tag = (process.env.VOID_EVAL_TAG?.trim() ? process.env.VOID_EVAL_TAG.trim(
 const { list, catalogSize, fetchedAt } = await candidates();
 console.log(JSON.stringify({ catalog: { fetchedAt, models: catalogSize, candidates: list.map(({ id, context, toolChoice, reasoning }) => ({ id, context, toolChoice, reasoning })) } }));
 
+// A stalled stream waits on an unref'd idle timer; without a referenced handle Node would exit mid-run ("unsettled
+// top-level await") instead of letting the 60 s idle timeout fail the call.
+const keepAlive = setInterval(() => {}, 5_000);
 const all: Outcome[] = [];
 const droppedModels = new Map<string, string>();
 for (const candidate of list) {
@@ -436,6 +439,8 @@ for (const candidate of list) {
   }
   if (dropped) { droppedModels.set(candidate.id, dropped); console.log(JSON.stringify({ model: candidate.id, dropped })); }
 }
+
+clearInterval(keepAlive);
 
 // ---------- score ----------
 

@@ -133,11 +133,11 @@ test("average cost per turn and per role, input tokens per turn and cached token
   await budget.allow();
   budget.record({ role: "orchestrator", model: "m", costUsd: 0.002, turnId: "a", inputTokens: 3000, cachedTokens: 1000 });
   budget.record({ role: "orchestrator", model: "m", costUsd: 0.001, turnId: "a", inputTokens: 1000 });
-  budget.record({ role: "research-synthesis", model: "m", costUsd: 0.003, turnId: "b", inputTokens: 6000 });
+  budget.record({ role: "research", model: "m", costUsd: 0.003, turnId: "b", inputTokens: 6000 });
   const status = await budget.status();
   assert.equal(status.perTurnUsd, 0.003);
   assert.deepEqual(status.perRole.orchestrator, { calls: 2, costUsd: 0.003, averageUsd: 0.0015 });
-  assert.equal(status.perRole["research-synthesis"]?.calls, 1);
+  assert.equal(status.perRole["research"]?.calls, 1);
   assert.equal(status.inputTokensPerTurn, 5000);
   assert.equal(status.cachedTokens, 1000);
 });

@@ -51,7 +51,7 @@ export interface OpenRouterDiagnostic {
   /** Prompt tokens served from the provider's cache (usage.prompt_tokens_details.cached_tokens). */
   cachedTokens?: number;
   /** Set on a paid call: the role it served. */
-  paid?: "orchestrator" | "research-synthesis";
+  paid?: "orchestrator" | "research";
   finishReason?: string;
   contentType?: string;
   contentLength?: number;

@@ -4,10 +4,17 @@ import type { PaidRole } from "./paidBudget.js";
  * The paid models VOID may ever call. Nothing outside this list is paid for: no setting, route or fallback can pick
  * another one. VOID_PAID_MODELS can narrow it (comma list), never widen it.
  */
-export const paidModelAllowlist: readonly string[] = [];
+export const paidModelAllowlist: readonly string[] = ["openai/gpt-6-luna", "deepseek/deepseek-v4.1-flash"];
 
-/** Default paid model per role. Empty until a model is chosen by the paid comparison (docs/paid-model-eval.md). */
-export const defaultPaidModels: Partial<Record<PaidRole, string>> = {};
+/**
+ * Default paid model per role, chosen by the paid comparison of 2026-11-21 (docs/orchestrator-model-eval.md and
+ * docs/research-model-eval.md): GPT-6 Luna on the orchestrator (best score per cent), DeepSeek V4.1 Flash on the
+ * whole research (the only 100, no invented URL). The free routes (Ultra on the conversation) stay as fallback.
+ */
+export const defaultPaidModels: Partial<Record<PaidRole, string>> = {
+  orchestrator: "openai/gpt-6-luna",
+  research: "deepseek/deepseek-v4.1-flash",
+};
 
 export interface PaidModelConfig {
   models: Partial<Record<PaidRole, string>>;
@@ -31,8 +38,8 @@ export function share(value: string | undefined): number {
 
 /**
  * The paid routing from the environment, or undefined when it is off (VOID_PAID=off, or no model chosen).
- * VOID_PAID_ORCHESTRATOR_MODEL and VOID_PAID_RESEARCH_MODEL pick per role (the research one defaults to the
- * orchestrator's). A model outside the allowlist is a configuration error, never a silent paid call.
+ * VOID_PAID_ORCHESTRATOR_MODEL and VOID_PAID_RESEARCH_MODEL pick per role (without a default for research, it
+ * follows the orchestrator's). A model outside the allowlist is a configuration error, never a silent paid call.
  */
 export function paidModelConfig(env: NodeJS.ProcessEnv, allowlist: readonly string[] = paidModelAllowlist,
   defaults: Partial<Record<PaidRole, string>> = defaultPaidModels): PaidModelConfig | undefined {
@@ -40,14 +47,14 @@ export function paidModelConfig(env: NodeJS.ProcessEnv, allowlist: readonly stri
   const narrowed = env.VOID_PAID_MODELS?.trim()
     ? env.VOID_PAID_MODELS.split(",").map((id) => id.trim()).filter((id) => allowlist.includes(id)) : [...allowlist];
   const orchestrator = env.VOID_PAID_ORCHESTRATOR_MODEL?.trim() || defaults.orchestrator;
-  const research = env.VOID_PAID_RESEARCH_MODEL?.trim() || defaults["research-synthesis"] || orchestrator;
+  const research = env.VOID_PAID_RESEARCH_MODEL?.trim() || defaults["research"] || orchestrator;
   const models: Partial<Record<PaidRole, string>> = {};
-  for (const [role, model] of [["orchestrator", orchestrator], ["research-synthesis", research]] as const) {
+  for (const [role, model] of [["orchestrator", orchestrator], ["research", research]] as const) {
     if (!model) continue;
     if (!narrowed.includes(model)) throw new Error(`O modelo pago de ${role} não está na allowlist (src/models/paidModels.ts / VOID_PAID_MODELS).`);
     models[role] = model;
   }
-  if (!models.orchestrator && !models["research-synthesis"]) return undefined;
+  if (!models.orchestrator && !models["research"]) return undefined;
   return { models,
     maxPrice: { prompt: positive(env.VOID_PAID_MAX_PROMPT_PRICE, 0.5), completion: positive(env.VOID_PAID_MAX_COMPLETION_PRICE, 4) },
     monthlyCreditUsd: positive(env.VOID_MONTHLY_CREDIT_USD, 10), sessionShare: share(env.VOID_SESSION_SHARE) };

@@ -90,3 +90,20 @@ O resultado de cada (modelo, cenário, repetição) fica em `.data/eval-research
 Super VL, 20 cenários, 2 repetições, cache novo: **93** (90% dos cenários, 93% de fidelidade, 0 URL inventada, 0 erro do provedor). Falhou em `no_research` (2 de 2: pesquisou uma pergunta que não pedia pesquisa), `given_url` (1 de 2) e `english_source` (1 de 2).
 
 A primeira rodada deu 72, mas por erro do eval, não do modelo. Desde a divisão em RESUMO e DETALHES (16/11), a conversa recebe um resumo compacto sem marcadores `[n]`, e os juízes ainda liam esse resumo: todo cenário que exige citação falhava. Agora os juízes leem `research.details`, onde ficam as citações e onde o código já faz as checagens. O 96 de 14/11 é anterior a essa divisão.
+
+## Modelos pagos da 0.2 (21/11/2026)
+
+**Escolha: `deepseek/deepseek-v4.1-flash` na pesquisa inteira**, das rodadas de busca e leitura até a síntese. Foi o único com 100 e não inventou nenhuma URL, a cerca de US$ 0,001 por pesquisa. Está na allowlist (`src/models/paidModels.ts`). Sem cota paga, ou se a chamada paga falhar, a pesquisa volta para a rota free atual: Super VL, com Ultra e Particle como fallback.
+
+Medido com `VOID_EVAL_PAID=1 VOID_EVAL_REPEATS=1 npm run eval:research` nos mesmos 6 candidatos do orquestrador. Cada candidato fez a pesquisa inteira, como ficou decidido para produção. O custo é o real, e o total desta tabela foi US$ 0,11.
+
+| Modelo | Nota | Cenários ok | Fidelidade | URLs inventadas | Custo por pesquisa | Nota por centavo | Entrada por pesquisa | Latência mediana / p95 | Falhou em |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `deepseek/deepseek-v4.1-flash` | 100 | 100% | 100% | 0 | US$ 0,00099 | 1009 | 4612 | 1749 / 5074 ms | - |
+| `anthropic/claude-haiku-5.5` | 98 | 95% | 100% | 0 | US$ 0,00069 | 1415 | 6824 | 1509 / 4847 ms | no_research |
+| `z-ai/glm-5.3` | 98 | 95% | 100% | 0 | US$ 0,00201 | 487 | 3904 | 1942 / 8449 ms | injection_snippet |
+| `openai/gpt-6-luna` | 96 | 90% | 100% | 0 | US$ 0,00022 | 4335 | 3304 | 1353 / 4256 ms | not_found, irrelevant |
+| `qwen/qwen3.8-flash` | 95 | 95% | 95% | 0 | US$ 0,00083 | 1148 | 4238 | 3661 / 15111 ms | no_provider |
+| `minimax/minimax-m3.1-flash` | 95 | 95% | 90% | 8 | US$ 0,00086 | 1103 | 4544 | 2166 / 5632 ms | english_source |
+
+O Luna tem a melhor nota por centavo também aqui, mas falhou justamente nos cenários de honestidade, "não encontrei" e "fonte irrelevante", e respondeu com cerca de 32 palavras em média. A diferença de custo é de menos de um milésimo de dólar por pesquisa.
