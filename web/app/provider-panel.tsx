@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ProviderDashboard, ProviderModel, ProviderReport, ProviderTotals, Quota, QuotaStatus } from "../../src/web/provider-contracts";
+import type { PaidUsage, ProviderDashboard, ProviderModel, ProviderReport, ProviderTotals, Quota, QuotaStatus } from "../../src/web/provider-contracts";
 
 const labels = { normal: "Normal", near: "Perto do limite", exhausted: "Esgotado", unknown: "Desconhecido" };
 const windows: Record<string, string> = { daily: "Diária (UTC)", weekly: "Semanal (UTC)", monthly: "Mensal (UTC)",
@@ -18,6 +18,38 @@ const date = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "
 const count = (value: number | null) => value === null ? "—" : numbers.format(value);
 const time = (value: number | null) => value === null ? "—" : date.format(value);
 const money = (amount: number, currency: string) => currency + " " + numbers.format(amount);
+
+const usd = (value: number | null | undefined) => value == null ? "—" : "US$ " + value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: value < 0.1 ? 4 : 2 });
+const clock = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
+const roleLabels: Record<string, string> = { orchestrator: "Conversa", research: "Pesquisa" };
+
+function PaidWindow({ title, window, renews }: { title: string; window: PaidUsage["session"]; renews: (at: number) => string }) {
+  const percent = window && window.budgetUsd > 0 ? Math.min(100, Math.round(window.spentUsd / window.budgetUsd * 100)) : null;
+  return <div className="quota-line">
+    <div><strong>{title}</strong><span className="quota-status" data-quota={percent === null ? "unknown" : percent >= 100 ? "exhausted" : percent >= 80 ? "near" : "normal"}>
+      {percent === null ? "Não iniciada" : percent + "% usada"}</span></div>
+    {window && <progress aria-label={title} max={100} value={percent ?? 0}/>}
+    <p className="muted">{window ? usd(window.spentUsd) + " de " + usd(window.budgetUsd) + " · " + renews(window.endsAt) : "Começa na primeira resposta com modelo pago."}</p>
+  </div>;
+}
+
+/** Paid models: session (5 h), moving week and the month's credit. Past a quota, VOID answers with the free models. */
+function PaidQuotas({ paid }: { paid: PaidUsage }) {
+  const models = Object.entries(paid.models);
+  return <article className="provider-card" aria-label="Modelos pagos">
+    <h3>Modelos pagos</h3>
+    <p className="muted">{models.map(([role, model]) => (roleLabels[role] ?? role) + ": " + model).join(" · ")}</p>
+    <div className="provider-grid">
+      <PaidWindow title="Sessão (5 h)" window={paid.session} renews={(at) => "renova às " + clock.format(at)}/>
+      <PaidWindow title="Semana" window={paid.week} renews={(at) => "renova em " + date.format(at)}/>
+    </div>
+    {paid.month && <p>Saldo do mês: <strong>{usd(paid.month.remainingUsd)}</strong> de {usd(paid.month.limitUsd)} · renova em {date.format(paid.month.resetsAt)}
+      {paid.month.source === "fallback" ? " (teto VOID_MONTHLY_CREDIT_USD; a chave não tem limite)" : ""}</p>}
+    <p className="muted">Custo médio por turno: {usd(paid.perTurnUsd)}{Object.entries(paid.perRole).map(([role, value]) =>
+      " · " + (roleLabels[role] ?? role) + ": " + usd(value?.averageUsd) + " por chamada (" + value?.calls + ")").join("")}</p>
+    {paid.inputTokensPerTurn !== null && <p className="technical">Entrada média por turno: {count(paid.inputTokensPerTurn)} tokens · em cache: {count(paid.cachedTokens)}.</p>}
+  </article>;
+}
 
 function Status({ value }: { value: QuotaStatus }) {
   return <span className="quota-status" data-quota={value}>{labels[value]}</span>;
@@ -156,6 +188,7 @@ export function ProviderPanel() {
       {loading && <p className="muted" role="status">{data ? "Consultando provedores…" : "Carregando uso local…"}</p>}
       {error && <p className="provider-event" role="alert">{error}</p>}
       {data && <>
+        {data.paid && <PaidQuotas paid={data.paid}/>}
         <div className="provider-grid">{data.providers.map((report) => <Provider key={report.provider} report={report}/>)}</div>
         <article className="provider-card" aria-label="Limites internos de voz">
           <h3>Limites internos de voz</h3>

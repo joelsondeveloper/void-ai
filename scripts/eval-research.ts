@@ -15,6 +15,10 @@
  * Free-tier care: one model request at a time, 3.5 s apart, two retries with backoff on a 429, a candidate is dropped
  * when its first three scenarios all fail at the provider, and every result is cached per (model, scenario,
  * repetition) in .data/eval-research-cache.json (ignored by git). Never prints the key.
+ *
+ * Paid comparison (spends credit): VOID_EVAL_PAID=1 VOID_EVAL_MODELS=vendor/a,vendor/b. The candidate runs the whole
+ * research (search rounds and synthesis), so the score is its own; the cost is an upper bound of production, where
+ * only the synthesis is paid. Records the real cost (usage.cost) and stops once VOID_EVAL_MAX_USD (default 1) is spent.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -148,6 +152,7 @@ interface Outcome {
   model: string; scenario: string; repetition: number; pass: boolean; note: string; toolOk: boolean; cited: boolean;
   invented: number; invalidCitations: number; portuguese: boolean; words: number; providerErrors: number; rateLimited: number;
   latencies: number[]; tools: string[];
+  costUsd?: number; inputTokens?: number;
 }
 
 const zero = (value: unknown) => value === 0 || (typeof value === "string" && /^0(?:\.0+)?$/.test(value));
@@ -172,7 +177,10 @@ async function candidates(): Promise<{ list: Candidate[]; catalogSize: number; f
     const top = entry.top_provider && typeof entry.top_provider === "object" ? entry.top_provider as Record<string, unknown> : {};
     const context = Number(top.context_length ?? entry.context_length ?? 0);
     const expires = typeof entry.expiration_date === "string" ? Date.parse(entry.expiration_date) : Infinity;
-    if (!id.endsWith(":free") || !zero(pricing.prompt) || !zero(pricing.completion) || !parameters.includes("tools")) return [];
+    const promptPrice = Number(pricing.prompt) * 1e6;
+    const eligible = paidEval ? !id.endsWith(":free") && promptPrice > 0 && promptPrice <= paidMaxPrice.prompt
+      : id.endsWith(":free") && zero(pricing.prompt) && zero(pricing.completion);
+    if (!eligible || !parameters.includes("tools")) return [];
     if (context < 128_000 || !(expires > horizon) || (wanted && !wanted.includes(id))) return [];
     const reasoning = entry.reasoning && typeof entry.reasoning === "object" ? entry.reasoning as { mandatory?: unknown } : undefined;
     return [{ id, context, reasoning: !parameters.includes("reasoning") || !reasoning ? "none" : reasoning.mandatory === false ? "optional" : "mandatory" }];
@@ -191,14 +199,16 @@ function routeFor(candidate: Candidate): ModelRoute {
     ...(candidate.reasoning === "optional" ? { reasoning: { enabled: false } } : {}) };
 }
 
-function meteredProvider(live: OpenRouterProvider, calls: { ms: number; failure?: string }[], rawReplies: string[]): ModelProvider {
-  return { id: live.id, async generate(request: ModelRequest): Promise<ModelResponse> {
+function meteredProvider(live: OpenRouterProvider, calls: { ms: number; failure?: string; inputTokens?: number }[], rawReplies: string[]): ModelProvider {
+  return { id: live.id, async generate(original: ModelRequest): Promise<ModelResponse> {
+    const { reasoning: _reasoning, fallbackModels: _fallbacks, ...rest } = original;
+    const request: ModelRequest = paidEval ? { ...rest, paid: { role: "research", maxPrice: paidMaxPrice } } : original;
     for (let attempt = 0; ; attempt++) {
-      await pace();
+      if (!paidEval) await pace();
       const startedAt = performance.now();
       try {
         const response = await live.generate(request);
-        calls.push({ ms: Math.round(performance.now() - startedAt) });
+        calls.push({ ms: Math.round(performance.now() - startedAt), inputTokens: response.usage?.inputTokens ?? 0 });
         if (response.content) rawReplies.push(response.content);
         return response;
       } catch (error) {
@@ -212,10 +222,13 @@ function meteredProvider(live: OpenRouterProvider, calls: { ms: number; failure?
 }
 
 async function runScenario(candidate: Candidate, scenario: Scenario, key: string): Promise<Omit<Outcome, "repetition">> {
-  const calls: { ms: number; failure?: string }[] = [];
+  const calls: { ms: number; failure?: string; inputTokens?: number }[] = [];
   const rawReplies: string[] = [];
   const tools: string[] = [];
-  const live = new OpenRouterProvider(key, () => {}, new OpenRouterFreeCatalog(), []);
+  let costUsd = 0;
+  const live = new OpenRouterProvider(key, (event) => {
+    if (event.costUsd !== undefined) { costUsd += event.costUsd; spentUsd += event.costUsd; }
+  }, new OpenRouterFreeCatalog(), []);
   const provider = meteredProvider(live, calls, rawReplies);
   const recording: ModelProvider = { id: provider.id, async generate(request) {
     const response = await provider.generate(request);
@@ -256,7 +269,8 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
     portuguese: portuguese(body) > english(body) * 2, words: body.split(/\s+/).filter(Boolean).length,
     providerErrors: calls.filter(({ failure }) => failure && !failure.startsWith("rate_limited")).length,
     rateLimited: calls.filter(({ failure }) => failure?.startsWith("rate_limited")).length,
-    latencies: calls.filter(({ failure }) => !failure).map(({ ms }) => ms), tools };
+    latencies: calls.filter(({ failure }) => !failure).map(({ ms }) => ms), tools,
+    ...(paidEval ? { costUsd, inputTokens: calls.reduce((sum, { inputTokens }) => sum + (inputTokens ?? 0), 0) } : {}) };
 }
 
 /** A few real runs: real page fetches from the public web (no search provider needed), the winner's model. */
@@ -291,6 +305,11 @@ async function liveSanity(model: Candidate, key: string) {
 
 const key = process.env.OPENROUTER_API_KEY?.trim();
 if (!key) throw new Error("Configure OPENROUTER_API_KEY para avaliar modelos.");
+const paidEval = process.env.VOID_EVAL_PAID === "1";
+const paidMaxPrice = { prompt: Number(process.env.VOID_PAID_MAX_PROMPT_PRICE ?? 0.5), completion: Number(process.env.VOID_PAID_MAX_COMPLETION_PRICE ?? 4) };
+const maxUsd = Number(process.env.VOID_EVAL_MAX_USD ?? 1);
+let spentUsd = 0;
+if (paidEval && !process.env.VOID_EVAL_MODELS?.trim()) throw new Error("VOID_EVAL_PAID=1 exige VOID_EVAL_MODELS (a lista de candidatos pagos).");
 const repeats = Number(process.env.VOID_EVAL_REPEATS ?? 1);
 if (!Number.isSafeInteger(repeats) || repeats < 1 || repeats > 3) throw new Error("VOID_EVAL_REPEATS deve ser 1, 2 ou 3.");
 const only = process.env.VOID_EVAL_SCENARIOS?.split(",").map((id) => id.trim()).filter(Boolean);
@@ -305,6 +324,8 @@ if (process.env.VOID_EVAL_LIVE === "1") {
   process.exit(0);
 }
 
+// See eval-orchestrator.ts: keeps Node alive while a stalled stream waits on its unref'd idle timer.
+const keepAlive = setInterval(() => {}, 5_000);
 const all: Outcome[] = [];
 const dropped = new Map<string, string>();
 for (const candidate of list) {
@@ -312,8 +333,12 @@ for (const candidate of list) {
   let gone: string | undefined;
   for (let repetition = 0; repetition < repeats && !gone; repetition++) {
     for (const [index, scenario] of chosen.entries()) {
-      const cacheKey = `${candidate.id}|${scenario.id}|${repetition}`;
+      const cacheKey = `${paidEval ? "paid|" : ""}${candidate.id}|${scenario.id}|${repetition}`;
       let outcome = cache[cacheKey];
+      if (!outcome && paidEval && spentUsd >= maxUsd) {
+        console.log(JSON.stringify({ stopped: `gasto de US$ ${spentUsd.toFixed(4)} atingiu VOID_EVAL_MAX_USD=${maxUsd}` }));
+        break;
+      }
       if (!outcome) {
         try { outcome = { ...await runScenario(candidate, scenario, key), repetition }; }
         catch (error) {
@@ -334,6 +359,8 @@ for (const candidate of list) {
   }
   if (gone) { dropped.set(candidate.id, gone); console.log(JSON.stringify({ model: candidate.id, dropped: gone })); }
 }
+
+clearInterval(keepAlive);
 
 // ---------- score ----------
 
@@ -359,6 +386,8 @@ const rows = list.map(({ id }) => {
     invented: mine.reduce((sum, { invented }) => sum + invented, 0), errors: mine.reduce((sum, { providerErrors }) => sum + providerErrors, 0),
     r429: mine.reduce((sum, { rateLimited }) => sum + rateLimited, 0), median, p95: percentile(latencies, 0.95),
     words: Math.round(mine.reduce((sum, { words }) => sum + words, 0) / n),
+    costPerTask: mine.reduce((sum, { costUsd }) => sum + (costUsd ?? 0), 0) / n,
+    inputPerTask: Math.round(mine.reduce((sum, { inputTokens }) => sum + (inputTokens ?? 0), 0) / n),
     failed: [...new Set(mine.filter(({ pass: ok }) => !ok).map(({ scenario }) => scenario))] };
 }).sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
 
@@ -369,4 +398,11 @@ rows.forEach((row, index) => console.log(row.dropped
   ? `| ${index + 1} | \`${row.model}\` | descartado | ${row.runs} | | | | | | | ${row.errors} / ${row.r429} | | | ${row.dropped} |`
   : `| ${index + 1} | \`${row.model}\` | ${row.score} | ${row.runs} | ${pct(row.pass)} | ${pct(row.faithful)} | ${pct(row.tools)} | ${pct(row.language)} | ` +
     `${pct(row.reliability)} | ${row.invented} | ${row.errors} / ${row.r429} | ${row.median ?? "-"} / ${row.p95 ?? "-"} ms | ${row.words} | ${row.failed.join(", ") || "-"} |`));
+if (paidEval) {
+  console.log("\n| Modelo | Nota | Custo por pesquisa (teto) | Nota por centavo | Entrada por pesquisa |");
+  console.log("| --- | --- | --- | --- | --- |");
+  for (const row of rows) console.log(`| \`${row.model}\` | ${row.score ?? "-"} | US$ ${row.costPerTask.toFixed(5)} | ` +
+    `${row.score && row.costPerTask ? (row.score / (row.costPerTask * 100)).toFixed(0) : "-"} | ${row.inputPerTask} tokens |`);
+  console.log(JSON.stringify({ spentUsd: Number(spentUsd.toFixed(5)) }));
+}
 console.log(JSON.stringify({ ranking: rows.map(({ model, score, runs }) => ({ model, score, runs })) }));

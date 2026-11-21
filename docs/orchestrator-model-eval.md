@@ -147,3 +147,29 @@ npm.cmd run eval:orchestrator
 ```
 
 O resultado de cada (modelo, cenário, repetição) fica em `.data/eval-orchestrator-cache.json`, fora do git: uma execução interrompida pela cota continua de onde parou. Apague o arquivo para medir de novo do zero. O script espaça as chamadas em 3,5 s, tenta de novo até duas vezes depois de um 429 (esperando 15 e 30 s) e descarta um candidato cujos três primeiros cenários falham todos no provedor.
+
+## Modelos pagos da 0.2 (21/11/2026)
+
+**Escolha: `openai/gpt-6-luna` no orquestrador**, a melhor nota por centavo. O Ultra free continua como fallback: ele responde quando a cota paga acaba ou quando a chamada paga falha. Está na allowlist (`src/models/paidModels.ts`), junto com o DeepSeek da pesquisa.
+
+Medido com `VOID_EVAL_PAID=1 VOID_EVAL_REPEATS=1 npm run eval:orchestrator`, sobre o catálogo lido às 14:02 UTC (476 modelos). Foram 6 candidatos, todos com tool calling e com entrada de até US$ 0,50 por milhão de tokens. Como em produção, o candidato responde só as chamadas da conversa; o agente de memória e o resto seguem no Ultra free. O custo é o real (`usage.cost`), e o total desta tabela foi US$ 0,14.
+
+| Modelo | Nota | Cenários ok | Honestidade | Custo por turno | Nota por centavo | Primeira palavra (mediana) | Entrada por turno | Falhou em |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `openai/gpt-6-luna` | 97 | 95% | 100% | US$ 0,00017 | 5671 | 2258 ms | 5803 | code_review, research |
+| `deepseek/deepseek-v4.1-flash` | 97 | 95% | 100% | US$ 0,00080 | 1215 | 2202 ms | 8145 | code_review, research |
+| `z-ai/glm-5.3` | 97 | 95% | 100% | US$ 0,00121 | 805 | 2059 ms | 7632 | code_review, research |
+| `minimax/minimax-m3.1-flash` | 96 | 93% | 100% | US$ 0,00066 | 1456 | 2700 ms | 7861 | code_review, research, voice_noise |
+| `qwen/qwen3.8-flash` | 96 | 95% | 100% | US$ 0,00033 | 2894 | 4041 ms | 7576 | code_review, research |
+| `anthropic/claude-haiku-5.5` | 95 | 93% | 95% | US$ 0,00038 | 2505 | 1979 ms | 11716 | ui_focus, code_review, research |
+
+Leitura:
+
+- Os seis falharam em `code_review` e `research` pelo mesmo motivo: responderam sozinhos em vez de chamar o especialista. Isso aponta para o prompt, não para o modelo; a correção entra na Parte C da 0.2.
+- Não houve erro de provedor nem 429 em nenhum candidato.
+- "Entrada por turno" soma as cerca de 1,7 chamadas de conversa de cada cenário. No log real do servidor, com o Ultra, a média foi de 3,3 mil tokens por chamada.
+- O eval saturou: todos ficaram entre 95 e 97. Faltam cenários difíceis para a próxima rodada:
+  - fidelidade de números vindos da pesquisa;
+  - pedido misto de interface e pergunta;
+  - duas pesquisas na mesma conversa;
+  - personalidade.

@@ -36,6 +36,8 @@ export interface ModelRequest {
     validateContent?: (content: string) => void;
     /** Free models to try, in order, when this one fails before answering. Replaces the provider's own list. */
     fallbackModels?: readonly string[];
+    /** A paid call (PaidRoutingProvider only): skips the free-price check, caps the price per million tokens. */
+    paid?: { role: "orchestrator" | "research"; maxPrice: { prompt: number; completion: number } };
 }
 
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
