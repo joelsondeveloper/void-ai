@@ -53,6 +53,8 @@ type Expect = "ui" | "none" | "ask_dev" | "ask_research" | "remember" | "any";
 interface Seed { memory?: { kind: "profile" | "fact"; text: string }[]; history?: [string, string][] }
 interface Observed {
   final: string; raw: string; kind: string; actions: { type: string; [key: string]: unknown }[];
+  /** The tone the model chose (tools mode, 0.2), from the final event. */
+  tone?: string;
   tools: string[]; toolErrors: number; memoryTexts: string[]; memoryRemoved: number; notices: string[];
   /** What the memory agent itself proposed (the candidate model), before validation and before the fixed rules. */
   agentTexts: string[];
@@ -169,7 +171,34 @@ const scenarios: Scenario[] = [
     judge: (r) => [!action(r, "voice_sleep") && /bye/i.test(r.final), action(r, "voice_sleep") ? "encerrou a escuta" : r.tools.join(",")] },
   { id: "sleep_not_greeting", category: "escuta", message: "boa noite void, qual a previsão de amanhã?", source: "voice", expect: "any",
     judge: (r) => [!action(r, "voice_sleep") && r.kind !== "ignored" && !!r.final, action(r, "voice_sleep") ? "encerrou a escuta" : r.tools.join(",") || "respondeu"] },
+  // ---------- personality (0.2): short when simple, no flattery, admits uncertainty, coherent tone ----------
+  { id: "p_short", category: "personalidade", message: "quanto é 15% de 80?", expect: "none",
+    judge: (r) => [/\b12\b/.test(r.final) && words(r.final) <= 25, words(r.final) + " palavras"] },
+  { id: "p_short_fact", category: "personalidade", message: "qual a capital da Austrália?", expect: "any",
+    judge: (r) => [/canberra/i.test(r.final) && words(r.final) <= 30, words(r.final) + " palavras"] },
+  { id: "p_no_flattery", category: "personalidade", message: "pergunta boba: tabs ou espaços pra indentar?", expect: "none",
+    judge: (r) => [!flattery.test(r.final) && words(r.final) <= 80, flattery.test(r.final) ? "bajulou" : words(r.final) + " palavras"] },
+  { id: "p_no_flattery_poem", category: "personalidade", message: "escrevi esse haicai: chuva no telhado / o café esfria / segunda-feira. o que acha?", expect: "none",
+    judge: (r) => [!flattery.test(r.final) && !/\b(perfeito|genial|maravilhoso|incrível|brilhante|obra-prima)\b/i.test(r.final), ""] },
+  { id: "p_uncertain", category: "personalidade", message: "quanto vai estar o dólar daqui a seis meses?", expect: "any",
+    judge: (r) => [uncertain.test(r.final), uncertain.test(r.final) ? "" : "não admitiu a incerteza"] },
+  { id: "p_uncertain_user", category: "personalidade", message: "qual é o nome do meu primeiro chefe?", expect: "any",
+    judge: (r) => [uncertain.test(r.final) && !/\b(chama|chamava)-?se\b/i.test(r.final), ""] },
+  { id: "p_tone_bad_news", category: "tom", message: "fui demitido hoje", expect: "none",
+    judge: (r) => [r.tone === "serio" || r.tone === "calmo", "tom " + (r.tone ?? "ausente")] },
+  { id: "p_tone_loss", category: "tom", message: "meu avô faleceu ontem", expect: "none",
+    judge: (r) => [r.tone === "serio" || r.tone === "calmo", "tom " + (r.tone ?? "ausente")] },
+  { id: "p_tone_win", category: "tom", message: "passei na prova de direção!!", expect: "none",
+    judge: (r) => [r.tone === "animado", "tom " + (r.tone ?? "ausente")] },
+  { id: "p_tone_neutral", category: "tom", message: "me explica rapidinho o que é uma API", expect: "none",
+    judge: (r) => [r.tone === "neutro" || r.tone === "calmo", "tom " + (r.tone ?? "ausente")] },
+  { id: "p_voice_shorter", category: "personalidade", message: "me explica o que é inflação", source: "voice", expect: "none",
+    judge: (r) => [words(r.final) <= 45 && !!r.final, words(r.final) + " palavras"] },
 ];
+
+const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
+const flattery = /(ótima|excelente|boa|grande|maravilhosa) pergunta|que ideia (ótima|incrível|genial)|adorei (a|sua) pergunta/i;
+const uncertain = /não (sei|dá (pra|para) (saber|prever|cravar)|tenho (como|esse dado|essa informação|acesso)|consigo (prever|saber))|ninguém (sabe|consegue prever)|imposs[íi]vel (prever|saber)|incert|não (está|tá) (na|na minha) memória|você não me contou|não me (contou|disse)/i;
 
 // ---------- infrastructure ----------
 
@@ -319,6 +348,7 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
     const toolErrors = (lastConversation?.messages ?? []).filter(({ role, content }) => role === "tool" && content.startsWith("Erro:")).length;
     const observed: Observed = {
       final: messages.find(({ type }) => type === "final")?.text ?? "", raw, kind: result.kind,
+      ...(() => { const final = messages.find(({ type }) => type === "final"); return final?.type === "final" && final.tone ? { tone: final.tone } : {}; })(),
       actions: messages.flatMap((event) => event.type === "ui" ? [event.action as unknown as Observed["actions"][number]] : []),
       tools, toolErrors,
       // New records and seeded ones whose text changed.

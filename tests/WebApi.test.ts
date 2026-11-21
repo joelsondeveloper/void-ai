@@ -889,3 +889,20 @@ test("MainAgent executes registered window tools and rejects unknown components 
     assert.deepEqual(state.ui, accepted.ui);
   }
 });
+
+test("the session snapshot carries each turn's tone, and only a known tone", async (t) => {
+  const runtime = demoRuntime();
+  const api = await serve(runtime);
+  t.after(api.close);
+  const path = await api.session();
+  const session = path.split("/").at(-1)!;
+  const [toned, plain] = [randomUUID(), randomUUID()];
+  runtime.conversations.beginTurn(session, toned, "passei na prova!");
+  runtime.conversations.recordDirect(session, "passei na prova!", "Aí sim!", toned, undefined, false, "animado");
+  runtime.conversations.beginTurn(session, plain, "oi");
+  runtime.conversations.recordDirect(session, "oi", "Oi.", plain);
+  const state = await (await api.get(path)).json() as import("../src/web/contracts.js").Snapshot;
+  assert.equal(state.turns.find(({ id }) => id === toned)?.tone, "animado");
+  assert.equal("tone" in (state.turns.find(({ id }) => id === plain) ?? {}), false);
+  assert.doesNotMatch(JSON.stringify(state), /\[tom:/);
+});
