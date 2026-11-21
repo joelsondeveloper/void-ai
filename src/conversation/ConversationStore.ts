@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { openLocalDatabase } from "../governance/CheckpointStore.js";
 import type { ModelMessage, ServedModel } from "../types/model.js";
+import type { Tone } from "./tone.js";
 
 export interface ConversationTurn {
   request: string;
@@ -10,13 +11,15 @@ export interface ConversationTurn {
 
 export interface ConversationStore {
   history(sessionId: string, turns: number): ModelMessage[];
-  recordDirect(sessionId: string, request: string, response: string, turnId?: string, model?: ServedModel, ui?: boolean): void;
+  recordDirect(sessionId: string, request: string, response: string, turnId?: string, model?: ServedModel, ui?: boolean, tone?: Tone): void;
   bind(sessionId: string, executionId: string, request: string, turnId?: string, introduction?: string): void;
   find(sessionId: string, executionId: string): ConversationTurn | undefined;
   complete(sessionId: string, executionId: string, response: string, ui?: boolean): void;
   pending(sessionId: string): string[];
   /** The most recently active other session with answered turns, and those turns in order. Used for summaries. */
   previousSession?(sessionId: string): { id: string; turns: { request: string; response: string }[] } | undefined;
+  /** Every turn of the session, oldest first (rows: id, response, …). The personality reads the earlier replies. */
+  turns?(sessionId: string): Record<string, unknown>[];
 }
 
 export class SQLiteConversationStore implements ConversationStore {
@@ -48,6 +51,9 @@ export class SQLiteConversationStore implements ConversationStore {
     if (!columns.some(({ name }) => name === "introduction")) {
       this.db.exec("ALTER TABLE conversation_turns ADD COLUMN introduction TEXT");
     }
+    if (!columns.some(({ name }) => name === "tone")) {
+      this.db.exec("ALTER TABLE conversation_turns ADD COLUMN tone TEXT");
+    }
   }
 
   close(): void { this.db.close(); }
@@ -76,7 +82,7 @@ export class SQLiteConversationStore implements ConversationStore {
 
   turns(sessionId: string) {
     return this.db.prepare(`
-      SELECT id, request, response, execution_id, failure, model, introduction, ui FROM conversation_turns
+      SELECT id, request, response, execution_id, failure, model, introduction, ui, tone FROM conversation_turns
       WHERE session_id = ? ORDER BY rowid
     `).all(sessionId);
   }
@@ -105,17 +111,17 @@ export class SQLiteConversationStore implements ConversationStore {
         ? [{ role: "user", content: request }, { role: "assistant", content: response }] : []);
   }
 
-  recordDirect(sessionId: string, request: string, response: string, turnId?: string, model?: ServedModel, ui = false): void {
+  recordDirect(sessionId: string, request: string, response: string, turnId?: string, model?: ServedModel, ui = false, tone?: Tone): void {
     if (turnId !== undefined) {
       const { changes } = this.db.prepare(`
-        UPDATE conversation_turns SET response = ?, model = ?, ui = ?
+        UPDATE conversation_turns SET response = ?, model = ?, ui = ?, tone = ?
         WHERE session_id = ? AND id = ? AND request = ? AND execution_id IS NULL AND response IS NULL
-      `).run(response, model?.returned ?? null, Number(ui), sessionId, turnId, request);
+      `).run(response, model?.returned ?? null, Number(ui), tone ?? null, sessionId, turnId, request);
       if (changes !== 1) throw new Error("Missing conversation turn.");
       return;
     }
-    this.db.prepare("INSERT INTO conversation_turns (id, session_id, request, response, ui) VALUES (?, ?, ?, ?, ?)")
-      .run(randomUUID(), sessionId, request, response, Number(ui));
+    this.db.prepare("INSERT INTO conversation_turns (id, session_id, request, response, ui, tone) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(randomUUID(), sessionId, request, response, Number(ui), tone ?? null);
   }
 
   bind(sessionId: string, executionId: string, request: string, turnId?: string, introduction?: string): void {
