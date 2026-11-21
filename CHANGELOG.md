@@ -22,6 +22,38 @@
 - `VOID_PAID=off` desliga tudo. `VOID_PAID_ORCHESTRATOR_MODEL`, `VOID_PAID_RESEARCH_MODEL` e `VOID_PAID_MODELS` escolhem modelos e restringem a allowlist, mas nunca a ampliam.
 - `eval:orchestrator` e `eval:research` ganharam o modo `VOID_EVAL_PAID=1`, que mede custo real, latência até a primeira palavra e tokens de entrada, e para em `VOID_EVAL_MAX_USD`. Os números da escolha estão em `docs/orchestrator-model-eval.md` e `docs/research-model-eval.md`; a comparação custou US$ 0,25.
 
+### Personalidade
+
+A personalidade é montada em camadas, descritas em `docs/personality.md`.
+
+- **Ficha de personagem** em `src/conversation/personality.md`, separada das regras técnicas: calmo, frio e preciso, leal ao usuário, com ironia seca contra o problema e nunca contra a pessoa. Em temas delicados, o teatro some.
+- **Intensidade** com `VOID_PERSONA_INTENSITY`: 1 sóbrio, 2 perceptível (padrão) ou 3 teatral. Só o nível ativo vai para o prompt.
+- **Tom por resposta** (neutro, calmo, animado, sério): o modelo escolhe junto com a resposta, sem chamada extra. O servidor remove o marcador antes de mostrar, gravar e falar, e manda o tom com o turno.
+- **Exemplos por situação:** 12 situações com 5 exemplos cada. O código escolhe 2 ou 3 por turno e os injeta depois do histórico, o que custa de 110 a 165 tokens a mais por turno.
+- **Lembrete** perto do fim do prompt. A partir do turno 6, ou quando uma trava age, ele nomeia o desvio.
+- **Travas sem modelo:**
+  - remove emoji;
+  - usa o nome do usuário no máximo uma vez por conversa;
+  - limita o tamanho a 110 palavras no texto e 45 na voz;
+  - corta exclamações em série;
+  - detecta cópia de exemplo e abertura repetida.
+- **Erro do VOID:** quando dizem que ele errou, ele pergunta qual foi a informação e confere antes de concordar. Na 0.2 em desenvolvimento, ele chegou a inventar um erro.
+- **Delegação:** pedidos de revisão de código chamam o especialista. No eval com o Luna, `code_review` e `research` passaram de 1/2 para 2/2.
+- **Voz:** a sugestão de configuração da ElevenLabs para o personagem está em `docs/voice.md`. A voz não foi trocada.
+- **`npm run eval:personality`:** conversa longa de 20 turnos e 11 cenários, com regras e um juiz free.
+
+### Próximos passos
+
+- Testar modelos mais sofisticados para a personalidade, com avaliação às cegas e roteamento híbrido: Luna nos turnos práticos e um modelo de personagem em opinião, conselho e conversa.
+- Separar mais os níveis 1, 2 e 3, com exemplos próprios para o 1 e o 3 (hoje o banco é todo do nível 2).
+- Deixar o ego ferido mais firme diante de comparação com outro assistente.
+- Usar um juiz pago no eval de personalidade: o juiz free bate no limite diário.
+- Cenários mais difíceis no `eval:orchestrator`, que saturou entre 95 e 97:
+  - fidelidade de números vindos da pesquisa;
+  - pedido misto de interface e pergunta;
+  - duas pesquisas na mesma conversa;
+  - personalidade.
+
 ## 0.1.0 — VOID protótipo
 
 Primeira versão fechada do VOID: um assistente pessoal em português, com conversa por texto e por voz, memória e pesquisa na web. Roda só com modelos gratuitos do OpenRouter.
