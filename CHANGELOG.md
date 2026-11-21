@@ -1,0 +1,56 @@
+# Changelog
+
+## 0.1.0 — VOID protótipo
+
+Primeira versão fechada do VOID: um assistente pessoal em português, com conversa por texto e por voz, memória e pesquisa na web. Roda só com modelos gratuitos do OpenRouter.
+
+### Memória
+
+- O VOID guarda o que você pede para lembrar ("lembra que meu projeto prioritário é o Meiva"). Também guarda o que é durável, se você concordar.
+- Lembra entre sessões e responde sem anunciar que lembrou.
+- Recusa senhas, chaves e números de documento, sem repetir o dado.
+- "esquece …" apaga o registro. O painel **Memória** mostra o que está guardado.
+
+### Orquestrador com ferramentas
+
+- A conversa usa chamadas de ferramenta, com modelos gratuitos e fallback entre eles: memória, pesquisa, especialistas e interface.
+- A trava de honestidade impede que o VOID diga que mexeu na interface sem que a ferramenta tenha funcionado.
+- O VOID sabe a data e a hora pelo relógio do computador.
+
+### Pesquisa com cofre e fontes
+
+- Agente de pesquisa com busca real na web, leitura de páginas e citações conferidas contra as fontes.
+- Bloqueia endereços privados e resiste a instruções escondidas nas páginas.
+- Cada pesquisa vira uma nota no cofre, com resumo, detalhes, fontes e data. "quais as fontes?" responde do cofre, sem pesquisar de novo.
+- O painel **Pesquisas** lista as notas guardadas.
+
+### Voz v2
+
+- Wake word "Void" no começo ou no meio da frase (`VOID_WAKE_MODE`), tolerante a erros de reconhecimento.
+- Janela acordada: depois de chamado, o VOID ouve sem repetir o nome até 5 minutos sem fala.
+- Fim de fala adaptativo. Interrupção por palavras durante a resposta (barge-in); um som sozinho só abaixa a voz.
+- Fala em streaming, com a voz da ElevenLabs. Se a ElevenLabs falhar, fica sem cota ou é desligada, a resposta sai na voz do sistema e o motivo aparece na tela.
+- "valeu void, pode descansar" desliga a escuta contínua pelo sentido da frase, não por palavras fixas.
+
+### Workspace e painéis
+
+- Modo Focus (o anel) e modo Workspace, com painéis de sessões, configurações, uso e limites, operações, memória e pesquisas.
+- Pedidos de interface em linguagem natural, por texto ou por voz: "abre o workspace", "workspace", "muda pro workspace", "abre ai o worksapce pfv", "me mostra as sessões", "fecha isso", "volta pro modo foco".
+- Atalho rápido no host para comandos curtos, tolerante a erros de digitação, como "worksapce" ou "work space".
+- Rede de segurança: se o modelo responde um pedido claro de interface sem chamar a ferramenta, o host pede uma vez mais, agora exigindo a chamada. Se ainda assim não der, diz que não conseguiu.
+
+### Qualidade
+
+- 699 testes automáticos (13 pulados sem FTS5 no Node 22.14) e 32 cenários de navegador.
+- Avaliações com modelos reais, em 20/11/2026: orquestrador (Ultra) com nota 96 e pesquisa (Super VL) com nota 93.
+- Roteiro manual com microfone e alto-falante (`docs/manual-test-v0.1.md`): 19 de 20 itens ok.
+
+### Limitações conhecidas
+
+- **Pedido misto (interface + pergunta) às vezes só executa a interface.** Em "abre o workspace e me diz que horas são", o workspace abre, mas a hora não aparece nem é falada. A causa provável é que o turno inteiro fica marcado como "de interface" e sai da conversa e da fala, embora o modelo tenha respondido. A correção fica para a 0.2.
+- **ElevenLabs não verificada com áudio real nesta versão**, por falta de créditos na conta. O fallback para a voz do sistema, com o motivo na tela, foi verificado.
+- **Pesquisa quando não precisa** (`no_research`): o pesquisador às vezes busca na web uma pergunta que ele já sabia responder.
+- **O orquestrador às vezes responde sem chamar a ferramenta** (`code_review`, `research`, `voice_noise`): responde sozinho onde deveria chamar o especialista ou a pesquisa.
+- **Fidelidade de números nas respostas resumidas:** o resumo da pesquisa pode arredondar ou omitir um número que está nos detalhes. Os detalhes e as fontes ficam no cofre.
+- **Ruído de fundo na voz:** conversa alta perto do microfone pode atrasar o fim de fala ou gerar uma transcrição errada.
+- **Só modelos gratuitos:** sujeito ao limite diário do OpenRouter (1000 pedidos) e à disponibilidade dos modelos free. Com o limite atingido, o VOID avisa e o painel **Uso** mostra até quando.
