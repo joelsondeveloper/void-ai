@@ -57,7 +57,13 @@ export interface ProviderDashboard {
   providers: ProviderReport[];
   legacy: { attempts: number; failed: number } | null;
   voiceLimits: { daily: Quota; minute: Quota; perResponse: number; concurrent: number; retryAt: number | null };
+  /** Paid-model quotas (session, week, month). Only on a refresh, which reads /key; absent when paid models are off. */
+  paid?: PaidUsage | null;
 }
+
+export type PaidUsage = import("../models/paidBudget.js").PaidStatus & {
+  models: Partial<Record<import("../models/paidBudget.js").PaidRole, string>>;
+};
 
 export function quota(used: number | null, limit: number | null, remaining: number | null,
   window: string | null, resetsAt: number | null): Quota {

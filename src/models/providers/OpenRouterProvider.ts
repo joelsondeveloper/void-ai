@@ -48,6 +48,10 @@ export interface OpenRouterDiagnostic {
   retryAt?: number;
   limitEvidence?: OpenRouterLimitEvidence;
   costUsd?: number;
+  /** Prompt tokens served from the provider's cache (usage.prompt_tokens_details.cached_tokens). */
+  cachedTokens?: number;
+  /** Set on a paid call: the role it served. */
+  paid?: "orchestrator" | "research-synthesis";
   finishReason?: string;
   contentType?: string;
   contentLength?: number;
@@ -84,6 +88,8 @@ function collectUsage(value: unknown, diagnostic: OpenRouterDiagnostic): void {
   if (isRecord(value) && typeof value.cost === "number" && Number.isFinite(value.cost) && value.cost >= 0) {
     diagnostic.costUsd = value.cost;
   }
+  const promptDetails = isRecord(value) && isRecord(value.prompt_tokens_details) ? value.prompt_tokens_details : undefined;
+  if (isTokenCount(promptDetails?.cached_tokens)) diagnostic.cachedTokens = promptDetails.cached_tokens;
   diagnostic.usageStatus = "invalid";
   if (!isRecord(value) || !isTokenCount(value.prompt_tokens) || !isTokenCount(value.completion_tokens)) {
     diagnostic.usageIssue = "invalid_totals";
@@ -327,8 +333,12 @@ export class OpenRouterProvider implements ModelProvider {
         });
       }
       if (reasoning) diagnostic.reasoningConfig = { ...reasoning };
-      const support = this.freeCatalog ? await this.freeCatalog.assertFree(request.model, request.signal, reasoning) : undefined;
-      const responseFormat = support?.jsonObject ? request.responseFormat : undefined;
+      // A paid call (PaidRoutingProvider, allowlisted model, budget checked) skips the free-price check; its price is
+      // capped per million tokens in the request itself (provider.max_price).
+      const paid = request.paid;
+      if (paid) diagnostic.paid = paid.role;
+      const support = this.freeCatalog && !paid ? await this.freeCatalog.assertFree(request.model, request.signal, reasoning) : undefined;
+      const responseFormat = support?.jsonObject || paid ? request.responseFormat : undefined;
       if (fallback && request.responseFormat && !responseFormat) {
         throw new ExecutionError({ category: "permission_denied", code: "fallback_incompatible",
           retryable: false, message: "A rota gratuita de reserva não suporta o formato solicitado." });
@@ -381,9 +391,12 @@ export class OpenRouterProvider implements ModelProvider {
           ...(reasoning ? { reasoning: {
             enabled: reasoning.enabled, effort: reasoning.effort, max_tokens: reasoning.maxTokens, exclude: reasoning.exclude,
           } } : {}),
-          ...(this.freeCatalog ? { provider: { allow_fallbacks: false,
+          ...(paid ? { usage: { include: true }, provider: {
             ...(reasoning || responseFormat || tools ? { require_parameters: true } : {}),
-            max_price: { prompt: 0, completion: 0, request: 0 } } } : {}),
+            max_price: { prompt: paid.maxPrice.prompt, completion: paid.maxPrice.completion, request: 0 } } }
+            : this.freeCatalog ? { provider: { allow_fallbacks: false,
+              ...(reasoning || responseFormat || tools ? { require_parameters: true } : {}),
+              max_price: { prompt: 0, completion: 0, request: 0 } } } : {}),
         }),
         signal: signal ?? null,
       });

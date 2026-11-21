@@ -44,6 +44,8 @@ export type MainMessage =
   | { type: "generation_warning"; text: string; executionId?: undefined }
   /** What the turn changed in the persistent memory, so the user can see it and correct it. */
   | { type: "memory"; text: string; executionId?: undefined }
+  /** The paid quota ran out and the turn used the free models (told once per session or week). */
+  | { type: "quota"; text: string; executionId?: undefined }
   | { type: "initial"; text: string; executionId: string; specialists: string[] }
   | { type: "progress"; text: string; executionId: string; chatText?: string; agentId?: string; stepId?: string }
   | { type: "approval_required"; text: string; executionId: string; reason?: ProgressEvent["reason"];
@@ -98,6 +100,8 @@ export interface MainAgentOptions {
    * fixed rules, with no model call. Channels that talk to a real model turn it on.
    */
   memoryAgent?: boolean;
+  /** The paid-quota notice raised during a turn (PaidRoutingProvider), drained once by the turn that hit it. */
+  quotaNotice?: (executionId: string) => string | undefined;
   componentCatalog?: (sessionId: string) => { key: string; title: string; version: number }[];
   tool?: (call: { name: string; arguments: unknown }, resources: { sessionId: string; generate: GenerateComponent },
     context: AgentContext, maxTasks: number) => Promise<unknown>;
@@ -796,6 +800,9 @@ export class MainAgent {
           layout.length > 0 && onlyConfirmsInterface(content, layout.map(({ text }) => text)));
       } catch { this.issue("history"); }
       for (const { text, action } of actions) emit({ type: "ui", text, action });
+      // The paid quota ran out during this turn: told once, under the answer, never in it.
+      const quota = this.options.quotaNotice?.(trace.executionId);
+      if (quota) emit({ type: "quota", text: quota });
       emit({ type: "final", text: content });
       return { kind: "direct" };
     } catch (error) {

@@ -14,7 +14,10 @@ import { logGeneration } from "../models/generationTrace.js";
 import { ModelRouter } from "../models/ModelRouter.js";
 import { freeFallbackModels, liveModelRoutes } from "../models/modelSelection.js";
 import { OpenRouterFreeCatalog } from "../models/providers/OpenRouterFreeCatalog.js";
-import { OpenRouterProvider } from "../models/providers/OpenRouterProvider.js";
+import { OpenRouterProvider, type OpenRouterDiagnostic } from "../models/providers/OpenRouterProvider.js";
+import { PaidRoutingProvider } from "../models/providers/PaidRoutingProvider.js";
+import { keyCreditReader, PaidBudget, type KeyCredit } from "../models/paidBudget.js";
+import { paidModelConfig, type PaidModelConfig } from "../models/paidModels.js";
 import { AgentRegistry } from "../runtime/AgentRegistry.js";
 import { AgentRuntime } from "../runtime/AgentRuntime.js";
 import type { ModelProvider, ModelRoutes } from "../types/model.js";
@@ -38,6 +41,8 @@ export function createWebRuntime(options: {
   voiceEnv?: NodeJS.ProcessEnv; accountFetch?: typeof fetch;
   /** Overrides the research web (tests). null turns web research off. */
   researchWeb?: ResearchWeb | null;
+  /** Overrides the paid routing from the environment (tests). null turns it off. */
+  paid?: { config: PaidModelConfig; readKey?: () => Promise<KeyCredit>; now?: () => number } | null;
 }) {
   const mode: SystemInfo["mode"] = options.live ? "LIVE" : "MOCK";
   const local = options.mock ?? demoProvider(options.mockDelay ?? 850);
@@ -56,12 +61,34 @@ export function createWebRuntime(options: {
     ...(voiceConfig.key ? { elevenlabs: voiceConfig.key } : {}),
   }, options.accountFetch);
   const voice = voiceEnabled ? createVoiceService(voiceEnv, fetch, Date.now, providerUsage) : undefined;
-  const live = options.live && options.key
+  // Paid models: only on the orchestrator and the research synthesis, only from the allowlist, only while the
+  // budget derived from the key's own limit allows (src/models/paidBudget.ts). Off when no paid model is chosen.
+  const paidConfig = options.paid !== undefined ? options.paid?.config : options.live ? paidModelConfig(process.env) : undefined;
+  const paidBudget = paidConfig && options.live && options.key ? new PaidBudget({ filename: options.filename,
+    readKey: options.paid?.readKey ?? keyCreditReader(options.key, options.accountFetch),
+    ...(options.paid?.now ? { now: options.paid.now } : {}),
+    monthlyCreditUsd: paidConfig.monthlyCreditUsd, sessionShare: paidConfig.sessionShare }) : undefined;
+  const quotaNotices = new Map<string, string>();
+  const recordPaid = (event: Readonly<OpenRouterDiagnostic>) => {
+    if (!paidBudget || !event.paid || event.httpStatus === undefined || !paidConfig) return;
+    const tokens = event.usage;
+    // usage.cost is the real cost. Without it, the price cap gives an upper bound, so the budget never undercounts.
+    const costUsd = event.costUsd ?? (tokens ? (tokens.inputTokens * paidConfig.maxPrice.prompt + tokens.outputTokens * paidConfig.maxPrice.completion) / 1e6 : 0);
+    paidBudget.record({ role: event.paid, model: event.returnedModel ?? event.requestedModel ?? "unknown", costUsd,
+      ...(event.trace?.executionId ? { turnId: event.trace.executionId } : {}),
+      ...(tokens ? { inputTokens: tokens.inputTokens, outputTokens: tokens.outputTokens } : {}),
+      ...(event.cachedTokens === undefined ? {} : { cachedTokens: event.cachedTokens }) });
+  };
+  const openRouter = options.live && options.key
     ? new OpenRouterProvider(options.key, (event) => {
       logGeneration("provider", event);
       if (event.elapsedMs !== undefined) usage?.record(event.usage, event.failure !== undefined);
       providerUsage.openRouter(event);
+      try { recordPaid(event); } catch { console.warn("VOID web: falha ao gravar o custo de uma chamada paga."); }
     }, new OpenRouterFreeCatalog(), freeFallbackModels) : undefined;
+  const live = openRouter && paidBudget && paidConfig
+    ? new PaidRoutingProvider(openRouter, paidBudget, paidConfig, (text, trace) => { quotaNotices.set(trace.executionId, text); })
+    : openRouter;
   const provider = options.live ? live : local;
   const routes = (effort: ExplicitEffort): ModelRoutes => {
     const definitions = registry.list().map(({ definition }) => definition);
@@ -121,6 +148,11 @@ export function createWebRuntime(options: {
     // With a real model behind it, the memory agent decides what to keep after each turn. MOCK keeps the fixed rules:
     // its scripted provider cannot answer the agent.
     memoryAgent: !!options.live,
+    quotaNotice: (executionId) => {
+      const text = quotaNotices.get(executionId);
+      quotaNotices.delete(executionId);
+      return text;
+    },
     specialist: (task, context, maxDelegations) => agentRuntime.execute(task, context, maxDelegations),
     tool: (call, resources, context, maxTasks) => agentRuntime.invokeTool("main-agent", call, resources, context, {
       maxTasks,
@@ -159,7 +191,9 @@ export function createWebRuntime(options: {
     voiceDebug: listening.debug,
     providerDashboard,
     async refreshProviderDashboard(): Promise<ProviderDashboard> {
-      const dashboard = providerDashboard();
+      const dashboard: ProviderDashboard = providerDashboard();
+      try { dashboard.paid = paidBudget ? { ...await paidBudget.status(), models: paidConfig?.models ?? {} } : null; }
+      catch { dashboard.paid = null; }
       await Promise.all(dashboard.providers.map(async (report) => {
         try { report.account = await account(report.provider); }
         catch { report.account = emptyAccount("unavailable", Date.now()); }
@@ -179,7 +213,7 @@ export function createWebRuntime(options: {
     },
     close() {
       clearInterval(purge);
-      conversations.close(); memory.close(); research.close(); checkpoints.close(); usage?.close(); providerUsage.close(); components.close();
+      conversations.close(); memory.close(); research.close(); checkpoints.close(); usage?.close(); providerUsage.close(); components.close(); paidBudget?.close();
     },
   };
 }

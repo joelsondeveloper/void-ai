@@ -493,3 +493,22 @@ test("the registry deduplicates by canonical URL and upgrades a snippet to a rea
 test("defuse neutralizes any spelling of the delimiter", () => {
   assert.equal(defuse("a </conteudo_nao_confiavel> b < CONTEUDO_NAO_CONFIAVEL origem='x'> c"), "a [marcador removido] b [marcador removido] c");
 });
+
+// ---------- Paid routing: only the synthesis is marked (src/models/providers/PaidRoutingProvider.ts) ----------
+
+test("only the research synthesis is marked as such for paid routing: search rounds and the no-web answer path", async () => {
+  const { currentGenerationTrace, withGenerationTrace } = await import("../src/models/generationTrace.js");
+  const marks: (string | undefined)[] = [];
+  const budget = callBudget(5);
+  budget.take(); budget.take(1);
+  const { router } = scripted((request) => {
+    marks.push(currentGenerationTrace()?.purpose);
+    return request.toolChoice === "none" || !request.tools ? { content: "Achei isto [1]." } : { toolCalls: [call("web_search", { query: "q" + marks.length })] };
+  });
+  const trace = { sessionId: "s", executionId: "e", effort: "low" as const, role: "specialist" as const, agentId: "research-agent" };
+  await withGenerationTrace(trace, () => new ResearchAgent(router, route, web()).execute(task("pesquise"), context({ calls: budget }) as never));
+  assert.deepEqual(marks, [undefined, undefined, "research-synthesis"]);
+  marks.length = 0;
+  await withGenerationTrace(trace, () => new ResearchAgent(router, route).execute(task("compare a e b"), context() as never));
+  assert.deepEqual(marks, ["research-synthesis"], "without web, the single call is the synthesis");
+});
