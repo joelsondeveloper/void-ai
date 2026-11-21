@@ -79,8 +79,11 @@ test("a conversation turn is free text: no JSON envelope, the v3 personality, an
   assert.equal(request?.toolChoice, "auto");
   const system = request?.messages[0]?.content ?? "";
   // v3 (0.2): the personality file (src/conversation/personality.md) opens the prompt, without its HTML comments.
-  assert.match(system, /^Você é o VOID: direto e calmo/);
-  assert.match(system, /Exemplos do tom/);
+  assert.match(system, /^Você é o VOID\.\n\nQuem você é:/);
+  // Layers 2 and 3: the situation's examples and the reminder come after the history, right before the message.
+  const late = request?.messages.at(-2);
+  assert.equal(late?.role, "system");
+  assert.match(late?.content ?? "", /^Exemplos da sua voz[\s\S]*Usuário: (?:bom dia|oi void|e aí, tudo certo\?)[\s\S]*Lembrete: /);
   assert.doesNotMatch(system, /<!--/);
   // 0.2: every paid candidate answered code reviews itself; the rule says when to delegate.
   assert.match(system, /revisar, depurar ou escrever código .*chame ask_dev com o código inteiro/);
@@ -255,7 +258,8 @@ test("earlier turns are sent as history, with a longer window than the JSON mode
   const { main, requests } = fixture(t, (request) => `resposta ${request.messages.length}`);
   for (const message of ["um", "dois", "três"]) await ask(main, message);
   const roles = requests[2]?.messages.map(({ role }) => role);
-  assert.deepEqual(roles, ["system", "user", "assistant", "user", "assistant", "user"]);
+  // The per-turn guidance (examples and reminder, void-v3) sits after the history, before the new message.
+  assert.deepEqual(roles, ["system", "user", "assistant", "user", "assistant", "system", "user"]);
 });
 
 test("the persona can be switched off, leaving a neutral base prompt", async (t) => {
@@ -264,6 +268,7 @@ test("the persona can be switched off, leaving a neutral base prompt", async (t)
   const system = requests[0]?.messages[0]?.content ?? "";
   assert.match(system, /^Você é o VOID, um assistente conversacional/);
   assert.doesNotMatch(system, /Exemplos do tom/);
+  assert.deepEqual(requests[0]?.messages.map(({ role }) => role), ["system", "user"], "no per-turn personality guidance");
 });
 
 test("invalid mode and persona settings are rejected at construction", (t) => {
@@ -308,4 +313,16 @@ test("no marker or an unknown tone: the reply is untouched and no tone is sent",
     assert.equal(final?.text, reply);
     assert.equal(conversations.turns("s").at(-1)?.tone, null);
   }
+});
+
+test("personality layers 3 and 4: a guard cleans the reply and the next turn's reminder names what it corrected", async (t) => {
+  let replies = 0;
+  const { main, requests, conversations } = fixture(t, () => replies++ === 0 ? "[tom:animado] Aprovado!! Mandou bem! 🎉" : "[tom:neutro] Certo.");
+  const { messages } = await ask(main, "passei na prova de direção!!");
+  assert.equal(messages.find(({ type }) => type === "final")?.text, "Aprovado! Mandou bem.");
+  assert.equal(conversations.turns("s").at(-1)?.response, "Aprovado! Mandou bem.");
+  await ask(main, "e agora?");
+  assert.match(requests.at(-1)?.messages.at(-2)?.content ?? "", /Lembrete: sem emoji; exclamações demais; afirme com calma\.$/);
+  await ask(main, "ok");
+  assert.match(requests.at(-1)?.messages.at(-2)?.content ?? "", /Lembrete: frases curtas e afirmativas/, "a clean reply clears the drift");
 });

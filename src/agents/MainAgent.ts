@@ -16,6 +16,8 @@ import { chatSystemPrompt, decisionMemoryPrompt, draftWithoutCalls, ignoreSentin
   type MemoryBlock } from "../conversation/persona.js";
 import { parseSynthesis, renderResults } from "../conversation/synthesis.js";
 import { draftWithoutTone, extractTone, type Tone } from "../conversation/tone.js";
+import { examplesBlock } from "../conversation/dialogExamples.js";
+import { asksForDetail, guardStyle, reminderLine, userNameFrom, type Drift, type StyleContext } from "../conversation/styleGuard.js";
 import { runToolLoop, writtenCallMessage, type ToolLoopTurn } from "../conversation/toolLoop.js";
 import { callBudget, describeMemoryCommit, memoryTools, operationTools, specialistTools, type CallBudget, type MemoryCommit,
   type MemoryTurn, type SpecialistRunner, type TurnAction } from "../conversation/voidTools.js";
@@ -276,10 +278,14 @@ export class MainAgent {
   private readonly historyTurns: number;
   private readonly options: MainAgentOptions;
   private readonly persona: ReturnType<typeof resolvePersona>;
+  /** void-v3: the layered personality (examples, reminder and guards) is on. */
+  private readonly layered: boolean;
   private readonly mode: ConversationMode;
   private readonly warnedModels = new Set<string>();
   /** Sessions whose summary is being written, so two new sessions opened at once do not both summarize it. */
   private readonly summarizing = new Set<string>();
+  /** What the style guards corrected in a session's last reply: the next turn's reminder names it (personality layer 3). */
+  private readonly styleDrift = new Map<string, Drift[]>();
   /** Failed summary attempts per previous session, in this process. */
   private readonly summaryFailures = new Map<string, number>();
   /** Memory captures still running per session. The next turn of the same session waits for them. */
@@ -294,7 +300,9 @@ export class MainAgent {
   ) {
     this.options = { ...options };
     this.mode = conversationMode(options.conversationMode ?? process.env.VOID_CONVERSATION_MODE);
-    this.persona = resolvePersona(options.persona ?? process.env.VOID_PERSONA ?? (this.mode === "tools" ? "void-v3" : "void-v1"));
+    const personaVersion = options.persona ?? process.env.VOID_PERSONA ?? (this.mode === "tools" ? "void-v3" : "void-v1");
+    this.persona = resolvePersona(personaVersion);
+    this.layered = personaVersion === "void-v3";
     this.maxTokens = options.maxOutputTokens ?? 1600;
     this.historyTurns = options.historyTurns ?? (this.mode === "tools" ? 10 : 4);
     if (!options.providerId.trim() || !options.model.trim() ||
@@ -597,6 +605,19 @@ export class MainAgent {
     const history: ModelMessage[] = this.conversations.history(input.sessionId, this.historyTurns)
       .map(({ role, content }) => ({ role, content: (role === "assistant" ? withoutCodeLines(content) : content).slice(0, 6_000) }));
     const { memory } = this.options;
+    // Personality layers 2 to 4: the situation's examples and a specific reminder after the history, then the guards.
+    // The whole conversation (history() keeps only the last turns): earlier replies, for the turn count and the name.
+    let replies: string[] = [];
+    try { replies = (this.conversations.turns?.(input.sessionId) ?? []).flatMap(({ id, response }) => typeof response === "string" && response && id !== input.turnId ? [response] : []); }
+    catch { this.issue("history"); }
+    const turnNumber = replies.length + 1;
+    let userName: string | undefined;
+    try { userName = memory ? userNameFrom(memory.list("profile")) : undefined; } catch { this.issue("memory"); }
+    const style: StyleContext = { voice, userName,
+      nameUsed: !!userName && replies.some((reply) => new RegExp("(?<![\\p{L}])" + userName + "(?![\\p{L}])", "iu").test(reply)),
+      allowLong: asksForDetail(message) };
+    const lateGuidance = examplesBlock(message, turnNumber) + "\n\n" + reminderLine(turnNumber, this.styleDrift.get(input.sessionId) ?? []);
+    this.styleDrift.delete(input.sessionId);
     // remember only accepts what the user said, so it is grounded in the user's own messages of this conversation.
     const memoryTurn = memory ? memoryTools({ store: memory, sessionId: input.sessionId,
       ...(input.turnId ? { turnId: input.turnId } : {}), message,
@@ -658,7 +679,9 @@ export class MainAgent {
     let toolStarted = false, spokeAhead = false;
     const speakAhead = (visible: string) => {
       if (spokeAhead || toolStarted || opening.length || !input.stream || !(voice || input.spoken)) return;
-      const sentence = firstSpeakable(visible);
+      const first = firstSpeakable(visible);
+      // The guards apply to what is spoken ahead too: no emoji, no repeated name, no exclamations in a row.
+      const sentence = first && (this.layered ? guardStyle(first, { ...style, allowLong: true }).text : first);
       if (!sentence) return;
       spokeAhead = true;
       emit({ type: "speech", text: sentence });
@@ -720,7 +743,9 @@ export class MainAgent {
 
     try {
       const result = await withGenerationTrace(trace, () => runToolLoop({
-        messages: [{ role: "system", content: system }, ...history, { role: "user", content: message }, ...opening],
+        // The stable system prompt stays first (prompt cache); the per-turn guidance goes after the history.
+        messages: [{ role: "system", content: system }, ...history, ...(this.layered ? [{ role: "system" as const, content: lateGuidance }] : []),
+          { role: "user", content: message }, ...opening],
         tools, signal, maxIterations: Math.min(this.options.maxToolIterations ?? 6, limits.calls),
         forceFinal: () => budget.remaining <= 1,
         // An interface request answered without touching the interface gets one retry that must call an interface
@@ -788,6 +813,12 @@ export class MainAgent {
       }
       // A marker left by a rewrite or a regeneration never stays in the text either.
       answered = extractTone(answered).text || answered;
+      // Personality layer 4: deterministic guards. A research reply or a code answer keeps its length.
+      if (this.layered && answered !== ignoreSentinel) {
+        const guarded = guardStyle(answered, { ...style, allowLong: style.allowLong || reports.length > 0 || answered.includes("```") });
+        answered = guarded.text || answered;
+        if (guarded.drift.length) this.styleDrift.set(input.sessionId, guarded.drift);
+      }
       // Background noise leaves no trace: no history and nothing the memory tools staged.
       if (voice && answered === ignoreSentinel) return { kind: "ignored" };
 

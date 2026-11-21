@@ -18,6 +18,8 @@ export interface ConversationStore {
   pending(sessionId: string): string[];
   /** The most recently active other session with answered turns, and those turns in order. Used for summaries. */
   previousSession?(sessionId: string): { id: string; turns: { request: string; response: string }[] } | undefined;
+  /** Every turn of the session, oldest first (rows: id, response, …). The personality reads the earlier replies. */
+  turns?(sessionId: string): Record<string, unknown>[];
 }
 
 export class SQLiteConversationStore implements ConversationStore {
