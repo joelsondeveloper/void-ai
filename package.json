@@ -6,7 +6,7 @@
   "scripts": {
     "test": "node --unhandled-rejections=strict --import tsx --test \"tests/**/*.test.ts\"",
     "dev": "tsx watch src/index.ts",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node -e \"require('node:fs').cpSync('src/conversation/personality.md', 'dist/conversation/personality.md')\"",
     "typecheck": "tsc -p tsconfig.json",
     "demo:plan": "tsx src/examples/manualPlan.ts",
     "demo:plan:live": "node --env-file-if-exists=.env --import tsx src/examples/manualPlan.ts --live",

@@ -66,7 +66,7 @@ async function ask(main: MainAgent, message: string, extra: Partial<Parameters<M
   return { result, messages };
 }
 
-test("a conversation turn is free text: no JSON envelope, the v2 voice, and the specialists offered as tools", async (t) => {
+test("a conversation turn is free text: no JSON envelope, the v3 personality, and the specialists offered as tools", async (t) => {
   const reply = "Bom dia. O que a gente resolve hoje?";
   const { main, conversations, requests } = fixture(t, () => reply);
   const { result, messages } = await ask(main, "bom dia");
@@ -78,8 +78,11 @@ test("a conversation turn is free text: no JSON envelope, the v2 voice, and the 
   assert.deepEqual(request?.tools?.map(({ name }) => name), ["ask_dev", "ask_research"]);
   assert.equal(request?.toolChoice, "auto");
   const system = request?.messages[0]?.content ?? "";
-  assert.match(system, /^Você é o VOID: um parceiro de trabalho sênior/);
+  // v3 (0.2): the personality file (src/conversation/personality.md) opens the prompt, without its HTML comments.
+  assert.match(system, /^Você é o VOID: direto e calmo/);
   assert.match(system, /Exemplos do tom/);
+  assert.doesNotMatch(system, /<!--/);
+  assert.match(system, /Comece toda resposta com o tom dela entre colchetes: \[tom:neutro\], \[tom:calmo\], \[tom:animado\], \[tom:serio\]/);
   assert.doesNotMatch(system, /VOID_DECISION|mode|JSON/);
   assert.deepEqual(conversations.history("s", 1).map(({ content }) => content), ["bom dia", reply]);
 });
@@ -262,7 +265,7 @@ test("the persona can be switched off, leaving a neutral base prompt", async (t)
 
 test("invalid mode and persona settings are rejected at construction", (t) => {
   assert.throws(() => fixture(t, () => "ok", { conversationMode: "stream" as never }), /VOID_CONVERSATION_MODE/);
-  assert.throws(() => resolvePersona("void-v9"), /void-v1, void-v2 ou off/);
+  assert.throws(() => resolvePersona("void-v9"), /void-v1, void-v2, void-v3 ou off/);
 });
 
 test("the default mode is unchanged: the strict-JSON coordinator, without tools", async (t) => {
@@ -272,4 +275,34 @@ test("the default mode is unchanged: the strict-JSON coordinator, without tools"
   assert.deepEqual(messages, [{ type: "final", text: "Pelo coordenador." }]);
   assert.equal(requests[0]?.tools, undefined);
   assert.equal(requests[0]?.responseFormat, "json_object");
+});
+
+// ---------- Tone (0.2): chosen with the reply, removed by the host, sent with the turn ----------
+
+test("the tone marker never reaches the screen, the voice, the history or the text; the tone goes with the turn", async (t) => {
+  const full = "[tom:serio] Sinto muito pelo seu cachorro. Se quiser conversar, tô aqui.";
+  const { main, conversations } = fixture(t, (request) => {
+    for (const piece of ["[", "[tom:se", "[tom:serio]", "[tom:serio] Sinto muito", full]) request.onText?.(piece);
+    return full;
+  });
+  const { messages } = await ask(main, "meu cachorro morreu hoje", { stream: true, spoken: true });
+  for (const message of messages) assert.doesNotMatch(message.text ?? "", /\[|tom:/, JSON.stringify(message));
+  assert.ok(messages.some(({ type }) => type === "speech"), "spoke ahead without the marker");
+  assert.deepEqual(messages.find(({ type }) => type === "final"),
+    { type: "final", text: "Sinto muito pelo seu cachorro. Se quiser conversar, tô aqui.", tone: "serio" });
+  const turn = conversations.turns("s").at(-1);
+  assert.equal(turn?.response, "Sinto muito pelo seu cachorro. Se quiser conversar, tô aqui.");
+  assert.equal(turn?.tone, "serio");
+  assert.deepEqual(conversations.history("s", 1).map(({ content }) => content).at(-1), "Sinto muito pelo seu cachorro. Se quiser conversar, tô aqui.");
+});
+
+test("no marker or an unknown tone: the reply is untouched and no tone is sent", async (t) => {
+  for (const reply of ["Bom dia. O que a gente resolve hoje?", "[tom:furioso] Bom dia."]) {
+    const { main, conversations } = fixture(t, () => reply);
+    const { messages } = await ask(main, "bom dia");
+    const final = messages.find(({ type }) => type === "final");
+    assert.equal(final?.type === "final" && final.tone, undefined, reply);
+    assert.equal(final?.text, reply);
+    assert.equal(conversations.turns("s").at(-1)?.tone, null);
+  }
 });
