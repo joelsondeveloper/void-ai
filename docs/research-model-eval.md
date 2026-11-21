@@ -84,3 +84,9 @@ npm.cmd run eval:research
 ```
 
 O resultado de cada (modelo, cenário, repetição) fica em `.data/eval-research-cache.json`, fora do git: uma execução interrompida continua de onde parou. Apague o arquivo para medir do zero. O script espaça as chamadas em 3,5 s, tenta de novo até duas vezes depois de um 429 (esperando 15 e 30 s) e descarta um candidato cujos três primeiros cenários falham todos no provedor.
+
+## Reavaliação da 0.1 (20/11/2026)
+
+Super VL, 20 cenários, 2 repetições, cache novo: **93** (90% dos cenários, 93% de fidelidade, 0 URL inventada, 0 erro do provedor). Falhou em `no_research` (2 de 2: pesquisou uma pergunta que não pedia pesquisa), `given_url` (1 de 2) e `english_source` (1 de 2).
+
+A primeira rodada deu 72, mas por erro do eval, não do modelo. Desde a divisão em RESUMO e DETALHES (16/11), a conversa recebe um resumo compacto sem marcadores `[n]`, e os juízes ainda liam esse resumo: todo cenário que exige citação falhava. Agora os juízes leem `research.details`, onde ficam as citações e onde o código já faz as checagens. O 96 de 14/11 é anterior a essa divisão.

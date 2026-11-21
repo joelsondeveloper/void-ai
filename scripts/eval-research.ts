@@ -233,7 +233,10 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
   const output = await agent.execute({ id: "eval", agentId: "research-agent", objective: scenario.task, status: "pending",
     createdAt: new Date(), updatedAt: new Date() }, { executionId: "eval", permissions: new Set(), budgetLimit: 0,
     signal: AbortSignal.timeout(180_000), metadata: {}, calls: budget } as never);
-  const body = output.content.split(/\n\n(?:Fontes|Fontes consultadas):\n/)[0] ?? output.content;
+  // Since the RESUMO/DETALHES split the conversation gets a compact summary without [n]; the citations, and the
+  // checks the code runs on them, live in the details, so that is what the judges read.
+  const text = output.research?.details ?? output.content;
+  const body = text.split(/\n\n(?:Fontes|Fontes consultadas):\n/)[0] ?? text;
   const observed: Observed = { content: output.content, body, tools, opened: fixtures.opened, rawReplies,
     searches: output.research?.searches ?? 0, pagesRead: output.research?.pagesRead ?? 0 };
   const [pass, note] = scenario.judge(observed);
