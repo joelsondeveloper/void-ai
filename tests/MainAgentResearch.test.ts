@@ -104,7 +104,7 @@ test("the tool description tells the Void when to use the researcher and the pro
   assert.match(spec?.description ?? "", /web-research/);
   assert.match(requests[0]?.messages[0]?.content ?? "", /Responda com isso em 2 a 5 frases, na sua voz\. Não liste fontes, não escreva \[n\] nem links/);
   assert.match(requests[0]?.messages[0]?.content ?? "", /Nunca descreva como a pesquisa foi feita/);
-  assert.match(requests[0]?.messages[0]?.content ?? "", /Resposta curta por padrão: de 2 a 5 frases/);
+  assert.match(requests[0]?.messages[0]?.content ?? "", /prático, frases curtas e secas para fatos e ações/);
   assert.match(requests[0]?.messages[0]?.content ?? "", /Nunca diga que pesquisou/);
   // Measured live: without today's date the conversation model replaced fresh sources with what it remembered.
   assert.match(requests[0]?.messages[0]?.content ?? "", new RegExp(`Hoje é ${new Date().toLocaleDateString("sv-SE")}\\.`));
