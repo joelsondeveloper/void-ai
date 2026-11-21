@@ -15,26 +15,35 @@ const paid = "vendor/paid-model";
 const trace = (role: GenerationTrace["role"], extra: Partial<GenerationTrace> = {}): GenerationTrace =>
   ({ sessionId: "s", executionId: "e", effort: "low", role, ...extra });
 
-test("only the orchestrator and the marked research synthesis are paid roles", () => {
+test("only the orchestrator and every researcher call are paid roles", () => {
   assert.equal(paidRole(trace("decision")), "orchestrator");
-  assert.equal(paidRole(trace("specialist", { agentId: "research-agent", purpose: "research-synthesis" })), "research-synthesis");
-  for (const free of [trace("memory"), trace("synthesis"), trace("specialist", { agentId: "research-agent" }),
+  assert.equal(paidRole(trace("specialist", { agentId: "research-agent" })), "research", "search rounds and synthesis alike");
+  for (const free of [trace("memory"), trace("synthesis"), trace("specialist", { agentId: "dev-agent" }),
+    trace("specialist", { agentId: "ui-renderer" }), trace("memory", { agentId: "research-agent" }),
     trace("decision", { agentId: "dev-agent" }), undefined]) assert.equal(paidRole(free), undefined, JSON.stringify(free));
+});
+
+test("the chosen defaults: GPT-6 Luna on the orchestrator, DeepSeek V4.1 Flash on the research, both allowlisted", () => {
+  assert.deepEqual(paidModelConfig({})?.models, { orchestrator: "openai/gpt-6-luna", research: "deepseek/deepseek-v4.1-flash" });
+  assert.deepEqual(paidModelConfig({ VOID_PAID_MODELS: "openai/gpt-6-luna", VOID_PAID_RESEARCH_MODEL: "openai/gpt-6-luna" })?.models,
+    { orchestrator: "openai/gpt-6-luna", research: "openai/gpt-6-luna" });
+  assert.equal(paidModelConfig({ VOID_PAID: "off" }), undefined);
 });
 
 test("the allowlist is the only source of paid models; settings narrow it, never widen it", () => {
   const allow = [paid, "vendor/other"];
   assert.equal(paidModelConfig({}, allow, {}), undefined, "no model chosen: off");
   assert.equal(paidModelConfig({ VOID_PAID: "off", VOID_PAID_ORCHESTRATOR_MODEL: paid }, allow), undefined);
-  const config = paidModelConfig({ VOID_PAID_ORCHESTRATOR_MODEL: paid }, allow);
-  assert.deepEqual(config?.models, { orchestrator: paid, "research-synthesis": paid }, "research follows the orchestrator");
+  const config = paidModelConfig({ VOID_PAID_ORCHESTRATOR_MODEL: paid }, allow, {});
+  assert.deepEqual(paidModelConfig({ VOID_PAID_ORCHESTRATOR_MODEL: paid }, allow, {})?.models, { orchestrator: paid, research: paid },
+    "without a research default, research follows the orchestrator");
   assert.deepEqual(config?.maxPrice, { prompt: 0.5, completion: 4 });
   assert.equal(config?.monthlyCreditUsd, 10);
   assert.equal(config?.sessionShare, 1 / 6);
-  assert.throws(() => paidModelConfig({ VOID_PAID_ORCHESTRATOR_MODEL: "vendor/expensive" }, allow), /allowlist/);
-  assert.throws(() => paidModelConfig({ VOID_PAID_MODELS: "vendor/other", VOID_PAID_ORCHESTRATOR_MODEL: paid }, allow), /allowlist/,
+  assert.throws(() => paidModelConfig({ VOID_PAID_ORCHESTRATOR_MODEL: "vendor/expensive" }, allow, {}), /allowlist/);
+  assert.throws(() => paidModelConfig({ VOID_PAID_MODELS: "vendor/other", VOID_PAID_ORCHESTRATOR_MODEL: paid }, allow, {}), /allowlist/,
     "VOID_PAID_MODELS narrows");
-  assert.throws(() => paidModelConfig({ VOID_PAID_MODELS: "vendor/expensive", VOID_PAID_ORCHESTRATOR_MODEL: "vendor/expensive" }, allow), /allowlist/,
+  assert.throws(() => paidModelConfig({ VOID_PAID_MODELS: "vendor/expensive", VOID_PAID_ORCHESTRATOR_MODEL: "vendor/expensive" }, allow, {}), /allowlist/,
     "VOID_PAID_MODELS never widens");
   assert.equal(share("1/5"), 0.2);
   assert.equal(share("0.25"), 0.25);
@@ -116,7 +125,7 @@ function liveRuntime(t: TestContext, config: PaidModelConfig, credit: KeyCredit,
   return { runtime, calls, ask, advance: (ms: number) => { at += ms; }, failPaid: (value: boolean) => { failPaid = value; } };
 }
 
-const config = (sessionShare = 1 / 6): PaidModelConfig => ({ models: { orchestrator: paid, "research-synthesis": paid },
+const config = (sessionShare = 1 / 6): PaidModelConfig => ({ models: { orchestrator: paid, "research": paid },
   maxPrice: { prompt: 0.5, completion: 4 }, monthlyCreditUsd: 10, sessionShare });
 
 test("LIVE: the conversation uses the paid model, the memory agent stays free, and the real cost is recorded", async (t) => {
@@ -159,7 +168,7 @@ test("LIVE: a paid call that fails is answered by the free route", async (t) => 
   assert.ok(calls.some(({ model, tools }) => tools && model === freeModelIds.ultra), "then the free conversation model");
 });
 
-test("no paid call outside a turn's orchestrator: a bare research synthesis without trace stays free", async () => {
+test("no paid call outside a turn: without a trace, or as the memory agent, nothing is paid", async () => {
   assert.equal(paidRole(undefined), undefined);
   assert.equal(await withGenerationTrace(trace("memory"), async () => paidRole(trace("memory"))), undefined);
 });

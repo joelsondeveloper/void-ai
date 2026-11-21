@@ -5,18 +5,19 @@ import type { ModelProvider, ModelRequest, ModelResponse } from "../../types/mod
 
 /**
  * Which paid role a call serves, from its trace. Only two: the orchestrator's own calls (role "decision", the reply
- * the user reads) and the research synthesis (marked by the researcher). The memory agent, session summaries,
- * specialists and every other call stay free.
+ * the user reads) and every call of the researcher (search rounds and synthesis: about US$ 0.001 a research with
+ * DeepSeek, docs/research-model-eval.md). The memory agent, session summaries, other specialists and every other
+ * call stay free.
  */
 export function paidRole(trace: GenerationTrace | undefined): PaidRole | undefined {
   if (!trace) return undefined;
   if (trace.role === "decision" && !trace.agentId) return "orchestrator";
-  if (trace.purpose === "research-synthesis") return "research-synthesis";
+  if (trace.role === "specialist" && trace.agentId === "research-agent") return "research";
   return undefined;
 }
 
 /**
- * Puts a paid model on the orchestrator and the research synthesis while the budget allows, and the free request
+ * Puts a paid model on the orchestrator and the researcher while the budget allows, and the free request
  * otherwise. Governance and routes keep seeing the free model, so their free-only checks stay as they are; the paid
  * model comes only from the allowlist in the config. A paid call that fails retries the same request on the free
  * route (and its free fallbacks): the user always gets an answer.

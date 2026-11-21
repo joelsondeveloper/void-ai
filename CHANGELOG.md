@@ -9,6 +9,19 @@
 - O teste de barge-in roda com relógio falso e deixou de ser `todo`.
 - CI no GitHub Actions: `npm ci`, testes, typecheck, typecheck:web, lint e build:web em cada PR e push na main, Node 22.
 
+### Modelos pagos, econômicos
+
+- No servidor web LIVE, **GPT-6 Luna** responde a conversa e **DeepSeek V4.1 Flash** faz a pesquisa inteira. Os dois estão na allowlist (`src/models/paidModels.ts`), e nenhum fallback troca para outro modelo pago. O agente de memória, os resumos de sessão e os outros especialistas continuam nos modelos free.
+- **Cotas em dólar**, com o custo real de cada chamada gravado no banco:
+  - semana móvel de 7 dias, com o saldo da chave dividido pelas semanas até a renovação;
+  - sessão de 5 horas, com 1/6 do que resta da semana (`VOID_SESSION_SHARE`).
+- Saldo e renovação vêm de `GET /api/v1/key`, consultado no máximo a cada 5 minutos. Sem limite na chave, vale o teto `VOID_MONTHLY_CREDIT_USD` (padrão 10). Uma recarga recalcula as cotas na hora.
+- Ao estourar a sessão, a semana ou o crédito, o VOID volta para os modelos free e avisa uma vez, embaixo da resposta. Uma chamada paga que falha é respondida pela rota free.
+- O painel **Uso** mostra a sessão (% usada e quando renova), a semana, o saldo do mês, o custo médio por turno e por papel e os tokens de entrada.
+- Cache de prompt: o system prompt é o prefixo estável de cada turno. Nos modelos Anthropic, ele recebe um marcador explícito de cache.
+- `VOID_PAID=off` desliga tudo. `VOID_PAID_ORCHESTRATOR_MODEL`, `VOID_PAID_RESEARCH_MODEL` e `VOID_PAID_MODELS` escolhem modelos e restringem a allowlist, mas nunca a ampliam.
+- `eval:orchestrator` e `eval:research` ganharam o modo `VOID_EVAL_PAID=1`, que mede custo real, latência até a primeira palavra e tokens de entrada, e para em `VOID_EVAL_MAX_USD`. Os números da escolha estão em `docs/orchestrator-model-eval.md` e `docs/research-model-eval.md`; a comparação custou US$ 0,25.
+
 ## 0.1.0 — VOID protótipo
 
 Primeira versão fechada do VOID: um assistente pessoal em português, com conversa por texto e por voz, memória e pesquisa na web. Roda só com modelos gratuitos do OpenRouter.

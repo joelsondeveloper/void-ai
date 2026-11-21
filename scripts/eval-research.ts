@@ -202,7 +202,7 @@ function routeFor(candidate: Candidate): ModelRoute {
 function meteredProvider(live: OpenRouterProvider, calls: { ms: number; failure?: string; inputTokens?: number }[], rawReplies: string[]): ModelProvider {
   return { id: live.id, async generate(original: ModelRequest): Promise<ModelResponse> {
     const { reasoning: _reasoning, fallbackModels: _fallbacks, ...rest } = original;
-    const request: ModelRequest = paidEval ? { ...rest, paid: { role: "research-synthesis", maxPrice: paidMaxPrice } } : original;
+    const request: ModelRequest = paidEval ? { ...rest, paid: { role: "research", maxPrice: paidMaxPrice } } : original;
     for (let attempt = 0; ; attempt++) {
       if (!paidEval) await pace();
       const startedAt = performance.now();

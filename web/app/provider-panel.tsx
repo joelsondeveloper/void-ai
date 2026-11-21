@@ -21,7 +21,7 @@ const money = (amount: number, currency: string) => currency + " " + numbers.for
 
 const usd = (value: number | null | undefined) => value == null ? "—" : "US$ " + value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: value < 0.1 ? 4 : 2 });
 const clock = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
-const roleLabels: Record<string, string> = { orchestrator: "Conversa", "research-synthesis": "Síntese da pesquisa" };
+const roleLabels: Record<string, string> = { orchestrator: "Conversa", research: "Pesquisa" };
 
 function PaidWindow({ title, window, renews }: { title: string; window: PaidUsage["session"]; renews: (at: number) => string }) {
   const percent = window && window.budgetUsd > 0 ? Math.min(100, Math.round(window.spentUsd / window.budgetUsd * 100)) : null;

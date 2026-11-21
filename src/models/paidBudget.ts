@@ -41,7 +41,7 @@ export interface PaidBudgetOptions {
   timeZone?: string;
 }
 
-export type PaidRole = "orchestrator" | "research-synthesis";
+export type PaidRole = "orchestrator" | "research";
 
 export interface WindowStatus {
   startedAt: number;
