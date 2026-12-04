@@ -31,7 +31,7 @@ async function startServer(database, mode = "MOCK", maxCalls = 2) {
   });
   await new Promise((resolve, reject) => {
     let output = "";
-    const timer = setTimeout(() => reject(new Error("Servidor web indisponível: " + output)), 25_000);
+    const timer = setTimeout(() => { server.kill(); reject(new Error("Servidor web indisponível: " + output)); }, 60_000);
     const append = (chunk) => {
       output += chunk.toString();
       if (output.includes("VOID " + mode + " —")) { clearTimeout(timer); resolve(); }

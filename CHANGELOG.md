@@ -1,5 +1,9 @@
 # Changelog
 
+## Não lançado (rumo à 0.3.0)
+
+- **Armazenamento com dois bancos.** Interface assíncrona com SQLite (local) e Postgres (quando há `DATABASE_URL`), migrações em `migrations/postgres/` (`npm run db:migrate`), cotas, reservas e posse de execuções com locks do banco, e a mesma suíte de contrato nos dois, também no CI. Detalhes em `docs/storage.md`.
+
 ## 0.2.0 — VOID 0.2 (2026-12-04)
 
 ### Base

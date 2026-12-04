@@ -13,6 +13,7 @@
     "chat:void": "tsx src/examples/mainAgent.ts",
     "chat:void:live": "node --env-file-if-exists=.env --import tsx src/examples/mainAgent.ts --live",
     "benchmark:models:live": "node --env-file-if-exists=.env --import tsx src/examples/mainAgent.ts --benchmark",
+    "db:migrate": "node --env-file-if-exists=.env --import tsx scripts/db-migrate.ts",
     "eval:orchestrator": "node --env-file-if-exists=.env --import tsx scripts/eval-orchestrator.ts",
     "eval:research": "node --env-file-if-exists=.env --import tsx scripts/eval-research.ts",
     "benchmark:tools:live": "node --env-file-if-exists=.env --import tsx src/examples/benchmarkTools.ts",
