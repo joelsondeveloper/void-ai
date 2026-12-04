@@ -96,9 +96,7 @@ async function rescore(): Promise<void> {
     // A component is rescored only when the run ended with one that compiled; the last reply is that one.
     const compiled = outcome.role === "author" && (outcome.score === 1 || /^(faltou|API fora)/.test(outcome.note));
     if (!(compiled || ["summary", "dev", "judge"].includes(outcome.role)) || !outcome.reply) continue;
-    const reply = compiled ? outcome.reply.split("
----
-").at(-1)! : outcome.reply;
+    const reply = compiled ? outcome.reply.split(/\n---\n/).at(-1)! : outcome.reply;
     const replies: string[] = [];
     const router = new ModelRouter([{ id: "openrouter", async generate() { replies.push(reply); return { content: reply, model: outcome.model }; } }]);
     const index = ids[outcome.role].findIndex(({ id }) => id === outcome.id);
