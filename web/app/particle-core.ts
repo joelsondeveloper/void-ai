@@ -36,6 +36,19 @@ export const coreTones: Record<CoreTone, { rate: number; amp: number; spin: numb
   serio: { rate: 0.85, amp: 0.5, spin: 0.75 },
 };
 
+/**
+ * Speaking (0.2 fix): the prototype simulated a level that peaked now and then and averaged low; a real voice sits near
+ * the top of the meter, which blew the circle up to the edge of the screen. The real level is compressed back into the
+ * prototype's range, the wave rings stay close to the circle, and the center keeps only a faint halo.
+ */
+export const speaking = { ceiling: 0.45, waveAt: 0.28, waveReach: 0.2, halo: 0.018, haloAudio: 0.35 };
+
+/** The meter's 0 to 1 as the speaking core uses it: quiet stays small, loud tops out at the ceiling. */
+export function speechLevel(raw: number): number {
+  const x = Math.max(0, Math.min(1, raw));
+  return speaking.ceiling * x * x;
+}
+
 export interface CoreInput {
   mode: CoreMode;
   tone: CoreTone;
@@ -183,7 +196,8 @@ export class ParticleEngine {
     const ta = this.ta;
 
     // The real level, only where the prototype simulated one: listening and speaking.
-    const raw = this.mode === "listen" || this.mode === "speak" ? Math.max(0, Math.min(1, input.level())) : 0;
+    const heard = this.mode === "listen" || this.mode === "speak" ? Math.max(0, Math.min(1, input.level())) : 0;
+    const raw = this.mode === "speak" ? speechLevel(heard) : heard;
     this.level += (raw * tc.amp - this.level) * (1 - Math.exp(-dt * 14));
     const lev = this.level;
 
@@ -196,7 +210,7 @@ export class ParticleEngine {
     const base = Math.min(w, h) * cur.R;
     const [cr, cg, cb] = [255, 255, 255];
 
-    if (this.mode === "speak" && lev > 0.5 && t - this.lastWave > 0.32) { this.waves.push({ t0: t, a: Math.min(1, lev) }); this.lastWave = t; }
+    if (this.mode === "speak" && lev > speaking.waveAt && t - this.lastWave > 0.32) { this.waves.push({ t0: t, a: Math.min(1, lev) }); this.lastWave = t; }
     if (this.mode === "listen" && lev > 0.55 && t - this.lastWave > 0.5) { this.waves.push({ t0: t, a: Math.min(1, lev) * 0.7, inward: true }); this.lastWave = t; }
     this.waves = this.waves.filter((wave) => t - wave.t0 < 1.4);
 
@@ -208,7 +222,10 @@ export class ParticleEngine {
     ctx.fillStyle = "rgba(0,0,0,0.24)";
     ctx.fillRect(0, 0, w, h);
 
-    const glowA = 0.05 * cur.bright * (1 - cur.dust * 0.8) * (1 + lev * 0.8 + this.kick * 0.8);
+    // The trail fade accumulates this gradient several times over, so speaking uses a much lower alpha.
+    const talking = this.mode === "speak";
+    const glowA = (talking ? speaking.halo : 0.05) * cur.bright * (1 - cur.dust * 0.8)
+      * (1 + lev * (talking ? speaking.haloAudio : 0.8) + this.kick * 0.8);
     if (glowA > 0.003) {
       const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, base * 1.25);
       gradient.addColorStop(0, `rgba(${cr},${cg},${cb},${glowA.toFixed(3)})`);
@@ -220,7 +237,7 @@ export class ParticleEngine {
     ctx.lineWidth = 1 * dpr;
     for (const wave of this.waves) {
       const age = (t - wave.t0) / 1.4;
-      const rr = wave.inward ? base * (1.55 - age * 0.5) : base * (1.04 + age * 0.75);
+      const rr = wave.inward ? base * (1.55 - age * 0.5) : base * (1.04 + age * speaking.waveReach);
       const a = 0.22 * wave.a * (1 - age) * (1 - age);
       if (a < 0.005) continue;
       ctx.strokeStyle = `rgba(${cr},${cg},${cb},${a.toFixed(3)})`;

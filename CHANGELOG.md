@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 — em andamento
+## 0.2.0 — VOID 0.2 (2026-12-04)
 
 ### Base
 
@@ -52,6 +52,7 @@ A personalidade é montada em camadas, descritas em `docs/personality.md`.
   
   O tom da resposta muda o ritmo e a intensidade. As partículas desviam do mouse.
 - **Configurações:** 2D ou 3D (padrão 2D, com a transição suave do protótipo) e "Sons de acordar e dormir".
+- **Falando sem estourar:** uma voz real fica perto do topo do medidor, e o círculo crescia até a borda. O nível agora é comprimido para a faixa do protótipo, os anéis ficam junto do círculo e o centro tem só um halo fraco.
 - **Foco minimalista:** só a frase atual e uma dica discreta enquanto dorme.
   - Digitar com a aba em foco ou apertar espaço abre a barra de texto embaixo do círculo. Enter envia, Esc fecha.
   - O painel de comando (microfone, parar, última resposta) continua a um atalho (Ctrl+K) ou a um botão discreto.
