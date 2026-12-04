@@ -222,12 +222,12 @@ export function memoryBlock(memory: { profile: readonly MemoryRecord[]; facts: r
  * decides the order (most relevant first, then most recently updated), never whether a fact is sent. With few
  * records everything fits, so nothing disappears because the question used a different word.
  */
-export function memoryBlockFor(store: MemoryStore, message: string): MemoryBlock | undefined {
-  const ranked = store.search(message, { limit: 50, kinds: ["fact"] });
+export async function memoryBlockFor(store: MemoryStore, message: string): Promise<MemoryBlock | undefined> {
+  const ranked = await store.search(message, { limit: 50, kinds: ["fact"] });
   const first = new Set(ranked.map(({ id }) => id));
-  const rest = store.list("fact").filter(({ id }) => !first.has(id))
+  const rest = (await store.list("fact")).filter(({ id }) => !first.has(id))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  return memoryBlock({ profile: store.list("profile"), facts: [...ranked, ...rest], summary: store.list("summary").at(-1) });
+  return memoryBlock({ profile: await store.list("profile"), facts: [...ranked, ...rest], summary: (await store.list("summary")).at(-1) });
 }
 
 /** Memory section for the strict-JSON coordinator, which has no memory tools: the same block, read-only. */

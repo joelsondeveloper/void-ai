@@ -6,8 +6,8 @@ import test, { type TestContext } from "node:test";
 import { AgentRenderer } from "../src/agents/AgentRenderer.js";
 import { DevAgent } from "../src/agents/DevAgent.js";
 import { MainAgent, type MainAgentOptions, type MainMessage } from "../src/agents/MainAgent.js";
-import { SQLiteConversationStore } from "../src/conversation/ConversationStore.js";
-import { SQLiteCheckpointStore } from "../src/governance/CheckpointStore.js";
+import { SqlConversationStore } from "../src/conversation/ConversationStore.js";
+import { SqlCheckpointStore } from "../src/governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../src/governance/ExecutionGovernance.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
 import { AgentRegistry } from "../src/runtime/AgentRegistry.js";
@@ -29,10 +29,10 @@ function fixture(t: TestContext, handle: (request: ModelRequest) => Scripted | P
   const directory = mkdtempSync(join(tmpdir(), "void-ui-"));
   const filename = join(directory, "chat.sqlite");
   const requests: ModelRequest[] = [];
-  const checkpoints = new SQLiteCheckpointStore(filename);
-  const conversations = new SQLiteConversationStore(filename);
+  const checkpoints = new SqlCheckpointStore(filename);
+  const conversations = new SqlConversationStore(filename);
   const components = new ComponentRegistry(filename);
-  t.after(() => { checkpoints.close(); conversations.close(); components.close(); rmSync(filename, { force: true }); rmdirSync(directory); });
+  t.after(async () => { await checkpoints.close(); await conversations.close(); await components.close(); rmSync(filename, { force: true }); rmdirSync(directory); });
   const router = new ModelRouter([{ id: providerId, async generate(request) {
     requests.push(request);
     const { content = "", toolCalls } = await handle(request);
@@ -165,9 +165,9 @@ for (const mode of ["tools", "decision"] as const) {
       { type: "final", text: "Painel dispensado." }]);
     assert.equal(requests.length, 0, "the model was never asked");
     // Recorded like every interface turn: in the store with the interface mark, out of the history the model reads.
-    assert.deepEqual(conversations.turns("s").map(({ request, response, ui }) => [request, response, ui]), [
+    assert.deepEqual((await conversations.turns("s")).map(({ request, response, ui }) => [request, response, ui]), [
       ["abre o workspace", "Modo Workspace ativado.", 1], ["abre a memória", "Memória na tela.", 1], ["fecha o painel", "Painel dispensado.", 1]]);
-    assert.deepEqual(conversations.history("s", 10), []);
+    assert.deepEqual(await conversations.history("s", 10), []);
   });
 }
 
@@ -300,14 +300,14 @@ test("a mixed turn (interface action plus content) is a conversation turn: shown
   const messages = await ask("abre o workspace e me diz que horas são");
   assert.deepEqual(messages.find(({ type }) => type === "ui"),
     { type: "ui", text: "Modo Workspace ativado.", action: { type: "switch_mode", mode: "workspace" } });
-  const turn = conversations.turns("s").at(-1);
+  const turn = (await conversations.turns("s")).at(-1);
   assert.equal(turn?.response, "Abri o workspace. Agora são 14h32.");
   assert.equal(turn?.ui, 0, "content beyond the confirmation keeps the turn in the chat and in the voice");
   for (const reply of ["Abri o workspace e agora são 14h32.", "Pronto! São 14h32.", "Workspace aberto. Quer que eu abra as sessões também?"]) {
     const mixed = fixture(t, (request) => hasResult(request)
       ? { content: reply } : { toolCalls: [call("ui_switchMode", { mode: "workspace" })] });
     await mixed.ask("abre o workspace e me diz que horas são");
-    assert.equal(mixed.conversations.turns("s").at(-1)?.ui, 0, reply);
+    assert.equal((await mixed.conversations.turns("s")).at(-1)?.ui, 0, reply);
   }
 });
 
@@ -316,7 +316,7 @@ test("a turn whose reply only confirms the action stays an interface turn", asyn
     const { ask, conversations } = fixture(t, (request) => hasResult(request)
       ? { content: reply } : { toolCalls: [call("ui_switchMode", { mode: "workspace" })] });
     await ask("abre o workspace");
-    assert.equal(conversations.turns("s").at(-1)?.ui, 1, JSON.stringify(reply));
+    assert.equal((await conversations.turns("s")).at(-1)?.ui, 1, JSON.stringify(reply));
   }
 });
 
@@ -344,7 +344,7 @@ test("the model ends listening with ui_voiceSleep on voice and text turns: a voi
       { type: "ui", text: "Escuta contínua encerrada: o VOID volta a esperar a palavra de ativação.", action: { type: "voice_sleep" } },
       { type: "final", text: "Boa noite! Até amanhã." }], String(source));
     // Not an interface turn: the farewell stays in the chat and is spoken (interface turns are neither).
-    const turn = conversations.turns("s").at(-1);
+    const turn = (await conversations.turns("s")).at(-1);
     assert.equal(turn?.response, "Boa noite! Até amanhã.");
     assert.equal(turn?.ui, 0, "the farewell is a conversation turn");
   }
@@ -388,7 +388,7 @@ test("ui_voiceSleep followed by an empty reply or the silence marker still says 
     assert.deepEqual(messages.filter(({ type }) => type === "ui").map((m) => m.type === "ui" && m.action), [{ type: "voice_sleep" }], label);
     const final = messages.find(({ type }) => type === "final");
     assert.equal(final?.text, voiceSleepFarewell, label);
-    assert.equal(conversations.turns("s").at(-1)?.response, voiceSleepFarewell, label);
+    assert.equal((await conversations.turns("s")).at(-1)?.response, voiceSleepFarewell, label);
   }
   // A reply the model did write is kept.
   const { ask } = fixture(t, (request) => hasResult(request) ? { content: "Boa noite!" } : { toolCalls: [call("ui_voiceSleep", {})] });

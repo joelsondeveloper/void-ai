@@ -14,7 +14,7 @@ function fixture(t: TestContext, credit: KeyCredit | null = { limit: 10, remaini
   const filename = join(tempDirectory("void-paid-"), "paid.sqlite");
   let at = start;
   const key = { credit, reads: 0, fail: false };
-  const budget = new PaidBudget({ filename, now: () => at, timeZone: "UTC", ...options,
+  const budget = new PaidBudget({ storage: filename, now: () => at, timeZone: "UTC", ...options,
     readKey: async () => {
       key.reads++;
       if (key.fail || !key.credit) throw new Error("no /key");
@@ -131,9 +131,9 @@ test("no credit left: free models, and the notice says when the month renews", a
 test("average cost per turn and per role, input tokens per turn and cached tokens", async (t) => {
   const { budget } = fixture(t);
   await budget.allow();
-  budget.record({ role: "orchestrator", model: "m", costUsd: 0.002, turnId: "a", inputTokens: 3000, cachedTokens: 1000 });
-  budget.record({ role: "orchestrator", model: "m", costUsd: 0.001, turnId: "a", inputTokens: 1000 });
-  budget.record({ role: "research", model: "m", costUsd: 0.003, turnId: "b", inputTokens: 6000 });
+  await budget.record({ role: "orchestrator", model: "m", costUsd: 0.002, turnId: "a", inputTokens: 3000, cachedTokens: 1000 });
+  await budget.record({ role: "orchestrator", model: "m", costUsd: 0.001, turnId: "a", inputTokens: 1000 });
+  await budget.record({ role: "research", model: "m", costUsd: 0.003, turnId: "b", inputTokens: 6000 });
   const status = await budget.status();
   assert.equal(status.perTurnUsd, 0.003);
   assert.deepEqual(status.perRole.orchestrator, { calls: 2, costUsd: 0.003, averageUsd: 0.0015 });

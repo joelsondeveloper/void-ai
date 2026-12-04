@@ -8,12 +8,12 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { MainAgent, type MainAgentOptions, type MainMessage, type MainRequest } from "../src/agents/MainAgent.js";
-import { SQLiteConversationStore } from "../src/conversation/ConversationStore.js";
+import { SqlConversationStore } from "../src/conversation/ConversationStore.js";
 import { honesty } from "../src/conversation/honesty.js";
 import { claimsSaved, extractionWindow, extractMemories, stageExtracted } from "../src/conversation/memoryExtractor.js";
 import { memoryTools } from "../src/conversation/voidTools.js";
-import { MemoryError, type MemoryStore, SQLiteMemoryStore } from "../src/conversation/MemoryStore.js";
-import { SQLiteCheckpointStore } from "../src/governance/CheckpointStore.js";
+import { MemoryError, type MemoryStore, SqlMemoryStore } from "../src/conversation/MemoryStore.js";
+import { SqlCheckpointStore } from "../src/governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../src/governance/ExecutionGovernance.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
 import { AgentRegistry } from "../src/runtime/AgentRegistry.js";
@@ -30,15 +30,15 @@ const usedTool = (request: ModelRequest | undefined) => !!request?.messages.some
 const blockOf = (prompt: string) => /<memoria_do_usuario>\nEstes são fatos[\s\S]*?<\/memoria_do_usuario>/.exec(prompt)?.[0] ?? "";
 const file = () => join(tempDirectory("void-extraction-"), "chat.sqlite");
 /** Everything but session summaries, as [kind, origin, topic, text]. */
-const stored = (memory: MemoryStore) => memory.list().filter(({ kind }) => kind !== "summary")
+const stored = async (memory: MemoryStore) => (await memory.list()).filter(({ kind }) => kind !== "summary")
   .map(({ kind, origin, topic, text }) => [kind, origin, topic ?? null, text]);
 
 /** A MainAgent over a real SQLite file, with a scripted model. A second agent on the same file simulates a restart. */
 function agent(t: TestContext, filename: string, handle: (request: ModelRequest) => Reply, overrides: Partial<MainAgentOptions> = {}) {
-  const memory = new SQLiteMemoryStore(filename);
-  const checkpoints = new SQLiteCheckpointStore(filename);
-  const conversations = new SQLiteConversationStore(filename);
-  t.after(() => { checkpoints.close(); conversations.close(); memory.close(); });
+  const memory = new SqlMemoryStore(filename);
+  const checkpoints = new SqlCheckpointStore(filename);
+  const conversations = new SqlConversationStore(filename);
+  t.after(async () => { await checkpoints.close(); await conversations.close(); await memory.close(); });
   const requests: ModelRequest[] = [];
   const router = new ModelRouter([{ id: providerId, async generate(request) {
     requests.push(request);
@@ -118,38 +118,38 @@ test("a reply that claims a save is recognized, an ordinary one is not", () => {
   for (const reply of ["Na Florarte.", "Não rodei nada, então não sei.", "Bom dia. O que a gente resolve hoje?"]) assert.ok(!claimsSaved(reply), reply);
 });
 
-test("a topic holds one record: a new statement replaces the text, keeps the id and reports what happened", (t) => {
-  const store = new SQLiteMemoryStore(file());
+test("a topic holds one record: a new statement replaces the text, keeps the id and reports what happened", async (t) => {
+  const store = new SqlMemoryStore(file());
   t.after(() => store.close());
-  const first = store.remember({ kind: "profile", topic: "moradia", text: "O usuário mora em Recife.", origin: "extracted", sessionId: "a" });
+  const first = await store.remember({ kind: "profile", topic: "moradia", text: "O usuário mora em Recife.", origin: "extracted", sessionId: "a" });
   assert.equal(first.outcome, "created");
   assert.deepEqual([first.record.origin, first.record.topic, first.record.sessionId], ["extracted", "moradia", "a"]);
-  assert.equal(store.remember({ kind: "profile", topic: "moradia", text: "o usuário mora em RECIFE" }).outcome, "unchanged");
-  const moved = store.remember({ kind: "profile", topic: "moradia", text: "O usuário mora em Olinda." });
+  assert.equal((await store.remember({ kind: "profile", topic: "moradia", text: "o usuário mora em RECIFE" })).outcome, "unchanged");
+  const moved = await store.remember({ kind: "profile", topic: "moradia", text: "O usuário mora em Olinda." });
   assert.equal(moved.outcome, "updated");
   assert.equal(moved.record.id, first.record.id);
-  assert.deepEqual(store.list().map(({ text }) => text), ["O usuário mora em Olinda."]);
-  assert.deepEqual(store.search("olinda").map(({ id }) => id), [first.record.id]);
-  assert.deepEqual(store.search("recife"), []);
-  assert.equal(store.byTopic("moradia")?.text, "O usuário mora em Olinda.");
-  assert.equal(store.byTopic("trabalho"), undefined);
+  assert.deepEqual((await store.list()).map(({ text }) => text), ["O usuário mora em Olinda."]);
+  assert.deepEqual((await store.search("olinda")).map(({ id }) => id), [first.record.id]);
+  assert.deepEqual(await store.search("recife"), []);
+  assert.equal((await store.byTopic("moradia"))?.text, "O usuário mora em Olinda.");
+  assert.equal(await store.byTopic("trabalho"), undefined);
   // A record saved without topic takes the topic when the same sentence arrives with one.
-  const loose = store.add({ kind: "fact", text: "O usuário gosta de café." }).record;
+  const loose = (await store.add({ kind: "fact", text: "O usuário gosta de café." })).record;
   assert.equal(loose.origin, "explicit");
-  const taken = store.remember({ kind: "fact", topic: "gosta:cafe", text: "O usuário gosta de café.", origin: "extracted" });
-  assert.deepEqual([taken.outcome, taken.record.id, store.get(loose.id)?.topic], ["unchanged", loose.id, "gosta:cafe"]);
-  assert.equal(store.adoptTopic(loose.id, "gosta:cha"), false, "already has a topic");
+  const taken = await store.remember({ kind: "fact", topic: "gosta:cafe", text: "O usuário gosta de café.", origin: "extracted" });
+  assert.deepEqual([taken.outcome, taken.record.id, (await store.get(loose.id))?.topic], ["unchanged", loose.id, "gosta:cafe"]);
+  assert.equal(await store.adoptTopic(loose.id, "gosta:cha"), false, "already has a topic");
   // Same validation as add: secrets, sizes, and the shape of the topic.
-  const refused = (action: () => unknown, code: MemoryError["code"]) =>
-    assert.throws(action, (error) => error instanceof MemoryError && error.code === code);
-  refused(() => store.remember({ kind: "fact", topic: "lembrete:x", text: "a senha do wifi é batata123" }), "secret");
-  refused(() => store.remember({ kind: "fact", topic: "Tema Inválido", text: "ok" }), "invalid");
-  refused(() => store.remember({ kind: "summary", topic: "resumo", text: "ok" }), "invalid");
-  refused(() => store.add({ kind: "fact", text: "ok", origin: "summary" }), "invalid");
-  assert.equal(store.count(), 2);
+  const refused = (action: () => Promise<unknown>, code: MemoryError["code"]) =>
+    assert.rejects(action, (error) => error instanceof MemoryError && error.code === code);
+  await refused(() => store.remember({ kind: "fact", topic: "lembrete:x", text: "a senha do wifi é batata123" }), "secret");
+  await refused(() => store.remember({ kind: "fact", topic: "Tema Inválido", text: "ok" }), "invalid");
+  await refused(() => store.remember({ kind: "summary", topic: "resumo", text: "ok" }), "invalid");
+  await refused(() => store.add({ kind: "fact", text: "ok", origin: "summary" }), "invalid");
+  assert.equal(await store.count(), 2);
 });
 
-test("a database created before origin and topic existed is migrated on open, keeping its records", (t) => {
+test("a database created before origin and topic existed is migrated on open, keeping its records", async (t) => {
   const filename = file();
   const old = new DatabaseSync(filename);
   old.exec(`CREATE TABLE memory_records (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('profile', 'fact', 'summary')),
@@ -160,23 +160,23 @@ test("a database created before origin and topic existed is migrated on open, ke
   insert.run("00000000-0000-4000-8000-000000000002", "summary", "Resumo antigo.", "resumo antigo");
   old.close();
   for (let reopen = 0; reopen < 2; reopen++) {
-    const store = new SQLiteMemoryStore(filename);
-    assert.deepEqual(store.list().map(({ kind, origin, topic, text }) => [kind, origin, topic, text]),
+    const store = new SqlMemoryStore(filename);
+    assert.deepEqual((await store.list()).map(({ kind, origin, topic, text }) => [kind, origin, topic, text]),
       [["fact", "explicit", undefined, "O usuário trabalha na Florarte."], ["summary", "summary", undefined, "Resumo antigo."]]);
-    store.close();
+    await store.close();
   }
-  const store = new SQLiteMemoryStore(filename);
+  const store = new SqlMemoryStore(filename);
   t.after(() => store.close());
   // The old record takes the topic instead of being duplicated, and can then be updated in place.
-  const capture = (message: string) => {
+  const capture = async (message: string) => {
     const turn = memoryTools({ store, sessionId: "b", userText: [message] });
-    stageExtracted(extractMemories(message), turn);
+    await stageExtracted(extractMemories(message), turn);
     return turn.commit();
   };
-  assert.deepEqual(capture("eu trabalho na Florarte"), { added: [], updated: [], deleted: [], failed: 0, known: 1 });
-  assert.equal(store.byTopic("trabalho")?.id, "00000000-0000-4000-8000-000000000001");
-  assert.equal(capture("agora trabalho na Acme").updated[0]?.text, "O usuário trabalha na Acme.");
-  assert.equal(store.count(), 2);
+  assert.deepEqual(await capture("eu trabalho na Florarte"), { added: [], updated: [], deleted: [], failed: 0, known: 1 });
+  assert.equal((await store.byTopic("trabalho"))?.id, "00000000-0000-4000-8000-000000000001");
+  assert.equal((await capture("agora trabalho na Acme")).updated[0]?.text, "O usuário trabalha na Acme.");
+  assert.equal(await store.count(), 2);
 });
 
 test("a passing mention is saved even when the model calls no tool and only says \"Anotei.\"; a new session after a restart knows it", async (t) => {
@@ -186,8 +186,8 @@ test("a passing mention is saved even when the model calls no tool and only says
   assert.equal(usedTool(turn.request), false, "the model called nothing");
   assert.deepEqual(turn.messages, [{ type: "memory", text: "Memória: salvei “O usuário trabalha na Florarte.”." },
     { type: "final", text: "Anotei. Dia puxado aí?" }]);
-  assert.deepEqual(stored(first.memory), [["profile", "extracted", "trabalho", "O usuário trabalha na Florarte."]]);
-  assert.equal(first.memory.list()[0]?.sessionId, "a");
+  assert.deepEqual(await stored(first.memory), [["profile", "extracted", "trabalho", "O usuário trabalha na Florarte."]]);
+  assert.equal((await first.memory.list())[0]?.sessionId, "a");
 
   const second = agent(t, filename, () => "Na Florarte.");
   const later = await second.ask("me diga onde eu trabalho", { sessionId: "b" });
@@ -198,7 +198,7 @@ test("a passing mention is saved even when the model calls no tool and only says
 test("the strict-JSON coordinator, which has no memory tools, saves the same mention", async (t) => {
   const { ask, memory } = agent(t, file(), () => JSON.stringify({ mode: "direct", response: "Entendi." }), { conversationMode: "decision" });
   const { messages } = await ask("moro em Recife e trabalho com logística");
-  assert.deepEqual(stored(memory), [["profile", "extracted", "ocupacao", "O usuário trabalha com logística."],
+  assert.deepEqual(await stored(memory), [["profile", "extracted", "ocupacao", "O usuário trabalha com logística."],
     ["profile", "extracted", "moradia", "O usuário mora em Recife."]]);
   assert.deepEqual(messages.map(({ type }) => type), ["memory", "final"]);
 });
@@ -207,17 +207,17 @@ test("a changed fact updates the record of its topic instead of piling up a cont
   const { ask, memory } = agent(t, file(), () => "Certo.");
   await ask("moro em Recife");
   const { messages } = await ask("me mudei, agora moro em Olinda");
-  assert.deepEqual(stored(memory), [["profile", "extracted", "moradia", "O usuário mora em Olinda."]]);
+  assert.deepEqual(await stored(memory), [["profile", "extracted", "moradia", "O usuário mora em Olinda."]]);
   assert.deepEqual(messages[0], { type: "memory", text: "Memória: atualizei para “O usuário mora em Olinda.”." });
 });
 
 test("a turn dismissed as voice noise, or one that fails, saves nothing", async (t) => {
   const noise = agent(t, file(), () => "<ignore/>");
   assert.equal((await noise.ask("eu trabalho na Globo", { source: "voice" })).result.kind, "ignored");
-  assert.deepEqual(stored(noise.memory), []);
+  assert.deepEqual(await stored(noise.memory), []);
   const broken = agent(t, file(), () => { throw new Error("provider down"); });
   assert.equal((await broken.ask("eu trabalho na Globo")).result.kind, "error");
-  assert.deepEqual(stored(broken.memory), []);
+  assert.deepEqual(await stored(broken.memory), []);
 });
 
 test("\"Anotei.\" with nothing saved is contradicted; with the fact already stored it stands", async (t) => {
@@ -225,21 +225,21 @@ test("\"Anotei.\" with nothing saved is contradicted; with the fact already stor
   // Nothing durable in the message and no tool call: the claim is false.
   assert.deepEqual((await ask("hoje acordei de mau humor kkk")).messages,
     [{ type: "final", text: honesty.memory }]);
-  assert.deepEqual(stored(memory), []);
+  assert.deepEqual(await stored(memory), []);
   await ask("trabalho na Florarte");
   // Said again: nothing new is written, and the claim is true because the fact is there.
   assert.deepEqual((await ask("já te falei, trabalho na Florarte")).messages, [{ type: "final", text: "Anotei." }]);
-  assert.equal(stored(memory).length, 1);
+  assert.equal((await stored(memory)).length, 1);
 });
 
 test("an explicit request is kept in the user's words when the model ignores it, and a secret still never gets in", async (t) => {
   const issues: string[] = [];
   const { ask, memory } = agent(t, file(), () => "Anotado.", { onCommunicationIssue: (kind) => { issues.push(kind); } });
   await ask("anota aí que a reunião com o cliente é toda segunda");
-  assert.deepEqual(stored(memory), [["fact", "explicit", "lembrete:a-reuniao-com-o-cliente-e-toda-segunda",
+  assert.deepEqual(await stored(memory), [["fact", "explicit", "lembrete:a-reuniao-com-o-cliente-e-toda-segunda",
     'O usuário pediu para lembrar: "a reunião com o cliente é toda segunda".']]);
   const { messages } = await ask("não esquece que a senha do wifi é batata123");
-  assert.equal(stored(memory).length, 1);
+  assert.equal((await stored(memory)).length, 1);
   // The message is never handed to the capture, and the false "Anotado." is replaced by what is true.
   assert.deepEqual(issues, []);
   assert.deepEqual(messages, [{ type: "final", text: honesty.secret }]);
@@ -254,7 +254,7 @@ test("when the model does call remember, the extractor marks that record instead
   const { ask, memory } = agent(t, file(), (request) => usedTool(request) ? "Fechado."
     : { toolCalls: [{ id: "c1", name: "remember", arguments: JSON.stringify({ text: "Prefere respostas curtas e diretas" }) }] });
   const { messages } = await ask("lembra que eu prefiro respostas curtas e diretas");
-  assert.deepEqual(stored(memory), [["fact", "explicit", "prefere:respostas-curtas-e-diretas", "Prefere respostas curtas e diretas"]]);
+  assert.deepEqual(await stored(memory), [["fact", "explicit", "prefere:respostas-curtas-e-diretas", "Prefere respostas curtas e diretas"]]);
   assert.deepEqual(messages, [{ type: "memory", text: "Memória: salvei “Prefere respostas curtas e diretas”." },
     { type: "final", text: "Fechado." }]);
 });
@@ -265,10 +265,10 @@ test("asking to forget removes the record and the extractor does not put it back
   const { ask, memory } = agent(t, filename, (request) => usedTool(request) ? "Pronto, esqueci."
     : id ? { toolCalls: [{ id: "c1", name: "forget", arguments: JSON.stringify({ id }) }] } : "Certo.");
   await ask("trabalho na Florarte");
-  id = memory.list()[0]?.id ?? "";
+  id = (await memory.list())[0]?.id ?? "";
   assert.ok(id);
   const { messages } = await ask("esquece que eu trabalho na Florarte");
-  assert.deepEqual(stored(memory), []);
+  assert.deepEqual(await stored(memory), []);
   assert.deepEqual(messages[0], { type: "memory", text: "Memória: apaguei 1 registro." });
 });
 
@@ -307,7 +307,7 @@ test("when the model writes the call instead of making it, the call runs for rea
   assert.deepEqual(messages.filter(({ type }) => type !== "draft"), [
     { type: "memory", text: "Memória: salvei “Prefere respostas curtas e diretas”." },
     { type: "final", text: "Anotei. Quer alguma coisa agora?" }]);
-  const saved = stored(memory);
+  const saved = await stored(memory);
   assert.equal(saved.length, 1, "one record, not a duplicate from the fixed rules");
   assert.match(String(saved[0]?.at(-1)), /respostas curtas e diretas/);
 });
@@ -341,7 +341,7 @@ test("the tool-calling conversation runs on its own route; the JSON coordinator 
 
 test("the memory block sits right after the persona, before the operating rules, with the fixed framing", async (t) => {
   const { ask, memory } = agent(t, file(), () => "ok");
-  memory.add({ kind: "profile", text: "O usuário trabalha na Florarte." });
+  await memory.add({ kind: "profile", text: "O usuário trabalha na Florarte." });
   const prompt = system((await ask("oi")).request);
   const block = prompt.indexOf("<memoria_do_usuario>\nEstes são fatos");
   // At the end of the prompt a real model ignored the block.

@@ -164,7 +164,7 @@ function project(checkpoint: ExecutionCheckpoint, active: boolean): Execution {
   };
 }
 
-type Job = { turnId: string; executionId: string | null; controller: AbortController; draft?: string; speech?: string };
+type Job = { turnId: string; executionId: string | null; controller: AbortController; request?: string; draft?: string; speech?: string };
 
 /**
  * `voiceLog`: VOID_DEBUG_VOICE=1, one line per voice request in the server terminal (turn, part, HTTP status, error
@@ -236,38 +236,44 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
   const epoch = randomUUID();
   const eventId = () => epoch + ":" + ++sequence;
 
-  function execution(sessionId: string, id: string): Execution | undefined {
-    if (!conversations.find(sessionId, id)) return;
+  async function execution(sessionId: string, id: string): Promise<Execution | undefined> {
+    if (!await conversations.find(sessionId, id)) return;
+    const running = () => jobs.get(sessionId)?.executionId === id;
     try {
-      const { checkpoint } = main.partial(sessionId, id);
-      return project(checkpoint, jobs.get(sessionId)?.executionId === id);
+      const before = running();
+      const { checkpoint } = await main.partial(sessionId, id);
+      return project(checkpoint, before || running());
     } catch { return undefined; }
   }
 
-  function snapshot(sessionId: string): Snapshot {
-    const active = jobs.get(sessionId);
+  /** Reading takes several queries. If the session's job started or ended meanwhile, it reads again. */
+  async function snapshot(sessionId: string, attempt = 0): Promise<Snapshot> {
+    const before = jobs.get(sessionId);
     const executions: Execution[] = [];
-    const turns = conversations.turns(sessionId).flatMap((row) => {
+    const turns = [];
+    for (const row of await conversations.turns(sessionId)) {
       const id = asString(row.id), request = asString(row.request);
-      if (!id || request === null) return [];
+      if (!id || request === null) continue;
       const executionId = asString(row.execution_id), response = asString(row.response);
-      const run = executionId ? execution(sessionId, executionId) : undefined;
+      const run = executionId ? await execution(sessionId, executionId) : undefined;
       if (run) executions.push(run);
-      const interrupted = !run && response === null && active?.turnId !== id;
+      const interrupted = !run && response === null && before?.turnId !== id && jobs.get(sessionId)?.turnId !== id;
       const [savedCategory, detail] = asString(row.failure)?.split(":") ?? [];
       const failure = failureCategories.find((category) => category === savedCategory) ?? (interrupted ? "interrupted" : null);
       const introduction = asString(row.introduction);
-      return [{ id, request, response, executionId, failure, model: asString(row.model),
+      turns.push({ id, request, response, executionId, failure, model: asString(row.model),
         ...(row.ui === 1 ? { ui: true as const } : {}),
         ...(isTone(row.tone) ? { tone: row.tone } : {}),
         ...(introduction ? { introduction } : {}),
-        ...(isFailureDetail(detail) ? { failureDetail: detail } : {}) }];
-    });
-    const researchTurns = research.turnNotes(sessionId);
+        ...(isFailureDetail(detail) ? { failureDetail: detail } : {}) });
+    }
+    const researchTurns = await research.turnNotes(sessionId);
     for (const turn of turns) {
       const note = researchTurns.get(turn.id);
       if (note) Object.assign(turn, { research: note });
     }
+    const active = jobs.get(sessionId);
+    if (active !== before && attempt < 2) return snapshot(sessionId, attempt + 1);
     const uiEvent = ui.latest(sessionId);
     return { sessionId, turns, executions, ...(uiEvent ? { ui: uiEvent } : {}), notices: notices.get(sessionId) ?? [],
       active: active ? { turnId: active.turnId, executionId: active.executionId, ...(active.draft ? { draft: active.draft } : {}),
@@ -280,11 +286,27 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
     response.write("id: " + id + "\nevent: snapshot\ndata: " + JSON.stringify(current) + "\n\n");
   }
 
+  // Snapshots of one session are read and sent one at a time, so a client never gets an older one after a newer one.
+  const sending = new Map<string, Promise<void>>();
+  function inOrder(sessionId: string, work: () => Promise<void>): Promise<void> {
+    const next = (sending.get(sessionId) ?? Promise.resolve()).then(work);
+    const tail = next.catch(() => {}).then(() => { if (sending.get(sessionId) === tail) sending.delete(sessionId); });
+    sending.set(sessionId, tail);
+    return next;
+  }
+  const waiting = new Set<string>();
+
+  /** Changes that arrive while a snapshot is being read are covered by one more snapshot after it. */
   function notify(sessionId: string) {
-    const listeners = subscribers.get(sessionId);
-    if (!listeners?.size) return;
-    const current = snapshot(sessionId), id = eventId();
-    for (const response of listeners) writeEvent(response, id, current);
+    if (waiting.has(sessionId) || (!subscribers.get(sessionId)?.size && !sending.has(sessionId))) return;
+    waiting.add(sessionId);
+    void inOrder(sessionId, async () => {
+      waiting.delete(sessionId);
+      const listeners = subscribers.get(sessionId);
+      if (!listeners?.size) return;
+      const current = await snapshot(sessionId), id = eventId();
+      for (const response of listeners) writeEvent(response, id, current);
+    }).catch(() => { console.error("VOID web: falha ao atualizar a sessão."); });
   }
 
   function append(sessionId: string, entry: Omit<Notice, "id" | "at">) {
@@ -293,35 +315,46 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
   }
 
   function stream(sessionId: string, response: Response) {
-    const current = snapshot(sessionId);
-    response.writeHead(200, {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-store, no-transform",
-      "X-Accel-Buffering": "no",
+    return inOrder(sessionId, async () => {
+      const current = await snapshot(sessionId);
+      if (response.destroyed) return;
+      response.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-store, no-transform",
+        "X-Accel-Buffering": "no",
+      });
+      const listeners = subscribers.get(sessionId) ?? new Set<Response>();
+      subscribers.set(sessionId, listeners);
+      listeners.add(response);
+      const heartbeat = setInterval(() => {
+        if (response.writableLength > 512_000) response.destroy();
+        else response.write(": heartbeat\n\n");
+      }, 15_000);
+      heartbeat.unref();
+      response.once("close", () => {
+        clearInterval(heartbeat);
+        listeners.delete(response);
+        if (!listeners.size) subscribers.delete(sessionId);
+      });
+      writeEvent(response, eventId(), current);
     });
-    const listeners = subscribers.get(sessionId) ?? new Set<Response>();
-    subscribers.set(sessionId, listeners);
-    listeners.add(response);
-    const heartbeat = setInterval(() => {
-      if (response.writableLength > 512_000) response.destroy();
-      else response.write(": heartbeat\n\n");
-    }, 15_000);
-    heartbeat.unref();
-    response.once("close", () => {
-      clearInterval(heartbeat);
-      listeners.delete(response);
-      if (!listeners.size) subscribers.delete(sessionId);
-    });
-    writeEvent(response, eventId(), current);
   }
 
-  function start(sessionId: string, turnId: string, executionId: string | null,
-    run: (signal: AbortSignal, sink: MainMessageSink) => Promise<{ kind: string }>) {
-    const job: Job = { turnId, executionId, controller: new AbortController() };
+  /** Takes the session's single job slot. Synchronous, so two requests cannot both take it. */
+  function reserve(sessionId: string, turnId: string, executionId: string | null, request?: string): Job {
+    const job: Job = { turnId, executionId, controller: new AbortController(), ...(request === undefined ? {} : { request }) };
     jobs.set(sessionId, job);
-    const fail = (category: FailureCategory, detail?: FailureDetail) =>
-      conversations.failTurn(sessionId, turnId, detail ? category + ":" + detail : category);
+    return job;
+  }
+
+  function start(sessionId: string, job: Job, run: (signal: AbortSignal, sink: MainMessageSink) => Promise<{ kind: string }>) {
+    const { turnId } = job;
+    let failing: Promise<void> = Promise.resolve();
     let reported = false;
+    const fail = (category: FailureCategory, detail?: FailureDetail) => {
+      failing = conversations.failTurn(sessionId, turnId, detail ? category + ":" + detail : category)
+        .catch(() => { console.error("VOID web: falha ao registrar o estado da conversa."); });
+    };
     const sink: MainMessageSink = (message) => {
       if (message.executionId) job.executionId = message.executionId;
       if (message.type === "ui") {
@@ -335,6 +368,8 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
         delete job.draft;
         fail(message.failure.category, publicDetail(message.failure));
         reported = true;
+        void failing.then(() => notify(sessionId));
+        return;
       } else if (message.type !== "final") {
         append(sessionId, { turnId, type: message.type, text: message.text,
           ...(message.executionId ? { executionId: message.executionId } : {}),
@@ -351,10 +386,11 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
         const result = await run(job.controller.signal, sink);
         if (result.kind === "error" && !reported) fail("internal_error");
       } catch {
-        try { fail("internal_error"); } catch { console.error("VOID web: falha ao registrar o estado da conversa."); }
+        fail("internal_error");
       } finally {
+        await failing;
         jobs.delete(sessionId);
-        try { notify(sessionId); } catch { console.error("VOID web: falha ao atualizar a sessão."); }
+        notify(sessionId);
       }
     })();
   }
@@ -367,15 +403,15 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
     if (!system.available) throw new HttpError(503, "backend_unavailable", system.issue ?? "Backend indisponível.");
   }
 
-  function action(sessionId: string, id: string, payload: Record<string, unknown>) {
+  async function action(sessionId: string, id: string, payload: Record<string, unknown>) {
     const requested = actionNames.find((name) => name === payload.action) ?? invalid();
     if (typeof payload.revision !== "string" || !/^[0-9a-f]{64}$/.test(payload.revision) ||
         Object.keys(payload).some((key) => !["action", "revision", "extension"].includes(key))) invalid();
-    const current = execution(sessionId, id) ?? missing();
+    const current = await execution(sessionId, id) ?? missing();
     if (current.revision !== payload.revision || !current.actions.includes(requested)) {
       conflict("O estado da execução mudou ou a ação está indisponível. Consulte o estado atual.");
     }
-    const turn = conversations.turns(sessionId).find((row) => row.execution_id === id);
+    const turn = (await conversations.turns(sessionId)).find((row) => row.execution_id === id);
     const turnId = asString(turn?.id) ?? missing();
     const extension: Extension = {};
     if (requested === "approve") {
@@ -391,8 +427,8 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
     } else if (payload.extension !== undefined) invalid();
     if (requested === "pause" || requested === "cancel") {
       try {
-        if (requested === "pause") main.pause(sessionId, id);
-        else main.cancel(sessionId, id);
+        if (requested === "pause") await main.pause(sessionId, id);
+        else await main.cancel(sessionId, id);
       } catch { conflict("A execução mudou de estado. Atualize os detalhes antes de tentar novamente."); }
       append(sessionId, { turnId, executionId: id, type: "action",
         text: requested === "pause" ? "Pausa solicitada pelo usuário." : "Cancelamento solicitado pelo usuário." });
@@ -403,7 +439,7 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
     if (!runtime.available) checkAvailable(current.effort);
     append(sessionId, { turnId, executionId: id, type: "action",
       text: requested === "approve" ? "Extensão autorizada pelo usuário." : "Retomada solicitada pelo usuário." });
-    start(sessionId, turnId, id, (signal, sink) => main.resume(sessionId, id, context(sessionId, signal), extension, sink));
+    start(sessionId, reserve(sessionId, turnId, id), (signal, sink) => main.resume(sessionId, id, context(sessionId, signal), extension, sink));
   }
 
   return async (request: Request, response: Response) => {
@@ -433,15 +469,15 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
           if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
             throw new HttpError(403, "invalid_origin", "Origem da solicitação não autorizada.");
           }
-          json(response, 200, { records: memory.list(), limits: { records: memoryLimits.records } });
+          json(response, 200, { records: await memory.list(), limits: { records: memoryLimits.records } });
         } else if (method === "DELETE" && recordId === undefined) {
           const data = await body(request, 1024);
           if (data.confirm !== clearMemoryConfirmation || Object.keys(data).length !== 1) {
             invalid(`Para apagar toda a memória, envie {"confirm":"${clearMemoryConfirmation}"}.`);
           }
-          json(response, 200, { deleted: memory.clear() });
+          json(response, 200, { deleted: await memory.clear() });
         } else if (method === "DELETE" && recordId !== undefined) {
-          if (!isMemoryId(recordId) || !memory.delete(recordId)) {
+          if (!isMemoryId(recordId) || !await memory.delete(recordId)) {
             throw new HttpError(404, "not_found", "Registro de memória não encontrado.");
           }
           json(response, 200, { id: recordId });
@@ -477,48 +513,48 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
           if (method !== "POST") throw new HttpError(405, "method_not_allowed", "Método indisponível.");
           const data = await body(request, 1024);
           if (typeof data.pinned !== "boolean" || Object.keys(data).length !== 1) invalid('Envie {"pinned": true} ou {"pinned": false}.');
-          if (!isNoteId(noteId) || !research.setPinned(noteId, data.pinned)) absent();
+          if (!isNoteId(noteId) || !await research.setPinned(noteId, data.pinned)) absent();
           json(response, 200, { id: noteId, pinned: data.pinned });
         } else if (method === "GET" && noteId === undefined) {
           sameSite();
-          json(response, 200, { notes: research.list(), limits: research.limits });
+          json(response, 200, { notes: await research.list(), limits: research.limits });
         } else if (method === "GET") {
           sameSite();
-          const note = (isNoteId(noteId) ? research.get(noteId) : undefined) ?? absent();
-          json(response, 200, { note, pages: research.pages(note.id) });
+          const note = (isNoteId(noteId) ? await research.get(noteId) : undefined) ?? absent();
+          json(response, 200, { note, pages: await research.pages(note.id) });
         } else if (method === "DELETE" && noteId === undefined) {
           const data = await body(request, 1024);
           if (data.confirm !== clearResearchConfirmation || Object.keys(data).length !== 1) {
             invalid(`Para apagar todas as pesquisas, envie {"confirm":"${clearResearchConfirmation}"}.`);
           }
-          json(response, 200, { deleted: research.clear() });
+          json(response, 200, { deleted: await research.clear() });
         } else if (method === "DELETE") {
-          if (!isNoteId(noteId) || !research.delete(noteId)) absent();
+          if (!isNoteId(noteId) || !await research.delete(noteId)) absent();
           json(response, 200, { id: noteId });
         } else throw new HttpError(405, "method_not_allowed", "Método indisponível.");
       } else if (resource === "system" && sessionId === undefined && method === "GET") {
         json(response, 200, runtime.system(effort(url.searchParams.get("effort") ?? "auto")));
       } else if (resource === "usage" && sessionId === undefined && method === "GET") {
-        json(response, 200, runtime.usage());
+        json(response, 200, await runtime.usage());
       } else if (resource === "provider-usage" && sessionId === undefined) {
         if (method === "POST" && Object.keys(await body(request, 1024)).length) invalid();
-        json(response, 200, method === "GET" ? runtime.providerDashboard() : await runtime.refreshProviderDashboard());
+        json(response, 200, method === "GET" ? await runtime.providerDashboard() : await runtime.refreshProviderDashboard());
       } else if (resource === "sessions" && sessionId === undefined) {
         if (method === "POST") {
           if (Object.keys(await body(request)).length) invalid();
           const id = randomUUID();
-          conversations.createSession(id);
+          await conversations.createSession(id);
           json(response, 201, { id, title: "Nova sessão" });
-        } else json(response, 200, conversations.sessions().flatMap((row) =>
+        } else json(response, 200, (await conversations.sessions()).flatMap((row) =>
           typeof row.id === "string" ? [{ id: row.id, title: asString(row.title)?.replace(/\s+/g, " ").slice(0, 72) || "Nova sessão" }] : []));
       } else {
-        if (resource !== "sessions" || !sessionId || !sessionPattern.test(sessionId) || !conversations.hasSession(sessionId)) missing();
-        if (method === "GET" && subresource === undefined) json(response, 200, snapshot(sessionId));
+        if (resource !== "sessions" || !sessionId || !sessionPattern.test(sessionId) || !await conversations.hasSession(sessionId)) missing();
+        if (method === "GET" && subresource === undefined) json(response, 200, await snapshot(sessionId));
         else if (method === "GET" && subresource === "components" && id && /^[a-f0-9]{64}$/.test(id) &&
             operation && /^[1-9][0-9]{0,14}$/.test(operation)) {
           const fetchSite = request.headers["sec-fetch-site"];
           if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") missing();
-          const draft = runtime.components.preview(sessionId, { id, version: Number(operation) }) ?? missing();
+          const draft = await runtime.components.preview(sessionId, { id, version: Number(operation) }) ?? missing();
           const { policy, html } = previewDocument(draft.compiled);
           response.writeHead(200, {
             "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": policy,
@@ -527,7 +563,7 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
           });
           response.end(html);
         }
-        else if (method === "GET" && subresource === "events" && id === undefined) stream(sessionId, response);
+        else if (method === "GET" && subresource === "events" && id === undefined) await stream(sessionId, response);
         else if (method === "POST" && subresource === "messages" && id === undefined) {
           const data = await body(request);
           const { id, message, source, spoken } = data;
@@ -537,19 +573,26 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
               (source !== undefined && source !== "voice") || (spoken !== undefined && spoken !== true) ||
               Object.keys(data).some((key) => !["id", "message", "effort", "source", "spoken"].includes(key))) invalid();
           const text = message.trim();
-          const existing = conversations.turns(sessionId).find((turn) => turn.id === id);
+          const existing = (await conversations.turns(sessionId)).find((turn) => turn.id === id);
+          const pending = jobs.get(sessionId);
           if (existing) {
             if (existing.request !== text) conflict("Identificador já utilizado nesta sessão.");
-          } else {
+          } else if (pending?.turnId !== id || pending.request !== text) {
             checkAvailable(level);
             if (jobs.has(sessionId)) conflict("A sessão já está em processamento.");
-            if (!conversations.beginTurn(sessionId, id, text)) conflict("Identificador já utilizado.");
-            start(sessionId, id, null, async (signal, sink) => {
+            const job = reserve(sessionId, id, null, text);
+            try {
+              if (!await conversations.beginTurn(sessionId, id, text)) conflict("Identificador já utilizado.");
+            } catch (error) {
+              jobs.delete(sessionId);
+              throw error;
+            }
+            start(sessionId, job, async (signal, sink) => {
               const result = await main.run({
                 sessionId, message: text, turnId: id, context: context(sessionId, signal), effort: level,
                 limits: runtime.limits, stream: runtime.live, ...(source === "voice" ? { source } : {}), ...(spoken ? { spoken } : {}),
               }, sink);
-              if (result.kind === "ignored") conversations.recordDirect(sessionId, text, "", id);
+              if (result.kind === "ignored") await conversations.recordDirect(sessionId, text, "", id);
               return result;
             });
           }
@@ -583,12 +626,12 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
               if (!job || job.turnId !== id || !job.speech || part !== 0) missing();
               script = speakableText(job.speech);
             } else {
-              const current = snapshot(sessionId);
+              const current = await snapshot(sessionId);
               const turn = current.turns.find((item) => item.id === id);
               const reply = turn && finalReply(current, turn);
               if (!reply) missing();
               // Over the per-response limit, a short summary is spoken (the researcher's RESUMO when there is one).
-              const note = turn.research ? research.get(turn.research) : undefined;
+              const note = turn.research ? await research.get(turn.research) : undefined;
               script = voiceScript(speakableText(reply), voice.caps.perResponse, note?.summary);
             }
             const parts = data.ahead ? [script] : voiceParts(script);
@@ -612,9 +655,9 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
             });
           });
         } else if (subresource === "executions" && id && uuid.test(id)) {
-          if (method === "GET" && operation === undefined) json(response, 200, execution(sessionId, id) ?? missing());
+          if (method === "GET" && operation === undefined) json(response, 200, await execution(sessionId, id) ?? missing());
           else if (method === "POST" && operation === "action") {
-            action(sessionId, id, await body(request));
+            await action(sessionId, id, await body(request));
             json(response, 202, { id });
           } else missing();
         } else missing();

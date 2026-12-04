@@ -5,11 +5,11 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { MainAgent, type MainMessage } from "../src/agents/MainAgent.js";
 import { ResearchAgent } from "../src/agents/ResearchAgent.js";
-import { SQLiteConversationStore } from "../src/conversation/ConversationStore.js";
+import { SqlConversationStore } from "../src/conversation/ConversationStore.js";
 import { draftWithoutCalls } from "../src/conversation/persona.js";
 import { runToolLoop, ToolInputError, writtenCallMessage, type LoopTool, type ToolLoopTurn } from "../src/conversation/toolLoop.js";
 import { extractWrittenToolCalls, hasCallMarkup } from "../src/conversation/writtenToolCalls.js";
-import { SQLiteCheckpointStore } from "../src/governance/CheckpointStore.js";
+import { SqlCheckpointStore } from "../src/governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../src/governance/ExecutionGovernance.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
 import type { PageReader } from "../src/research/pageFetcher.js";
@@ -174,9 +174,9 @@ const hasTool = (request: ModelRequest) => request.messages.some(({ role }) => r
 function fixture(t: TestContext, handle: (request: ModelRequest) => string | ModelResponse) {
   const directory = mkdtempSync(join(tmpdir(), "void-written-"));
   const filename = join(directory, "chat.sqlite");
-  const checkpoints = new SQLiteCheckpointStore(filename);
-  const conversations = new SQLiteConversationStore(filename);
-  t.after(() => { checkpoints.close(); conversations.close(); rmSync(directory, { recursive: true, force: true }); });
+  const checkpoints = new SqlCheckpointStore(filename);
+  const conversations = new SqlConversationStore(filename);
+  t.after(async () => { await checkpoints.close(); await conversations.close(); rmSync(directory, { recursive: true, force: true }); });
   const requests: ModelRequest[] = [];
   const router = new ModelRouter([{ id: providerId, async generate(request) {
     requests.push(request);

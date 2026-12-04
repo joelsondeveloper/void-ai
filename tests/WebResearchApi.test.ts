@@ -26,7 +26,7 @@ function capture() {
 function serve(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "void-research-api-"));
   const runtime = createWebRuntime({ filename: join(directory, "web.sqlite"), mockDelay: 0 });
-  t.after(() => { runtime.close(); rmSync(directory, { recursive: true, force: true }); });
+  t.after(async () => { await runtime.close(); rmSync(directory, { recursive: true, force: true }); });
   const api = createWebApi(runtime, () => port);
   async function send(method: string, path: string, payload?: object, headers: Record<string, string> = {}) {
     const request = Object.assign(Readable.from(payload ? [Buffer.from(JSON.stringify(payload))] : []), {
@@ -50,8 +50,8 @@ const note = (query: string): NoteInput => ({
 test("GET /api/research lists notes without details, newest first, with the limits", async (t) => {
   const { runtime, send } = serve(t);
   assert.deepEqual((await send("GET", "/api/research")).json, { notes: [], limits: { notes: 200, ttlDays: 20 } });
-  const a = runtime.research.save(note("primeira"));
-  const b = runtime.research.save(note("segunda"));
+  const a = await runtime.research.save(note("primeira"));
+  const b = await runtime.research.save(note("segunda"));
   const { status, json } = await send("GET", "/api/research");
   assert.equal(status, 200);
   assert.deepEqual(json.notes.map(({ id }: { id: string }) => id).sort(), [a.id, b.id].sort());
@@ -64,7 +64,7 @@ test("GET /api/research lists notes without details, newest first, with the limi
 
 test("GET /api/research/:id returns the note with details, sources, events and stored pages", async (t) => {
   const { runtime, send } = serve(t);
-  const saved = runtime.research.save(note("node lts"));
+  const saved = await runtime.research.save(note("node lts"));
   const { status, json } = await send("GET", "/api/research/" + saved.id);
   assert.equal(status, 200);
   assert.equal(json.note.details, "Detalhes: node lts [1].");
@@ -79,11 +79,11 @@ test("GET /api/research/:id returns the note with details, sources, events and s
 
 test("POST /api/research/:id/pin pins and unpins", async (t) => {
   const { runtime, send } = serve(t);
-  const saved = runtime.research.save(note("fixar"));
+  const saved = await runtime.research.save(note("fixar"));
   assert.deepEqual(await send("POST", `/api/research/${saved.id}/pin`, { pinned: true }), { status: 200, json: { id: saved.id, pinned: true } });
-  assert.equal(runtime.research.get(saved.id)?.pinned, true);
+  assert.equal((await runtime.research.get(saved.id))?.pinned, true);
   assert.equal((await send("POST", `/api/research/${saved.id}/pin`, { pinned: false })).json.pinned, false);
-  assert.equal(runtime.research.get(saved.id)?.pinned, false);
+  assert.equal((await runtime.research.get(saved.id))?.pinned, false);
   assert.equal((await send("POST", `/api/research/${saved.id}/pin`, { pinned: "yes" })).status, 400);
   assert.equal((await send("POST", `/api/research/${saved.id}/pin`, { pinned: true, extra: 1 })).status, 400);
   assert.equal((await send("POST", "/api/research/00000000-0000-4000-8000-000000000000/pin", { pinned: true })).status, 404);
@@ -93,60 +93,60 @@ test("POST /api/research/:id/pin pins and unpins", async (t) => {
 
 test("DELETE /api/research/:id removes one note; DELETE /api/research needs the confirmation", async (t) => {
   const { runtime, send } = serve(t);
-  const keep = runtime.research.save(note("fica"));
-  const drop = runtime.research.save(note("sai"));
+  const keep = await runtime.research.save(note("fica"));
+  const drop = await runtime.research.save(note("sai"));
   assert.deepEqual(await send("DELETE", "/api/research/" + drop.id), { status: 200, json: { id: drop.id } });
   assert.equal((await send("DELETE", "/api/research/" + drop.id)).status, 404);
   assert.equal((await send("DELETE", "/api/research/not-a-uuid")).status, 404);
-  assert.equal(runtime.research.count(), 1);
+  assert.equal(await runtime.research.count(), 1);
   for (const payload of [undefined, {}, { confirm: "sim" }, { confirm: "apagar-tudo", extra: true }]) {
     assert.equal((await send("DELETE", "/api/research", payload)).status, 400);
-    assert.equal(runtime.research.get(keep.id)?.id, keep.id);
+    assert.equal((await runtime.research.get(keep.id))?.id, keep.id);
   }
-  runtime.research.setPinned(keep.id, true);
+  await runtime.research.setPinned(keep.id, true);
   assert.deepEqual(await send("DELETE", "/api/research", { confirm: "apagar-tudo" }), { status: 200, json: { deleted: 1 } });
-  assert.equal(runtime.research.count(), 0);
+  assert.equal(await runtime.research.count(), 0);
 });
 
 test("writes on /api/research need the local origin and host", async (t) => {
   const { runtime, send } = serve(t);
-  const saved = runtime.research.save(note("protegida"));
+  const saved = await runtime.research.save(note("protegida"));
   assert.equal((await send("DELETE", "/api/research/" + saved.id, undefined, { origin: "https://evil.example" })).status, 403);
   assert.equal((await send("POST", `/api/research/${saved.id}/pin`, { pinned: true }, { origin: "https://evil.example" })).status, 403);
   assert.equal((await send("DELETE", "/api/research", { confirm: "apagar-tudo" }, { origin: "null" })).status, 403);
   assert.equal((await send("GET", "/api/research", undefined, { host: "evil.example" })).status, 403);
   assert.equal((await send("POST", `/api/research/${saved.id}/pin`, undefined, { "content-type": "text/plain" })).status, 400);
-  assert.equal(runtime.research.get(saved.id)?.pinned, false);
+  assert.equal((await runtime.research.get(saved.id))?.pinned, false);
 });
 
 test("the two stores stay apart: the memory API never lists research, and clearing one leaves the other", async (t) => {
   const { runtime, send } = serve(t);
-  runtime.research.save(note("Zorbex Cloud Pro 9000"));
-  runtime.memory.add({ kind: "fact", text: "Prefere TypeScript" });
+  await runtime.research.save(note("Zorbex Cloud Pro 9000"));
+  await runtime.memory.add({ kind: "fact", text: "Prefere TypeScript" });
   const memory = (await send("GET", "/api/memory")).json;
   assert.equal(memory.records.length, 1);
   assert.doesNotMatch(JSON.stringify(memory), /Zorbex/);
   assert.doesNotMatch(JSON.stringify((await send("GET", "/api/research")).json), /TypeScript/);
   assert.equal((await send("DELETE", "/api/memory", { confirm: "apagar-tudo" })).json.deleted, 1);
-  assert.equal(runtime.research.count(), 1);
+  assert.equal(await runtime.research.count(), 1);
   assert.equal((await send("DELETE", "/api/research", { confirm: "apagar-tudo" })).json.deleted, 1);
   assert.equal((await send("DELETE", "/api/sessions/x")).status, 405, "DELETE stays limited to the two stores");
 });
 
-test("the runtime purges expired notes when it starts", (t) => {
+test("the runtime purges expired notes when it starts", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "void-research-purge-"));
   const filename = join(directory, "web.sqlite");
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const first = createWebRuntime({ filename, mockDelay: 0 });
-  const saved = first.research.save(note("vai vencer"));
-  first.close();
+  const saved = await first.research.save(note("vai vencer"));
+  await first.close();
   // Expire it by hand, the way time would.
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
   const db = new DatabaseSync(filename);
   db.prepare("UPDATE research_notes SET expires_at = 1 WHERE id = ?").run(saved.id);
   db.close();
   const second = createWebRuntime({ filename, mockDelay: 0 });
-  second.close();
+  await second.close();
   const check = new DatabaseSync(filename);
   const left = check.prepare("SELECT count(*) n FROM research_notes").get();
   const pages = check.prepare("SELECT count(*) n FROM research_pages").get();

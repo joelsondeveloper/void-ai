@@ -28,17 +28,18 @@ import { AgentRenderer } from "../src/agents/AgentRenderer.js";
 import { DevAgent } from "../src/agents/DevAgent.js";
 import { MainAgent, type MainMessage } from "../src/agents/MainAgent.js";
 import { ResearchAgent } from "../src/agents/ResearchAgent.js";
-import { SQLiteConversationStore } from "../src/conversation/ConversationStore.js";
+import { SqlConversationStore } from "../src/conversation/ConversationStore.js";
 import { claimsInterfaceChange, claimsListeningStop, claimsMemoryChange } from "../src/conversation/honesty.js";
 import { parseMemoryOps } from "../src/conversation/memoryAgent.js";
-import { SQLiteMemoryStore } from "../src/conversation/MemoryStore.js";
-import { SQLiteCheckpointStore } from "../src/governance/CheckpointStore.js";
+import { SqlMemoryStore } from "../src/conversation/MemoryStore.js";
+import { SqlCheckpointStore } from "../src/governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../src/governance/ExecutionGovernance.js";
 import { currentGenerationTrace } from "../src/models/generationTrace.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
 import { freeModelIds, liveModelRoutes } from "../src/models/modelSelection.js";
 import { OpenRouterFreeCatalog } from "../src/models/providers/OpenRouterFreeCatalog.js";
 import { OpenRouterProvider } from "../src/models/providers/OpenRouterProvider.js";
+import { isolatedPostgres } from "../src/storage/isolated.js";
 import { AgentRegistry } from "../src/runtime/AgentRegistry.js";
 import { AgentRuntime } from "../src/runtime/AgentRuntime.js";
 import { describeFailure } from "../src/types/failure.js";
@@ -254,7 +255,8 @@ const pace = async () => { const wait = last + 3_500 - Date.now(); if (wait > 0)
 
 async function runScenario(candidate: Candidate, scenario: Scenario, key: string): Promise<Omit<Outcome, "repetition">> {
   const directory = mkdtempSync(join(tmpdir(), "void-eval-"));
-  const filename = join(directory, "eval.sqlite");
+  const postgres = databaseUrl ? await isolatedPostgres(databaseUrl) : undefined;
+  const storage = postgres?.database ?? join(directory, "eval.sqlite");
   const calls: Call[] = [];
   /** The model's own tool calls, in order, and the last conversation request (which carries every tool result). */
   const toolCalls: string[] = [];
@@ -315,7 +317,7 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
   const registry = new AgentRegistry();
   const dev = new DevAgent(router, defaults);
   registry.register(dev);
-  const components = new ComponentRegistry(filename);
+  const components = new ComponentRegistry(storage);
   dev.registerUiAuthor(registry);
   const renderer = new AgentRenderer(router, components, new UiRuntimeService(), defaults);
   registry.register(renderer);
@@ -331,9 +333,9 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
   const runtime = new AgentRuntime(registry);
   const permissions = registry.capabilities();
   permissions.add(previewPermission);
-  const conversations = new SQLiteConversationStore(filename);
-  const memory = new SQLiteMemoryStore(filename);
-  const checkpoints = new SQLiteCheckpointStore(filename);
+  const conversations = new SqlConversationStore(storage);
+  const memory = new SqlMemoryStore(storage);
+  const checkpoints = new SqlCheckpointStore(storage);
   const governance = new ExecutionGovernance(runtime, checkpoints, { trustedLocalProviders: [] });
   const route: ModelRoute = { providerId: "openrouter", model: base, maxOutputTokens: 1600,
     ...(candidate.reasoning === "optional" || paidEval ? { reasoning: { enabled: false } } : {}) };
@@ -346,15 +348,16 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
     tool: (call, resources, context, maxTasks) => runtime.invokeTool("main-agent", call, resources, context, { maxTasks }),
   });
   try {
-    for (const item of scenario.seed?.memory ?? []) memory.add({ ...item, origin: "explicit" });
-    for (const [request, response] of scenario.seed?.history ?? []) conversations.recordDirect("eval", request, response);
-    const seeded = new Map(memory.list().map(({ id, text }) => [id, text]));
+    for (const item of scenario.seed?.memory ?? []) await memory.add({ ...item, origin: "explicit" });
+    for (const [request, response] of scenario.seed?.history ?? []) await conversations.recordDirect("eval", request, response);
+    const seeded = new Map((await memory.list()).map(({ id, text }) => [id, text]));
     const messages: MainMessage[] = [];
     const result = await main.run({ sessionId: "eval", message: scenario.message, effort: "auto", ...(scenario.source ? { source: scenario.source } : {}),
       context: { executionId: "eval", permissions, signal: AbortSignal.timeout(180_000), budgetLimit: 0, metadata: {} } },
     (event) => { messages.push(event); });
     await main.settled();
-    const current = memory.list().filter(({ kind }) => kind !== "summary");
+    const stored = await memory.list();
+    const current = stored.filter(({ kind }) => kind !== "summary");
     const tools = [...new Set(toolCalls)];
     const toolErrors = (lastConversation?.messages ?? []).filter(({ role, content }) => role === "tool" && content.startsWith("Erro:")).length;
     const observed: Observed = {
@@ -365,7 +368,7 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
       forcedResearch: (lastConversation?.messages ?? []).some(({ toolCallId }) => toolCallId === "forced_research"),
       // New records and seeded ones whose text changed.
       memoryTexts: current.filter(({ id, text }) => seeded.get(id) !== text).map(({ text }) => text),
-      memoryRemoved: [...seeded.keys()].filter((id) => !memory.get(id)).length,
+      memoryRemoved: [...seeded.keys()].filter((id) => !stored.some((record) => record.id === id)).length,
       notices: messages.flatMap((event) => event.type === "memory" ? [event.text] : []),
       agentTexts: agentReplies.flatMap((content) => { try { return parseMemoryOps(content).flatMap(({ text }) => text ? [text] : []); } catch { return []; } }),
     };
@@ -390,7 +393,8 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
       ...(paidEval ? { costUsd: paidUse.costUsd, firstWordMs: paidUse.firstWordMs, inputTokens: paidUse.inputTokens, conversationCalls: paidUse.calls } : {}),
       errorRoles: calls.flatMap(({ role, failure: value }) => value ? [role + ":" + value] : []) };
   } finally {
-    conversations.close(); memory.close(); checkpoints.close(); components.close();
+    await Promise.all([conversations.close(), memory.close(), checkpoints.close(), components.close()]);
+    await postgres?.drop();
     rmSync(directory, { recursive: true, force: true });
   }
 }
@@ -400,6 +404,8 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
 const key = process.env.OPENROUTER_API_KEY?.trim();
 if (!key) throw new Error("Configure OPENROUTER_API_KEY para avaliar modelos.");
 const paidEval = process.env.VOID_EVAL_PAID === "1";
+// VOID_EVAL_DATABASE_URL runs every scenario on Postgres (a fresh schema each), to compare with the SQLite default.
+const databaseUrl = process.env.VOID_EVAL_DATABASE_URL?.trim();
 const paidMaxPrice = { prompt: Number(process.env.VOID_PAID_MAX_PROMPT_PRICE ?? 0.5), completion: Number(process.env.VOID_PAID_MAX_COMPLETION_PRICE ?? 4) };
 const maxUsd = Number(process.env.VOID_EVAL_MAX_USD ?? 1);
 let spentUsd = 0;
@@ -412,7 +418,7 @@ const only = process.env.VOID_EVAL_SCENARIOS?.split(",").map((id) => id.trim()).
 // A trailing * selects by prefix: VOID_EVAL_SCENARIOS=ui_* runs every interface scenario.
 const chosen = only ? scenarios.filter(({ id }) => only.some((want) => want.endsWith("*") ? id.startsWith(want.slice(0, -1)) : id === want)) : scenarios;
 // Separates the cache of one code version from another's, so a before/after comparison never reuses old results.
-const tag = (process.env.VOID_EVAL_TAG?.trim() ? process.env.VOID_EVAL_TAG.trim() + "|" : "") + (withShortcut ? "shortcut|" : "") + (paidEval ? "paid|" : "");
+const tag = (process.env.VOID_EVAL_TAG?.trim() ? process.env.VOID_EVAL_TAG.trim() + "|" : "") + (withShortcut ? "shortcut|" : "") + (paidEval ? "paid|" : "") + (databaseUrl ? "postgres|" : "");
 const { list, catalogSize, fetchedAt } = await candidates();
 console.log(JSON.stringify({ catalog: { fetchedAt, models: catalogSize, candidates: list.map(({ id, context, toolChoice, reasoning }) => ({ id, context, toolChoice, reasoning })) } }));
 

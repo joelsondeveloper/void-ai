@@ -236,22 +236,24 @@ export function createVoiceService(env: NodeJS.ProcessEnv, send: typeof fetch = 
       // body, so a reservation closed there stayed pending when the caller let go early (an aborted request).
       const parts: Uint8Array[] = [first.value];
       let sentFirst = false, closed = false;
-      const close = async (complete: boolean) => {
-        if (closed) return;
+      let closing = Promise.resolve();
+      /** Closes once. Every later caller waits for the same reservation write. */
+      const close = (complete: boolean) => {
+        if (closed) return closing;
         closed = true;
         if (complete) outcome.failed = false;
         else { drop.abort(); void source.return(undefined).catch(() => {}); }
         if (complete) cache.set(id, Buffer.concat(parts), requestIdPattern.test(requestId) ? requestId : null);
-        await finish();
+        return closing = finish();
       };
       const finished = { done: true, value: undefined } as const;
       const iterator: AsyncIterator<Uint8Array> = {
         async next() {
-          if (closed) return finished;
+          if (closed) { await closing; return finished; }
           if (!sentFirst) { sentFirst = true; return { done: false, value: first.value }; }
           try {
             const next = await source.next();
-            if (closed) return finished;
+            if (closed) { await closing; return finished; }
             if (next.done) { await close(true); return finished; }
             parts.push(next.value);
             return { done: false, value: next.value };

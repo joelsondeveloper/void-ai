@@ -303,6 +303,8 @@ export class ExecutionGovernance {
     }
     const event: ProgressEvent = {
       type, executionId: checkpoint.id, status: checkpoint.status, usage: { ...checkpoint.usage },
+      ...(type === "approval_required" || type === "execution_paused"
+        ? { completed: checkpoint.steps.filter(({ status }) => status === "completed").length } : {}),
       ...(checkpoint.pauseReason === undefined ? {} : { reason: checkpoint.pauseReason }),
       ...(actions.length === 0 ? {} : { actions }),
     };

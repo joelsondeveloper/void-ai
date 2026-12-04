@@ -184,10 +184,10 @@ export const asksToForget = (message: string) =>
  * Stages what the fixed rules found, through the same path the memory tools and the memory agent use. Returns how
  * many items the stage refused (a secret, for one).
  */
-export function stageExtracted(items: readonly ExtractedMemory[], turn: MemoryTurn): number {
+export async function stageExtracted(items: readonly ExtractedMemory[], turn: MemoryTurn): Promise<number> {
   let refused = 0;
   for (const item of items) {
-    try { turn.stage.add({ text: item.text, kind: item.kind, origin: item.origin, topic: item.topic }); }
+    try { await turn.stage.add({ text: item.text, kind: item.kind, origin: item.origin, topic: item.topic }); }
     catch (error) {
       if (!(error instanceof Error && error.name === "ToolInputError")) throw error;
       refused++;

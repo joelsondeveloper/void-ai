@@ -7,11 +7,11 @@ import test from "node:test";
 import { DevAgent } from "../src/agents/DevAgent.js";
 import { MainAgent } from "../src/agents/MainAgent.js";
 import { ResearchAgent } from "../src/agents/ResearchAgent.js";
-import { SQLiteConversationStore } from "../src/conversation/ConversationStore.js";
+import { SqlConversationStore } from "../src/conversation/ConversationStore.js";
 import { parseDecision } from "../src/conversation/mainDecision.js";
 import { parseSynthesis } from "../src/conversation/synthesis.js";
 import { limitBenchmarkProvider } from "../src/examples/benchmarkModels.js";
-import { SQLiteCheckpointStore } from "../src/governance/CheckpointStore.js";
+import { SqlCheckpointStore } from "../src/governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../src/governance/ExecutionGovernance.js";
 import { resolveEffort } from "../src/governance/effort.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
@@ -275,8 +275,8 @@ test("synthesis rejects missing steps, unknown IDs and invented quotes", () => {
 });
 
 test("a resumed checkpoint pins requested routes and records actual models", async () => {
-  const checkpoints = new SQLiteCheckpointStore(":memory:");
-  const conversations = new SQLiteConversationStore(":memory:");
+  const checkpoints = new SqlCheckpointStore(":memory:");
+  const conversations = new SqlConversationStore(":memory:");
   try {
     const requests: ModelRequest[] = [];
     const providerId = "local-routing";
@@ -329,8 +329,8 @@ test("a resumed checkpoint pins requested routes and records actual models", asy
       [["decision", "served/decision-v1"], ["dev-agent", "served/dev-v1"],
         ["research-agent", "served/research-v1"], ["synthesis", "served/synthesis-v1"]]);
   } finally {
-    conversations.close();
-    checkpoints.close();
+    await conversations.close();
+    await checkpoints.close();
   }
 });
 

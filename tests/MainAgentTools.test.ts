@@ -6,9 +6,9 @@ import test, { type TestContext } from "node:test";
 import { DevAgent } from "../src/agents/DevAgent.js";
 import { MainAgent, type MainAgentOptions, type MainMessage } from "../src/agents/MainAgent.js";
 import { ResearchAgent } from "../src/agents/ResearchAgent.js";
-import { SQLiteConversationStore } from "../src/conversation/ConversationStore.js";
+import { SqlConversationStore } from "../src/conversation/ConversationStore.js";
 import { resolvePersona } from "../src/conversation/persona.js";
-import { SQLiteCheckpointStore } from "../src/governance/CheckpointStore.js";
+import { SqlCheckpointStore } from "../src/governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../src/governance/ExecutionGovernance.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
 import { AgentRegistry } from "../src/runtime/AgentRegistry.js";
@@ -32,8 +32,8 @@ function fixture(t: TestContext, handle: (request: ModelRequest) => Reply | Prom
   const directory = mkdtempSync(join(tmpdir(), "void-tools-"));
   const filename = join(directory, "chat.sqlite");
   const requests: ModelRequest[] = [];
-  const checkpoints = new SQLiteCheckpointStore(filename);
-  const conversations = new SQLiteConversationStore(filename);
+  const checkpoints = new SqlCheckpointStore(filename);
+  const conversations = new SqlConversationStore(filename);
   const router = new ModelRouter([{ id: providerId, async generate(request) {
     requests.push(request);
     const reply = await handle(request);
@@ -41,9 +41,9 @@ function fixture(t: TestContext, handle: (request: ModelRequest) => Reply | Prom
     return { model: request.model, content, ...(toolCalls ? { toolCalls } : {}), usage: { inputTokens: 2, outputTokens: 1 } };
   } }]);
   // Registered before constructing the agent, so a constructor that throws still cleans up.
-  t.after(() => {
-    checkpoints.close();
-    conversations.close();
+  t.after(async () => {
+    await checkpoints.close();
+    await conversations.close();
     rmSync(filename, { force: true });
     rmdirSync(directory);
   });
@@ -91,7 +91,7 @@ test("a conversation turn is free text: no JSON envelope, the v3 personality, an
   assert.match(system, /Comece toda resposta com o tom dela entre colchetes: \[tom:neutro\], \[tom:calmo\], \[tom:animado\], \[tom:serio\]/);
   // \bmode\b: the JSON envelope's field, not "moderação" in the character sheet.
   assert.doesNotMatch(system, /VOID_DECISION|\bmode\b|JSON/);
-  assert.deepEqual(conversations.history("s", 1).map(({ content }) => content), ["bom dia", reply]);
+  assert.deepEqual((await conversations.history("s", 1)).map(({ content }) => content), ["bom dia", reply]);
 });
 
 test("the model calls a specialist as a tool and answers in its own voice with the result", async (t) => {
@@ -109,8 +109,8 @@ test("the model calls a specialist as a tool and answers in its own voice with t
   assert.deepEqual(followUp.at(-2)?.toolCalls, [askDev()]);
   assert.deepEqual({ role: followUp.at(-1)?.role, id: followUp.at(-1)?.toolCallId, content: followUp.at(-1)?.content },
     { role: "tool", id: "call_1", content: "Cheque o caso limite." });
-  assert.deepEqual(conversations.history("s", 1).map(({ content }) => content), ["revisa essa função pra mim", final]);
-  assert.equal(main.pending("s").length, 0);
+  assert.deepEqual((await conversations.history("s", 1)).map(({ content }) => content), ["revisa essa função pra mim", final]);
+  assert.equal((await main.pending("s")).length, 0);
 });
 
 test("while streaming, the draft shows which specialist is being consulted", async (t) => {
@@ -193,7 +193,7 @@ test("a voice turn may be answered with the silence marker, which is neither sho
   assert.equal(result.kind, "ignored");
   assert.deepEqual(messages, []);
   assert.match(requests[0]?.messages[0]?.content ?? "", /transcrição de fala[\s\S]*<ignore\/>/);
-  assert.deepEqual(conversations.history("s", 1), []);
+  assert.deepEqual(await conversations.history("s", 1), []);
 });
 
 test("a reply that will be read aloud is asked for spoken style: voice turns and spoken text turns, not plain text", async (t) => {
@@ -299,10 +299,10 @@ test("the tone marker never reaches the screen, the voice, the history or the te
   assert.ok(messages.some(({ type }) => type === "speech"), "spoke ahead without the marker");
   assert.deepEqual(messages.find(({ type }) => type === "final"),
     { type: "final", text: "Sinto muito pelo seu cachorro. Se quiser conversar, tô aqui.", tone: "serio" });
-  const turn = conversations.turns("s").at(-1);
+  const turn = (await conversations.turns("s")).at(-1);
   assert.equal(turn?.response, "Sinto muito pelo seu cachorro. Se quiser conversar, tô aqui.");
   assert.equal(turn?.tone, "serio");
-  assert.deepEqual(conversations.history("s", 1).map(({ content }) => content).at(-1), "Sinto muito pelo seu cachorro. Se quiser conversar, tô aqui.");
+  assert.deepEqual((await conversations.history("s", 1)).map(({ content }) => content).at(-1), "Sinto muito pelo seu cachorro. Se quiser conversar, tô aqui.");
 });
 
 test("no marker or an unknown tone: the reply is untouched and no tone is sent", async (t) => {
@@ -312,7 +312,7 @@ test("no marker or an unknown tone: the reply is untouched and no tone is sent",
     const final = messages.find(({ type }) => type === "final");
     assert.equal(final?.type === "final" && final.tone, undefined, reply);
     assert.equal(final?.text, reply);
-    assert.equal(conversations.turns("s").at(-1)?.tone, null);
+    assert.equal((await conversations.turns("s")).at(-1)?.tone, null);
   }
 });
 
@@ -321,7 +321,7 @@ test("personality layers 3 and 4: a guard cleans the reply and the next turn's r
   const { main, requests, conversations } = fixture(t, () => replies++ === 0 ? "[tom:animado] Aprovado!! Mandou bem! 🎉" : "[tom:neutro] Certo.");
   const { messages } = await ask(main, "passei na prova de direção!!");
   assert.equal(messages.find(({ type }) => type === "final")?.text, "Aprovado! Mandou bem.");
-  assert.equal(conversations.turns("s").at(-1)?.response, "Aprovado! Mandou bem.");
+  assert.equal((await conversations.turns("s")).at(-1)?.response, "Aprovado! Mandou bem.");
   await ask(main, "e agora?");
   assert.match(requests.at(-1)?.messages.at(-2)?.content ?? "", /Lembrete: sem emoji; exclamações demais; afirme com calma\.$/);
   await ask(main, "ok");

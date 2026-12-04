@@ -9,7 +9,7 @@ import { gapsLine, keyFacts, shortSummary, splitAnswer, withoutMarkers } from ".
 import { ageNotice, compactResult, consultTool, evidenceOf, inventedMethod, renderMethod, renderNoteDetails, renderNoteSources, sourcesLine,
   sourcesLinePattern, tooLong, wantsLongAnswer, withoutInventedMethod } from "../src/research/desk.js";
 import type { PageReader } from "../src/research/pageFetcher.js";
-import { SQLiteResearchVault, type ResearchNote } from "../src/research/ResearchVault.js";
+import { SqlResearchVault, type ResearchNote } from "../src/research/ResearchVault.js";
 import type { SearchProvider } from "../src/research/searchProviders.js";
 import type { ModelRequest, ModelResponse } from "../src/types/model.js";
 import type { AgentTask } from "../src/types/task.js";
@@ -92,8 +92,8 @@ function scripted(final: string) {
 
 function vaultFor(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "void-pipeline-"));
-  const vault = new SQLiteResearchVault(join(directory, "vault.sqlite"), { now: () => Date.UTC(2026, 10, 15, 15) });
-  t.after(() => { vault.close(); rmSync(directory, { recursive: true, force: true }); });
+  const vault = new SqlResearchVault(join(directory, "vault.sqlite"), { now: () => Date.UTC(2026, 10, 15, 15) });
+  t.after(async () => { await vault.close(); rmSync(directory, { recursive: true, force: true }); });
   return vault;
 }
 
@@ -111,13 +111,13 @@ test("the note is in the vault before the researcher answers, and the conversati
   } });
   const agent = new ResearchAgent(router, route, { search, pages, vault: spy, now });
   const pending = agent.execute(task("Pesquise o preço do plano Pro do Nuvemix."), context({ researchQuery: "quanto custa o plano Pro do Nuvemix?" }));
-  const output = await pending.then((value) => { storedWhenAnswering = vault.count(); return value; });
+  const output = await pending.then(async (value) => { storedWhenAnswering = await vault.count(); return value; });
   assert.equal(storedWhenAnswering, 1);
   assert.match(requests[0]?.messages[0]?.content ?? "", /Formato da resposta final \(obrigatório, nesta ordem, com estes dois títulos\):\nRESUMO:/);
 
-  const note = vault.list()[0];
+  const note = (await vault.list())[0];
   assert.ok(note, "a note was stored");
-  const stored = vault.get(note.id) as ResearchNote;
+  const stored = await vault.get(note.id) as ResearchNote;
   assert.equal(stored.query, "quanto custa o plano Pro do Nuvemix?", "the user's own question, not the orchestrator's task");
   assert.equal(stored.sessionId, "s1");
   assert.equal(stored.freshness, "volatile");
@@ -127,7 +127,7 @@ test("the note is in the vault before the researcher answers, and the conversati
   assert.deepEqual(stored.sources.map(({ n, url }) => [n, url]), [[1, "https://oficial.example.com/precos"], [2, "https://blog.example.org/pro"]]);
   assert.deepEqual(stored.events, { provider: "tavily", searchAvailable: true, queries: ["preço plano pro"],
     opened: [{ url: "https://oficial.example.com/precos", status: 200 }], refused: [] });
-  assert.deepEqual(vault.pages(note.id).map(({ url, text }) => [url, text]), [["https://oficial.example.com/precos", "O plano Pro custa R$ 39,90 por mês e tem 2 TB."]]);
+  assert.deepEqual((await vault.pages(note.id)).map(({ url, text }) => [url, text]), [["https://oficial.example.com/precos", "O plano Pro custa R$ 39,90 por mês e tem 2 TB."]]);
 
   // What goes back: id, date, summary, key facts, count, gaps. Never the essay.
   assert.match(output.content, new RegExp(`^Pesquisa concluída e guardada \\(nota ${note.id}, 15/11/2026; tema que muda rápido\\)\\.\\nRESUMO:\\nO plano Pro custa R\\$ 39,90 por mês e tem 2 TB\\.\\nFatos-chave:\\n- O plano Pro custa R\\$ 39,90 por mês\\.\\n- Ele tem 2 TB de espaço\\.\\nLacunas: se há desconto anual\\.\\nFontes guardadas: 2\\.`));
@@ -144,15 +144,15 @@ test("when the model does not separate the parts, the code writes the summary fr
   const { router } = scripted("## Preço do Pro\n\n| Plano | Preço |\n|---|---|\n| Pro | R$ 39,90 [1] |\n\nO plano Pro custa R$ 39,90 por mês [1].\nEle tem 2 TB [2].");
   const output = await new ResearchAgent(router, route, { search, pages, vault, now }).execute(task("preço do pro"), context());
   assert.equal(output.research?.summary, "Preço do Pro\nO plano Pro custa R$ 39,90 por mês.\nEle tem 2 TB.");
-  assert.equal(vault.list()[0]?.summary, output.research?.summary);
-  assert.equal(vault.list()[0]?.query, "preço do pro", "without the user's question, the task is the query");
+  assert.equal((await vault.list())[0]?.summary, output.research?.summary);
+  assert.equal((await vault.list())[0]?.query, "preço do pro", "without the user's question, the task is the query");
 });
 
 test("a failed write does not lose the research: it is delivered without an id and the failure is logged", async () => {
   const lines: string[] = [];
   const original = console.error;
   console.error = (line: string) => { lines.push(line); };
-  const broken = { save() { throw new Error("disk full"); } } as unknown as SQLiteResearchVault;
+  const broken = { save() { throw new Error("disk full"); } } as unknown as SqlResearchVault;
   try {
     const { router } = scripted(essay);
     const output = await new ResearchAgent(router, route, { search, pages, vault: broken, now, debug: true }).execute(task("preço do pro"), context());
@@ -186,7 +186,7 @@ test("a 'não encontrei' research stores no backing sources; an answer with no w
   const output = await new ResearchAgent(router, route, { search, pages, vault, now }).execute(task("Zorbex Cloud Pro 9000"), context());
   assert.equal(output.research?.sourceCount, 0);
   assert.match(output.content, /Fontes guardadas: 0\./);
-  const note = vault.get(output.research?.noteId ?? "") as ResearchNote;
+  const note = await vault.get(output.research?.noteId ?? "") as ResearchNote;
   assert.deepEqual(note.sources, []);
   assert.match(note.details, /O que a busca devolveu \(sem relação\):\n\[1\] Preços oficiais/, "what the search returned stays in the details");
 
@@ -194,7 +194,7 @@ test("a 'não encontrei' research stores no backing sources; an answer with no w
   const plain = await new ResearchAgent(direct, route, { search, pages, vault, now }).execute(task("o que é REST?"), context());
   assert.equal(plain.content, "REST é um estilo de arquitetura.");
   assert.equal(plain.research?.noteId, undefined);
-  assert.equal(vault.count(), 1);
+  assert.equal(await vault.count(), 1);
 });
 
 // ---------- what the code writes for the user ----------
@@ -248,7 +248,7 @@ test("compactResult for a reused note says when it was made and that nothing was
 
 test("consultar_pesquisa reads the vault by id, by an approximate question or the session's latest, as untrusted data", async (t) => {
   const vault = vaultFor(t);
-  const saved = vault.save({ sessionId: "s1", query: "quanto custa o plano Pro do Nuvemix?", summary: "Custa R$ 39,90.",
+  const saved = await vault.save({ sessionId: "s1", query: "quanto custa o plano Pro do Nuvemix?", summary: "Custa R$ 39,90.",
     details: "O plano Pro custa R$ 39,90 [1].\n\nFontes:\n[1] Preços — https://oficial.example.com/precos (acesso em 2026-11-15)",
     sources: [{ n: 1, title: "Preços", url: "https://oficial.example.com/precos", accessed: "2026-11-15", read: true }],
     events: { provider: "tavily", searchAvailable: true, queries: ["preço plano pro"], opened: [{ url: "https://oficial.example.com/precos", status: 200 }], refused: [] },
@@ -279,7 +279,7 @@ test("consultar_pesquisa reads the vault by id, by an approximate question or th
   await assert.rejects(run({ consulta: "receita de bolo", aspecto: "resumo" }), /Nenhuma pesquisa guardada corresponde/);
   await assert.rejects(run({ id: saved.id, aspecto: "pagina", url: "https://outra.example.com/" }), /não está entre as páginas guardadas.*https:\/\/oficial\.example\.com\/precos/);
   await assert.rejects(consultTool({ vault, sessionId: "outra-sessao", onUse() {} }).run({ aspecto: "resumo" }, AbortSignal.timeout(1_000)), /Nenhuma pesquisa guardada/);
-  const big = vault.save({ sessionId: "s2", query: "texto enorme para cortar", summary: "x", details: "d".repeat(9_000), sources: [],
+  const big = await vault.save({ sessionId: "s2", query: "texto enorme para cortar", summary: "x", details: "d".repeat(9_000), sources: [],
     events: { searchAvailable: true, queries: [], opened: [], refused: [] }, pages: [] });
   const cut = await consultTool({ vault, sessionId: "s2", onUse() {} }).run({ id: big.id, aspecto: "detalhes" }, AbortSignal.timeout(1_000));
   assert.match(cut, /\[cortado: o restante fica no painel Pesquisas\]/);

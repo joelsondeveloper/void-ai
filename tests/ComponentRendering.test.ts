@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { MainMessage } from "../src/agents/MainAgent.js";
 import { parseDecision } from "../src/conversation/mainDecision.js";
-import { openLocalDatabase } from "../src/governance/CheckpointStore.js";
 import { AgentOperation, type AgentTaskEvent } from "../src/runtime/AgentOperation.js";
 import { AgentRegistry } from "../src/runtime/AgentRegistry.js";
 import { AgentRuntime } from "../src/runtime/AgentRuntime.js";
+import { openLocalDatabase } from "../src/storage/sqlite.js";
 import { ExecutionError } from "../src/types/failure.js";
 import type { ModelProvider } from "../src/types/model.js";
 import { ComponentRegistry } from "../src/web/ComponentRegistry.js";
@@ -97,9 +97,9 @@ test("MainAgent delivers a versioned React window after DevAgent repairs it and 
     },
   };
   const app = createWebRuntime({ filename, mock });
-  t.after(() => { app.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { await app.close(); rmSync(dir, { recursive: true, force: true }); });
   const sessionId = "expedicoes-test";
-  app.conversations.createSession(sessionId);
+  await app.conversations.createSession(sessionId);
 
   const submit = async (message: string, calls = 5) => {
     const events: MainMessage[] = [];
@@ -118,7 +118,7 @@ test("MainAgent delivers a versioned React window after DevAgent repairs it and 
   assert.equal(first.window.component.version, 1);
   assert.equal(authorPrompts.length, 2);
   assert.match(authorPrompts[1] ?? "", /diagnostic/);
-  assert.equal(app.conversations.turns(sessionId).at(-1)?.ui, 1);
+  assert.equal((await app.conversations.turns(sessionId)).at(-1)?.ui, 1);
 
   const reused = await submit("Reabra a interface de expedições", 1);
   assert.deepEqual(reused.events.find((event) => event.type === "ui")?.action, first);
@@ -139,10 +139,10 @@ test("MainAgent delivers a versioned React window after DevAgent repairs it and 
 
   const reopened = new ComponentRegistry(filename);
   try {
-    assert.equal(reopened.preview("other-session", first.window.component), undefined);
-    assert.doesNotMatch(reopened.preview(sessionId, first.window.component)?.source ?? "", /Toggle/);
-    assert.match(reopened.preview(sessionId, revision.window.component)?.source ?? "", /Toggle/);
-  } finally { reopened.close(); }
+    assert.equal(await reopened.preview("other-session", first.window.component), undefined);
+    assert.doesNotMatch((await reopened.preview(sessionId, first.window.component))?.source ?? "", /Toggle/);
+    assert.match((await reopened.preview(sessionId, revision.window.component))?.source ?? "", /Toggle/);
+  } finally { await reopened.close(); }
 
   const db = openLocalDatabase(filename);
   try {
@@ -181,7 +181,7 @@ test("a visual request recovers once at each truncated stage within its call and
   const app = createWebRuntime({ filename: ":memory:", mock });
   t.after(() => app.close());
   const sessionId = "compact";
-  app.conversations.createSession(sessionId);
+  await app.conversations.createSession(sessionId);
   const run = async (message: string, calls: number) => {
     const events: MainMessage[] = [];
     const result = await app.main.run({ sessionId, message, limits: { calls, outputTokens: 900 },

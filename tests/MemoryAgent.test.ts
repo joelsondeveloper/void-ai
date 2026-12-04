@@ -7,11 +7,11 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { DevAgent } from "../src/agents/DevAgent.js";
 import { MainAgent, type MainAgentOptions, type MainMessage, type MainRequest } from "../src/agents/MainAgent.js";
-import { SQLiteConversationStore } from "../src/conversation/ConversationStore.js";
+import { SqlConversationStore } from "../src/conversation/ConversationStore.js";
 import { claimsInterfaceChange, claimsMemoryChange, honesty, honestReply } from "../src/conversation/honesty.js";
 import { parseMemoryOps } from "../src/conversation/memoryAgent.js";
-import { SQLiteMemoryStore, type MemoryStore } from "../src/conversation/MemoryStore.js";
-import { SQLiteCheckpointStore } from "../src/governance/CheckpointStore.js";
+import { SqlMemoryStore, type MemoryStore } from "../src/conversation/MemoryStore.js";
+import { SqlCheckpointStore } from "../src/governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../src/governance/ExecutionGovernance.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
 import { AgentRegistry } from "../src/runtime/AgentRegistry.js";
@@ -25,7 +25,7 @@ const system = (request: ModelRequest | undefined) => request?.messages[0]?.cont
 const isSummary = (request: ModelRequest) => system(request).startsWith("VOID_SUMMARY");
 const isMemory = (request: ModelRequest) => system(request).startsWith("VOID_MEMORY");
 const file = () => join(tempDirectory("void-memory-agent-"), "chat.sqlite");
-const stored = (memory: MemoryStore) => memory.list().filter(({ kind }) => kind !== "summary").map(({ kind, origin, text }) => [kind, origin, text]);
+const stored = async (memory: MemoryStore) => (await memory.list()).filter(({ kind }) => kind !== "summary").map(({ kind, origin, text }) => [kind, origin, text]);
 const ops = (...items: object[]) => JSON.stringify(items);
 /** What the agent was told, parsed from its user message. */
 const payload = (request: ModelRequest) => JSON.parse(request.messages[1]?.content ?? "{}") as
@@ -33,10 +33,10 @@ const payload = (request: ModelRequest) => JSON.parse(request.messages[1]?.conte
 
 function setup(t: TestContext, chat: (request: ModelRequest) => Reply | Promise<Reply>,
   memoryModel: (request: ModelRequest) => string | Promise<string>, overrides: Partial<MainAgentOptions> = {}, filename = file()) {
-  const memory = new SQLiteMemoryStore(filename);
-  const checkpoints = new SQLiteCheckpointStore(filename);
-  const conversations = new SQLiteConversationStore(filename);
-  t.after(() => { checkpoints.close(); conversations.close(); memory.close(); });
+  const memory = new SqlMemoryStore(filename);
+  const checkpoints = new SqlCheckpointStore(filename);
+  const conversations = new SqlConversationStore(filename);
+  t.after(async () => { await checkpoints.close(); await conversations.close(); await memory.close(); });
   const requests: ModelRequest[] = [];
   const router = new ModelRouter([{ id: providerId, async generate(request) {
     requests.push(request);
@@ -66,7 +66,7 @@ test("the reply is not held by the agent: it runs after the turn, and what it sa
   // At this point the turn has answered; the capture may still be running.
   assert.equal(messages.find(({ type }) => type === "final")?.text, "Dia puxado, hein?");
   await main.settled();
-  assert.deepEqual(stored(memory), [["profile", "extracted", "O usuário trabalha na Florarte."]]);
+  assert.deepEqual(await stored(memory), [["profile", "extracted", "O usuário trabalha na Florarte."]]);
   assert.deepEqual(messages.filter(({ type }) => type === "memory"), [{ type: "memory", text: "Memória: salvei “O usuário trabalha na Florarte.”." }]);
   // One call, with no response_format, a small cap, the "memory" prompt, and only the user's words as the source.
   const [call] = memoryCalls();
@@ -92,33 +92,33 @@ test("the next turn of the same session waits for the pending capture, so it nev
   release();
   await next;
   assert.match(prompts[1] ?? "", /- O usuário mora em Recife\./);
-  assert.equal(stored(memory).length, 1);
+  assert.equal((await stored(memory)).length, 1);
 });
 
 test("a changed fact is an update of the old record, never a second one; forget needs the user to ask", async (t) => {
   let reply = "";
   const { ask, main, memory } = setup(t, () => "Certo.", () => reply);
-  memory.add({ kind: "profile", text: "O usuário mora em Recife." });
-  const id = memory.list()[0]!.id;
+  await memory.add({ kind: "profile", text: "O usuário mora em Recife." });
+  const id = (await memory.list())[0]!.id;
   // An "add" of something close to a stored record replaces it.
   reply = ops({ op: "add", kind: "profile", text: "O usuário mora em Olinda." });
   await ask("me mudei, moro em Olinda");
   await main.settled();
-  assert.deepEqual(memory.list().map((record) => [record.id, record.text]), [[id, "O usuário mora em Olinda."]]);
+  assert.deepEqual((await memory.list()).map((record) => [record.id, record.text]), [[id, "O usuário mora em Olinda."]]);
   // An explicit update works too.
   reply = ops({ op: "update", targetId: id, text: "O usuário mora em Olinda, perto do mar." });
   await ask("moro em Olinda, perto do mar");
   await main.settled();
-  assert.equal(memory.get(id)?.text, "O usuário mora em Olinda, perto do mar.");
+  assert.equal((await memory.get(id))?.text, "O usuário mora em Olinda, perto do mar.");
   // A forget the user did not ask for is refused.
   reply = ops({ op: "forget", targetId: id });
   await ask("bom dia");
   await main.settled();
-  assert.equal(memory.count(), 1);
+  assert.equal(await memory.count(), 1);
   // Asked for, it goes.
   const { messages } = await ask("esquece onde eu moro");
   await main.settled();
-  assert.equal(memory.count(), 0);
+  assert.equal(await memory.count(), 0);
   assert.deepEqual(messages.filter(({ type }) => type === "memory"), [{ type: "memory", text: "Memória: apaguei 1 registro." }]);
 });
 
@@ -134,14 +134,14 @@ test("what the user never said, a secret or a mood proposed by the agent is not 
   reply = "[]";
   await ask("hoje acordei de mau humor kkk");
   await main.settled();
-  assert.deepEqual(stored(memory), []);
+  assert.deepEqual(await stored(memory), []);
   // A message with a secret never reaches the agent at all.
   const calls = memoryCalls().length;
   reply = ops({ op: "add", kind: "fact", text: "A senha do wifi é batata123." });
   await ask("lembra que a senha do wifi é batata123");
   await main.settled();
   assert.equal(memoryCalls().length, calls);
-  assert.deepEqual(stored(memory), []);
+  assert.deepEqual(await stored(memory), []);
 });
 
 test("invalid JSON gets one retry; a second failure falls back to the fixed rules and never fails the turn", async (t) => {
@@ -151,13 +151,13 @@ test("invalid JSON gets one retry; a second failure falls back to the fixed rule
   await ask("moro em Recife");
   await main.settled();
   assert.equal(memoryCalls().length, 2);
-  assert.deepEqual(stored(memory), [["profile", "extracted", "O usuário mora em Recife."]]);
+  assert.deepEqual(await stored(memory), [["profile", "extracted", "O usuário mora em Recife."]]);
   answers = ["não sei", "ainda não"];
   const { result } = await ask("trabalho na Florarte");
   await main.settled();
   assert.equal(result.kind, "direct");
   assert.equal(memoryCalls().length, 4, "one retry, not more");
-  assert.deepEqual(stored(memory).at(-1), ["profile", "extracted", "O usuário trabalha na Florarte."], "the fixed rules took over");
+  assert.deepEqual((await stored(memory)).at(-1), ["profile", "extracted", "O usuário trabalha na Florarte."], "the fixed rules took over");
 });
 
 test("the agent's reply is read with tolerance: code fences, an ops object, text around the list", () => {
@@ -178,7 +178,7 @@ test("\"Anotei.\" with nothing written runs the agent before the reply: if it sa
   // Synchronous: written before the final message.
   assert.deepEqual(messages, [{ type: "memory", text: "Memória: salvei “O usuário prefere respostas curtas.”." }, { type: "final", text: "Anotei." }]);
   assert.equal(memoryCalls().length, 1);
-  assert.equal(stored(memory).length, 1);
+  assert.equal((await stored(memory)).length, 1);
 });
 
 test("if the agent saves nothing either, the false claim is replaced by a short true sentence, in every wording", async (t) => {
@@ -209,7 +209,7 @@ test("a turn that used its whole call budget makes no extra call: the fixed rule
   const { ask, memory, memoryCalls } = setup(t, () => "ok", () => ops({ op: "add", kind: "fact", text: "nunca chamado" }));
   await ask("moro em Recife", { limits: { calls: 1 } });
   assert.equal(memoryCalls().length, 0);
-  assert.deepEqual(stored(memory), [["profile", "extracted", "O usuário mora em Recife."]]);
+  assert.deepEqual(await stored(memory), [["profile", "extracted", "O usuário mora em Recife."]]);
 });
 
 test("a cancelled turn, or a delegation that pauses, writes nothing; one that completes does", async (t) => {
@@ -227,24 +227,24 @@ test("a cancelled turn, or a delegation that pauses, writes nothing; one that co
   const paused = await ask("trabalho na Florarte, revisa essa função pra mim", { limits: { calls: 1 }, sessionId: "a" });
   assert.equal(paused.result.kind, "paused");
   await main.settled();
-  assert.deepEqual(stored(memory), []);
+  assert.deepEqual(await stored(memory), []);
   const aborted = new AbortController();
   aborted.abort();
   const cancelled = await ask("trabalho na Florarte", { sessionId: "b", context: { executionId: "b", signal: aborted.signal,
     permissions: new Set(["code-analysis"]), budgetLimit: 0, metadata: {} } });
   assert.equal(cancelled.result.kind, "error");
   await main.settled();
-  assert.deepEqual(stored(memory), []);
+  assert.deepEqual(await stored(memory), []);
   // A delegation that ends failed writes nothing either.
   const failed = await ask("trabalho na Florarte, isso quebra a função", { sessionId: "f", limits: { calls: 5 } });
   assert.equal(failed.result.kind === "finished" && failed.result.checkpoint.status, "failed");
   await main.settled();
-  assert.deepEqual(stored(memory), []);
+  assert.deepEqual(await stored(memory), []);
   assert.equal(memoryCalls().length, 0);
   const done = await ask("trabalho na Florarte, revisa essa função pra mim", { sessionId: "c", limits: { calls: 5 } });
   assert.equal(done.result.kind, "finished");
   await main.settled();
-  assert.deepEqual(stored(memory), [["profile", "extracted", "O usuário trabalha na Florarte."]]);
+  assert.deepEqual(await stored(memory), [["profile", "extracted", "O usuário trabalha na Florarte."]]);
 });
 
 test("when the agent keeps nothing, what the fixed rules know is still saved, once", async (t) => {
@@ -252,13 +252,13 @@ test("when the agent keeps nothing, what the fixed rules know is still saved, on
   const { ask, main, memory } = setup(t, () => "ok", () => reply);
   await ask("ah, eu moro em Olinda, por isso perguntei do trânsito ontem");
   await main.settled();
-  assert.deepEqual(stored(memory), [["profile", "extracted", "O usuário mora em Olinda."]]);
+  assert.deepEqual(await stored(memory), [["profile", "extracted", "O usuário mora em Olinda."]]);
   // The agent and the rules agreeing on the same fact leave one record.
   reply = ops({ op: "add", kind: "profile", text: "O usuário trabalha na Florarte." });
   await ask("trabalho na Florarte");
   await main.settled();
-  assert.deepEqual(stored(memory).map(([, , text]) => text), ["O usuário mora em Olinda.", "O usuário trabalha na Florarte."]);
-  assert.equal(memory.byTopic("trabalho")?.text, "O usuário trabalha na Florarte.");
+  assert.deepEqual((await stored(memory)).map(([, , text]) => text), ["O usuário mora em Olinda.", "O usuário trabalha na Florarte."]);
+  assert.equal((await memory.byTopic("trabalho"))?.text, "O usuário trabalha na Florarte.");
 });
 
 test("the honesty lock leaves recalls, asides and negations alone", () => {
@@ -277,17 +277,17 @@ test("the agent cannot forget a record the request is not about, or a second one
   // Measured live: "esquece onde eu moro" — the model deleted the home record, then the agent deleted the work one.
   let target = "";
   const { ask, main, memory } = setup(t, () => "Pronto.", () => ops({ op: "forget", targetId: target }));
-  memory.add({ kind: "profile", text: "O usuário trabalha na Acme." });
-  memory.add({ kind: "profile", text: "O usuário mora em Olinda." });
-  const [work, home] = memory.list();
+  await memory.add({ kind: "profile", text: "O usuário trabalha na Acme." });
+  await memory.add({ kind: "profile", text: "O usuário mora em Olinda." });
+  const [work, home] = await memory.list();
   target = work!.id;
   await ask("esquece onde eu moro");
   await main.settled();
-  assert.ok(memory.get(work!.id), "the request was about the home, not the work");
+  assert.ok(await memory.get(work!.id), "the request was about the home, not the work");
   target = home!.id;
   await ask("esquece que eu moro em Olinda");
   await main.settled();
-  assert.equal(memory.get(home!.id), undefined);
+  assert.equal(await memory.get(home!.id), undefined);
 });
 
 test("remember called by the model for a passing mention is recorded as extracted, a request to remember as explicit", async (t) => {
@@ -296,9 +296,9 @@ test("remember called by the model for a passing mention is recorded as extracte
   const passing = setup(t, reply("Mora em Olinda"), () => "[]");
   await passing.ask("ah, eu moro em Olinda");
   await passing.main.settled();
-  assert.deepEqual(stored(passing.memory), [["profile", "extracted", "Mora em Olinda"]]);
+  assert.deepEqual(await stored(passing.memory), [["profile", "extracted", "Mora em Olinda"]]);
   const asked = setup(t, reply("Prefere respostas curtas"), () => "[]");
   await asked.ask("lembra que eu prefiro respostas curtas");
   await asked.main.settled();
-  assert.deepEqual(stored(asked.memory)[0], ["profile", "explicit", "Prefere respostas curtas"]);
+  assert.deepEqual((await stored(asked.memory))[0], ["profile", "explicit", "Prefere respostas curtas"]);
 });

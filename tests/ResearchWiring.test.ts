@@ -28,14 +28,14 @@ test("the production page reader uses the strict network policy", async () => {
   }
 });
 
-test("search calls are recorded in the provider telemetry without the query", (t) => {
+test("search calls are recorded in the provider telemetry without the query", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "void-search-usage-"));
   const filename = join(directory, "usage.sqlite");
   const usage = new ProviderUsage(filename, () => 1_000_000);
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  usage.search({ provider: "tavily", failed: false, rateLimited: false, ms: 300 });
-  usage.search({ provider: "tavily", failed: true, httpStatus: 429, rateLimited: true, ms: 50 });
-  usage.close();
+  await usage.search({ provider: "tavily", failed: false, rateLimited: false, ms: 300 });
+  await usage.search({ provider: "tavily", failed: true, httpStatus: 429, rateLimited: true, ms: 50 });
+  await usage.close();
   const db = new DatabaseSync(filename);
   const rows = db.prepare("SELECT provider, model, outcome, http, limit_kind FROM provider_attempts ORDER BY id").all();
   db.close();
@@ -45,16 +45,16 @@ test("search calls are recorded in the provider telemetry without the query", (t
   ]);
 });
 
-test("the web runtime gives the researcher web tools only when it has a research web", (t) => {
+test("the web runtime gives the researcher web tools only when it has a research web", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "void-research-runtime-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const mock = createWebRuntime({ filename: join(directory, "a.sqlite") });
   assert.equal(mock.permissions.has("web-research"), false);
-  mock.close();
+  await mock.close();
   const web = createWebRuntime({ filename: join(directory, "b.sqlite"), researchWeb: researchWebFromEnv({}) ?? null });
   assert.equal(web.permissions.has("web-research"), true);
-  web.close();
+  await web.close();
   const off = createWebRuntime({ filename: join(directory, "c.sqlite"), live: true, researchWeb: null });
   assert.equal(off.permissions.has("web-research"), false);
-  off.close();
+  await off.close();
 });

@@ -24,6 +24,8 @@ export type ProgressEvent = {
   status: ExecutionCheckpoint["status"];
   usage: Readonly<ResourceUsage>;
   stepId?: string;
+  /** Steps completed so far, on the events that stop an execution. */
+  completed?: number;
   reason?: PauseReason;
   actions?: readonly ("continue" | "extend_calls" | "extend_steps" | "extend_time" |
     "extend_output_tokens" | "partial" | "cancel")[];

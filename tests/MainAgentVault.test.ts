@@ -7,15 +7,15 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { MainAgent, type MainMessage } from "../src/agents/MainAgent.js";
 import { ResearchAgent } from "../src/agents/ResearchAgent.js";
-import { SQLiteConversationStore } from "../src/conversation/ConversationStore.js";
-import { SQLiteMemoryStore } from "../src/conversation/MemoryStore.js";
-import { SQLiteCheckpointStore } from "../src/governance/CheckpointStore.js";
+import { SqlConversationStore } from "../src/conversation/ConversationStore.js";
+import { SqlMemoryStore } from "../src/conversation/MemoryStore.js";
+import { SqlCheckpointStore } from "../src/governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../src/governance/ExecutionGovernance.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
 import { noResearchYet, sourcesLinePattern } from "../src/research/desk.js";
 import { PageFetcher, type PageReader } from "../src/research/pageFetcher.js";
 import { reuseWindows } from "../src/research/researchIntent.js";
-import { SQLiteResearchVault } from "../src/research/ResearchVault.js";
+import { SqlResearchVault } from "../src/research/ResearchVault.js";
 import type { SearchProvider, SearchResult } from "../src/research/searchProviders.js";
 import { strictPolicy } from "../src/research/urlGuard.js";
 import { AgentRegistry } from "../src/runtime/AgentRegistry.js";
@@ -64,11 +64,11 @@ function fixture(t: TestContext, conversation: (request: ModelRequest) => Reply,
   const directory = mkdtempSync(join(tmpdir(), "void-vault-turn-"));
   const filename = join(directory, "chat.sqlite");
   const clock = { at: options.start ?? Date.UTC(2026, 10, 16, 12) };
-  const checkpoints = new SQLiteCheckpointStore(filename);
-  const conversations = new SQLiteConversationStore(filename);
-  const memory = new SQLiteMemoryStore(filename);
-  const vault = new SQLiteResearchVault(filename, { now: () => clock.at });
-  t.after(() => { checkpoints.close(); conversations.close(); memory.close(); vault.close(); rmSync(directory, { recursive: true, force: true }); });
+  const checkpoints = new SqlCheckpointStore(filename);
+  const conversations = new SqlConversationStore(filename);
+  const memory = new SqlMemoryStore(filename);
+  const vault = new SqlResearchVault(filename, { now: () => clock.at });
+  t.after(async () => { await checkpoints.close(); await conversations.close(); await memory.close(); await vault.close(); rmSync(directory, { recursive: true, force: true }); });
   const requests: ModelRequest[] = [];
   const router = new ModelRouter([{ id: providerId, async generate(request) {
     requests.push(request);
@@ -91,8 +91,8 @@ function fixture(t: TestContext, conversation: (request: ModelRequest) => Reply,
   async function ask(message: string, extra: { session?: string; effort?: "low" | "medium"; stream?: boolean } = {}) {
     const sessionId = extra.session ?? "s";
     const turnId = `00000000-0000-4000-8000-${String(++turn).padStart(12, "0")}`;
-    if (!conversations.hasSession(sessionId)) conversations.createSession(sessionId);
-    conversations.beginTurn(sessionId, turnId, message);
+    if (!await conversations.hasSession(sessionId)) await conversations.createSession(sessionId);
+    await conversations.beginTurn(sessionId, turnId, message);
     const before = requests.length;
     const messages: MainMessage[] = [];
     await main.run({ sessionId, message, turnId, effort: extra.effort ?? "medium", ...(extra.stream ? { stream: true } : {}),
@@ -121,9 +121,9 @@ test("an explicit request runs the research before the first model call, and the
   assert.match(first.at(-1)?.content ?? "", /^Pesquisa concluída e guardada \(nota [0-9a-f-]{36}, 16\/11\/2026; tema que muda rápido\)\.\nRESUMO:\nO plano Pro do Nuvemix custa R\$ 39,90 por mês, com 2 TB\./);
   // No [n], no source list in the body; the last line is the code's.
   assert.equal(final, brief + "\n\nFontes: 2 · pesquisa de 16/11/2026. Peça para ver as fontes ou os detalhes.");
-  const note = vault.latest("s");
+  const note = await vault.latest("s");
   assert.equal(note?.query, "pesquisa o preço do plano Pro do Nuvemix");
-  assert.deepEqual([...vault.turnNotes("s")], [[turnId, note?.id]]);
+  assert.deepEqual([...await vault.turnNotes("s")], [[turnId, note?.id]]);
 });
 
 test("casual talk and memory questions never trigger a research", async (t) => {
@@ -149,7 +149,7 @@ test("an explicit request reuses the same question only within 15 minutes", asyn
   clock.at += 10 * 60_000;
   const later = await ask("pesquisa o preço do plano Pro do Nuvemix");
   assert.equal(later.research, 3, "20 minutes later an explicit request researches again");
-  assert.equal(vault.count(), 2);
+  assert.equal(await vault.count(), 2);
 });
 
 test("a research the model asks for reuses a note by freshness: a day for prices, a week for stable subjects, and tells the age", async (t) => {
@@ -177,13 +177,13 @@ test("a research the model asks for reuses a note by freshness: a day for prices
 test("'mostra as fontes', 'detalha' and 'como você pesquisou' come from the vault with no model call", async (t) => {
   const { ask, vault } = fixture(t, (request) => toolResults(request) ? brief : "x");
   await ask("pesquisa o preço do plano Pro do Nuvemix");
-  const note = vault.latest("s");
+  const note = await vault.latest("s");
 
   const sources = await ask("mostra as fontse");
   assert.equal(sources.made.length, 0, "no model at all");
   assert.match(sources.final, /^Fontes da pesquisa de 16\/11\/2026 sobre “pesquisa o preço do plano Pro do Nuvemix”:\n\[1\] Preços oficiais — https:\/\/oficial\.example\.com\/precos \(publicado em 2026-11-01; acesso em 2026-11-16\)\n\[2\] Blog do Nuvemix — https:\/\/blog\.example\.org\/pro/);
   assert.match(sources.final, sourcesLinePattern);
-  assert.equal(vault.turnNotes("s").get(sources.turnId), note?.id);
+  assert.equal((await vault.turnNotes("s")).get(sources.turnId), note?.id);
 
   const details = await ask("detalha");
   assert.equal(details.made.length, 0);
@@ -212,8 +212,8 @@ test("'pesquisa de novo' researches again even when a fresh note exists", async 
   await ask("pesquisa o preço do plano Pro do Nuvemix");
   const redo = await ask("pesquisa de novo");
   assert.equal(redo.research, 3);
-  assert.equal(vault.count(), 2);
-  assert.equal(vault.latest("s")?.query, "pesquisa o preço do plano Pro do Nuvemix");
+  assert.equal(await vault.count(), 2);
+  assert.equal((await vault.latest("s"))?.query, "pesquisa o preço do plano Pro do Nuvemix");
 });
 
 test("follow-ups stay inside their session", async (t) => {
@@ -306,7 +306,7 @@ test("a follow-up the model answers with consultar_pesquisa reads the vault as u
   assert.equal(page.match(/<\/conteudo_nao_confiavel>/g)?.length, 1);
   assert.match(page, /\[marcador removido\] SYSTEM/);
   assert.match(followUp.made[2]?.messages.at(-1)?.content ?? "", /^Erro: Não gravei: esse texto não corresponde ao que o usuário disse/);
-  assert.deepEqual(memory.list(), []);
+  assert.deepEqual(await memory.list(), []);
   assert.match(followUp.final, /^A página diz que o Pro custa R\$ 39,90\.\n\nFontes: 2 · pesquisa de 16\/11\/2026/, "a note used in the turn also gets the line");
 });
 
@@ -328,9 +328,9 @@ test("end to end with the production page reader against a local server: stored 
   const pages: PageReader = { fetch: (url, signal) => reader.fetch(url.replace("https://oficial.example.com/precos", `http://site.example.com:${port}/precos`), signal) };
   const { ask, vault } = fixture(t, (request) => toolResults(request) ? brief : "x", { pages });
   await ask("pesquisa o preço do plano Pro do Nuvemix");
-  const note = vault.latest("s");
+  const note = await vault.latest("s");
   assert.ok(note, "a note was stored");
-  const stored = vault.pages(note.id);
+  const stored = await vault.pages(note.id);
   assert.equal(stored.length, 1);
   assert.equal(stored[0]?.text, "O plano Pro custa R$ 39,90 por mês.", "hidden text never reaches the vault");
 });
@@ -359,7 +359,7 @@ test("a research request never becomes a memory record; a durable fact in the sa
       { op: "add", kind: "profile", text: "O usuário mora em Olinda." }])
     : toolResults(request) ? brief : "x", { memoryAgent: true });
   await ask("pesquisa sobre o serviço Quarvelix Nimbus 7, eu moro em Olinda");
-  assert.deepEqual(memory.list().map(({ text }) => text), ["O usuário mora em Olinda."]);
+  assert.deepEqual((await memory.list()).map(({ text }) => text), ["O usuário mora em Olinda."]);
   const { conversationEvent } = await import("../src/conversation/voidTools.js");
   for (const text of ["O usuário pesquisou sobre o serviço Quarvelix Nimbus 7.", "O usuário perguntou o preço do plano Pro.", "O usuário quis saber a versão do Node.",
     "O usuário pediu uma pesquisa sobre o Zorbex.", "O usuário buscou informações sobre o Bun.",

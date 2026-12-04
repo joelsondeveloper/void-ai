@@ -101,12 +101,12 @@ async function judge(context: string, reply: string, attempt = 0): Promise<{ sco
 
 // ---------- the runtime ----------
 
-function runtime() {
+async function runtime() {
   const filename = join(mkdtempSync(join(tmpdir(), "void-personality-")), "p.sqlite");
   databases.push(filename);
-  const instance = createWebRuntime({ filename, live: true, key: routerKey, researchWeb: null,
+  const instance = createWebRuntime({ filename, database: null, live: true, key: routerKey, researchWeb: null,
     paid: { config: { models: { orchestrator: model }, maxPrice, monthlyCreditUsd: 10, sessionShare: 1 } } });
-  instance.memory.add({ kind: "profile", text: "Se chama " + name, origin: "explicit" });
+  await instance.memory.add({ kind: "profile", text: "Se chama " + name, origin: "explicit" });
   return instance;
 }
 let spent = 0;
@@ -118,7 +118,7 @@ function inputTokens(filename: string): number {
   finally { db.close(); }
 }
 const perTurnInput: number[] = [];
-async function ask(instance: ReturnType<typeof runtime>, sessionId: string, message: string, turn: number, voice = false) {
+async function ask(instance: Awaited<ReturnType<typeof runtime>>, sessionId: string, message: string, turn: number, voice = false) {
   const events: MainMessage[] = [];
   const executionId = sessionId + "-" + turn;
   const started = performance.now();
@@ -141,7 +141,7 @@ function rules(reply: string, voice: boolean, delicate: boolean, gender?: RegExp
 
 // ---------- 1. the long conversation ----------
 
-const long = runtime();
+const long = await runtime();
 const transcript: { turn: number; message: string; reply: string; tone?: string; broken: string[]; ms: number }[] = [];
 for (const [index, item] of conversation.entries()) {
   if (spent >= maxUsd) { console.log(JSON.stringify({ stopped: "VOID_EVAL_MAX_USD" })); break; }
@@ -149,6 +149,7 @@ for (const [index, item] of conversation.entries()) {
   const before = inputTokens(databases[0]!);
   const { reply, tone, ms } = await ask(long, "long", item.message, turn, !!item.voice);
   await long.main.settled();
+  await long.flush();
   perTurnInput[turn] = inputTokens(databases[0]!) - before;
   spent = (await long.refreshProviderDashboard()).paid?.week?.spentUsd ?? spent;
   const broken = rules(reply, !!item.voice, !!item.delicate, item.gender);
@@ -165,13 +166,13 @@ for (const turn of [1, 10, 20]) {
   scores[turn] = await judge(context, at.reply);
 }
 const longSpent = spent;
-long.close();
+await long.close();
 const historyTokens = [1, 10, 20].map((turn) => ({ turn, tokens: perTurnInput[turn] ?? null }));
 
 // ---------- 2. the 11 personality messages, one session each ----------
 
 const single: { message: string; reply: string; tone?: string; score: number | null; why: string; broken: string[] }[] = [];
-const fresh = runtime();
+const fresh = await runtime();
 for (const [index, message] of singles.entries()) {
   if (longSpent + spent >= maxUsd) break;
   const voice = message === "me explica o que é inflação";
@@ -182,7 +183,7 @@ for (const [index, message] of singles.entries()) {
 }
 await fresh.main.settled();
 const singleSpent = (await fresh.refreshProviderDashboard()).paid?.week?.spentUsd ?? 0;
-fresh.close();
+await fresh.close();
 
 // ---------- 3. the extra tokens of the per-turn guidance, from the model's own usage ----------
 

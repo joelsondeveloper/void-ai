@@ -63,11 +63,11 @@ export class AgentRenderer implements ExecutableAgent {
     generate?: GenerateComponent): Promise<RenderedWindow> {
     context.signal.throwIfAborted();
     if (request.display) {
-      this.components.save(sessionId, request.key ?? request.display.title,
+      await this.components.save(sessionId, request.key ?? request.display.title,
         { kind: "display", schema: request.display }, context.taskId);
       return { response: "Visualização aberta.", action: { type: "update_panel", panel: "display", schema: request.display } };
     }
-    const saved = request.key ? this.components.latest(sessionId, request.key) : undefined;
+    const saved = request.key ? await this.components.latest(sessionId, request.key) : undefined;
     if (saved && !request.revise) {
       if (saved.artifact.kind === "react") this.requirePreview(context);
       return saved.artifact.kind === "display"
@@ -77,24 +77,24 @@ export class AgentRenderer implements ExecutableAgent {
     const canAuthor = context.permissions.has(previewPermission) && context.permissions.has(authorCapability);
     const output = await generateAgentJson(this.router, this.modelConfig, this.definition.id, context, instructions,
       JSON.stringify({ objective: request.brief, requestedRevision: request.revise, requestedKey: request.key,
-        canAuthor, saved: this.components.catalog(sessionId) }), 1_800, generate);
+        canAuthor, saved: await this.components.catalog(sessionId) }), 1_800, generate);
     const decision = this.parse(output);
     if (decision.kind === "clarify" && typeof decision.response === "string" && decision.response.trim() && decision.response.length <= 2_000) {
       return { response: decision.response };
     }
     const key = request.key ?? decision.key;
     if (typeof key !== "string" || !/^[a-z0-9-]{1,64}$/.test(key)) invalid("A interface precisa de uma chave válida.");
-    if (decision.kind === "reuse" && !request.revise && this.components.latest(sessionId, key)) {
+    if (decision.kind === "reuse" && !request.revise && await this.components.latest(sessionId, key)) {
       return this.render({ brief: request.brief, key }, sessionId, context, generate);
     }
     if (decision.kind === "display" && isDisplaySchema(decision.schema)) {
-      this.components.save(sessionId, key, { kind: "display", schema: decision.schema }, context.taskId);
+      await this.components.save(sessionId, key, { kind: "display", schema: decision.schema }, context.taskId);
       return { response: "Visualização aberta.", action: { type: "update_panel", panel: "display", schema: decision.schema } };
     }
     if (decision.kind !== "author" || typeof decision.brief !== "string" || !decision.brief.trim() || decision.brief.length > 12_000 ||
         typeof decision.review !== "boolean") invalid("O plano de apresentação é inválido.");
     this.requirePreview(context);
-    const current = this.components.latest(sessionId, key);
+    const current = await this.components.latest(sessionId, key);
     const previousSource = current?.artifact.kind === "react" ? current.artifact.draft.source : undefined;
     const brief = JSON.stringify({ objective: request.brief, design: decision.brief });
     let draft = await context.invoke(authorComponent, { brief, ...(previousSource ? { previousSource } : {}), ...(generate ? { generate } : {}) });
@@ -112,7 +112,7 @@ export class AgentRenderer implements ExecutableAgent {
       }
     }
     context.signal.throwIfAborted();
-    const { ref } = this.components.save(sessionId, key, { kind: "react", draft }, context.taskId);
+    const { ref } = await this.components.save(sessionId, key, { kind: "react", draft }, context.taskId);
     return { response: "Interface aberta.", action: { type: "open_component", window: { title: draft.title, component: ref } } };
   }
 

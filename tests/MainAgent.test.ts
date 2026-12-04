@@ -8,8 +8,8 @@ import { setImmediate } from "node:timers/promises";
 import { DevAgent } from "../src/agents/DevAgent.js";
 import { MainAgent, type MainAgentOptions, type MainMessage } from "../src/agents/MainAgent.js";
 import { ResearchAgent } from "../src/agents/ResearchAgent.js";
-import { SQLiteConversationStore } from "../src/conversation/ConversationStore.js";
-import { SQLiteCheckpointStore } from "../src/governance/CheckpointStore.js";
+import { SqlConversationStore } from "../src/conversation/ConversationStore.js";
+import { SqlCheckpointStore } from "../src/governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../src/governance/ExecutionGovernance.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
 import { AgentRegistry } from "../src/runtime/AgentRegistry.js";
@@ -42,11 +42,11 @@ function fixture(t: TestContext, generate: (request: ModelRequest) => string | P
   overrides: Partial<MainAgentOptions> = {}) {
   const directory = mkdtempSync(join(tmpdir(), "void-conversation-"));
   const filename = join(directory, "chat.sqlite");
-  const stores: Array<{ close(): void }> = [];
+  const stores: Array<{ close(): Promise<void> }> = [];
   const requests: ModelRequest[] = [];
   function open(options = overrides) {
-    const store = new SQLiteCheckpointStore(filename);
-    const conversations = new SQLiteConversationStore(filename);
+    const store = new SqlCheckpointStore(filename);
+    const conversations = new SqlConversationStore(filename);
     stores.push(store, conversations);
     const router = new ModelRouter([{ id: providerId, async generate(request) {
       requests.push(request);
@@ -59,8 +59,8 @@ function fixture(t: TestContext, generate: (request: ModelRequest) => string | P
     const main = new MainAgent(router, registry, governance, conversations, { providerId, model: "main", ...options });
     return { main, conversations };
   }
-  t.after(() => {
-    for (const store of stores) store.close();
+  t.after(async () => {
+    for (const store of stores) await store.close();
     rmSync(filename, { force: true });
     rmdirSync(directory);
   });
@@ -76,8 +76,8 @@ test("direct responses produce a single final message and no execution", async (
   assert.deepEqual(messages, [{ type: "final", text: "Uma resposta direta." }]);
   assert.equal(requests.length, 1);
   assert.equal(requests[0]?.temperature, 0.4);
-  assert.deepEqual(main.pending("one"), []);
-  assert.deepEqual(conversations.history("one", 1).map(({ content }) => content), ["Olá", "Uma resposta direta."]);
+  assert.deepEqual(await main.pending("one"), []);
+  assert.deepEqual((await conversations.history("one", 1)).map(({ content }) => content), ["Olá", "Uma resposta direta."]);
 });
 
 test("the MainAgent can ignore voice noise in one decision without emitting or remembering a reply", async (t) => {
@@ -88,7 +88,7 @@ test("the MainAgent can ignore voice noise in one decision without emitting or r
   assert.equal(result.kind, "ignored");
   assert.deepEqual(messages, []);
   assert.equal(requests.length, 1);
-  assert.deepEqual(conversations.history("one", 1), []);
+  assert.deepEqual(await conversations.history("one", 1), []);
   const typed = await main.run({ sessionId: "one", message: "fala ao fundo", context: context() }, () => {});
   assert.equal(typed.kind, "error");
 });
@@ -197,7 +197,7 @@ for (const [name, decision, category] of [
     assert.equal(messages.length, 1);
     assert.ok(first?.type === "error");
     assert.equal(first.failure.category, category);
-    assert.deepEqual(main.pending("one"), []);
+    assert.deepEqual(await main.pending("one"), []);
   });
 }
 
@@ -253,7 +253,7 @@ test("failed formatting, subscribers and invalid synthesis preserve a partial fi
   assert.equal(final?.type, "final");
   assert.match(final?.text ?? "", /Resultados dos especialistas.*Dev evidence.*Conclusão preservada/s);
   assert.match(final?.text ?? "", /Falhas/);
-  assert.match(conversations.history("one", 1).at(-1)?.content ?? "", /Não consegui concluir a síntese automática/);
+  assert.match((await conversations.history("one", 1)).at(-1)?.content ?? "", /Não consegui concluir a síntese automática/);
   assert.doesNotMatch(final?.text ?? "", /Made up result|invented|Private raw failure/);
 });
 
@@ -276,11 +276,11 @@ test("approval resumes a persisted session without repeating completed steps or 
   assert.equal(paused.checkpoint.usage.callsStarted, 2);
 
   const restarted = open();
-  assert.deepEqual(restarted.main.pending("one"), [id]);
-  assert.throws(() => restarted.main.partial("other", id), /indisponível/);
+  assert.deepEqual(await restarted.main.pending("one"), [id]);
+  await assert.rejects(() => restarted.main.partial("other", id), /indisponível/);
   const denied = await restarted.main.resume("one", id, context(undefined, ["code-analysis"]), { calls: 2 }, () => {});
   assert.equal(denied.kind, "error");
-  assert.equal(restarted.main.partial("one", id).checkpoint.limits.calls, 2);
+  assert.equal((await restarted.main.partial("one", id)).checkpoint.limits.calls, 2);
 
   const resumedMessages: MainMessage[] = [];
   const done = await restarted.main.resume("one", id, context(), { calls: 2 },
@@ -293,8 +293,8 @@ test("approval resumes a persisted session without repeating completed steps or 
   assert.match(resumedMessages[0]?.text ?? "", /Retomei/);
   assert.deepEqual(requests.map(({ model }) => model), ["main", "dev", "research", "main"]);
   assert.match(requests[2]?.messages.at(-1)?.content ?? "", /Dev evidence/);
-  assert.equal(restarted.conversations.history("one", 1).length, 2);
-  assert.deepEqual(restarted.main.pending("one"), []);
+  assert.equal((await restarted.conversations.history("one", 1)).length, 2);
+  assert.deepEqual(await restarted.main.pending("one"), []);
 });
 
 test("can cancel a running delegation and preserve the partial result", { timeout: 3000 }, async (t) => {
@@ -315,7 +315,7 @@ test("can cancel a running delegation and preserve the partial result", { timeou
   await started.promise;
   const initial = messages[0];
   assert.ok(initial?.type === "initial");
-  assert.match(main.cancel("one", initial.executionId), /Cancelamento solicitado/);
+  assert.match(await main.cancel("one", initial.executionId), /Cancelamento solicitado/);
   const result = await running;
   assert.equal(result.kind, "finished");
   if (result.kind === "finished") assert.equal(result.checkpoint.status, "cancelled");
@@ -359,7 +359,7 @@ test("manual pause leaves completed work intact and can be continued without a n
     await setImmediate();
     const initial = messages[0];
     assert.ok(initial?.type === "initial");
-    main.pause("one", initial.executionId);
+    await main.pause("one", initial.executionId);
   } finally { wait.release(); }
   const paused = await running;
   assert.equal(paused.kind, "paused");

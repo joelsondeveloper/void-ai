@@ -28,22 +28,22 @@ test("voice records real generation credits and persists separate local limits a
     await voice("a".repeat(2000), signal);
     await voice("b".repeat(2000), signal);
     await voice("c".repeat(2000), signal);
-  } finally { first.close(); }
+  } finally { await first.close(); }
   const second = new ProviderUsage(path, () => at);
-  t.after(() => { second.close(); rmSync(directory, { recursive: true, force: true }); });
+  t.after(async () => { await second.close(); rmSync(directory, { recursive: true, force: true }); });
   const voice = createVoiceService(env, send, () => at, second);
   await assert.rejects(voice("local limit", signal), { code: "voice_usage_limit" });
-  const row = second.report("elevenlabs", []).models[0];
+  const row = (await second.report("elevenlabs", [])).models[0];
   assert.equal(row?.characters, 6000);
   assert.equal(row?.credits, 3000);
   assert.equal(row?.costUsd, null);
   assert.equal(row?.limitEvent, null);
-  assert.equal(second.voiceLimits().daily.status, "exhausted");
-  assert.equal(second.voiceLimits().daily.resetsAt, 2 * 86_400_000);
+  assert.equal((await second.voiceLimits()).daily.status, "exhausted");
+  assert.equal((await second.voiceLimits()).daily.resetsAt, 2 * 86_400_000);
   assert.equal(calls, 3);
   at = 2 * 86_400_000;
   await voice("after UTC reset", signal);
-  assert.equal(second.voiceLimits().daily.used, 15);
+  assert.equal((await second.voiceLimits()).daily.used, 15);
 });
 
 test("generic ElevenLabs 429 records throttling separately from explicit quota exhaustion", async (t) => {
@@ -58,13 +58,13 @@ test("generic ElevenLabs 429 records throttling separately from explicit quota e
     () => at, usage);
   const signal = new AbortController().signal;
   await assert.rejects(voice("test", signal), { code: "voice_rate_limit" });
-  assert.deepEqual(usage.report("elevenlabs", []).models[0]?.limitEvent,
+  assert.deepEqual((await usage.report("elevenlabs", [])).models[0]?.limitEvent,
     { kind: "rate", at: 1000, retryAt: 9000, httpStatus: 429, apiCode: null });
-  assert.equal(usage.voiceLimits().retryAt, 9000);
+  assert.equal((await usage.voiceLimits()).retryAt, 9000);
   await assert.rejects(voice("test", signal), { code: "voice_cooldown" });
   at = 9000;
   await assert.rejects(voice("test", signal), { code: "voice_quota" });
-  assert.equal(usage.report("elevenlabs", []).models[0]?.limitEvent?.kind, "quota");
+  assert.equal((await usage.report("elevenlabs", [])).models[0]?.limitEvent?.kind, "quota");
   assert.equal(calls, 2);
 });
 
@@ -83,7 +83,7 @@ test("OpenRouter stream error 429 honors Retry-After and avoids fallback and rep
   await assert.rejects(router.generate(request), rateLimited);
   await assert.rejects(router.generate(request), rateLimited);
   assert.equal(fetch.mock.callCount(), 1);
-  const row = usage.report("openrouter", models).models[0];
+  const row = (await usage.report("openrouter", models)).models[0];
   assert.equal(row?.limitEvent?.kind, "rate");
   assert.equal(row?.limitEvent?.httpStatus, 200);
   assert.equal(row?.limitEvent?.apiCode, 429);
@@ -112,21 +112,21 @@ test("OpenRouter separates platform, account, model and upstream signals from ge
   assert.doesNotMatch(JSON.stringify(upstream), /private response/);
 });
 
-test("opening an older usage database preserves the limit event with no attribution", (t) => {
+test("opening an older usage database preserves the limit event with no attribution", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "void-migration-"));
   const filename = join(directory, "usage.sqlite");
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const usage = new ProviderUsage(filename, () => 5000);
-  usage.openRouter({ provider: "openrouter", requestedModel: "example/model:free", httpStatus: 429,
+  await usage.openRouter({ provider: "openrouter", requestedModel: "example/model:free", httpStatus: 429,
     elapsedMs: 1, usageStatus: "unavailable", failure: "rate_limited" });
-  usage.close();
+  await usage.close();
   const old = new DatabaseSync(filename);
   old.exec("ALTER TABLE provider_attempts DROP COLUMN limit_evidence");
   old.close();
   const migrated = new ProviderUsage(filename, () => 5001);
   try {
-    const report = migrated.report("openrouter", []);
+    const report = await migrated.report("openrouter", []);
     assert.equal(report.totals.failed, 1);
     assert.deepEqual(report.models[0]?.limitEvent, { kind: "rate", at: 5000, retryAt: null, httpStatus: 429, apiCode: null });
-  } finally { migrated.close(); }
+  } finally { await migrated.close(); }
 });

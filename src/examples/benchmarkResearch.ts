@@ -1,5 +1,5 @@
 import { ResearchAgent } from "../agents/ResearchAgent.js";
-import { SQLiteCheckpointStore } from "../governance/CheckpointStore.js";
+import { SqlCheckpointStore } from "../governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../governance/ExecutionGovernance.js";
 import { ModelRouter } from "../models/ModelRouter.js";
 import { freeModelIds, liveModelRoutes } from "../models/modelSelection.js";
@@ -28,7 +28,7 @@ const bounded = limitBenchmarkProvider(provider, candidates.length, () => diagno
 const router = new ModelRouter([bounded]);
 const registry = new AgentRegistry();
 registry.register(new ResearchAgent(router));
-const store = new SQLiteCheckpointStore(":memory:");
+const store = new SqlCheckpointStore(":memory:");
 const governance = new ExecutionGovernance(new AgentRuntime(registry), store);
 const context: AgentContext = {
   executionId: "research-benchmark", permissions: new Set(), budgetLimit: 0,
@@ -62,5 +62,5 @@ try {
   }
   if (!succeeded) process.exitCode = 1;
 } finally {
-  store.close();
+  await store.close();
 }
