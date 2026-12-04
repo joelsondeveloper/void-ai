@@ -56,6 +56,7 @@ export class ExecutionRun {
   private readonly startedAt: number;
   private readonly priorElapsed: number;
   private storageError?: ExecutionError;
+  private writes: Promise<void> = Promise.resolve();
   private hardFailure = false;
   private timer: NodeJS.Timeout | undefined;
 
@@ -84,11 +85,15 @@ export class ExecutionRun {
 
   cancel(): void { this.cancelController.abort(); }
 
+  /** Waits for the checkpoint writes issued so far. Never rejects: a failed write is latched in the run. */
+  settled(): Promise<void> { return this.writes; }
+
   async execute(resumed: boolean): Promise<ExecutionCheckpoint> {
     try {
       transition(this.checkpoint, "running");
       delete this.checkpoint.pauseReason;
       this.save();
+      await this.persisted();
       this.emit(resumed ? "execution_resumed" : "execution_started");
       this.armTimer();
 
@@ -113,7 +118,7 @@ export class ExecutionRun {
         },
       );
 
-      if (this.storageError) throw this.storageError;
+      await this.persisted();
       const unfinished = this.checkpoint.steps.some(({ status }) => status === "pending");
       const failed = this.checkpoint.steps.some(({ status }) => status === "failed");
       const finalize = this.finalize;
@@ -124,7 +129,7 @@ export class ExecutionRun {
             () => finalize(structuredClone(this.checkpoint)));
         } catch { /* Communication failure cannot invalidate specialist results. */ }
       }
-      if (this.storageError) throw this.storageError;
+      await this.persisted();
       if (this.executionSignal.aborted) transition(this.checkpoint, "cancelled");
       else if (this.hardFailure) transition(this.checkpoint, "failed");
       else if (unfinished && this.checkpoint.status === "pausing") {
@@ -134,9 +139,12 @@ export class ExecutionRun {
       }
       if (["completed", "failed", "cancelled"].includes(this.checkpoint.status)) delete this.checkpoint.pauseReason;
       this.save();
+      await this.persisted();
       return structuredClone(this.checkpoint);
     } finally {
       clearTimeout(this.timer);
+      // The lease is released after this: no write may still be on its way.
+      await this.writes;
     }
   }
 
@@ -206,9 +214,12 @@ export class ExecutionRun {
       usage.outputTokensReserved += reserved;
       if (stepId !== undefined) this.callsByStep.set(stepId, (this.callsByStep.get(stepId) ?? 0) + 1);
       this.save();
+      // The reservation is on disk before the provider is called, so a crash cannot forget the call.
+      await this.persisted();
 
       let metrics: ModelUsage | undefined;
       try {
+        signal.throwIfAborted();
         const trace = currentGenerationTrace();
         const agentId = trace?.agentId ?? step?.agentId;
         const response = await (trace && step && agentId
@@ -247,6 +258,7 @@ export class ExecutionRun {
           usage.unknownUsageCalls++;
         }
         this.save();
+        await this.persisted();
       }
     } finally {
       releaseGlobal?.();
@@ -358,24 +370,42 @@ export class ExecutionRun {
     }, Math.max(1, next - usage.elapsedMs)).unref();
   }
 
+  /**
+   * Queues a copy of the checkpoint as it is now. Writes go one at a time and in order; "checkpoint_saved" is
+   * published once the write succeeded. Wherever the run depends on the write, it awaits persisted().
+   */
   private save(): void {
     if (this.storageError) throw this.storageError;
     this.syncTime();
     this.checkpoint.updatedAt = new Date().toISOString();
-    try { this.lease.save(this.checkpoint); }
-    catch {
-      this.storageError = block("internal_error", "Could not persist execution checkpoint.");
-      this.pauseController.abort();
-      throw this.storageError;
-    }
-    this.emit("checkpoint_saved");
+    const copy = structuredClone(this.checkpoint);
+    const saved = this.event("checkpoint_saved");
+    this.writes = this.writes.then(async () => {
+      if (this.storageError) return;
+      try {
+        await this.lease.save(copy);
+        publish(this.events, saved);
+      } catch {
+        this.storageError = block("internal_error", "Could not persist execution checkpoint.");
+        this.pauseController.abort();
+      }
+    });
   }
 
-  private emit(type: ProgressEvent["type"], stepId?: string): void {
-    publish(this.events, {
+  private async persisted(): Promise<void> {
+    await this.writes;
+    if (this.storageError) throw this.storageError;
+  }
+
+  private event(type: ProgressEvent["type"], stepId?: string): ProgressEvent {
+    return {
       type, executionId: this.checkpoint.id, status: this.checkpoint.status, usage: { ...this.checkpoint.usage },
       ...(stepId === undefined ? {} : { stepId }),
       ...(this.checkpoint.pauseReason === undefined ? {} : { reason: this.checkpoint.pauseReason }),
-    });
+    };
+  }
+
+  private emit(type: ProgressEvent["type"], stepId?: string): void {
+    publish(this.events, this.event(type, stepId));
   }
 }

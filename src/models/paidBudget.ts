@@ -1,4 +1,5 @@
-import { DatabaseSync } from "node:sqlite";
+import { WriteTail, type Database, type Queryable, type StorageSource } from "../storage/database.js";
+import { openStore } from "../storage/sqlite.js";
 
 /**
  * The paid-model budget: what the OpenRouter key may still spend, split into a moving week and 5-hour sessions.
@@ -11,7 +12,8 @@ import { DatabaseSync } from "node:sqlite";
  * - A recharge (limit or limit_remaining going up) recomputes both on the spot.
  * - Past either budget, the caller uses the free models and tells the user once per window. It never stops answering.
  *
- * Costs are the real ones (usage.cost of each paid call), kept in the same SQLite file. Never a management key.
+ * Costs are the real ones (usage.cost of each paid call), kept in the host's database. Windows are read and changed
+ * under one lock, so several instances see the same budget. Never a management key.
  */
 
 export const hourMs = 3_600_000;
@@ -29,7 +31,7 @@ export interface KeyCredit {
 }
 
 export interface PaidBudgetOptions {
-  filename: string;
+  storage: StorageSource;
   /** Reads the key's credit (GET /api/v1/key with the normal key). Cached here for 5 minutes. */
   readKey: () => Promise<KeyCredit>;
   now?: () => number;
@@ -84,7 +86,9 @@ export function nextReset(reset: LimitReset, at: number): number {
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 
 export class PaidBudget {
-  private readonly db: DatabaseSync;
+  private readonly db: Database;
+  private readonly closeDatabase: () => Promise<void>;
+  private readonly writes = new WriteTail();
   private readonly now: () => number;
   private readonly monthly: number;
   private readonly share: number;
@@ -95,9 +99,7 @@ export class PaidBudget {
     this.now = options.now ?? Date.now;
     this.monthly = finite(options.monthlyCreditUsd) && options.monthlyCreditUsd > 0 ? options.monthlyCreditUsd : 10;
     this.share = finite(options.sessionShare) && options.sessionShare > 0 && options.sessionShare <= 1 ? options.sessionShare : 1 / 6;
-    this.db = new DatabaseSync(options.filename);
-    this.db.exec(`
-      PRAGMA busy_timeout = 5000;
+    const { db, close } = openStore(options.storage, (raw) => raw.exec(`
       CREATE TABLE IF NOT EXISTS paid_calls (
         at INTEGER NOT NULL, turn_id TEXT, role TEXT NOT NULL, model TEXT NOT NULL, cost_usd REAL NOT NULL,
         input_tokens INTEGER, output_tokens INTEGER, cached_tokens INTEGER
@@ -107,7 +109,9 @@ export class PaidBudget {
         kind TEXT PRIMARY KEY, started_at INTEGER NOT NULL, budget_usd REAL NOT NULL,
         basis_limit REAL, basis_remaining REAL, notified INTEGER NOT NULL DEFAULT 0
       );
-    `);
+    `));
+    this.db = db;
+    this.closeDatabase = close;
   }
 
   /** The key's credit, at most one read every 5 minutes. A failed read keeps the last known one (or none). */
@@ -125,31 +129,38 @@ export class PaidBudget {
     return this.reading;
   }
 
-  private spent(since: number, until = this.now()): number {
-    const row = this.db.prepare("SELECT coalesce(sum(cost_usd), 0) total FROM paid_calls WHERE at >= ? AND at <= ?").get(since, until) as { total: number };
-    return row.total;
+  private async spent(db: Queryable, since: number, until = this.now()): Promise<number> {
+    const row = await db.get("SELECT coalesce(sum(cost_usd), 0) AS total FROM paid_calls WHERE at >= ? AND at <= ?", [since, until]);
+    return Number(row?.total);
   }
 
   /** Remaining credit and when it renews: from the key when it has a limit, else the monthly fallback. */
-  private async month(at: number): Promise<NonNullable<PaidStatus["month"]>> {
-    const credit = await this.credit();
+  private async month(db: Queryable, credit: KeyCredit | null, at: number): Promise<NonNullable<PaidStatus["month"]>> {
     if (credit && credit.limit !== null && credit.remaining !== null) {
       return { limitUsd: credit.limit, remainingUsd: Math.max(0, credit.remaining), resetsAt: nextReset(credit.reset, at), source: "key" };
     }
     const date = new Date(at);
     const start = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
-    return { limitUsd: this.monthly, remainingUsd: Math.max(0, this.monthly - this.spent(start, at)), resetsAt: nextReset("monthly", at), source: "fallback" };
+    return { limitUsd: this.monthly, remainingUsd: Math.max(0, this.monthly - await this.spent(db, start, at)),
+      resetsAt: nextReset("monthly", at), source: "fallback" };
   }
 
-  private window(kind: "week" | "session"): WindowRow | undefined {
-    return this.db.prepare("SELECT * FROM paid_windows WHERE kind = ?").get(kind) as WindowRow | undefined;
+  private async window(db: Queryable, kind: "week" | "session"): Promise<WindowRow | undefined> {
+    return await db.get("SELECT * FROM paid_windows WHERE kind = ?", [kind]) as WindowRow | undefined;
   }
 
-  private save(kind: "week" | "session", row: Omit<WindowRow, "kind">): void {
-    this.db.prepare(`INSERT INTO paid_windows (kind, started_at, budget_usd, basis_limit, basis_remaining, notified) VALUES (?, ?, ?, ?, ?, ?)
+  private async save(db: Queryable, kind: "week" | "session", row: Omit<WindowRow, "kind">): Promise<void> {
+    await db.run(`INSERT INTO paid_windows (kind, started_at, budget_usd, basis_limit, basis_remaining, notified) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(kind) DO UPDATE SET started_at = excluded.started_at, budget_usd = excluded.budget_usd,
-        basis_limit = excluded.basis_limit, basis_remaining = excluded.basis_remaining, notified = excluded.notified`)
-      .run(kind, row.started_at, row.budget_usd, row.basis_limit, row.basis_remaining, row.notified);
+        basis_limit = excluded.basis_limit, basis_remaining = excluded.basis_remaining, notified = excluded.notified`,
+      [kind, row.started_at, row.budget_usd, row.basis_limit, row.basis_remaining, row.notified]);
+  }
+
+  /** Reads the key outside the lock (it is a network call), then runs `action` with the windows locked. */
+  private async locked<T>(action: (tx: Queryable, credit: KeyCredit | null) => Promise<T>): Promise<T> {
+    await this.writes.settled();
+    const credit = await this.credit();
+    return this.db.transaction("paid", (tx) => action(tx, credit));
   }
 
   private weekBudget(month: NonNullable<PaidStatus["month"]>, at: number, spentInWeek: number): number {
@@ -161,11 +172,12 @@ export class PaidBudget {
    * The open windows, opening them when `open` is set (a paid call is about to happen) and recomputing them after a
    * recharge. Without `open`, expired windows read as null.
    */
-  private async windows(open: boolean): Promise<{ week: WindowRow | undefined; session: WindowRow | undefined; month: NonNullable<PaidStatus["month"]> }> {
+  private async windows(db: Queryable, credit: KeyCredit | null, open: boolean):
+    Promise<{ week: WindowRow | undefined; session: WindowRow | undefined; month: NonNullable<PaidStatus["month"]> }> {
     const at = this.now();
-    const month = await this.month(at);
-    let week = this.window("week");
-    let session = this.window("session");
+    const month = await this.month(db, credit, at);
+    let week = await this.window(db, "week");
+    let session = await this.window(db, "session");
     if (week && at >= week.started_at + weekMs) week = undefined;
     if (session && at >= session.started_at + sessionMs) session = undefined;
     const basis = { basis_limit: month.source === "key" ? month.limitUsd : null, basis_remaining: month.source === "key" ? month.remainingUsd : null };
@@ -174,23 +186,23 @@ export class PaidBudget {
       ((row.basis_limit !== null && basis.basis_limit > row.basis_limit + 1e-9) ||
        (row.basis_remaining !== null && basis.basis_remaining > row.basis_remaining + 1e-9));
     if (week && recharged(week)) {
-      week = { ...week, ...basis, budget_usd: this.weekBudget(month, at, this.spent(week.started_at, at)), notified: 0 };
-      this.save("week", week);
+      week = { ...week, ...basis, budget_usd: this.weekBudget(month, at, await this.spent(db, week.started_at, at)), notified: 0 };
+      await this.save(db, "week", week);
       if (session) {
-        const left = Math.max(0, week.budget_usd - this.spent(week.started_at, at));
-        session = { ...session, ...basis, budget_usd: this.spent(session.started_at, at) + left * this.share, notified: 0 };
-        this.save("session", session);
+        const left = Math.max(0, week.budget_usd - await this.spent(db, week.started_at, at));
+        session = { ...session, ...basis, budget_usd: await this.spent(db, session.started_at, at) + left * this.share, notified: 0 };
+        await this.save(db, "session", session);
       }
     }
     if (open && !week) {
       week = { kind: "week", started_at: at, budget_usd: this.weekBudget(month, at, 0), ...basis, notified: 0 };
-      this.save("week", week);
+      await this.save(db, "week", week);
       session = undefined;
     }
     if (open && week && !session) {
-      const left = Math.max(0, week.budget_usd - this.spent(week.started_at, at));
+      const left = Math.max(0, week.budget_usd - await this.spent(db, week.started_at, at));
       session = { kind: "session", started_at: at, budget_usd: left * this.share, ...basis, notified: 0 };
-      this.save("session", session);
+      await this.save(db, "session", session);
     }
     return { week, session, month };
   }
@@ -204,61 +216,74 @@ export class PaidBudget {
   }
 
   /** Whether the next call may use a paid model. Opens the windows on the first paid call after they expired. */
-  async allow(): Promise<PaidDecision> {
-    const at = this.now();
-    const { week, session, month } = await this.windows(true);
-    const deny = (reason: "session" | "week" | "credit", renewsAt: number, row: WindowRow | undefined, notice: string): PaidDecision => {
-      // Told once per window: the flag lives with the window, so a new window (or a recharge) tells again.
-      if (row && !row.notified) {
-        this.db.prepare("UPDATE paid_windows SET notified = 1 WHERE kind = ?").run(row.kind);
-        return { allowed: false, reason, renewsAt, notice };
+  allow(): Promise<PaidDecision> {
+    return this.locked(async (tx, credit): Promise<PaidDecision> => {
+      const at = this.now();
+      const { week, session, month } = await this.windows(tx, credit, true);
+      const deny = async (reason: "session" | "week" | "credit", renewsAt: number, row: WindowRow | undefined, notice: string): Promise<PaidDecision> => {
+        // Told once per window: the flag lives with the window, so a new window (or a recharge) tells again.
+        const first = row && (await tx.run("UPDATE paid_windows SET notified = 1 WHERE kind = ? AND notified = 0", [row.kind])).changes === 1;
+        return { allowed: false, reason, renewsAt, ...(first ? { notice } : {}) };
+      };
+      if (month.remainingUsd <= 0) {
+        return deny("credit", month.resetsAt, week, `Crédito pago do mês esgotado; renova em ${this.day(month.resetsAt)}. Usando modelos gratuitos.`);
       }
-      return { allowed: false, reason, renewsAt };
-    };
-    if (month.remainingUsd <= 0) {
-      return deny("credit", month.resetsAt, week, `Crédito pago do mês esgotado; renova em ${this.day(month.resetsAt)}. Usando modelos gratuitos.`);
-    }
-    if (week && this.spent(week.started_at, at) >= week.budget_usd) {
-      const renewsAt = week.started_at + weekMs;
-      return deny("week", renewsAt, week, `Cota paga da semana esgotada; renova em ${this.day(renewsAt)} às ${this.clock(renewsAt)}. Usando modelos gratuitos.`);
-    }
-    if (session && this.spent(session.started_at, at) >= session.budget_usd) {
-      const renewsAt = session.started_at + sessionMs;
-      return deny("session", renewsAt, session, `Cota paga da sessão esgotada; renova às ${this.clock(renewsAt)}. Usando modelos gratuitos.`);
-    }
-    return { allowed: true };
+      if (week && await this.spent(tx, week.started_at, at) >= week.budget_usd) {
+        const renewsAt = week.started_at + weekMs;
+        return deny("week", renewsAt, week, `Cota paga da semana esgotada; renova em ${this.day(renewsAt)} às ${this.clock(renewsAt)}. Usando modelos gratuitos.`);
+      }
+      if (session && await this.spent(tx, session.started_at, at) >= session.budget_usd) {
+        const renewsAt = session.started_at + sessionMs;
+        return deny("session", renewsAt, session, `Cota paga da sessão esgotada; renova às ${this.clock(renewsAt)}. Usando modelos gratuitos.`);
+      }
+      return { allowed: true };
+    });
   }
 
-  /** Records the real cost of one paid call (usage.cost). Failed calls that were billed count too. */
-  record(call: { role: PaidRole; model: string; costUsd: number; turnId?: string; inputTokens?: number; outputTokens?: number; cachedTokens?: number }): void {
-    if (!finite(call.costUsd) || call.costUsd < 0) return;
-    this.db.prepare("INSERT INTO paid_calls VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(this.now(), call.turnId ?? null, call.role, call.model,
-      call.costUsd, call.inputTokens ?? null, call.outputTokens ?? null, call.cachedTokens ?? null);
+  /**
+   * Records the real cost of one paid call (usage.cost). Failed calls that were billed count too. Called from the
+   * provider's synchronous callback: the write is queued, and `allow` and `status` wait for it.
+   */
+  record(call: { role: PaidRole; model: string; costUsd: number; turnId?: string; inputTokens?: number; outputTokens?: number; cachedTokens?: number }): Promise<void> {
+    if (!finite(call.costUsd) || call.costUsd < 0) return Promise.resolve();
+    const at = this.now();
+    return this.writes.push(() => this.db.run(
+      "INSERT INTO paid_calls (at, turn_id, role, model, cost_usd, input_tokens, output_tokens, cached_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      [at, call.turnId ?? null, call.role, call.model, call.costUsd, call.inputTokens ?? null, call.outputTokens ?? null, call.cachedTokens ?? null],
+    ), () => console.warn("VOID: falha ao gravar o custo de uma chamada paga."));
   }
+
+  flush(): Promise<void> { return this.writes.settled(); }
 
   /** For the Usage panel. Reads /key through the same 5-minute cache; opens nothing. */
-  async status(): Promise<PaidStatus> {
-    const at = this.now();
-    const { week, session, month } = await this.windows(false);
-    const view = (row: WindowRow | undefined, length: number): WindowStatus | null => row
-      ? { startedAt: row.started_at, endsAt: row.started_at + length, budgetUsd: row.budget_usd, spentUsd: this.spent(row.started_at, at) } : null;
-    const since = week?.started_at ?? at - weekMs;
-    const turns = this.db.prepare(`SELECT count(*) turns, sum(cost) cost, avg(input) input FROM (
-        SELECT coalesce(turn_id, rowid) turn, sum(cost_usd) cost, sum(input_tokens) input FROM paid_calls WHERE at >= ? GROUP BY turn)`)
-      .get(since) as { turns: number; cost: number | null; input: number | null };
-    const roles = this.db.prepare("SELECT role, count(*) calls, sum(cost_usd) cost FROM paid_calls WHERE at >= ? GROUP BY role")
-      .all(since) as { role: PaidRole; calls: number; cost: number }[];
-    const cached = this.db.prepare("SELECT coalesce(sum(cached_tokens), 0) cached FROM paid_calls WHERE at >= ?").get(since) as { cached: number };
-    return {
-      session: view(session, sessionMs), week: view(week, weekMs), month,
-      perTurnUsd: turns.turns ? (turns.cost ?? 0) / turns.turns : null,
-      perRole: Object.fromEntries(roles.map(({ role, calls, cost }) => [role, { calls, costUsd: cost, averageUsd: cost / calls }])),
-      inputTokensPerTurn: turns.input === null ? null : Math.round(turns.input),
-      cachedTokens: cached.cached,
-    };
+  status(): Promise<PaidStatus> {
+    return this.locked(async (tx, credit): Promise<PaidStatus> => {
+      const at = this.now();
+      const { week, session, month } = await this.windows(tx, credit, false);
+      const view = async (row: WindowRow | undefined, length: number): Promise<WindowStatus | null> => row
+        ? { startedAt: row.started_at, endsAt: row.started_at + length, budgetUsd: row.budget_usd, spentUsd: await this.spent(tx, row.started_at, at) } : null;
+      const since = week?.started_at ?? at - weekMs;
+      const turns = await tx.get(`SELECT count(*) AS turns, sum(cost) AS cost, avg(input) AS input FROM (
+          SELECT coalesce(turn_id, CAST(rowid AS TEXT)) AS turn, sum(cost_usd) AS cost, sum(input_tokens) AS input
+          FROM paid_calls WHERE at >= ? GROUP BY coalesce(turn_id, CAST(rowid AS TEXT))) AS per_turn`, [since]) as
+        { turns: number; cost: number | null; input: number | null };
+      const roles = await tx.all("SELECT role, count(*) AS calls, sum(cost_usd) AS cost FROM paid_calls WHERE at >= ? GROUP BY role ORDER BY role",
+        [since]) as unknown as { role: PaidRole; calls: number; cost: number }[];
+      const cached = await tx.get("SELECT coalesce(sum(cached_tokens), 0) AS cached FROM paid_calls WHERE at >= ?", [since]);
+      return {
+        session: await view(session, sessionMs), week: await view(week, weekMs), month,
+        perTurnUsd: turns.turns ? (turns.cost ?? 0) / turns.turns : null,
+        perRole: Object.fromEntries(roles.map(({ role, calls, cost }) => [role, { calls, costUsd: cost, averageUsd: cost / calls }])),
+        inputTokensPerTurn: turns.input === null ? null : Math.round(turns.input),
+        cachedTokens: Number(cached?.cached),
+      };
+    });
   }
 
-  close(): void { this.db.close(); }
+  async close(): Promise<void> {
+    await this.writes.settled();
+    await this.closeDatabase();
+  }
 }
 
 /** Parses GET /api/v1/key (data.limit, data.limit_remaining, data.limit_reset). */

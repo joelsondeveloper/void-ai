@@ -165,7 +165,7 @@ export function createVoiceService(env: NodeJS.ProcessEnv, send: typeof fetch = 
     const id = cacheKey(text);
     const hit = cache.get(id);
     if (hit) return { requestId: hit.requestId, cached: true, chunks: (async function* () { yield hit.audio; })() };
-    const reservation = usage.reserveVoice(model, text.length);
+    const reservation = await usage.reserveVoice(model, text.length);
     if (reservation.state === "cooldown") {
       throw new VoiceError(429, "voice_cooldown", "ElevenLabs em pausa após uma resposta de limite.");
     }
@@ -174,6 +174,9 @@ export function createVoiceService(env: NodeJS.ProcessEnv, send: typeof fetch = 
     }
     const outcome: VoiceOutcome = { failed: true, httpStatus: null, credits: null, limit: null, retryAt: null };
     let handedOver = false;
+    // A failed bookkeeping write never turns audio that arrived into an error: the reservation lapses by itself.
+    const finish = () => usage.finishVoice(reservation.id, outcome)
+      .catch(() => console.warn("VOID: falha ao encerrar a reserva de voz."));
     try {
       const previousIds = (request.previousRequestIds ?? []).filter((item) => requestIdPattern.test(item)).slice(-3);
       const response = await send("https://api.elevenlabs.io/v1/text-to-speech/" + voice + "/stream?output_format=mp3_44100_128", {
@@ -233,13 +236,13 @@ export function createVoiceService(env: NodeJS.ProcessEnv, send: typeof fetch = 
       // body, so a reservation closed there stayed pending when the caller let go early (an aborted request).
       const parts: Uint8Array[] = [first.value];
       let sentFirst = false, closed = false;
-      const close = (complete: boolean) => {
+      const close = async (complete: boolean) => {
         if (closed) return;
         closed = true;
         if (complete) outcome.failed = false;
         else { drop.abort(); void source.return(undefined).catch(() => {}); }
-        usage.finishVoice(reservation.id, outcome);
         if (complete) cache.set(id, Buffer.concat(parts), requestIdPattern.test(requestId) ? requestId : null);
+        await finish();
       };
       const finished = { done: true, value: undefined } as const;
       const iterator: AsyncIterator<Uint8Array> = {
@@ -249,12 +252,12 @@ export function createVoiceService(env: NodeJS.ProcessEnv, send: typeof fetch = 
           try {
             const next = await source.next();
             if (closed) return finished;
-            if (next.done) { close(true); return finished; }
+            if (next.done) { await close(true); return finished; }
             parts.push(next.value);
             return { done: false, value: next.value };
-          } catch (error) { close(false); throw error; }
+          } catch (error) { await close(false); throw error; }
         },
-        async return() { close(false); return finished; },
+        async return() { await close(false); return finished; },
       };
       const chunks: AsyncIterable<Uint8Array> = { [Symbol.asyncIterator]: () => iterator };
       return { requestId: requestIdPattern.test(requestId) ? requestId : null, cached: false, chunks };
@@ -262,7 +265,7 @@ export function createVoiceService(env: NodeJS.ProcessEnv, send: typeof fetch = 
       if (error instanceof VoiceError) throw error;
       throw new VoiceError(502, "voice_provider_error", unavailable);
     } finally {
-      if (!handedOver) usage.finishVoice(reservation.id, outcome);
+      if (!handedOver) await finish();
     }
   }
 

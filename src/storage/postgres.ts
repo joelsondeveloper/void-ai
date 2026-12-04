@@ -15,7 +15,9 @@ export function numbered(sql: string): string {
 type Executor = Pick<pg.ClientBase, "query">;
 
 function queryable(executor: Executor): Queryable {
-  const query = (sql: string, params: readonly SqlValue[] = []) => executor.query(numbered(sql), [...params]);
+  // Postgres text columns reject NUL, which a web page or a model reply may carry.
+  const query = (sql: string, params: readonly SqlValue[] = []) => executor.query(numbered(sql),
+    params.map((value) => typeof value === "string" && value.includes("\u0000") ? value.replaceAll("\u0000", "") : value));
   return {
     all: async (sql, params) => (await query(sql, params)).rows as Row[],
     get: async (sql, params) => (await query(sql, params)).rows[0] as Row | undefined,
