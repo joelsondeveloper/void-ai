@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 — em andamento
+## 0.2.0 — VOID 0.2 (2026-12-04)
 
 ### Base
 
