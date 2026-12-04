@@ -1,23 +1,55 @@
 import { currentGenerationTrace, type GenerationTrace } from "../generationTrace.js";
+import { freeModelIds } from "../modelSelection.js";
 import type { PaidBudget, PaidRole } from "../paidBudget.js";
 import type { PaidModelConfig } from "../paidModels.js";
-import type { ModelProvider, ModelRequest, ModelResponse } from "../../types/model.js";
+import type { ModelProvider, ModelReasoning, ModelRequest, ModelResponse } from "../../types/model.js";
 
 /**
- * Which paid role a call serves, from its trace. Only two: the orchestrator's own calls (role "decision", the reply
- * the user reads) and every call of the researcher (search rounds and synthesis: about US$ 0.001 a research with
- * DeepSeek, docs/research-model-eval.md). The memory agent, session summaries, other specialists and every other
- * call stay free.
+ * Which paid role a call serves, from its trace and, where one trace covers two jobs, from the marker that opens its
+ * system prompt: a session summary shares the "synthesis" trace with the synthesis of a delegated plan, the dev
+ * specialist both answers and writes components, and the renderer both designs and reviews. The conversation
+ * ("decision"), every researcher call, the memory agent, the session summary, the dev answer, the renderer's design
+ * and the component author are paid; the plan synthesis, the component review and anything else stay free
+ * (docs/model-roles-eval.md).
  */
-export function paidRole(trace: GenerationTrace | undefined): PaidRole | undefined {
+export function paidRole(trace: GenerationTrace | undefined, request?: Pick<ModelRequest, "messages">): PaidRole | undefined {
   if (!trace) return undefined;
-  if (trace.role === "decision" && !trace.agentId) return "orchestrator";
-  if (trace.role === "specialist" && trace.agentId === "research-agent") return "research";
+  const opening = request?.messages[0]?.content ?? "";
+  if (trace.agentId === undefined) {
+    if (trace.role === "decision") return "orchestrator";
+    if (trace.role === "memory") return "memory";
+    if (trace.role === "synthesis" && opening.startsWith("VOID_SUMMARY")) return "summary";
+    return undefined;
+  }
+  if (trace.role !== "specialist") return undefined;
+  if (trace.agentId === "research-agent") return "research";
+  if (trace.agentId === "dev-agent") return opening.startsWith("VOID_UI_AUTHOR") ? "author" : "dev";
+  if (trace.agentId === "agent-renderer" && opening.startsWith("VOID_UI_DESIGN")) return "renderer";
   return undefined;
 }
 
 /**
- * Puts a paid model on the orchestrator and the researcher while the budget allows, and the free request
+ * The reasoning each paid call asks for, as eval:roles measured it: off on the short capped calls, where thinking
+ * would eat the whole output cap, and low on code. The conversation and the research keep the model's own default.
+ */
+const paidReasoning: Partial<Record<PaidRole, ModelReasoning>> = {
+  memory: { effort: "none" }, summary: { effort: "none" }, renderer: { effort: "none" },
+  dev: { effort: "low" }, author: { effort: "low" },
+};
+
+/** The roles whose turn the user is waiting on: only they take the quota notice. */
+const announcing: ReadonlySet<PaidRole> = new Set<PaidRole>(["orchestrator", "research"]);
+
+/**
+ * The free request behind a paid role. The component author shares the dev route, whose free model (Particle) was
+ * measured on code answers; for components the measured free one is Super VL. A route the user changed is kept.
+ */
+function freeRequest(role: PaidRole, request: ModelRequest): ModelRequest {
+  return role === "author" && request.model === freeModelIds.particle ? { ...request, model: freeModelIds.superVl } : request;
+}
+
+/**
+ * Puts a paid model on the configured roles while the budget allows, and the free request
  * otherwise. Governance and routes keep seeing the free model, so their free-only checks stay as they are; the paid
  * model comes only from the allowlist in the config. A paid call that fails retries the same request on the free
  * route (and its free fallbacks): the user always gets an answer.
@@ -33,25 +65,27 @@ export class PaidRoutingProvider implements ModelProvider {
 
   async generate(request: ModelRequest): Promise<ModelResponse> {
     const trace = currentGenerationTrace();
-    const role = paidRole(trace);
+    const role = paidRole(trace, request);
     const model = role ? this.config.models[role] : undefined;
     if (!role || !model || !trace) return this.inner.generate(request);
+    const free = freeRequest(role, request);
     let decision: Awaited<ReturnType<PaidBudget["allow"]>>;
-    try { decision = await this.budget.allow(); }
-    catch { return this.inner.generate(request); }
+    try { decision = await this.budget.allow({ silent: !announcing.has(role) }); }
+    catch { return this.inner.generate(free); }
     if (!decision.allowed) {
       if (decision.notice) { try { this.onNotice(decision.notice, trace); } catch { /* The notice never breaks the turn. */ } }
-      return this.inner.generate(request);
+      return this.inner.generate(free);
     }
     const { fallbackModels: _free, reasoning: _reasoning, ...rest } = request;
+    const reasoning = paidReasoning[role];
     try {
       // No free fallbacks inside the paid call and no reasoning settings measured for the free routes.
-      return await this.inner.generate({ ...rest, model, paid: { role, maxPrice: this.config.maxPrice } });
+      return await this.inner.generate({ ...rest, model, ...(reasoning ? { reasoning } : {}), paid: { role, maxPrice: this.config.maxPrice } });
     } catch (error) {
       request.signal?.throwIfAborted();
       // Partial text of the failed paid call is discarded before the free answer streams.
       request.onText?.("");
-      return this.inner.generate(request);
+      return this.inner.generate(free);
     }
   }
 }

@@ -9,6 +9,8 @@
  * the AgentRenderer and the component author are the real code; the summary and judge prompts are read from their
  * sources. A candidate is measured alone: no model fallback and, for memory, no fixed rules after it.
  *
+ * North Mini Code stays among the candidates as the record of why it was replaced: it left the free catalog.
+ *
  * Stops spending at VOID_EVAL_MAX_USD (default 0.9) and stops calling free models when the key's daily free requests
  * drop below VOID_EVAL_MIN_FREE (default 300). Results are cached per (role, model, case) in
  * .data/eval-roles-cache.json, so a run cut short resumes. Never prints the key or reads the user's database.

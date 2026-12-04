@@ -1,3 +1,4 @@
+import type { PaidRole } from "../paidBudget.js";
 import type {
   ModelProvider,
   ModelRequest,
@@ -51,7 +52,7 @@ export interface OpenRouterDiagnostic {
   /** Prompt tokens served from the provider's cache (usage.prompt_tokens_details.cached_tokens). */
   cachedTokens?: number;
   /** Set on a paid call: the role it served. */
-  paid?: "orchestrator" | "research";
+  paid?: PaidRole;
   finishReason?: string;
   contentType?: string;
   contentLength?: number;

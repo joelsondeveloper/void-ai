@@ -48,7 +48,7 @@ test("free routing follows each effort and auto resolves conservatively", () => 
     assert.equal(routes["research-agent"]?.model, freeModelIds.superVl);
     // The researcher runs with reasoning off, as eval:research measured it (docs/research-model-eval.md).
     assert.deepEqual(routes["research-agent"]?.reasoning, { enabled: false });
-    assert.equal(routes["dev-agent"]?.model, freeModelIds.north);
+    assert.equal(routes["dev-agent"]?.model, freeModelIds.particle);
     assert.equal(resolveEffort(level).limits.calls, calls);
   }
   const auto = liveModelRoutes(resolveEffort("auto").effort, {}).decision;
