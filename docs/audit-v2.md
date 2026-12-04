@@ -1,5 +1,7 @@
 # Auditoria v2: memória, interface e modelo
 
+> **Documento histórico** (auditoria anterior à v2). Não descreve o VOID atual; veja o [índice](README.md).
+
 Escrita em 12/11/2026 sobre a branch `feat/v2-integration` (merge de `feat/memory` com `feat/tool-calling-mode`, commit `08c1ac6`), antes de qualquer mudança de comportamento. As referências são `arquivo:linha` desse commit.
 
 Fontes: leitura do código, a suíte de testes, e metadados do banco real do servidor web (`web/.data/void-live.sqlite`): contagens, tipos, marcas de resumo e o log de chamadas ao provedor. Nenhum texto de registro de memória ou de conversa foi lido para esta auditoria.

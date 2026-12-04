@@ -1,5 +1,7 @@
 # Auditoria da escuta do Void (voz v2)
 
+> **Documento histórico** (auditoria anterior à voz v2). Não descreve o VOID atual; veja o [índice](README.md).
+
 Feita em 18/11/2026 sobre `feat/research-agent` (`639caf2`), antes de qualquer mudança. Suíte de base: 630 testes, 617 passam, 13 pulados (FTS5 indisponível nesta máquina), 0 falhas.
 
 Não há microfone nesta máquina. Tudo abaixo foi reproduzido com os cenários de navegador (`web/browser/`), que trocam só as APIs de áudio do navegador (nível do analisador, o que o reconhecedor entrega e quando) e usam o servidor MOCK de verdade.

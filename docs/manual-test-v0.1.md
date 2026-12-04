@@ -1,5 +1,7 @@
 # Roteiro manual: VOID protótipo 0.1
 
+> **Documento histórico** (roteiro da tag v0.1.0). Não descreve o VOID atual; veja o [índice](README.md).
+
 Um roteiro só, para fazer com microfone e alto-falante antes da tag `v0.1.0`. Os testes automáticos, os evals e o smoke ao vivo já cobriram o que dá para simular. Aqui fica o que só o hardware e o seu ouvido mostram. Anote **ok** ou o que aconteceu em cada item. Os roteiros detalhados continuam em `manual-test-voice.md` e `manual-test-research.md`.
 
 ## Preparação

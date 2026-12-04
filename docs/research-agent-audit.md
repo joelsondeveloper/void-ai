@@ -1,5 +1,7 @@
 # Auditoria do ResearchAgent (antes da mudança)
 
+> **Documento histórico** (auditoria anterior ao pesquisador com fontes). Não descreve o VOID atual; veja o [índice](README.md).
+
 Feita em 14/11/2026 sobre `origin/feat/v2-integration` (`1be2cd1`). Suíte de base: 375 testes, 362 passam, 13 pulados (variantes FTS5, que o SQLite do Node 22.14 desta máquina não tem), 0 falhas.
 
 ## Causa raiz
