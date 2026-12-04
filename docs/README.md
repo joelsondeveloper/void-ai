@@ -1,0 +1,25 @@
+# Documentação
+
+| Documento | O que é | Situação |
+| --- | --- | --- |
+| [core.md](core.md) | planos, governança, terminal, persona, memória e pesquisa | atual (em parte em inglês) |
+| [web.md](web.md) | interface web, voz, microfone, uso, API local e diagnóstico | atual para o modo local |
+| [personality.md](personality.md) | camadas da personalidade | atual |
+| [voice.md](voice.md) | desenho, variáveis e limites da escuta e da fala | atual |
+| [research-agent.md](research-agent.md) | pesquisador, guarda de rede e fontes | atual |
+| [research-vault.md](research-vault.md) | cofre de pesquisas | atual |
+| [tool-calling-mode.md](tool-calling-mode.md) | modo de conversa com ferramentas e memória | atual |
+| [orchestrator-model-eval.md](orchestrator-model-eval.md) | medições do modelo do orquestrador | registro de medições |
+| [research-model-eval.md](research-model-eval.md) | medições do modelo do pesquisador | registro de medições |
+| [model-routing.md](model-routing.md) | rotas gratuitas e benchmarks | parcialmente desatualizado: anterior aos modelos pagos da 0.2 |
+| [ui-runtime.md](ui-runtime.md) | comandos de interface, componentes e janelas | parcialmente desatualizado: anterior ao núcleo de partículas |
+| [manual-test-voice.md](manual-test-voice.md) | roteiro com microfone | atual |
+| [manual-test-research.md](manual-test-research.md) | roteiro do pesquisador ([página de teste](manual/research-injection.html)) | atual |
+| [design/](design/) | protótipo aprovado das partículas e prints da 0.2 | referência |
+| [manual-test-v0.1.md](manual-test-v0.1.md) | roteiro da 0.1 | histórico |
+| [manual-test-v2.md](manual-test-v2.md) | roteiro da v2 | histórico |
+| [audit-v2.md](audit-v2.md) | auditoria antes da v2 | histórico |
+| [integration-audit.md](integration-audit.md) | auditoria de integração | histórico |
+| [research-agent-audit.md](research-agent-audit.md) | auditoria antes do pesquisador | histórico |
+| [research-vault-audit.md](research-vault-audit.md) | auditoria antes do cofre | histórico |
+| [voice-audit.md](voice-audit.md) | auditoria antes da voz v2 | histórico |

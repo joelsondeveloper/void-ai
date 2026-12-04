@@ -1,0 +1,61 @@
+# Núcleo: planos, governança, terminal, memória e pesquisa
+
+Veio do README principal na limpeza de 12/2026.
+
+## Manual specialist plan
+
+Run `npm run demo:plan` for the deterministic local simulation. With Node.js 22.14 or later, `npm run demo:plan:live` reads `OPENROUTER_API_KEY` from the environment or an optional local `.env` file.
+
+The live demo accepts `openrouter/free` or an explicit `:free` model. Set `OPENROUTER_DEV_MODEL` and `OPENROUTER_RESEARCH_MODEL` to select models independently. The demo defaults to 900 output tokens for development and 800 for research. Override these with `OPENROUTER_DEV_MAX_OUTPUT_TOKENS` and `OPENROUTER_RESEARCH_MAX_OUTPUT_TOKENS` within 1–2048. Reasoning can use part of that allowance.
+
+Run `npm run demo:plan:live -- --diagnostics` to see the returned model, HTTP status, finish reason, content size and available token metrics on stderr. In PowerShell, use `npm.cmd` if `npm` consumes the argument separator. Diagnostic events omit credentials, prompts, generated text, reasoning text and raw error bodies.
+
+Only a response with `finish_reason: "stop"` and usable final text completes a step. Even useful partial text at the token limit is treated as incomplete and recorded as `failed` by the executor. Independent completed steps keep their output. If usage is absent or null, usage stays unavailable. Invalid metrics are rejected.
+
+## Governed execution
+
+Create one `ExecutionGovernance` per host process and give it an `AgentRuntime` and a `SQLiteCheckpointStore`. Start with a plan, an `AgentContext` and optional effort and limit overrides. The same `PlanExecutor` schedules each run. Use `onProgress` for events, `partial(id)` for the durable snapshot, `pause(id)` for cooperative pause, `resume(id, context, extension)` for an operator-approved continuation, and `cancel(id)` to stop while retaining history. Supply a fresh context on resume. Keep approval methods on the trusted host side.
+
+`auto` selects `low` by default. The reference times are warnings. An optional `pauseAfterMs` and the authorized step, call and output-token limits stop new work. In-flight calls are allowed to settle during a pause. Cancellation passes an abort signal to active work. The two shared concurrency pools cap active steps and active model calls separately across runs of the coordinator, with a per-run ceiling as well. Use one coordinator per host process for a common cap. SQLite leases protect the same execution ID across processes.
+
+Since 0.2 the LIVE web server also routes conversation and research to allowlisted paid models under dollar quotas ([CHANGELOG](../CHANGELOG.md)). Otherwise, governed calls admit only OpenRouter's free router, explicit `:free` variants and providers configured as trusted local code. The execution policy keeps the financial ceiling at zero and blocks paid dispatch. Recorded cost remains unknown without billing data. Output-token reservations use the configured per-call limit and release unused capacity on settlement. Missing metrics pause future calls when an output-token budget is active. The legacy `AgentContext.budgetLimit` field keeps its existing meaning. System effort does not configure provider reasoning.
+
+Checkpoints are atomic SQLite transactions with version and checksum validation. They retain plan inputs and results in plaintext. Store the database in a private location, apply file permissions and retention suitable for your data, and keep secrets out of objectives and generated output. The checkpoint format excludes the execution context, its metadata and credentials. Node.js 22.14 supports the built-in `node:sqlite` module with an experimental warning.
+
+After process loss, recovery keeps committed results and marks unconfirmed running steps as interrupted failures. Calls reserved before the crash remain counted and their usage is unknown. Only pending steps with satisfied dependencies are eligible to run. A step deferred before its first model dispatch may run again on approval. Registered agents are trusted code and must avoid side effects outside the model router. The system does not provide exactly-once delivery for external calls. Elapsed time is confirmed through the most recent durable checkpoint.
+
+Run the local demonstration in two Node processes against a fresh database file.
+
+```powershell
+npm.cmd run demo:governance -- start .\void-demo.sqlite
+npm.cmd run demo:governance -- resume .\void-demo.sqlite
+```
+
+The first command uses a deterministic clock to emit a warning and pause after two steps. The second applies an explicit extension and runs only the third step.
+
+## Conversational MainAgent
+
+Run `npm run chat:void` to open the deterministic MOCK terminal. Type a supported demo question or use `/help`. Use `npm run chat:void:live` for a real OpenRouter conversation. Every terminal reply identifies its mode. `npm run demo:main` runs scripted local scenarios for a direct answer, parallel specialists with live progress, approval, resume and partial failure.
+
+- `/pending` lists unfinished executions for the current session. Use `/use ID` to select one and `/partial` to see its saved results.
+- `/pause` pauses cooperatively. Use `/resume` to continue a paused plan or `/approve calls=1` to authorize a new call. Approval also accepts `steps`, `timeMs` and `outputTokens`.
+- `/cancel` stops the selected execution and preserves available results. `/quit` exits the terminal.
+- `/mode` shows the current provider. `/effort high` changes the policy for future messages. `/models` shows the configured routes and models returned for the selected execution.
+
+**Persona do VOID.** O perfil padrão é `void-v3` no modo `tools` (o do LIVE) e `void-v1` no coordenador JSON. Para usar o estilo anterior, defina `VOID_PERSONA=off` no ambiente do terminal ou do servidor e reinicie o processo. Em integrações TypeScript, a opção `persona` do MainAgent tem precedência. A persona orienta a resposta direta e dá um título à seleção validada de resultados dos especialistas. Os trechos continuam sendo reproduzidos na íntegra, conforme selecionados.
+
+**Modo `tools` (experimental).** No modo LIVE (`npm run dev:web:live`), o VOID conversa em texto livre com tool calling nativo em vez do envelope JSON: os especialistas viram tools (`ask_dev`, `ask_research`), o modelo decide quando chamá-las e escreve a resposta final com a própria voz (persona `void-v2`). O coordenador JSON continua sendo o padrão no MOCK, volta com `VOID_CONVERSATION_MODE=decision` e serve de fallback quando o modelo não suporta tools. [Detalhes, limites e o que ficou de fora](tool-calling-mode.md)
+
+**Memória entre sessões.** O VOID guarda um perfil do usuário, fatos curtos que ele contou ou pediu para lembrar e resumos das sessões anteriores, e usa isso nas conversas seguintes sem que o usuário precise repetir. O que o usuário afirma de durável sobre si (onde trabalha, onde mora, preferências, projetos), mesmo de passagem, é gravado sem depender de o modelo da conversa chamar uma ferramenta: depois de cada resposta, um agente de memória (uma chamada curta e separada, `VOID_MEMORY_MODEL`) decide o que guardar, atualizar ou esquecer, e regras fixas cobrem o que ele deixar passar. Tudo passa pela mesma validação (âncora nas palavras do usuário, detecção de segredos). O modelo ainda pode gravar, atualizar e apagar com as tools de memória, e consulta a memória antes de dizer que não sabe algo sobre o usuário. Se a resposta disser "anotei" ou "abri" sem que isso tenha acontecido, o VOID corrige a frase antes de mostrá-la. O painel **Memória** do workspace lista e apaga os registros. [Como a memória funciona](tool-calling-mode.md#memória) · [Teste manual](manual-test-v2.md) A cada turno que muda a memória aparece uma linha como "Memória: salvei …". `VOID_DEBUG_MEMORY=1` mostra no console quantos registros entraram no prompt, com ids e tamanho do bloco, sem o texto. Para ver e apagar: `/memory`, `/forget ID` e `/forget all` no terminal, ou `GET /api/memory`, `DELETE /api/memory/:id` e `DELETE /api/memory` na API local. [Como funciona](tool-calling-mode.md#memória)
+
+**Privacidade da memória.** Os registros ficam em **texto em claro**, no mesmo arquivo SQLite da conversa (`void-chat*.sqlite` no terminal, `.data/void-*.sqlite` na web), **só neste computador**: nada é enviado a um serviço de memória externo. O que entra no prompt vai para o provedor do modelo junto com a conversa, como o histórico já ia. Texto que parece senha, chave de API, token, número de cartão, CPF, CNPJ ou chave privada é recusado antes de gravar. Apagar é definitivo: o registro sai da tabela e do índice de busca. Quem tem acesso ao arquivo tem acesso à memória, então guarde o banco em local privado.
+
+The default databases are `void-chat.sqlite` for MOCK and `void-chat-live.sqlite` for LIVE. Set `VOID_CHAT_DB` to a private path and `VOID_CHAT_SESSION` to select a session. The conversation turns use a separate SQLite table from execution checkpoints. Inputs and results are stored in plaintext. Each planning request uses four recent completed turns by default, with a 2,000-character cap per history message. After a restart, recover the execution ID with `/pending`. Prior progress messages are not replayed. Session IDs scope data in the trusted host; they are not an authentication mechanism.
+
+`VOID_EFFORT` accepts `auto`, `low`, `medium`, `high` or `max`. Set `VOID_CHAT_MAX_CALLS` to override the starting call budget. The planning call counts toward delegated work, and synthesis uses the remaining governed budget when available. The final answer always includes the confirmed results and outstanding failures or steps. Model-assisted synthesis accepts only excerpts verified against completed outputs. Direct dependency evidence is limited to 4,000 characters per dependency and 12,000 total and is treated as untrusted input.
+
+`npm run chat:void:live` loads `OPENROUTER_API_KEY` from the environment or `.env`. Use `npm.cmd run chat:void:live` on Windows PowerShell if its npm wrapper causes problems. Keep personal and confidential data out of the free endpoints. See the [model matrix, overrides and live benchmark](model-routing.md). The automated tests and default demo run locally.
+
+**Pesquisa na web.** No LIVE, o ResearchAgent (`ask_research`) pesquisa de verdade: busca (Tavily com `TAVILY_API_KEY` ou Brave com `BRAVE_API_KEY`, escolha por `VOID_SEARCH_PROVIDER`), lê páginas públicas e compara as fontes. Cada pesquisa vira uma nota no **cofre de pesquisas** (20 dias, `VOID_RESEARCH_TTL_DAYS`): o Void responde em 2 a 5 frases a partir de um resumo, e o código fecha a resposta com a linha "Fontes: N · pesquisa de <data>". "Mostra as fontes", "detalha" e "como você pesquisou" são respondidos pelo código a partir do cofre, sem modelo, e o painel **Pesquisas** lista, abre, fixa e apaga as notas. Pedido explícito ("pesquisa…", "qual a versão mais recente de…") sempre pesquisa; uma resposta que descreve buscas que não aconteceram é corrigida. O cofre não faz parte da memória pessoal. A guarda de rede recusa localhost, redes privadas e reservadas (IPv4 e IPv6), metadados de nuvem, credenciais na URL e portas fora do padrão, valida o DNS e cada redirecionamento, corta páginas em 2 MB e 10 s e respeita o robots.txt. Conteúdo de página entra como dado não confiável, sem texto oculto, e links de dentro das páginas nunca são abertos. Sem chave de busca, ele avisa que a pesquisa não está configurada e ainda lê URLs dadas na mensagem. `VOID_WEB_RESEARCH=off` desliga; `VOID_DEBUG_RESEARCH=1` mostra um resumo por tarefa. A consulta sai da máquina para o provedor de busca. [Como funciona](research-agent.md) · [Cofre de pesquisas](research-vault.md) · [Escolha do modelo](research-model-eval.md) · [Teste manual](manual-test-research.md)
+
+The ResearchAgent model is chosen by `npm.cmd run eval:research` (fixture-based, deterministic, no search quota) and can be overridden with `VOID_RESEARCH_MODEL`. `npm.cmd run benchmark:research:live` still compares two free routes on the old evidence-synthesis task. Model selection, zero-cost authorization and execution limits are separate. [Research benchmark and configuration](model-routing.md#phase-32-research-benchmark)

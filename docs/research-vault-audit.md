@@ -1,5 +1,7 @@
 # Auditoria antes do cofre de pesquisas ("pesquisa v2")
 
+> **Documento histórico** (auditoria anterior ao cofre de pesquisas). Não descreve o VOID atual; veja o [índice](README.md).
+
 Feita em 15/11/2026 sobre `feat/research-agent` (`bbca46a`). Suíte de base: 568 testes, 555 passam, 13 pulados (FTS5), 0 falhas.
 
 ## Os dois problemas

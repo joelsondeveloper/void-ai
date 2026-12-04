@@ -1,5 +1,7 @@
 # Auditoria de integração — 10/11/2026
 
+> **Documento histórico** (auditoria de integração de 10/11/2026). Não descreve o VOID atual; veja o [índice](README.md).
+
 Base: `main`, commit `f47de9f728f4e9fd466df151da0ddb8496dac818` (`commit pra comecarmos a trabalhar mobile`). Checkout inicialmente limpo; `git fsck` sem erros. AgentRenderer, AgentRuntime, AgentRegistry, DevAgent, MainAgent, UI Runtime, Window Manager e `.agents/skills/criar-agente/SKILL.md` presentes. A referência remota foi conferida novamente antes da entrega e permanecia na mesma base.
 
 ## Resultado e causas confirmadas

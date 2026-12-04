@@ -1,5 +1,7 @@
 # Teste manual da v2
 
+> **Documento histórico** (roteiro de teste da v2). Não descreve o VOID atual; veja o [índice](README.md).
+
 Roteiro para conferir, com o modelo real, a memória entre sessões, a interface e a honestidade das respostas. Leva uns 15 minutos. Não use dados verdadeiros: os fatos abaixo são de exemplo e ficam gravados em texto puro no SQLite local.
 
 ## Antes de começar
