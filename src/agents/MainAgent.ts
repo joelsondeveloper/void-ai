@@ -889,7 +889,7 @@ export class MainAgent {
       const transcript = previous.turns.slice(done).slice(-summaryTurns)
         .map(({ request, response }) => `Usuário: ${request.slice(0, 600)}\nVOID: ${response.slice(0, 600)}`)
         .join("\n\n").slice(-8_000);
-      const { response } = await withGenerationTrace({ ...c.trace, role: "synthesis" }, () =>
+      const { response } = await withGenerationTrace({ ...c.trace, role: "summary" }, () =>
         this.governance.planRequest(this.router, c.route.providerId, {
           model: c.route.model, ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
           ...(c.route.temperature === undefined ? {} : { temperature: c.route.temperature }),

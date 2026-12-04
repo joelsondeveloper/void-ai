@@ -6,7 +6,7 @@ export interface GenerationTrace {
   sessionId: string;
   executionId: string;
   effort: ExplicitEffort;
-  role: "decision" | "specialist" | "synthesis" | "memory";
+  role: "decision" | "specialist" | "synthesis" | "memory" | "summary";
   stepId?: string;
   agentId?: string;
 }

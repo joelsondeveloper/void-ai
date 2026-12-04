@@ -65,6 +65,12 @@ export type PaidUsage = import("../models/paidBudget.js").PaidStatus & {
   models: Partial<Record<import("../models/paidBudget.js").PaidRole, string>>;
 };
 
+/** What the usage panel calls each paid role. A new role does not compile without a name here. */
+export const paidRoleLabels: Record<import("../models/paidBudget.js").PaidRole, string> = {
+  orchestrator: "Conversa", research: "Pesquisa", memory: "Memória", summary: "Resumo de sessão", dev: "Código",
+  renderer: "Desenho de interface", author: "Autoria de componente",
+};
+
 export function quota(used: number | null, limit: number | null, remaining: number | null,
   window: string | null, resetsAt: number | null): Quota {
   const status = limit === null || remaining === null ? "unknown"

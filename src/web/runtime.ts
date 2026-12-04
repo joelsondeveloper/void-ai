@@ -69,8 +69,8 @@ export function createWebRuntime(options: {
     ...(voiceConfig.key ? { elevenlabs: voiceConfig.key } : {}),
   }, options.accountFetch);
   const voice = voiceEnabled ? createVoiceService(voiceEnv, fetch, Date.now, providerUsage) : undefined;
-  // Paid models: only on the orchestrator and the researcher, only from the allowlist, only while the
-  // budget derived from the key's own limit allows (src/models/paidBudget.ts). Off when no paid model is chosen.
+  // Paid models: on the roles of src/models/paidModels.ts, only from the allowlist, only while the budget derived from
+  // the key's own limit allows (src/models/paidBudget.ts). Off when no paid model is chosen.
   const paidConfig = options.paid !== undefined ? options.paid?.config : options.live ? paidModelConfig(process.env) : undefined;
   const paidBudget = paidConfig && options.live && options.key ? new PaidBudget({ storage,
     readKey: options.paid?.readKey ?? keyCreditReader(options.key, options.accountFetch),

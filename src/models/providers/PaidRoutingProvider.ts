@@ -6,8 +6,8 @@ import type { ModelProvider, ModelReasoning, ModelRequest, ModelResponse } from 
 
 /**
  * Which paid role a call serves, from its trace and, where one trace covers two jobs, from the marker that opens its
- * system prompt: a session summary shares the "synthesis" trace with the synthesis of a delegated plan, the dev
- * specialist both answers and writes components, and the renderer both designs and reviews. The conversation
+ * system prompt: the dev specialist both answers and writes components, and the renderer both designs and reviews.
+ * The conversation
  * ("decision"), every researcher call, the memory agent, the session summary, the dev answer, the renderer's design
  * and the component author are paid; the plan synthesis, the component review and anything else stay free
  * (docs/model-roles-eval.md).
@@ -18,7 +18,7 @@ export function paidRole(trace: GenerationTrace | undefined, request?: Pick<Mode
   if (trace.agentId === undefined) {
     if (trace.role === "decision") return "orchestrator";
     if (trace.role === "memory") return "memory";
-    if (trace.role === "synthesis" && opening.startsWith("VOID_SUMMARY")) return "summary";
+    if (trace.role === "summary") return "summary";
     return undefined;
   }
   if (trace.role !== "specialist") return undefined;

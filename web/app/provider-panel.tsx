@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { PaidUsage, ProviderDashboard, ProviderModel, ProviderReport, ProviderTotals, Quota, QuotaStatus } from "../../src/web/provider-contracts";
+import { paidRoleLabels, type PaidUsage, type ProviderDashboard, type ProviderModel, type ProviderReport, type ProviderTotals, type Quota, type QuotaStatus } from "../../src/web/provider-contracts";
 
 const labels = { normal: "Normal", near: "Perto do limite", exhausted: "Esgotado", unknown: "Desconhecido" };
 const windows: Record<string, string> = { daily: "Diária (UTC)", weekly: "Semanal (UTC)", monthly: "Mensal (UTC)",
@@ -21,7 +21,7 @@ const money = (amount: number, currency: string) => currency + " " + numbers.for
 
 const usd = (value: number | null | undefined) => value == null ? "—" : "US$ " + value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: value < 0.1 ? 4 : 2 });
 const clock = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
-const roleLabels: Record<string, string> = { orchestrator: "Conversa", research: "Pesquisa" };
+const roleLabels: Record<string, string> = paidRoleLabels;
 
 function PaidWindow({ title, window, renews }: { title: string; window: PaidUsage["session"]; renews: (at: number) => string }) {
   const percent = window && window.budgetUsd > 0 ? Math.min(100, Math.round(window.spentUsd / window.budgetUsd * 100)) : null;
