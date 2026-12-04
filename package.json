@@ -25,7 +25,8 @@
     "start:web:live": "node --env-file-if-exists=.env --import tsx web/server.mjs --live",
     "test:web:browser": "node --import tsx --test web/browser/*.test.mjs",
     "lint": "biome lint src tests scripts web/app web/browser web/server.mjs",
-    "eval:personality": "node --env-file-if-exists=.env --import tsx scripts/eval-personality.ts"
+    "eval:personality": "node --env-file-if-exists=.env --import tsx scripts/eval-personality.ts",
+    "eval:roles": "node --env-file-if-exists=.env --import tsx scripts/eval-roles.ts"
   },
   "repository": {
     "type": "git",
