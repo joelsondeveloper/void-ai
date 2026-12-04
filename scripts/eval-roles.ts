@@ -74,6 +74,7 @@ const caseCount: Record<Role, number> = { memory: memoryCases.length, summary: s
 // ---------- calls ----------
 
 interface Call { ms: number; input?: number; output?: number; costUsd: number; failure?: string }
+const replyLimit = 200_000;
 interface Outcome { role: Role; model: string; id: string; score: number; note: string; reply: string; calls: Call[] }
 const cachePath = resolve(".data/eval-roles-cache.json");
 const cache: { spentUsd: number; outcomes: Record<string, Outcome> } = existsSync(cachePath)
@@ -95,7 +96,7 @@ async function rescore(): Promise<void> {
   for (const outcome of Object.values(cache.outcomes)) {
     // A component is rescored only when the run ended with one that compiled; the last reply is that one.
     const compiled = outcome.role === "author" && (outcome.score === 1 || /^(faltou|API fora)/.test(outcome.note));
-    if (!(compiled || ["summary", "dev", "judge"].includes(outcome.role)) || !outcome.reply) continue;
+    if (!(compiled || ["summary", "dev", "judge"].includes(outcome.role)) || !outcome.reply || outcome.reply.length >= replyLimit) continue;
     const reply = compiled ? outcome.reply.split(/\n---\n/).at(-1)! : outcome.reply;
     const replies: string[] = [];
     const router = new ModelRouter([{ id: "openrouter", async generate() { replies.push(reply); return { content: reply, model: outcome.model }; } }]);
@@ -360,7 +361,7 @@ try {
           const { category, code, message } = describeFailure(error);
           result = { score: 0, note: calls.at(-1)?.failure ?? [category, code, (error as Error).message ?? message].filter(Boolean).join(":").slice(0, 200) };
         }
-        cache.outcomes[cacheKey] = { role, model: candidate.model, id, ...result, reply: replies.join("\n---\n").slice(0, 12_000), calls };
+        cache.outcomes[cacheKey] = { role, model: candidate.model, id, ...result, reply: replies.join("\n---\n").slice(0, replyLimit), calls };
         save();
         console.log(`${role} ${candidate.model} ${id}: ${result.score}${result.note ? " (" + result.note.slice(0, 160) + ")" : ""}`);
       }
