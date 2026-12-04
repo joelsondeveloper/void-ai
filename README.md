@@ -41,6 +41,7 @@ Build de produção local: `npm.cmd run build:web` e depois `npm.cmd run start:w
 | `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `VOID_ELEVENLABS_TTS` | voz externa; pode consumir créditos. Sem elas, vale a voz do sistema |
 | `VOID_PAID`, `VOID_SESSION_SHARE`, `VOID_MONTHLY_CREDIT_USD` | modelos pagos e cotas |
 | `VOID_WEB_DB`, `VOID_WEB_PORT` | arquivo do banco e porta |
+| `DATABASE_URL` | usa Postgres no lugar do SQLite ([docs/storage.md](docs/storage.md)) |
 
 ## Seus dados
 

@@ -352,10 +352,10 @@ export class ResearchAgent implements ExecutableAgent {
       let noteId: string | undefined;
       if (web.vault) {
         try {
-          noteId = web.vault.save({ sessionId: context.sessionId, query, freshness, summary, details, sources: backing,
+          noteId = (await web.vault.save({ sessionId: context.sessionId, query, freshness, summary, details, sources: backing,
             events: { ...(web.search ? { provider: web.search.id } : {}), searchAvailable, queries: state.queries,
               opened: state.pages.map(({ url, status }) => ({ url, status })), refused: state.refused },
-            pages: state.pages.map(({ url, title, text, fetchedAt }) => ({ url, title, text, fetchedAt })) }).id;
+            pages: state.pages.map(({ url, title, text, fetchedAt }) => ({ url, title, text, fetchedAt })) })).id;
         } catch {
           outcome = outcome === "ok" ? "ok:not_stored" : outcome + ":not_stored";
           if (web.debug) console.error(`VOID [research-vault] tarefa=${task.id} a nota não pôde ser gravada; a pesquisa foi entregue sem id`);

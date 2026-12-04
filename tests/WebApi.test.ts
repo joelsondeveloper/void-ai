@@ -73,7 +73,7 @@ async function serve(runtime: WebRuntime, voice?: ReturnType<typeof createVoiceS
     const data: Session = await response.json();
     return "/api/sessions/" + data.id;
   }
-  async function close() { runtime.close(); }
+  async function close() { await runtime.close(); }
   async function waitFor(path: string, ready: (snapshot: Snapshot) => boolean) {
     for (let attempt = 0; attempt < 100; attempt++) {
       const response = await get(path);
@@ -136,7 +136,7 @@ test("ignored voice turns finish quietly, stay idempotent and are omitted from m
   const result = await api.waitFor(path, ({ active, turns }) => !active && turns.length === 1);
   assert.equal(result.turns[0]?.response, "");
   assert.equal(result.turns[0]?.failure, null);
-  assert.deepEqual(runtime.conversations.history(result.sessionId, 1), []);
+  assert.deepEqual(await runtime.conversations.history(result.sessionId, 1), []);
   assert.equal((await api.post(path + "/messages", input)).status, 202);
   assert.equal((await api.post(path + "/messages/" + input.id + "/voice", {})).status, 404);
   assert.equal((await api.post(path + "/messages", { ...input, source: "other" })).status, 400);
@@ -167,9 +167,9 @@ test("voice API accepts only final replies from the same local session and retur
   const session = path.split("/").at(-1)!;
   const id = randomUUID(), draft = randomUUID();
   const route = "/messages/" + id + "/voice";
-  runtime.conversations.beginTurn(session, id, "Pergunta");
-  runtime.conversations.recordDirect(session, "Pergunta", "**Resposta final.** https://example.invalid", id);
-  runtime.conversations.beginTurn(session, draft, "Pendente");
+  await runtime.conversations.beginTurn(session, id, "Pergunta");
+  await runtime.conversations.recordDirect(session, "Pergunta", "**Resposta final.** https://example.invalid", id);
+  await runtime.conversations.beginTurn(session, draft, "Pendente");
   assert.equal((await api.post(path + route, {}, "https://other.invalid")).status, 403);
   assert.equal((await api.dispatch(path + route, "POST", {}, undefined)).status, 403);
   const origin = "http://127.0.0.1:3030";
@@ -202,13 +202,13 @@ test("voice API speaks a reply in stitched parts, a short summary over the limit
   t.after(api.close);
   const path = await api.session();
   const session = path.split("/").at(-1)!;
-  const record = (reply: string) => {
+  const record = async (reply: string) => {
     const id = randomUUID();
-    runtime.conversations.beginTurn(session, id, "Pergunta");
-    runtime.conversations.recordDirect(session, "Pergunta", reply, id);
+    await runtime.conversations.beginTurn(session, id, "Pergunta");
+    await runtime.conversations.recordDirect(session, "Pergunta", reply, id);
     return path + "/messages/" + id + "/voice";
   };
-  const short = record("Primeira frase. " + "Segunda frase com mais texto. ".repeat(3).trim());
+  const short = await record("Primeira frase. " + "Segunda frase com mais texto. ".repeat(3).trim());
   const first = await api.post(short, {});
   assert.equal(first.status, 200);
   assert.equal(first.headers.get("x-voice-part"), "0");
@@ -226,7 +226,7 @@ test("voice API speaks a reply in stitched parts, a short summary over the limit
   }
   assert.equal((await api.post(short, { ahead: true })).status, 404, "nothing to speak ahead once the turn ended");
   // Over VOID_VOICE_RESPONSE_CHARS (300 here): a short summary, never a 422.
-  const long = record("Ponto principal da resposta. Outro ponto importante. " + "Detalhe extenso para a tela. ".repeat(30));
+  const long = await record("Ponto principal da resposta. Outro ponto importante. " + "Detalhe extenso para a tela. ".repeat(30));
   const summary = await api.post(long, {});
   assert.equal(summary.status, 200);
   const total = Number(summary.headers.get("x-voice-parts"));
@@ -264,8 +264,8 @@ test("voice API: a newer voice request supersedes the one still streaming instea
   const path = await api.session();
   const session = path.split("/").at(-1)!;
   const id = randomUUID();
-  runtime.conversations.beginTurn(session, id, "Pergunta");
-  runtime.conversations.recordDirect(session, "Pergunta", "Primeira frase. Segunda frase com mais texto para outra parte.", id);
+  await runtime.conversations.beginTurn(session, id, "Pergunta");
+  await runtime.conversations.recordDirect(session, "Pergunta", "Primeira frase. Segunda frase com mais texto para outra parte.", id);
   const route = path + "/messages/" + id + "/voice";
   const first = api.post(route, {});
   for (let i = 0; i < 50 && calls === 0; i++) await setImmediate();
@@ -288,8 +288,8 @@ test("VOID_DEBUG_VOICE=1: the server logs each voice request without the reply's
   const path = await api.session();
   const session = path.split("/").at(-1)!;
   const id = randomUUID();
-  runtime.conversations.beginTurn(session, id, "Pergunta");
-  runtime.conversations.recordDirect(session, "Pergunta", "Primeira frase. Segunda frase com mais texto para outra parte.", id);
+  await runtime.conversations.beginTurn(session, id, "Pergunta");
+  await runtime.conversations.recordDirect(session, "Pergunta", "Primeira frase. Segunda frase com mais texto para outra parte.", id);
   const route = path + "/messages/" + id + "/voice";
   assert.equal((await api.post(route, {})).status, 200);
   assert.equal((await api.post(route, {})).status, 200, "the same part again comes from the cache");
@@ -324,8 +324,8 @@ test("voice API sends a safe fallback error without a key and aborts on disconne
     const path = await api.session();
     const session = path.split("/").at(-1)!;
     const id = randomUUID();
-    runtime.conversations.beginTurn(session, id, "Pergunta");
-    runtime.conversations.recordDirect(session, "Pergunta", "Resposta.", id);
+    await runtime.conversations.beginTurn(session, id, "Pergunta");
+    await runtime.conversations.recordDirect(session, "Pergunta", "Resposta.", id);
     const route = path + "/messages/" + id + "/voice";
     if (configured) {
       const controller = new AbortController();
@@ -898,10 +898,10 @@ test("the session snapshot carries each turn's tone, and only a known tone", asy
   const path = await api.session();
   const session = path.split("/").at(-1)!;
   const [toned, plain] = [randomUUID(), randomUUID()];
-  runtime.conversations.beginTurn(session, toned, "passei na prova!");
-  runtime.conversations.recordDirect(session, "passei na prova!", "Aí sim!", toned, undefined, false, "animado");
-  runtime.conversations.beginTurn(session, plain, "oi");
-  runtime.conversations.recordDirect(session, "oi", "Oi.", plain);
+  await runtime.conversations.beginTurn(session, toned, "passei na prova!");
+  await runtime.conversations.recordDirect(session, "passei na prova!", "Aí sim!", toned, undefined, false, "animado");
+  await runtime.conversations.beginTurn(session, plain, "oi");
+  await runtime.conversations.recordDirect(session, "oi", "Oi.", plain);
   const state = await (await api.get(path)).json() as import("../src/web/contracts.js").Snapshot;
   assert.equal(state.turns.find(({ id }) => id === toned)?.tone, "animado");
   assert.equal("tone" in (state.turns.find(({ id }) => id === plain) ?? {}), false);

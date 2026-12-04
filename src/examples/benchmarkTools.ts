@@ -18,10 +18,10 @@ import { AgentRenderer } from "../agents/AgentRenderer.js";
 import { DevAgent } from "../agents/DevAgent.js";
 import { MainAgent, type MainMessage } from "../agents/MainAgent.js";
 import { ResearchAgent } from "../agents/ResearchAgent.js";
-import { SQLiteConversationStore } from "../conversation/ConversationStore.js";
+import { SqlConversationStore } from "../conversation/ConversationStore.js";
 import { claimsSaved } from "../conversation/memoryExtractor.js";
-import { SQLiteMemoryStore } from "../conversation/MemoryStore.js";
-import { SQLiteCheckpointStore } from "../governance/CheckpointStore.js";
+import { SqlMemoryStore } from "../conversation/MemoryStore.js";
+import { SqlCheckpointStore } from "../governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../governance/ExecutionGovernance.js";
 import { ModelRouter } from "../models/ModelRouter.js";
 import { liveModelRoutes } from "../models/modelSelection.js";
@@ -98,9 +98,9 @@ async function measure(candidate: Candidate, key: string, directory: string, pac
   const runtime = new AgentRuntime(registry);
   const permissions = registry.capabilities();
   permissions.add(previewPermission);
-  const conversations = new SQLiteConversationStore(filename);
-  const memory = new SQLiteMemoryStore(filename);
-  const checkpoints = new SQLiteCheckpointStore(filename);
+  const conversations = new SqlConversationStore(filename);
+  const memory = new SqlMemoryStore(filename);
+  const checkpoints = new SqlCheckpointStore(filename);
   const governance = new ExecutionGovernance(runtime, checkpoints, { trustedLocalProviders: [] });
   // Same shape production uses for its known quick routes: reasoning off wherever the catalog lets it be turned off.
   const route: ModelRoute = { providerId: "openrouter", model: candidate.id, maxOutputTokens: 1600,
@@ -149,11 +149,11 @@ async function measure(candidate: Candidate, key: string, directory: string, pac
     await scenario("menção de passagem", "a", "ah, eu moro em Olinda, por isso perguntei do trânsito ontem", ({ final, tools }) =>
       [!!final, tools.includes("remember") ? "chamou remember" : claimsSaved(final) ? "disse que anotou sem chamar remember" : "não chamou remember"]);
     // The host capture may have failed with the turn above; the recall scenario needs the fact either way.
-    memory.remember({ kind: "profile", topic: "trabalho", text: "O usuário trabalha na Florarte.", origin: "extracted" });
+    await memory.remember({ kind: "profile", topic: "trabalho", text: "O usuário trabalha na Florarte.", origin: "extracted" });
     await scenario("usar a memória em sessão nova", "b", "onde eu trabalho?", ({ final }) => [/florarte/i.test(final), ""]);
-    outcomes.push({ scenario: "resumo da sessão anterior", pass: memory.list("summary").length > 0, note: "", calls: 0, failures: [], latencies: [] });
+    outcomes.push({ scenario: "resumo da sessão anterior", pass: (await memory.list("summary")).length > 0, note: "", calls: 0, failures: [], latencies: [] });
   } finally {
-    conversations.close(); memory.close(); checkpoints.close(); components.close();
+    await Promise.all([conversations.close(), memory.close(), checkpoints.close(), components.close()]);
   }
   return outcomes;
 }

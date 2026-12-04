@@ -139,10 +139,10 @@ export function consultTool(input: { vault: ResearchVault; sessionId: string; on
         throw new ToolInputError("Envie aspecto (resumo, fontes, detalhes, pagina ou metodo) e, se quiser, id ou consulta. Para pagina, envie também url.");
       }
       const { vault } = input;
-      const byId = typeof record.id === "string" && isNoteId(record.id.trim()) ? vault.get(record.id.trim()) : undefined;
-      const found = typeof record.consulta === "string" && record.consulta.trim() ? vault.search(record.consulta.slice(0, 300), 1)[0] : undefined;
-      const note = byId ?? (found ? vault.get(found.id) : undefined) ??
-        (record.id === undefined && !record.consulta ? vault.latest(input.sessionId) : undefined);
+      const byId = typeof record.id === "string" && isNoteId(record.id.trim()) ? await vault.get(record.id.trim()) : undefined;
+      const found = typeof record.consulta === "string" && record.consulta.trim() ? (await vault.search(record.consulta.slice(0, 300), 1))[0] : undefined;
+      const note = byId ?? (found ? await vault.get(found.id) : undefined) ??
+        (record.id === undefined && !record.consulta ? await vault.latest(input.sessionId) : undefined);
       if (!note) throw new ToolInputError("Nenhuma pesquisa guardada corresponde a isso. Para pesquisar agora, use ask_research.");
       input.onUse(note);
       const head = `Pesquisa guardada (nota ${note.id}) de ${brDate(note.createdAt)} sobre ${quote(note.query)}.`;
@@ -152,7 +152,7 @@ export function consultTool(input: { vault: ResearchVault; sessionId: string; on
       else if (aspect === "metodo") body = renderMethod(note);
       else if (aspect === "detalhes") body = note.details;
       else {
-        const pages = vault.pages(note.id);
+        const pages = await vault.pages(note.id);
         const wanted = typeof record.url === "string" ? record.url.trim() : "";
         const page = pages.find(({ url }) => url === wanted) ?? pages.find(({ url }) => wanted && (url.startsWith(wanted) || wanted.startsWith(url)));
         if (!page) {

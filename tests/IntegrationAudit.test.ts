@@ -37,7 +37,7 @@ test("semantic fixtures reach real registered tools without vocabulary gates", a
   } };
   const app = createWebRuntime({ filename: ":memory:", mock });
   t.after(() => app.close());
-  app.conversations.createSession("audit");
+  await app.conversations.createSession("audit");
   async function run(message: string, permissions = app.permissions) {
     const events: MainMessage[] = [];
     await app.main.run({ sessionId: "audit", message, context: { executionId: "audit", permissions,
@@ -126,7 +126,7 @@ for (const scenario of ["invalid", "author-failure", "budget", "permission", "ca
     } };
     const app = createWebRuntime({ filename: ":memory:", mock });
     t.after(() => app.close());
-    app.conversations.createSession("failure");
+    await app.conversations.createSession("failure");
     const permissions = new Set(app.permissions);
     if (scenario === "permission") permissions.delete("ui-author");
     const events: MainMessage[] = [];
@@ -135,7 +135,7 @@ for (const scenario of ["invalid", "author-failure", "budget", "permission", "ca
         budgetLimit: 0, signal: controller.signal, metadata: {} } }, event => { events.push(event); });
     assert.equal(result.kind, "error");
     assert.equal(events.some(e => e.type === "ui"), false);
-    assert.deepEqual(app.components.catalog("failure"), []);
+    assert.deepEqual(await app.components.catalog("failure"), []);
     const failure = events.find(e => e.type === "error")?.failure;
     assert.ok(failure);
     if (scenario === "invalid") { assert.equal(failure.code, "component_invalid"); assert.equal(authors, 2); }
@@ -149,8 +149,8 @@ test("MainAgent discovers and executes a new nonvisual operation without a routi
   const { MainAgent } = await import("../src/agents/MainAgent.js");
   const { ModelRouter } = await import("../src/models/ModelRouter.js");
   const { ExecutionGovernance } = await import("../src/governance/ExecutionGovernance.js");
-  const { SQLiteCheckpointStore } = await import("../src/governance/CheckpointStore.js");
-  const { SQLiteConversationStore } = await import("../src/conversation/ConversationStore.js");
+  const { SqlCheckpointStore } = await import("../src/governance/CheckpointStore.js");
+  const { SqlConversationStore } = await import("../src/conversation/ConversationStore.js");
   const registry = new AgentRegistry();
   registry.register({ definition: { id: "new-agent", name: "New Agent", description: "A test specialist",
     capabilities: ["greet"], model: { configKey: "NEW", fallback: "openrouter/free" } },
@@ -178,9 +178,9 @@ test("MainAgent discovers and executes a new nonvisual operation without a routi
     } : { mode: "tool", call };
     return { model, content: JSON.stringify(decision) };
   } }]);
-  const checkpoints = new SQLiteCheckpointStore(":memory:");
-  const conversations = new SQLiteConversationStore(":memory:");
-  t.after(() => { checkpoints.close(); conversations.close(); });
+  const checkpoints = new SqlCheckpointStore(":memory:");
+  const conversations = new SqlConversationStore(":memory:");
+  t.after(async () => { await checkpoints.close(); await conversations.close(); });
   const governance = new ExecutionGovernance(runtime, checkpoints, { trustedLocalProviders: ["audit"] });
   const main = new MainAgent(router, registry, governance, conversations, { providerId: "audit", model: "fixture",
     routesForEffort: () => ({
@@ -250,7 +250,7 @@ test("the browser bootstrap plans a dashboard through the Renderer and tracks De
   const app = createWebRuntime({ filename: ":memory:", mock });
   t.after(() => app.close());
   const sessionId = "cognitive";
-  app.conversations.createSession(sessionId);
+  await app.conversations.createSession(sessionId);
   const run = async (message: string) => {
     const events: MainMessage[] = [];
     const result = await app.main.run({ sessionId, message, effort: "high",
@@ -275,8 +275,8 @@ test("the browser bootstrap plans a dashboard through the Renderer and tracks De
   const ui = events.find(event => event.type === "ui");
   assert.equal(ui?.action.type, "open_component");
   assert.deepEqual(result.checkpoint.steps[0]?.action, ui?.action);
-  assert.equal(app.components.catalog(sessionId)[0]?.version, 1, "only the reviewed artifact is published");
-  assert.equal(app.conversations.turns(sessionId).at(-1)?.ui, 1);
+  assert.equal((await app.components.catalog(sessionId))[0]?.version, 1, "only the reviewed artifact is published");
+  assert.equal((await app.conversations.turns(sessionId)).at(-1)?.ui, 1);
 });
 
 // The requests of the v0.1 checklist, in the MOCK server as it ships: the host recognizes every plain one, text or

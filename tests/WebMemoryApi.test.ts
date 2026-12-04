@@ -27,7 +27,7 @@ function capture() {
 function serve(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "void-memory-api-"));
   const runtime = createWebRuntime({ filename: join(directory, "web.sqlite"), mockDelay: 0 });
-  t.after(() => { runtime.close(); rmSync(directory, { recursive: true, force: true }); });
+  t.after(async () => { await runtime.close(); rmSync(directory, { recursive: true, force: true }); });
   const api = createWebApi(runtime, () => port);
   async function send(method: string, path: string, payload?: object, headers: Record<string, string> = {}) {
     const request = Object.assign(Readable.from(payload ? [Buffer.from(JSON.stringify(payload))] : []), {
@@ -46,8 +46,8 @@ test("GET /api/memory lists every record, oldest first, with the limit", async (
   const empty = await send("GET", "/api/memory");
   assert.equal(empty.status, 200);
   assert.deepEqual(empty.json, { records: [], limits: { records: 500 } });
-  const a = runtime.memory.add({ kind: "profile", text: "Se chama Joelson" }).record;
-  const b = runtime.memory.add({ kind: "fact", text: "Prefere TypeScript", sessionId: "s1" }).record;
+  const a = (await runtime.memory.add({ kind: "profile", text: "Se chama Joelson" })).record;
+  const b = (await runtime.memory.add({ kind: "fact", text: "Prefere TypeScript", sessionId: "s1" })).record;
   const { status, json } = await send("GET", "/api/memory");
   assert.equal(status, 200);
   assert.deepEqual(json.records as MemoryRecord[], [a, b]);
@@ -58,10 +58,10 @@ test("GET /api/memory lists every record, oldest first, with the limit", async (
 
 test("DELETE /api/memory/:id removes one record for real", async (t) => {
   const { runtime, send } = serve(t);
-  const keep = runtime.memory.add({ kind: "fact", text: "Mora em Recife" }).record;
-  const drop = runtime.memory.add({ kind: "fact", text: "Mora em Olinda" }).record;
+  const keep = (await runtime.memory.add({ kind: "fact", text: "Mora em Recife" })).record;
+  const drop = (await runtime.memory.add({ kind: "fact", text: "Mora em Olinda" })).record;
   assert.deepEqual(await send("DELETE", "/api/memory/" + drop.id), { status: 200, json: { id: drop.id } });
-  assert.deepEqual(runtime.memory.list(), [keep]);
+  assert.deepEqual(await runtime.memory.list(), [keep]);
   const again = await send("DELETE", "/api/memory/" + drop.id);
   assert.equal(again.status, 404);
   assert.equal(again.json.error.code, "not_found");
@@ -73,21 +73,21 @@ test("DELETE /api/memory/:id removes one record for real", async (t) => {
 
 test("DELETE /api/memory erases everything only with the confirmation field", async (t) => {
   const { runtime, send } = serve(t);
-  runtime.memory.add({ kind: "fact", text: "Mora em Recife" });
-  runtime.memory.add({ kind: "profile", text: "Se chama Joelson" });
+  await runtime.memory.add({ kind: "fact", text: "Mora em Recife" });
+  await runtime.memory.add({ kind: "profile", text: "Se chama Joelson" });
   for (const payload of [undefined, {}, { confirm: true }, { confirm: "sim" }, { confirm: "apagar-tudo", extra: 1 }]) {
     const result = await send("DELETE", "/api/memory", payload);
     assert.equal(result.status, 400, JSON.stringify(payload));
-    assert.equal(runtime.memory.count(), 2);
+    assert.equal(await runtime.memory.count(), 2);
   }
   assert.match((await send("DELETE", "/api/memory", {})).json.error.message, /"confirm":"apagar-tudo"/);
   assert.deepEqual(await send("DELETE", "/api/memory", { confirm: "apagar-tudo" }), { status: 200, json: { deleted: 2 } });
-  assert.deepEqual(runtime.memory.list(), []);
+  assert.deepEqual(await runtime.memory.list(), []);
 });
 
 test("writes need the local origin and host, like every other endpoint", async (t) => {
   const { runtime, send } = serve(t);
-  const record = runtime.memory.add({ kind: "fact", text: "Mora em Recife" }).record;
+  const record = (await runtime.memory.add({ kind: "fact", text: "Mora em Recife" })).record;
   for (const headers of [{ origin: "http://evil.example" }, { origin: "null" }]) {
     const one = await send("DELETE", "/api/memory/" + record.id, undefined, headers);
     assert.equal(one.status, 403);
@@ -96,7 +96,7 @@ test("writes need the local origin and host, like every other endpoint", async (
   }
   assert.equal((await send("GET", "/api/memory", undefined, { host: "evil.example:" + port })).status, 403);
   assert.equal((await send("DELETE", "/api/memory/" + record.id, undefined, { host: "evil.example:" + port, origin: "http://evil.example:" + port })).status, 403);
-  assert.equal(runtime.memory.count(), 1);
+  assert.equal(await runtime.memory.count(), 1);
 });
 
 test("DELETE is only accepted on memory routes", async (t) => {
@@ -116,8 +116,8 @@ test("the web runtime hands the same store to the conversation, so what the API 
     prompts.push(request.messages[0]?.content ?? "");
     return { model: request.model, content: "ok", usage: { inputTokens: 1, outputTokens: 1 } };
   } } });
-  t.after(() => { runtime.close(); rmSync(directory, { recursive: true, force: true }); });
-  runtime.memory.add({ kind: "profile", text: "Se chama Joelson" });
+  t.after(async () => { await runtime.close(); rmSync(directory, { recursive: true, force: true }); });
+  await runtime.memory.add({ kind: "profile", text: "Se chama Joelson" });
   const result = await runtime.main.run({ sessionId: "s1", message: "oi", context: { executionId: "s1", permissions: runtime.permissions,
     budgetLimit: 0, signal: new AbortController().signal, metadata: {} } }, () => {});
   assert.equal(result.kind, "direct");
@@ -135,7 +135,7 @@ test("what a turn saved shows up in the chat as a notice under that turn", async
       : { model: request.model, content: "", usage: { inputTokens: 1, outputTokens: 1 },
         toolCalls: [{ id: "c1", name: "remember", arguments: JSON.stringify({ text: "Prefere respostas curtas" }) }] };
   } } });
-  t.after(() => { runtime.close(); rmSync(directory, { recursive: true, force: true }); });
+  t.after(async () => { await runtime.close(); rmSync(directory, { recursive: true, force: true }); });
   const api = createWebApi(runtime, () => port);
   async function send(method: string, path: string, payload?: object) {
     const request = Object.assign(Readable.from(payload ? [Buffer.from(JSON.stringify(payload))] : []), {
@@ -157,5 +157,5 @@ test("what a turn saved shows up in the chat as a notice under that turn", async
   assert.equal(snapshot?.turns[0]?.response, "Fechado.");
   assert.deepEqual(snapshot?.notices.map(({ turnId: id, type, chatText }) => ({ id, type, chatText })),
     [{ id: turnId, type: "memory", chatText: "Memória: salvei “Prefere respostas curtas”." }]);
-  assert.deepEqual(runtime.memory.list().map(({ text }) => text), ["Prefere respostas curtas"]);
+  assert.deepEqual((await runtime.memory.list()).map(({ text }) => text), ["Prefere respostas curtas"]);
 });

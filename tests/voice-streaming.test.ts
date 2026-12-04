@@ -94,8 +94,8 @@ test("streaming hands over the first chunk before the provider finishes, and clo
   assert.deepEqual([...(await iterator.next()).value!], [3]);
   assert.equal((await iterator.next()).done, true);
   await voice("Depois do fim.", signal);
-  assert.equal(usage.report("elevenlabs", []).totals.failed, 0);
-  usage.close();
+  assert.equal((await usage.report("elevenlabs", [])).totals.failed, 0);
+  await usage.close();
 });
 
 // A caller can let go of the audio before reading anything: the request was aborted between the provider's first chunk
@@ -111,7 +111,7 @@ test("a caller that lets go before reading the first chunk still closes the rese
     : mp3(), () => clock, usage);
   const abandoned = await voice.stream({ text: "Abandonada." }, signal);
   await abandoned.chunks[Symbol.asyncIterator]().return?.();
-  assert.equal(usage.report("elevenlabs", []).totals.pending, 0, "no reservation left pending");
+  assert.equal((await usage.report("elevenlabs", [])).totals.pending, 0, "no reservation left pending");
   assert.equal(cancelled, 1, "the provider stream was cancelled");
   await voice("Logo em seguida.", signal);
   assert.equal(calls, 2, "the next request is not refused as concurrent");
@@ -122,9 +122,9 @@ test("a caller that lets go before reading the first chunk still closes the rese
   const iterator = partial.chunks[Symbol.asyncIterator]();
   await iterator.next();
   await iterator.return?.();
-  assert.equal(usage.report("elevenlabs", []).totals.pending, 0);
+  assert.equal((await usage.report("elevenlabs", [])).totals.pending, 0);
   assert.equal((await iterator.next()).done, true, "nothing after return()");
-  usage.close();
+  await usage.close();
 });
 
 test("an empty or oversized stream is an error before playback, never a broken half", async () => {
@@ -151,7 +151,7 @@ test("the audio cache serves repeated phrases without a request or quota", async
   assert.equal(again.requestId, "req_9");
   assert.deepEqual(await collect(again.chunks), [7, 7]);
   assert.equal(calls.length, 1, "whitespace-normalized text hits the cache");
-  assert.equal(usage.voiceLimits().daily.used, "Pronto,   feito.".length, "a hit spends no characters");
+  assert.equal((await usage.voiceLimits()).daily.used, "Pronto,   feito.".length, "a hit spends no characters");
   // Another configuration is another service with its own cache: the audio is synthesized again.
   const other = createVoiceService({ ...env, ELEVENLABS_SPEED: "1.1" }, send, () => clock, usage);
   await other("Pronto, feito.", signal);
@@ -162,7 +162,7 @@ test("the audio cache serves repeated phrases without a request or quota", async
   await assert.rejects(flaky("Falhou.", signal));
   fail = false;
   await flaky("Falhou.", signal);
-  usage.close();
+  await usage.close();
 });
 
 test("the cache keeps its byte limit (VOID_VOICE_CACHE_MB) and 0 turns it off", async () => {
@@ -195,7 +195,7 @@ test("voice limits are configurable by VOID_VOICE_*, keep the defaults, and the 
   await assert.rejects(voice("b".repeat(60), signal), { code: "voice_usage_limit" }, "daily characters");
   await voice("c".repeat(40), signal);
   await assert.rejects(voice("d", signal), { code: "voice_usage_limit" }, "two requests per minute");
-  assert.equal(usage.voiceLimits().daily.limit, 150);
-  assert.equal(usage.voiceLimits().perResponse, 100);
-  usage.close();
+  assert.equal((await usage.voiceLimits()).daily.limit, 150);
+  assert.equal((await usage.voiceLimits()).perResponse, 100);
+  await usage.close();
 });

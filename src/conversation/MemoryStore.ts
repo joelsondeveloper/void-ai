@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
-import { openLocalDatabase } from "../governance/CheckpointStore.js";
+import { DatabaseSync } from "node:sqlite";
+import type { Database, Queryable, StorageSource } from "../storage/database.js";
+import { openStore } from "../storage/sqlite.js";
 import { detectSecret, secretRefusal } from "./secrets.js";
 
 export const memoryKinds = ["profile", "fact", "summary"] as const;
@@ -67,38 +68,41 @@ export interface MemorySearch {
 }
 
 export interface MemoryStore {
-  /** "fts5" when SQLite has full-text search, otherwise word-overlap scoring. Both keep the same contract. */
-  readonly searchMode: "fts5" | "fallback";
+  /**
+   * "fts5" when SQLite has full-text search, "fallback" (word-overlap scoring) when it does not, "postgres" in
+   * production (Portuguese full text without accents). All keep the same contract.
+   */
+  readonly searchMode: "fts5" | "fallback" | "postgres";
   /** Validates without writing and returns the duplicate already stored, if any. Throws MemoryError. */
-  check(input: MemoryInput): MemoryRecord | undefined;
+  check(input: MemoryInput): Promise<MemoryRecord | undefined>;
   /** Throws MemoryError when the text is empty, too long, looks like a secret or the store is full. */
-  add(input: MemoryInput): MemoryWrite;
+  add(input: MemoryInput): Promise<MemoryWrite>;
   /**
    * Replaces the text of a record, keeping its id, kind and creation date. Same validation as add. Throws
    * MemoryError not_found for an unknown id and invalid when another record already holds the same text.
    */
-  update(id: string, text: string): MemoryRecord;
+  update(id: string, text: string): Promise<MemoryRecord>;
   /**
    * Stores a statement under a topic, replacing the text of the record that already holds the topic instead of
    * adding a second one. A record without topic that has the same text takes the topic. Same validation as add.
    */
-  remember(input: MemoryInput & { readonly topic: string }): TopicWrite;
+  remember(input: MemoryInput & { readonly topic: string }): Promise<TopicWrite>;
   /** Gives a topic to a record that has none. Returns false when the id is unknown or the topic is already taken. */
-  adoptTopic(id: string, topic: string): boolean;
-  byTopic(topic: string): MemoryRecord | undefined;
-  get(id: string): MemoryRecord | undefined;
+  adoptTopic(id: string, topic: string): Promise<boolean>;
+  byTopic(topic: string): Promise<MemoryRecord | undefined>;
+  get(id: string): Promise<MemoryRecord | undefined>;
   /** Oldest first. */
-  list(kind?: MemoryKind): MemoryRecord[];
-  count(): number;
+  list(kind?: MemoryKind): Promise<MemoryRecord[]>;
+  count(): Promise<number>;
   /** Records sharing words with the query, most relevant first. Records with nothing in common are left out. */
-  search(query: string, options?: MemorySearch): MemoryRecord[];
+  search(query: string, options?: MemorySearch): Promise<MemoryRecord[]>;
   /** Removes the row for real. Returns false when the id does not exist. */
-  delete(id: string): boolean;
+  delete(id: string): Promise<boolean>;
   /** Removes every record and returns how many were removed. */
-  clear(): number;
+  clear(): Promise<number>;
   /** Turns of a conversation session already covered by a summary (0 when none). */
-  summarizedTurns(sessionId: string): number;
-  markSummarized(sessionId: string, turns: number): void;
+  summarizedTurns(sessionId: string): Promise<number>;
+  markSummarized(sessionId: string, turns: number): Promise<void>;
 }
 
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -131,11 +135,55 @@ export function searchTerms(text: string): string[] {
  */
 export const searchStem = (term: string) => term.length > 5 ? term.slice(0, 5) : term;
 
-function fts5Available(db: DatabaseSync): boolean {
+let fts5: boolean | undefined;
+function fts5Available(): boolean {
+  if (fts5 !== undefined) return fts5;
+  const probe = new DatabaseSync(":memory:");
   try {
-    db.exec("CREATE VIRTUAL TABLE temp.void_fts5_probe USING fts5(x); DROP TABLE temp.void_fts5_probe;");
-    return true;
-  } catch { return false; }
+    probe.exec("CREATE VIRTUAL TABLE void_fts5_probe USING fts5(x)");
+    return fts5 = true;
+  } catch { return fts5 = false; }
+  finally { probe.close(); }
+}
+
+function createSchema(db: DatabaseSync, indexed: boolean): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS memory_records (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('profile', 'fact', 'summary')),
+      text TEXT NOT NULL,
+      normalized TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      source_turn_id TEXT,
+      session_id TEXT
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS memory_records_kind ON memory_records(kind, updated_at);
+    CREATE TABLE IF NOT EXISTS memory_summary_marks (
+      session_id TEXT PRIMARY KEY,
+      turns INTEGER NOT NULL CHECK (turns >= 0),
+      updated_at TEXT NOT NULL
+    ) STRICT;
+  `);
+  // Columns added after the first release. Existing rows keep working: origin is derived from the kind.
+  const columns = db.prepare("PRAGMA table_info(memory_records)").all().map(({ name }) => name);
+  if (!columns.includes("origin")) {
+    db.exec("ALTER TABLE memory_records ADD COLUMN origin TEXT NOT NULL DEFAULT 'explicit'");
+    db.exec("UPDATE memory_records SET origin = 'summary' WHERE kind = 'summary'");
+  }
+  if (!columns.includes("topic")) db.exec("ALTER TABLE memory_records ADD COLUMN topic TEXT");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS memory_records_topic ON memory_records(topic) WHERE topic IS NOT NULL");
+  if (!indexed) return;
+  // The index is derived data. Rebuilding it on open also repairs writes made by a fallback-mode process.
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(id UNINDEXED, body, tokenize = 'unicode61 remove_diacritics 2');
+      DELETE FROM memory_fts; INSERT INTO memory_fts(id, body) SELECT id, text FROM memory_records;`);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
 }
 
 function cleanText(kind: MemoryKind, raw: unknown): string {
@@ -163,176 +211,140 @@ function optionalId(value: unknown, label: string): string | undefined {
   return value;
 }
 
-export class SQLiteMemoryStore implements MemoryStore {
-  readonly searchMode: "fts5" | "fallback";
-  private readonly db: DatabaseSync;
+export class SqlMemoryStore implements MemoryStore {
+  readonly searchMode: "fts5" | "fallback" | "postgres";
+  private readonly db: Database;
+  private readonly closeDatabase: () => Promise<void>;
   private readonly now: () => Date;
 
-  constructor(filename: string, options: { search?: "auto" | "fts5" | "fallback"; now?: () => Date } = {}) {
-    this.db = openLocalDatabase(filename);
-    this.now = options.now ?? (() => new Date());
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS memory_records (
-        id TEXT PRIMARY KEY,
-        kind TEXT NOT NULL CHECK (kind IN ('profile', 'fact', 'summary')),
-        text TEXT NOT NULL,
-        normalized TEXT NOT NULL UNIQUE,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        source_turn_id TEXT,
-        session_id TEXT
-      ) STRICT;
-      CREATE INDEX IF NOT EXISTS memory_records_kind ON memory_records(kind, updated_at);
-      CREATE TABLE IF NOT EXISTS memory_summary_marks (
-        session_id TEXT PRIMARY KEY,
-        turns INTEGER NOT NULL CHECK (turns >= 0),
-        updated_at TEXT NOT NULL
-      ) STRICT;
-    `);
-    // Columns added after the first release. Existing rows keep working: origin is derived from the kind.
-    const columns = this.db.prepare("PRAGMA table_info(memory_records)").all().map(({ name }) => name);
-    if (!columns.includes("origin")) {
-      this.db.exec("ALTER TABLE memory_records ADD COLUMN origin TEXT NOT NULL DEFAULT 'explicit'");
-      this.db.exec("UPDATE memory_records SET origin = 'summary' WHERE kind = 'summary'");
-    }
-    if (!columns.includes("topic")) this.db.exec("ALTER TABLE memory_records ADD COLUMN topic TEXT");
-    this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS memory_records_topic ON memory_records(topic) WHERE topic IS NOT NULL");
+  /** `search` chooses the SQLite search path; on Postgres it has no effect. */
+  constructor(source: StorageSource, options: { search?: "auto" | "fts5" | "fallback"; now?: () => Date } = {}) {
     const requested = options.search ?? "auto";
-    const available = requested !== "fallback" && fts5Available(this.db);
-    if (requested === "fts5" && !available) {
-      this.db.close();
-      throw new Error("O SQLite deste Node não tem FTS5.");
-    }
-    this.searchMode = available ? "fts5" : "fallback";
-    if (available) {
-      // The index is derived data. Rebuilding it on open also repairs writes made by a fallback-mode process.
-      this.transaction(() => {
-        this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(id UNINDEXED, body, tokenize = 'unicode61 remove_diacritics 2');
-          DELETE FROM memory_fts; INSERT INTO memory_fts(id, body) SELECT id, text FROM memory_records;`);
-      });
-    }
+    const sqlite = typeof source === "string" || source.dialect === "sqlite";
+    const indexed = sqlite && requested !== "fallback" && fts5Available();
+    if (sqlite && requested === "fts5" && !indexed) throw new Error("O SQLite deste Node não tem FTS5.");
+    this.searchMode = sqlite ? indexed ? "fts5" : "fallback" : "postgres";
+    const { db, close } = openStore(source, (raw) => createSchema(raw, indexed));
+    this.db = db;
+    this.closeDatabase = close;
+    this.now = options.now ?? (() => new Date());
   }
 
-  close(): void { this.db.close(); }
+  close(): Promise<void> { return this.closeDatabase(); }
 
-  check(input: MemoryInput): MemoryRecord | undefined {
-    return this.validate(input).existing;
+  async check(input: MemoryInput): Promise<MemoryRecord | undefined> {
+    return (await this.validate(this.db, input)).existing;
   }
 
-  add(input: MemoryInput): MemoryWrite {
-    return this.transaction(() => {
-      const { kind, text, normalized, existing, sourceTurnId, sessionId, origin } = this.validate(input);
+  add(input: MemoryInput): Promise<MemoryWrite> {
+    return this.write(async (tx): Promise<MemoryWrite> => {
+      const { kind, text, normalized, existing, sourceTurnId, sessionId, origin } = await this.validate(tx, input);
       const at = this.now().toISOString();
       if (existing) {
-        this.db.prepare("UPDATE memory_records SET updated_at = ? WHERE id = ?").run(at, existing.id);
+        await tx.run("UPDATE memory_records SET updated_at = ? WHERE id = ?", [at, existing.id]);
         return { record: { ...existing, updatedAt: at }, created: false, removed: [] };
       }
-      const id = this.insert({ kind, text, normalized, at, sourceTurnId, sessionId, origin });
-      const removed = kind !== "summary" ? [] : this.db.prepare(`
-        SELECT id FROM memory_records WHERE kind = 'summary' ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?
-      `).all(memoryLimits.summaries).flatMap(({ id: old }) => typeof old === "string" ? [old] : []);
-      for (const old of removed) this.remove(old);
+      const id = await this.insert(tx, { kind, text, normalized, at, sourceTurnId, sessionId, origin });
+      const removed = kind !== "summary" ? [] : (await tx.all(
+        "SELECT id FROM memory_records WHERE kind = 'summary' ORDER BY created_at DESC, rowid DESC",
+      )).slice(memoryLimits.summaries).flatMap(({ id: old }) => typeof old === "string" ? [old] : []);
+      for (const old of removed) await this.remove(tx, old);
       const record: MemoryRecord = { id, kind, text, origin, createdAt: at, updatedAt: at,
         ...(sourceTurnId ? { sourceTurnId } : {}), ...(sessionId ? { sessionId } : {}) };
       return { record, created: true, removed };
     });
   }
 
-  remember(input: MemoryInput & { readonly topic: string }): TopicWrite {
-    return this.transaction((): TopicWrite => {
+  remember(input: MemoryInput & { readonly topic: string }): Promise<TopicWrite> {
+    return this.write(async (tx): Promise<TopicWrite> => {
       const topic = cleanTopic(input.topic);
       if (input.kind === "summary") throw new MemoryError("invalid", "Resumos não têm tema.");
       const text = cleanText(input.kind, input.text);
       const normalized = normalizeMemoryText(text);
       const at = this.now().toISOString();
-      const held = this.byTopic(topic);
-      const same = this.db.prepare("SELECT * FROM memory_records WHERE normalized = ?").get(normalized);
+      const held = await this.topicOf(tx, topic);
+      const same = await tx.get("SELECT * FROM memory_records WHERE normalized = ?", [normalized]);
       const twin = same ? this.read(same) : undefined;
       if (held && twin?.id === held.id) {
-        this.db.prepare("UPDATE memory_records SET updated_at = ? WHERE id = ?").run(at, held.id);
+        await tx.run("UPDATE memory_records SET updated_at = ? WHERE id = ?", [at, held.id]);
         return { record: { ...held, updatedAt: at }, outcome: "unchanged" };
       }
       if (twin) {
         // The same sentence is already stored elsewhere. It becomes the record of this topic; a stale one goes away.
         const takes = twin.topic === undefined || held !== undefined;
-        if (held) this.remove(held.id);
-        if (takes) this.db.prepare("UPDATE memory_records SET topic = ?, updated_at = ? WHERE id = ?").run(topic, at, twin.id);
+        if (held) await this.remove(tx, held.id);
+        if (takes) await tx.run("UPDATE memory_records SET topic = ?, updated_at = ? WHERE id = ?", [topic, at, twin.id]);
         return { record: { ...twin, updatedAt: at, ...(takes ? { topic } : {}) }, outcome: held ? "updated" : "unchanged" };
       }
       if (held) {
-        this.db.prepare("UPDATE memory_records SET text = ?, normalized = ?, updated_at = ? WHERE id = ?").run(text, normalized, at, held.id);
-        if (this.searchMode === "fts5") this.db.prepare("UPDATE memory_fts SET body = ? WHERE id = ?").run(text, held.id);
+        await this.rewrite(tx, held.id, text, normalized, at);
         return { record: { ...held, text, updatedAt: at }, outcome: "updated" };
       }
-      const { sourceTurnId, sessionId, origin, kind } = this.validate(input);
-      const id = this.insert({ kind, text, normalized, at, sourceTurnId, sessionId, origin, topic });
+      const { sourceTurnId, sessionId, origin, kind } = await this.validate(tx, input);
+      const id = await this.insert(tx, { kind, text, normalized, at, sourceTurnId, sessionId, origin, topic });
       return { record: { id, kind, text, origin, topic, createdAt: at, updatedAt: at,
         ...(sourceTurnId ? { sourceTurnId } : {}), ...(sessionId ? { sessionId } : {}) }, outcome: "created" };
     });
   }
 
-  adoptTopic(id: string, topic: string): boolean {
-    if (!isMemoryId(id) || this.byTopic(cleanTopic(topic))) return false;
-    return this.db.prepare("UPDATE memory_records SET topic = ? WHERE id = ? AND topic IS NULL AND kind <> 'summary'").run(topic, id).changes === 1;
+  async adoptTopic(id: string, topic: string): Promise<boolean> {
+    if (!isMemoryId(id)) return false;
+    const clean = cleanTopic(topic);
+    return this.write(async (tx) => !await this.topicOf(tx, clean) && (await tx.run(
+      "UPDATE memory_records SET topic = ? WHERE id = ? AND topic IS NULL AND kind <> 'summary'", [clean, id])).changes === 1);
   }
 
-  byTopic(topic: string): MemoryRecord | undefined {
-    const row = this.db.prepare("SELECT * FROM memory_records WHERE topic = ?").get(topic);
-    return row ? this.read(row) : undefined;
+  byTopic(topic: string): Promise<MemoryRecord | undefined> {
+    return this.topicOf(this.db, topic);
   }
 
-  update(id: string, text: string): MemoryRecord {
-    return this.transaction(() => {
-      const current = this.get(id);
+  update(id: string, text: string): Promise<MemoryRecord> {
+    return this.write(async (tx) => {
+      const current = await this.find(tx, id);
       if (!current) throw new MemoryError("not_found", "Não existe registro com esse id.");
       const clean = cleanText(current.kind, text);
       const normalized = normalizeMemoryText(clean);
-      const other = this.db.prepare("SELECT id FROM memory_records WHERE normalized = ? AND id <> ?").get(normalized, id);
+      const other = await tx.get("SELECT id FROM memory_records WHERE normalized = ? AND id <> ?", [normalized, id]);
       if (other) throw new MemoryError("invalid", `Já existe outro registro com esse texto (id ${String(other.id)}). Apague um dos dois com forget.`);
       const at = this.now().toISOString();
-      this.db.prepare("UPDATE memory_records SET text = ?, normalized = ?, updated_at = ? WHERE id = ?").run(clean, normalized, at, id);
-      if (this.searchMode === "fts5") this.db.prepare("UPDATE memory_fts SET body = ? WHERE id = ?").run(clean, id);
+      await this.rewrite(tx, id, clean, normalized, at);
       return { ...current, text: clean, updatedAt: at };
     });
   }
 
-  get(id: string): MemoryRecord | undefined {
-    if (!isMemoryId(id)) return undefined;
-    const row = this.db.prepare("SELECT * FROM memory_records WHERE id = ?").get(id);
-    return row ? this.read(row) : undefined;
+  get(id: string): Promise<MemoryRecord | undefined> {
+    return this.find(this.db, id);
   }
 
-  list(kind?: MemoryKind): MemoryRecord[] {
-    const rows = kind === undefined
-      ? this.db.prepare("SELECT * FROM memory_records ORDER BY created_at, rowid").all()
-      : this.db.prepare("SELECT * FROM memory_records WHERE kind = ? ORDER BY created_at, rowid").all(kind);
-    return rows.map((row) => this.read(row));
+  list(kind?: MemoryKind): Promise<MemoryRecord[]> {
+    return this.listed(this.db, kind);
   }
 
-  count(): number {
-    const row = this.db.prepare("SELECT count(*) AS total FROM memory_records").get();
-    return typeof row?.total === "number" ? row.total : 0;
+  count(): Promise<number> {
+    return this.total(this.db);
   }
 
-  search(query: string, options: MemorySearch = {}): MemoryRecord[] {
+  async search(query: string, options: MemorySearch = {}): Promise<MemoryRecord[]> {
     const limit = Math.max(1, Math.min(50, Math.floor(options.limit ?? 5)));
     const kinds = options.kinds?.length ? options.kinds.filter((kind) => memoryKinds.includes(kind)) : [...memoryKinds];
     const terms = searchTerms(query.slice(0, memoryLimits.queryChars));
     if (!terms.length || !kinds.length) return [];
+    const stems = [...new Set(terms.map(searchStem))];
     const placeholders = kinds.map(() => "?").join(", ");
+    if (this.searchMode === "postgres") return this.searchPostgres(terms, stems, kinds, limit);
     if (this.searchMode === "fts5") {
       // Terms only hold letters and digits, so quoting them is enough to keep FTS5 syntax out of the query.
-      const match = [...new Set(terms.map(searchStem))].map((stem) => `"${stem}"*`).join(" OR ");
-      return this.db.prepare(`
+      const match = stems.map((stem) => `"${stem}"*`).join(" OR ");
+      return (await this.db.all(`
         SELECT r.* FROM memory_fts f JOIN memory_records r ON r.id = f.id
         WHERE memory_fts MATCH ? AND r.kind IN (${placeholders})
         ORDER BY bm25(memory_fts), r.updated_at DESC, r.rowid DESC LIMIT ?
-      `).all(match, ...kinds, limit).map((row) => this.read(row));
+      `, [match, ...kinds, limit])).map((row) => this.read(row));
     }
-    const scored = this.db.prepare(`SELECT *, rowid AS position FROM memory_records WHERE kind IN (${placeholders})`).all(...kinds)
+    const scored = (await this.db.all(`SELECT *, rowid AS position FROM memory_records WHERE kind IN (${placeholders})`, kinds))
       .map((row) => {
         const words = searchTerms(String(row.text));
-        const score = [...new Set(terms.map(searchStem))].filter((stem) => words.some((word) => word.startsWith(stem))).length;
+        const score = stems.filter((stem) => words.some((word) => word.startsWith(stem))).length;
         return { row, score, position: Number(row.position) };
       })
       .filter(({ score }) => score > 0);
@@ -341,46 +353,93 @@ export class SQLiteMemoryStore implements MemoryStore {
     return scored.slice(0, limit).map(({ row }) => this.read(row));
   }
 
-  delete(id: string): boolean {
-    if (!isMemoryId(id)) return false;
-    return this.transaction(() => this.remove(id));
+  /** Portuguese full text and word prefixes, both without accents; plain ILIKE when neither finds anything. */
+  private async searchPostgres(terms: string[], stems: string[], kinds: readonly MemoryKind[], limit: number): Promise<MemoryRecord[]> {
+    const placeholders = kinds.map(() => "?").join(", ");
+    try {
+      const rows = await this.db.all(`
+        SELECT r.* FROM memory_records r, to_tsquery('void_pt', ?) AS pt, to_tsquery('void_plain', ?) AS plain
+        WHERE r.kind IN (${placeholders}) AND (to_tsvector('void_pt', r.text) @@ pt OR to_tsvector('void_plain', r.text) @@ plain)
+        ORDER BY ts_rank(to_tsvector('void_pt', r.text), pt) + ts_rank(to_tsvector('void_plain', r.text), plain) DESC,
+          r.updated_at DESC, r.rowid DESC LIMIT ?
+      `, [terms.join(" | "), stems.map((stem) => `${stem}:*`).join(" | "), ...kinds, limit]);
+      if (rows.length) return rows.map((row) => this.read(row));
+    } catch { console.warn("VOID: a busca textual do Postgres falhou; usando ILIKE."); }
+    const matches = stems.map(() => "(' ' || public.unaccent(normalized)) ILIKE ?").join(" OR ");
+    return (await this.db.all(`
+      SELECT * FROM memory_records WHERE kind IN (${placeholders}) AND (${matches})
+      ORDER BY updated_at DESC, rowid DESC LIMIT ?
+    `, [...kinds, ...stems.map((stem) => `% ${stem}%`), limit])).map((row) => this.read(row));
   }
 
-  clear(): number {
-    return this.transaction(() => {
-      const { changes } = this.db.prepare("DELETE FROM memory_records").run();
-      if (this.searchMode === "fts5") this.db.exec("DELETE FROM memory_fts");
-      return Number(changes);
+  async delete(id: string): Promise<boolean> {
+    if (!isMemoryId(id)) return false;
+    return this.write((tx) => this.remove(tx, id));
+  }
+
+  clear(): Promise<number> {
+    return this.write(async (tx) => {
+      const { changes } = await tx.run("DELETE FROM memory_records");
+      if (this.searchMode === "fts5") await tx.run("DELETE FROM memory_fts");
+      return changes;
     });
   }
 
-  summarizedTurns(sessionId: string): number {
-    const row = this.db.prepare("SELECT turns FROM memory_summary_marks WHERE session_id = ?").get(sessionId);
+  async summarizedTurns(sessionId: string): Promise<number> {
+    const row = await this.db.get("SELECT turns FROM memory_summary_marks WHERE session_id = ?", [sessionId]);
     return typeof row?.turns === "number" ? row.turns : 0;
   }
 
-  markSummarized(sessionId: string, turns: number): void {
+  async markSummarized(sessionId: string, turns: number): Promise<void> {
     if (!optionalId(sessionId, "Sessão") || !Number.isSafeInteger(turns) || turns < 0) throw new MemoryError("invalid", "Marca de resumo inválida.");
-    this.db.prepare(`INSERT INTO memory_summary_marks VALUES (?, ?, ?)
-      ON CONFLICT(session_id) DO UPDATE SET turns = excluded.turns, updated_at = excluded.updated_at`)
-      .run(sessionId, turns, this.now().toISOString());
+    await this.db.run(`INSERT INTO memory_summary_marks (session_id, turns, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(session_id) DO UPDATE SET turns = excluded.turns, updated_at = excluded.updated_at`,
+      [sessionId, turns, this.now().toISOString()]);
   }
 
-  private validate(input: MemoryInput) {
+  /** Every change to the records goes through one lock: validation (duplicates, limits) and the write are atomic. */
+  private write<T>(action: (tx: Queryable) => Promise<T>): Promise<T> {
+    return this.db.transaction("memory", action);
+  }
+
+  private async topicOf(db: Queryable, topic: string): Promise<MemoryRecord | undefined> {
+    const row = await db.get("SELECT * FROM memory_records WHERE topic = ?", [topic]);
+    return row ? this.read(row) : undefined;
+  }
+
+  private async find(db: Queryable, id: string): Promise<MemoryRecord | undefined> {
+    if (!isMemoryId(id)) return undefined;
+    const row = await db.get("SELECT * FROM memory_records WHERE id = ?", [id]);
+    return row ? this.read(row) : undefined;
+  }
+
+  private async listed(db: Queryable, kind?: MemoryKind): Promise<MemoryRecord[]> {
+    const rows = kind === undefined
+      ? await db.all("SELECT * FROM memory_records ORDER BY created_at, rowid")
+      : await db.all("SELECT * FROM memory_records WHERE kind = ? ORDER BY created_at, rowid", [kind]);
+    return rows.map((row) => this.read(row));
+  }
+
+  private async total(db: Queryable): Promise<number> {
+    const row = await db.get("SELECT count(*) AS total FROM memory_records");
+    return typeof row?.total === "number" ? row.total : 0;
+  }
+
+  private async validate(db: Queryable, input: MemoryInput) {
     if (!memoryKinds.includes(input.kind)) throw new MemoryError("invalid", "Tipo de memória inválido.");
     const text = cleanText(input.kind, input.text);
     const sourceTurnId = optionalId(input.sourceTurnId, "Turno de origem");
     const sessionId = optionalId(input.sessionId, "Sessão");
     const normalized = normalizeMemoryText(text);
-    const row = this.db.prepare("SELECT * FROM memory_records WHERE normalized = ?").get(normalized);
+    const row = await db.get("SELECT * FROM memory_records WHERE normalized = ?", [normalized]);
     const existing = row ? this.read(row) : undefined;
     if (!existing) {
       // A summary replaces the oldest one once the rotation is full, so it does not grow the store. A fact or a
       // profile line may take the place of the oldest summary (see insert); it never pushes out another fact.
-      const summaries = this.list("summary").length;
+      const summaries = (await this.listed(db, "summary")).length;
       const rotates = input.kind === "summary" && summaries >= memoryLimits.summaries;
       const evicts = input.kind !== "summary" && summaries > 0;
-      if (!rotates && !evicts && this.count() >= memoryLimits.records) {
+      if (!rotates && !evicts && await this.total(db) >= memoryLimits.records) {
         throw new MemoryError("full", `A memória chegou ao limite de ${memoryLimits.records} registros. ` +
           "Peça ao usuário para apagar registros antigos antes de gravar novos. Nada foi apagado automaticamente.");
       }
@@ -392,38 +451,31 @@ export class SQLiteMemoryStore implements MemoryStore {
     return { kind: input.kind, text, normalized, existing, sourceTurnId, sessionId, origin };
   }
 
-  private insert(row: { kind: MemoryKind; text: string; normalized: string; at: string; origin: MemoryOrigin;
-    sourceTurnId: string | undefined; sessionId: string | undefined; topic?: string }): string {
+  private async insert(tx: Queryable, row: { kind: MemoryKind; text: string; normalized: string; at: string; origin: MemoryOrigin;
+    sourceTurnId: string | undefined; sessionId: string | undefined; topic?: string }): Promise<string> {
     // At the limit, the oldest session summary makes room. Summaries are the least important records and can be
     // written again; what the user said about themselves is never dropped automatically.
-    if (row.kind !== "summary" && this.count() >= memoryLimits.records) {
-      const oldest = this.db.prepare("SELECT id FROM memory_records WHERE kind = 'summary' ORDER BY created_at, rowid LIMIT 1").get();
-      if (typeof oldest?.id === "string") this.remove(oldest.id);
+    if (row.kind !== "summary" && await this.total(tx) >= memoryLimits.records) {
+      const oldest = await tx.get("SELECT id FROM memory_records WHERE kind = 'summary' ORDER BY created_at, rowid LIMIT 1");
+      if (typeof oldest?.id === "string") await this.remove(tx, oldest.id);
     }
     const id = randomUUID();
-    this.db.prepare(`INSERT INTO memory_records (id, kind, text, normalized, created_at, updated_at, source_turn_id, session_id, origin, topic)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, row.kind, row.text, row.normalized, row.at, row.at,
-      row.sourceTurnId ?? null, row.sessionId ?? null, row.origin, row.topic ?? null);
-    if (this.searchMode === "fts5") this.db.prepare("INSERT INTO memory_fts(id, body) VALUES (?, ?)").run(id, row.text);
+    await tx.run(`INSERT INTO memory_records (id, kind, text, normalized, created_at, updated_at, source_turn_id, session_id, origin, topic)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [id, row.kind, row.text, row.normalized, row.at, row.at,
+      row.sourceTurnId ?? null, row.sessionId ?? null, row.origin, row.topic ?? null]);
+    if (this.searchMode === "fts5") await tx.run("INSERT INTO memory_fts(id, body) VALUES (?, ?)", [id, row.text]);
     return id;
   }
 
-  private remove(id: string): boolean {
-    const { changes } = this.db.prepare("DELETE FROM memory_records WHERE id = ?").run(id);
-    if (this.searchMode === "fts5") this.db.prepare("DELETE FROM memory_fts WHERE id = ?").run(id);
-    return changes === 1;
+  private async rewrite(tx: Queryable, id: string, text: string, normalized: string, at: string): Promise<void> {
+    await tx.run("UPDATE memory_records SET text = ?, normalized = ?, updated_at = ? WHERE id = ?", [text, normalized, at, id]);
+    if (this.searchMode === "fts5") await tx.run("UPDATE memory_fts SET body = ? WHERE id = ?", [text, id]);
   }
 
-  private transaction<T>(action: () => T): T {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const result = action();
-      this.db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+  private async remove(tx: Queryable, id: string): Promise<boolean> {
+    const { changes } = await tx.run("DELETE FROM memory_records WHERE id = ?", [id]);
+    if (this.searchMode === "fts5") await tx.run("DELETE FROM memory_fts WHERE id = ?", [id]);
+    return changes === 1;
   }
 
   private read(row: Record<string, unknown>): MemoryRecord {

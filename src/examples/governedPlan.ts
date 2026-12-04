@@ -1,6 +1,6 @@
 import { DevAgent } from "../agents/DevAgent.js";
 import { ResearchAgent } from "../agents/ResearchAgent.js";
-import { SQLiteCheckpointStore } from "../governance/CheckpointStore.js";
+import { SqlCheckpointStore } from "../governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../governance/ExecutionGovernance.js";
 import { ModelRouter } from "../models/ModelRouter.js";
 import { AgentRegistry } from "../runtime/AgentRegistry.js";
@@ -42,7 +42,7 @@ const plan: PlanStep[] = [
   { id: "B", agentId: "research-agent", objective: "Comparar evidências.", dependsOn: [] },
   { id: "C", agentId: "dev-agent", objective: "Registrar os próximos testes.", dependsOn: ["A", "B"] },
 ];
-const store = new SQLiteCheckpointStore(filename);
+const store = new SqlCheckpointStore(filename);
 try {
   const governance = new ExecutionGovernance(new AgentRuntime(registry), store, {
     trustedLocalProviders: ["demo-local"],
@@ -69,5 +69,5 @@ try {
   }, null, 2));
   if (result.status !== (command === "start" ? "awaiting_approval" : "completed")) process.exitCode = 1;
 } finally {
-  store.close();
+  await store.close();
 }

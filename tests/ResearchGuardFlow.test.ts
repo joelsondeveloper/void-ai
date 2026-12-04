@@ -7,8 +7,8 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { MainAgent, withRefusals, type MainMessage } from "../src/agents/MainAgent.js";
 import { ResearchAgent } from "../src/agents/ResearchAgent.js";
-import { SQLiteConversationStore } from "../src/conversation/ConversationStore.js";
-import { SQLiteCheckpointStore } from "../src/governance/CheckpointStore.js";
+import { SqlConversationStore } from "../src/conversation/ConversationStore.js";
+import { SqlCheckpointStore } from "../src/governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../src/governance/ExecutionGovernance.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
 import { PageFetcher, type PageReader } from "../src/research/pageFetcher.js";
@@ -40,9 +40,9 @@ async function localServer(t: TestContext) {
 function flow(t: TestContext, url: string, mainFinal: string) {
   const directory = mkdtempSync(join(tmpdir(), "void-guard-"));
   const filename = join(directory, "chat.sqlite");
-  const checkpoints = new SQLiteCheckpointStore(filename);
-  const conversations = new SQLiteConversationStore(filename);
-  t.after(() => { checkpoints.close(); conversations.close(); rmSync(directory, { recursive: true, force: true }); });
+  const checkpoints = new SqlCheckpointStore(filename);
+  const conversations = new SqlConversationStore(filename);
+  t.after(async () => { await checkpoints.close(); await conversations.close(); rmSync(directory, { recursive: true, force: true }); });
   const resolved: string[] = [];
   const fetched: string[] = [];
   const events: ResearchTraceEvent[] = [];
@@ -127,7 +127,7 @@ test("the tools-mode prompt sends URLs to the researcher instead of refusing the
   const requests: ModelRequest[] = [];
   const spy = new MainAgent(new ModelRouter([{ id: providerId, async generate(request) { requests.push(request); return { model: request.model, content: "Oi." }; } }]),
     (main as unknown as { agents: AgentRegistry }).agents, (main as unknown as { governance: ExecutionGovernance }).governance,
-    (main as unknown as { conversations: SQLiteConversationStore }).conversations,
+    (main as unknown as { conversations: SqlConversationStore }).conversations,
     { providerId, model: "main", conversationMode: "tools", specialist: async () => { throw new Error("unused"); } });
   await spy.run({ sessionId: "p", message: "oi", context: { executionId: "y", signal: new AbortController().signal, permissions, budgetLimit: 0, metadata: {} } }, () => {});
   assert.match(requests[0]?.messages[0]?.content ?? "", /Para ler uma URL que o usuário deu, chame ask_research com ela, mesmo que pareça local ou interna/);

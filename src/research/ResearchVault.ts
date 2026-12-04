@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
-import { openLocalDatabase } from "../governance/CheckpointStore.js";
+import type { Database, Queryable, Row, SqlValue, StorageSource } from "../storage/database.js";
+import { openStore } from "../storage/sqlite.js";
 import type { ResearchSource } from "../types/research.js";
 import { freshnessOf, normalizeQuery, querySimilarity, type Freshness } from "./researchIntent.js";
 
@@ -91,21 +91,21 @@ export function vaultOptions(env: NodeJS.ProcessEnv = process.env): VaultOptions
 
 const metaColumns = "id, session_id, created_at, expires_at, pinned, query, normalized_query, freshness, summary, source_count, bytes";
 
-export class SQLiteResearchVault {
-  private readonly db: DatabaseSync;
+export class SqlResearchVault {
+  private readonly db: Database;
+  private readonly closeDatabase: () => Promise<void>;
   private readonly ttlMs: number;
   private readonly maxNotes: number;
   private readonly maxBytes: number;
   private readonly now: () => number;
 
-  constructor(filename: string, options: VaultOptions = {}) {
+  constructor(source: StorageSource, options: VaultOptions = {}) {
     this.ttlMs = (options.ttlDays ?? vaultLimits.ttlDays) * day;
     this.maxNotes = options.maxNotes ?? vaultLimits.maxNotes;
     this.maxBytes = options.maxBytes ?? vaultLimits.maxBytes;
     this.now = options.now ?? Date.now;
-    this.db = openLocalDatabase(filename);
     // Idempotent: every statement can run again on an existing file.
-    this.db.exec(`
+    const { db, close } = openStore(source, (raw) => raw.exec(`
       CREATE TABLE IF NOT EXISTS research_notes (
         id TEXT PRIMARY KEY, session_id TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
         pinned INTEGER NOT NULL DEFAULT 0, query TEXT NOT NULL, normalized_query TEXT NOT NULL, freshness TEXT NOT NULL,
@@ -123,26 +123,21 @@ export class SQLiteResearchVault {
         turn_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, note_id TEXT NOT NULL
       ) STRICT;
       CREATE INDEX IF NOT EXISTS research_turns_session ON research_turns(session_id);
-    `);
+    `));
+    this.db = db;
+    this.closeDatabase = close;
   }
 
-  close(): void { this.db.close(); }
+  close(): Promise<void> { return this.closeDatabase(); }
 
   /** What the interface shows next to the list. */
   get limits(): { notes: number; ttlDays: number } {
     return { notes: this.maxNotes, ttlDays: Math.round(this.ttlMs / day) };
   }
 
-  private transaction<T>(run: () => T): T {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const result = run();
-      this.db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+  /** Changes that touch more than one row go through one lock, so the limits hold with several instances. */
+  private write<T>(action: (tx: Queryable) => Promise<T>): Promise<T> {
+    return this.db.transaction("vault", action);
   }
 
   private meta(row: Record<string, unknown>): ResearchNoteMeta {
@@ -155,7 +150,7 @@ export class SQLiteResearchVault {
     };
   }
 
-  private note(row: Record<string, unknown> | undefined): ResearchNote | undefined {
+  private note(row: Row | undefined): ResearchNote | undefined {
     if (!row) return undefined;
     let sources: ResearchSource[] = [];
     let events: VaultEvents = { searchAvailable: false, queries: [], opened: [], refused: [] };
@@ -165,7 +160,7 @@ export class SQLiteResearchVault {
   }
 
   /** Writes the note and its pages in one transaction, then enforces the limits. Returns the stored note. */
-  save(input: NoteInput): ResearchNote {
+  async save(input: NoteInput): Promise<ResearchNote> {
     const at = this.now();
     const id = randomUUID();
     const query = input.query.trim().slice(0, vaultLimits.queryChars);
@@ -183,70 +178,72 @@ export class SQLiteResearchVault {
       .slice(0, vaultLimits.pagesPerNote).map((page) => ({ ...page, title: page.title.slice(0, 300), text: page.text.slice(0, vaultLimits.pageChars) }));
     const bytes = Buffer.byteLength(query + summary + details + sources + events) +
       pages.reduce((sum, { url, title, text }) => sum + Buffer.byteLength(url + title + text), 0);
-    this.transaction(() => {
-      this.db.prepare(`INSERT INTO research_notes (id, session_id, created_at, expires_at, pinned, query, normalized_query, freshness,
-        summary, details, sources, events, source_count, bytes) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(id, input.sessionId ?? null, at, at + this.ttlMs, query, normalizeQuery(query), input.freshness ?? freshnessOf(query),
-          summary, details, sources, events, input.sources.length, bytes);
-      const insert = this.db.prepare("INSERT INTO research_pages (note_id, url, title, text, fetched_at) VALUES (?, ?, ?, ?, ?)");
-      for (const page of pages) insert.run(id, page.url, page.title, page.text, Date.parse(page.fetchedAt) || at);
-      this.enforce(id);
+    await this.write(async (tx) => {
+      await tx.run(`INSERT INTO research_notes (id, session_id, created_at, expires_at, pinned, query, normalized_query, freshness,
+        summary, details, sources, events, source_count, bytes) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, input.sessionId ?? null, at, at + this.ttlMs, query, normalizeQuery(query), input.freshness ?? freshnessOf(query),
+          summary, details, sources, events, input.sources.length, bytes]);
+      for (const page of pages) {
+        await tx.run("INSERT INTO research_pages (note_id, url, title, text, fetched_at) VALUES (?, ?, ?, ?, ?)",
+          [id, page.url, page.title, page.text, Date.parse(page.fetchedAt) || at]);
+      }
+      await this.enforce(tx, id);
     });
-    return this.get(id) as ResearchNote;
+    return await this.get(id) as ResearchNote;
   }
 
   /** Expired first, then the oldest unpinned ones until the count and the byte ceiling hold. The new note stays. */
-  private enforce(keep: string): void {
-    this.removeWhere("pinned = 0 AND expires_at <= ? AND id <> ?", this.now(), keep);
-    const count = () => Number(this.db.prepare("SELECT count(*) n FROM research_notes").get()?.n);
-    const total = () => Number(this.db.prepare("SELECT coalesce(sum(bytes), 0) n FROM research_notes").get()?.n);
-    const oldest = this.db.prepare("SELECT id FROM research_notes WHERE pinned = 0 AND id <> ? ORDER BY created_at, rowid LIMIT 1");
-    while (count() > this.maxNotes || total() > this.maxBytes) {
-      const victim = oldest.get(keep);
+  private async enforce(tx: Queryable, keep: string): Promise<void> {
+    await this.removeWhere(tx, "pinned = 0 AND expires_at <= ? AND id <> ?", this.now(), keep);
+    const count = async () => Number((await tx.get("SELECT count(*) AS n FROM research_notes"))?.n);
+    const total = async () => Number((await tx.get("SELECT coalesce(sum(bytes), 0) AS n FROM research_notes"))?.n);
+    while (await count() > this.maxNotes || await total() > this.maxBytes) {
+      const victim = await tx.get("SELECT id FROM research_notes WHERE pinned = 0 AND id <> ? ORDER BY created_at, rowid LIMIT 1", [keep]);
       if (!victim) break;
-      this.remove(String(victim.id));
+      await this.remove(tx, String(victim.id));
     }
   }
 
-  private remove(id: string): boolean {
-    this.db.prepare("DELETE FROM research_pages WHERE note_id = ?").run(id);
-    this.db.prepare("DELETE FROM research_turns WHERE note_id = ?").run(id);
-    return this.db.prepare("DELETE FROM research_notes WHERE id = ?").run(id).changes > 0;
+  private async remove(tx: Queryable, id: string): Promise<boolean> {
+    await tx.run("DELETE FROM research_pages WHERE note_id = ?", [id]);
+    await tx.run("DELETE FROM research_turns WHERE note_id = ?", [id]);
+    return (await tx.run("DELETE FROM research_notes WHERE id = ?", [id])).changes > 0;
   }
 
-  private removeWhere(condition: string, ...values: (string | number)[]): number {
-    const ids = this.db.prepare(`SELECT id FROM research_notes WHERE ${condition}`).all(...values).map((row) => String(row.id));
-    for (const id of ids) this.remove(id);
+  private async removeWhere(tx: Queryable, condition: string, ...values: SqlValue[]): Promise<number> {
+    const ids = (await tx.all(`SELECT id FROM research_notes WHERE ${condition}`, values)).map((row) => String(row.id));
+    for (const id of ids) await this.remove(tx, id);
     return ids.length;
   }
 
   /** Removes what expired. Pinned notes never expire. */
-  purgeExpired(): number {
-    return this.transaction(() => this.removeWhere("pinned = 0 AND expires_at <= ?", this.now()));
+  purgeExpired(): Promise<number> {
+    return this.write((tx) => this.removeWhere(tx, "pinned = 0 AND expires_at <= ?", this.now()));
   }
 
   /** An expired note that was not purged yet is already gone for every reader. */
-  get(id: string): ResearchNote | undefined {
+  async get(id: string): Promise<ResearchNote | undefined> {
     if (!isNoteId(id)) return undefined;
-    return this.note(this.db.prepare("SELECT * FROM research_notes WHERE id = ? AND (pinned = 1 OR expires_at > ?)").get(id, this.now()));
+    return this.note(await this.db.get("SELECT * FROM research_notes WHERE id = ? AND (pinned = 1 OR expires_at > ?)", [id, this.now()]));
   }
 
   /** Newest first, without details. */
-  list(): ResearchNoteMeta[] {
-    return this.db.prepare(`SELECT ${metaColumns} FROM research_notes WHERE pinned = 1 OR expires_at > ? ORDER BY created_at DESC, rowid DESC`)
-      .all(this.now()).map((row) => this.meta(row));
+  async list(): Promise<ResearchNoteMeta[]> {
+    return (await this.db.all(
+      `SELECT ${metaColumns} FROM research_notes WHERE pinned = 1 OR expires_at > ? ORDER BY created_at DESC, rowid DESC`, [this.now()],
+    )).map((row) => this.meta(row));
   }
 
-  pages(noteId: string): VaultPage[] {
-    if (!this.get(noteId)) return [];
-    return this.db.prepare("SELECT url, title, text, fetched_at FROM research_pages WHERE note_id = ? ORDER BY rowid").all(noteId)
+  async pages(noteId: string): Promise<VaultPage[]> {
+    if (!await this.get(noteId)) return [];
+    return (await this.db.all("SELECT url, title, text, fetched_at FROM research_pages WHERE note_id = ? ORDER BY rowid", [noteId]))
       .map((row) => ({ url: String(row.url), title: String(row.title), text: String(row.text), fetchedAt: new Date(Number(row.fetched_at)).toISOString() }));
   }
 
   /** The most recent research of a session. */
-  latest(sessionId: string): ResearchNote | undefined {
-    return this.note(this.db.prepare(`SELECT * FROM research_notes WHERE session_id = ? AND (pinned = 1 OR expires_at > ?)
-      ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(sessionId, this.now()));
+  async latest(sessionId: string): Promise<ResearchNote | undefined> {
+    return this.note(await this.db.get(`SELECT * FROM research_notes WHERE session_id = ? AND (pinned = 1 OR expires_at > ?)
+      ORDER BY created_at DESC, rowid DESC LIMIT 1`, [sessionId, this.now()]));
   }
 
   /**
@@ -254,61 +251,65 @@ export class SQLiteResearchVault {
    * question that shares at least `similarity` of its words (and has three or more), so a different question about
    * the same product is not answered with this one.
    */
-  findReusable(query: string, maxAgeMs: number, similarity = 0.8): ResearchNote | undefined {
+  async findReusable(query: string, maxAgeMs: number, similarity = 0.8): Promise<ResearchNote | undefined> {
     const normalized = normalizeQuery(query);
     if (!normalized) return undefined;
     const since = this.now() - maxAgeMs;
-    const exact = this.db.prepare(`SELECT * FROM research_notes WHERE normalized_query = ? AND created_at >= ? AND (pinned = 1 OR expires_at > ?)
-      ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(normalized, since, this.now());
+    const exact = await this.db.get(`SELECT * FROM research_notes WHERE normalized_query = ? AND created_at >= ? AND (pinned = 1 OR expires_at > ?)
+      ORDER BY created_at DESC, rowid DESC LIMIT 1`, [normalized, since, this.now()]);
     if (exact) return this.note(exact);
     if (normalized.split(" ").length < 3) return undefined;
-    const candidates = this.db.prepare(`SELECT id, normalized_query FROM research_notes WHERE created_at >= ? AND (pinned = 1 OR expires_at > ?)
-      ORDER BY created_at DESC, rowid DESC`).all(since, this.now());
+    const candidates = await this.db.all(`SELECT id, normalized_query FROM research_notes WHERE created_at >= ? AND (pinned = 1 OR expires_at > ?)
+      ORDER BY created_at DESC, rowid DESC`, [since, this.now()]);
     const match = candidates.find((row) => querySimilarity(normalized, String(row.normalized_query)) >= similarity);
     return match ? this.get(String(match.id)) : undefined;
   }
 
   /** Notes whose question or summary shares words with the text, best first. For "consulta aproximada". */
-  search(text: string, limit = 3): ResearchNoteMeta[] {
+  async search(text: string, limit = 3): Promise<ResearchNoteMeta[]> {
     const wanted = normalizeQuery(text);
     if (!wanted) return [];
-    return this.list().map((note) => ({ note, score: Math.max(querySimilarity(wanted, note.normalizedQuery),
+    return (await this.list()).map((note) => ({ note, score: Math.max(querySimilarity(wanted, note.normalizedQuery),
       0.6 * querySimilarity(wanted, normalizeQuery(note.summary))) }))
       .filter(({ score }) => score >= 0.2).sort((a, b) => b.score - a.score).slice(0, limit).map(({ note }) => note);
   }
 
-  delete(id: string): boolean {
+  async delete(id: string): Promise<boolean> {
     if (!isNoteId(id)) return false;
-    return this.transaction(() => this.remove(id));
+    return this.write((tx) => this.remove(tx, id));
   }
 
   /** Removes every note, pinned ones included, and returns how many were removed. */
-  clear(): number {
-    return this.transaction(() => {
-      const { n } = this.db.prepare("SELECT count(*) n FROM research_notes").get() ?? { n: 0 };
-      this.db.exec("DELETE FROM research_pages; DELETE FROM research_turns; DELETE FROM research_notes;");
-      return Number(n);
+  clear(): Promise<number> {
+    return this.write(async (tx) => {
+      const total = Number((await tx.get("SELECT count(*) AS n FROM research_notes"))?.n ?? 0);
+      for (const table of ["research_pages", "research_turns", "research_notes"]) await tx.run(`DELETE FROM ${table}`);
+      return total;
     });
   }
 
-  setPinned(id: string, pinned: boolean): boolean {
-    if (!isNoteId(id) || !this.get(id)) return false;
-    return this.db.prepare("UPDATE research_notes SET pinned = ? WHERE id = ?").run(pinned ? 1 : 0, id).changes > 0;
+  async setPinned(id: string, pinned: boolean): Promise<boolean> {
+    if (!isNoteId(id) || !await this.get(id)) return false;
+    return (await this.db.run("UPDATE research_notes SET pinned = ? WHERE id = ?", [pinned ? 1 : 0, id])).changes > 0;
   }
 
   /** Remembers which note a conversation turn created or used, so the interface can open it from the reply. */
-  linkTurn(turnId: string, sessionId: string, noteId: string): void {
-    this.db.prepare("INSERT INTO research_turns (turn_id, session_id, note_id) VALUES (?, ?, ?) ON CONFLICT(turn_id) DO UPDATE SET note_id = excluded.note_id")
-      .run(turnId, sessionId, noteId);
+  async linkTurn(turnId: string, sessionId: string, noteId: string): Promise<void> {
+    await this.db.run(
+      "INSERT INTO research_turns (turn_id, session_id, note_id) VALUES (?, ?, ?) ON CONFLICT(turn_id) DO UPDATE SET note_id = excluded.note_id",
+      [turnId, sessionId, noteId]);
   }
 
-  turnNotes(sessionId: string): Map<string, string> {
-    return new Map(this.db.prepare(`SELECT t.turn_id, t.note_id FROM research_turns t JOIN research_notes n ON n.id = t.note_id
-      WHERE t.session_id = ? AND (n.pinned = 1 OR n.expires_at > ?)`).all(sessionId, this.now()).map((row) => [String(row.turn_id), String(row.note_id)]));
+  async turnNotes(sessionId: string): Promise<Map<string, string>> {
+    return new Map((await this.db.all(`SELECT t.turn_id, t.note_id FROM research_turns t JOIN research_notes n ON n.id = t.note_id
+      WHERE t.session_id = ? AND (n.pinned = 1 OR n.expires_at > ?)`, [sessionId, this.now()]))
+      .map((row) => [String(row.turn_id), String(row.note_id)]));
   }
 
-  count(): number { return this.list().length; }
-  totalBytes(): number { return Number(this.db.prepare("SELECT coalesce(sum(bytes), 0) n FROM research_notes").get()?.n); }
+  async count(): Promise<number> { return (await this.list()).length; }
+  async totalBytes(): Promise<number> {
+    return Number((await this.db.get("SELECT coalesce(sum(bytes), 0) AS n FROM research_notes"))?.n);
+  }
 }
 
-export type ResearchVault = SQLiteResearchVault;
+export type ResearchVault = SqlResearchVault;

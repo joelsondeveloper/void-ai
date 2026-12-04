@@ -110,7 +110,7 @@ export class ExecutionGovernance {
     } finally { release(); }
   }
 
-  start(input: StartExecution): Promise<ExecutionCheckpoint> {
+  async start(input: StartExecution): Promise<ExecutionCheckpoint> {
     const id = input.id ?? randomUUID();
     if (input.plan.length > safetyCaps.steps) throw new Error("The plan exceeds the hard step limit.");
     const plan = input.plan.map(({ id, agentId, objective, dependsOn, requiredCapability }) => ({
@@ -146,22 +146,22 @@ export class ExecutionGovernance {
         ...step, startedAt: null, finishedAt: null,
       })),
     };
-    return this.run(this.store.claim(id, checkpoint), input.context, false, input);
+    return this.run(await this.store.claim(id, checkpoint), input.context, false, input);
   }
 
-  resume(id: string, context: AgentContext, extension: Extension = {},
+  async resume(id: string, context: AgentContext, extension: Extension = {},
     observer: ExecutionObserver = {}): Promise<ExecutionCheckpoint> {
-    const lease = this.store.claim(id);
+    const lease = await this.store.claim(id);
     try {
-      this.recoverLease(lease);
+      await this.recoverLease(lease);
       const checkpoint = lease.checkpoint;
       if (!["pending", "paused", "awaiting_approval"].includes(checkpoint.status)) {
         throw new Error(`Execution in state ${checkpoint.status} cannot be resumed.`);
       }
-      this.extend(lease, extension);
+      await this.extend(lease, extension);
       this.executor.validatePlan(checkpoint.plan);
     } catch (error) {
-      lease.release();
+      await lease.release();
       throw error;
     }
     return this.run(lease, context, true, observer);
@@ -173,32 +173,34 @@ export class ExecutionGovernance {
     active.pause();
   }
 
-  cancel(id: string): void {
+  /** An execution active here is cancelled at once; a stored one is claimed and marked cancelled. */
+  async cancel(id: string): Promise<void> {
     const active = this.active.get(id);
     if (active) {
       active.cancel();
       return;
     }
-    const lease = this.store.claim(id);
+    const lease = await this.store.claim(id);
     try {
-      this.recoverLease(lease);
+      await this.recoverLease(lease);
       transition(lease.checkpoint, "cancelled");
       delete lease.checkpoint.pauseReason;
-      this.save(lease);
-    } finally { lease.release(); }
+      await this.save(lease);
+    } finally { await lease.release(); }
     this.emit(lease.checkpoint, "execution_cancelled");
   }
 
-  partial(id: string): ExecutionCheckpoint | undefined {
+  async partial(id: string): Promise<ExecutionCheckpoint | undefined> {
+    await this.active.get(id)?.settled();
     return this.store.load(id);
   }
 
-  recover(id: string): ExecutionCheckpoint {
-    const lease = this.store.claim(id);
+  async recover(id: string): Promise<ExecutionCheckpoint> {
+    const lease = await this.store.claim(id);
     let recovered: boolean;
     try {
-      recovered = this.recoverLease(lease);
-    } finally { lease.release(); }
+      recovered = await this.recoverLease(lease);
+    } finally { await lease.release(); }
     if (recovered) this.emit(lease.checkpoint, "execution_paused");
     return lease.checkpoint;
   }
@@ -217,7 +219,7 @@ export class ExecutionGovernance {
       result = await run.execute(resumed);
     } finally {
       this.active.delete(id);
-      lease.release();
+      await lease.release();
     }
     switch (result.status) {
       case "awaiting_approval": this.emit(result, "approval_required", observer.onProgress); break;
@@ -229,7 +231,7 @@ export class ExecutionGovernance {
     return result;
   }
 
-  private recoverLease(lease: CheckpointLease): boolean {
+  private async recoverLease(lease: CheckpointLease): Promise<boolean> {
     const checkpoint = lease.checkpoint;
     if (checkpoint.status !== "running" && checkpoint.status !== "pausing") return false;
     const now = new Date().toISOString();
@@ -248,11 +250,11 @@ export class ExecutionGovernance {
     usage.outputTokensReserved = 0;
     transition(checkpoint, "paused");
     checkpoint.pauseReason = "recovery";
-    this.save(lease);
+    await this.save(lease);
     return true;
   }
 
-  private extend(lease: CheckpointLease, extension: Extension): void {
+  private async extend(lease: CheckpointLease, extension: Extension): Promise<void> {
     const requested = Object.entries(extension);
     if (requested.length === 0) return;
     for (const [key, value] of requested) {
@@ -276,12 +278,12 @@ export class ExecutionGovernance {
     validateLimits(limits);
     checkpoint.limits = limits;
     checkpoint.extensions.push({ at: new Date().toISOString(), limits: { ...extension } });
-    this.save(lease);
+    await this.save(lease);
   }
 
-  private save(lease: CheckpointLease): void {
+  private async save(lease: CheckpointLease): Promise<void> {
     lease.checkpoint.updatedAt = new Date().toISOString();
-    lease.save(lease.checkpoint);
+    await lease.save(lease.checkpoint);
     this.emit(lease.checkpoint, "checkpoint_saved");
   }
 
@@ -301,6 +303,8 @@ export class ExecutionGovernance {
     }
     const event: ProgressEvent = {
       type, executionId: checkpoint.id, status: checkpoint.status, usage: { ...checkpoint.usage },
+      ...(type === "approval_required" || type === "execution_paused"
+        ? { completed: checkpoint.steps.filter(({ status }) => status === "completed").length } : {}),
       ...(checkpoint.pauseReason === undefined ? {} : { reason: checkpoint.pauseReason }),
       ...(actions.length === 0 ? {} : { actions }),
     };

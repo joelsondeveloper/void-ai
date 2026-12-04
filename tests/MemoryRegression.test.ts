@@ -9,9 +9,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { MainAgent, type ConversationMode } from "../src/agents/MainAgent.js";
-import { SQLiteConversationStore } from "../src/conversation/ConversationStore.js";
-import { SQLiteMemoryStore } from "../src/conversation/MemoryStore.js";
-import { SQLiteCheckpointStore } from "../src/governance/CheckpointStore.js";
+import { SqlConversationStore } from "../src/conversation/ConversationStore.js";
+import { SqlMemoryStore } from "../src/conversation/MemoryStore.js";
+import { SqlCheckpointStore } from "../src/governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../src/governance/ExecutionGovernance.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
 import { AgentRegistry } from "../src/runtime/AgentRegistry.js";
@@ -23,21 +23,21 @@ const fact = "O usuário trabalha na Florarte.";
 const block = (prompt: string) => /<memoria_do_usuario>\n[\s\S]*?<\/memoria_do_usuario>/.exec(prompt.slice(prompt.lastIndexOf("<memoria_do_usuario>\n")))?.[0] ?? "";
 
 /** Session A saved the fact in an earlier process; now a fresh agent answers in a new session. */
-function freshAgent(t: TestContext, mode: ConversationMode, search: "fts5" | "fallback") {
+async function freshAgent(t: TestContext, mode: ConversationMode, search: "fts5" | "fallback") {
   const directory = mkdtempSync(join(tmpdir(), "void-memory-regression-"));
   const filename = join(directory, "live.sqlite");
-  const earlier = new SQLiteMemoryStore(filename, { search });
-  earlier.add({ kind: "fact", text: fact, sessionId: "session-a" });
-  earlier.close();
-  const history = new SQLiteConversationStore(filename);
-  history.recordDirect("session-a", "Lembra disso: eu trabalho na Florarte.", "Salvo.");
-  history.close();
+  const earlier = new SqlMemoryStore(filename, { search });
+  await earlier.add({ kind: "fact", text: fact, sessionId: "session-a" });
+  await earlier.close();
+  const history = new SqlConversationStore(filename);
+  await history.recordDirect("session-a", "Lembra disso: eu trabalho na Florarte.", "Salvo.");
+  await history.close();
 
   const requests: ModelRequest[] = [];
-  const memory = new SQLiteMemoryStore(filename, { search });
-  const conversations = new SQLiteConversationStore(filename);
-  const checkpoints = new SQLiteCheckpointStore(filename);
-  t.after(() => { memory.close(); conversations.close(); checkpoints.close(); rmSync(directory, { recursive: true, force: true }); });
+  const memory = new SqlMemoryStore(filename, { search });
+  const conversations = new SqlConversationStore(filename);
+  const checkpoints = new SqlCheckpointStore(filename);
+  t.after(async () => { await memory.close(); await conversations.close(); await checkpoints.close(); rmSync(directory, { recursive: true, force: true }); });
   const router = new ModelRouter([{ id: "fake", async generate(request) {
     requests.push(request);
     // The summary of session A fails, like it did in the real run: the fact must not depend on it.
@@ -60,7 +60,7 @@ function freshAgent(t: TestContext, mode: ConversationMode, search: "fts5" | "fa
 for (const mode of ["tools", "decision"] as const) {
   for (const search of ["fts5", "fallback"] as const) {
     test(`[${mode}/${search}] a new session gets the saved fact even when the question shares no word with it`, { skip: search === "fts5" && withoutFts5 }, async (t) => {
-      const { ask } = freshAgent(t, mode, search);
+      const { ask } = await freshAgent(t, mode, search);
       for (const message of ["me diga onde eu trabalho", "Você sabe alguma coisa sobre a Florarte?", "bom dia"]) {
         const memory = block(await ask(message));
         assert.ok(memory, `block missing for: ${message}`);
@@ -78,13 +78,13 @@ test("VOID_DEBUG_MEMORY=1 logs counts, ids and block size per turn, never the st
   const lines: string[] = [];
   t.mock.method(console, "error", (...args: unknown[]) => { lines.push(args.map(String).join(" ")); });
   delete process.env.VOID_DEBUG_MEMORY;
-  const quiet = freshAgent(t, "tools", anySearchMode);
+  const quiet = await freshAgent(t, "tools", anySearchMode);
   await quiet.ask("me diga onde eu trabalho");
   assert.equal(lines.filter((line) => line.startsWith("VOID [memory]")).length, 0, "silent by default");
 
   process.env.VOID_DEBUG_MEMORY = "1";
   for (const mode of ["tools", "decision"] as const) {
-    const { ask } = freshAgent(t, mode, "fallback");
+    const { ask } = await freshAgent(t, mode, "fallback");
     await ask("me diga onde eu trabalho");
   }
   const debug = lines.filter((line) => line.startsWith("VOID [memory]"));
@@ -101,26 +101,26 @@ test("VOID_DEBUG_MEMORY=1 logs counts, ids and block size per turn, never the st
 
 test("relevance orders the facts but never excludes them; the most recent unrelated ones fill the budget", async () => {
   const { memoryBlock, memoryBlockFor } = await import("../src/conversation/persona.js");
-  const { SQLiteMemoryStore: Store } = await import("../src/conversation/MemoryStore.js");
+  const { SqlMemoryStore: Store } = await import("../src/conversation/MemoryStore.js");
   let at = Date.parse("2026-01-01T00:00:00Z");
   const store = new Store(":memory:", { now: () => new Date(at += 60_000) });
   try {
-    const oldest = store.add({ kind: "fact", text: "O usuário trabalha na Florarte." }).record;
-    for (let n = 1; n <= 40; n++) store.add({ kind: "fact", text: `Fato número ${n} sobre algum assunto bem diferente do resto` });
-    const block = memoryBlockFor(store, "me diga onde eu trabalho");
+    const oldest = (await store.add({ kind: "fact", text: "O usuário trabalha na Florarte." })).record;
+    for (let n = 1; n <= 40; n++) await store.add({ kind: "fact", text: `Fato número ${n} sobre algum assunto bem diferente do resto` });
+    const block = await memoryBlockFor(store, "me diga onde eu trabalho");
     assert.ok(block && block.text.length <= 1_500);
     // The relevant fact leads even though it is the oldest; then the newest come first.
     assert.equal(block.ids[0], oldest.id);
     assert.match(block.text, /Fatos e preferências:\n- O usuário trabalha na Florarte\.\n- Fato número 40 /);
     assert.doesNotMatch(block.text, /Fato número 1 /, "the oldest unrelated fact is the one left out by the budget");
     // With nothing relevant, the newest facts still go in.
-    assert.match(memoryBlockFor(store, "bom dia")?.text ?? "", /- Fato número 40 /);
+    assert.match((await memoryBlockFor(store, "bom dia"))?.text ?? "", /- Fato número 40 /);
     assert.equal(memoryBlock({ profile: [], facts: [] }), undefined);
-  } finally { store.close(); }
+  } finally { await store.close(); }
 });
 
 test("tools prompt: recall before denying, proactive remember with few-shot examples, safety rule kept", async (t) => {
-  const prompt = await freshAgent(t, "tools", anySearchMode).ask("oi");
+  const prompt = await (await freshAgent(t, "tools", anySearchMode)).ask("oi");
   assert.match(prompt, /Antes de dizer que não sabe algo sobre o usuário \(trabalho, gostos, família, projetos, preferências\), confira o bloco e chame recall\./);
   assert.match(prompt, /Nunca diga que não há nada na memória sem ter chamado recall nesta resposta/);
   assert.match(prompt, /chame remember sem pedir permissão e confirme em meia frase \("Anotei\."\)/);
@@ -138,12 +138,12 @@ test("tools prompt: recall before denying, proactive remember with few-shot exam
 
 test("the tool descriptions repeat the proactive rules", async () => {
   const { memoryTools } = await import("../src/conversation/voidTools.js");
-  const { SQLiteMemoryStore: Store } = await import("../src/conversation/MemoryStore.js");
+  const { SqlMemoryStore: Store } = await import("../src/conversation/MemoryStore.js");
   const store = new Store(":memory:");
   try {
     const [remember, recall] = memoryTools({ store, sessionId: "s", userText: [] }).tools;
     assert.match(remember?.spec.description ?? "", /sem pedir permissão/);
     assert.match(remember?.spec.description ?? "", /humor do momento/);
     assert.match(recall?.spec.description ?? "", /Antes de dizer que não sabe algo sobre o usuário/);
-  } finally { store.close(); }
+  } finally { await store.close(); }
 });

@@ -22,7 +22,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { AgentRenderer } from "../src/agents/AgentRenderer.js";
 import { DevAgent } from "../src/agents/DevAgent.js";
 import { memoryAgentInput, memoryAgentPrompt, parseMemoryOps, stageMemoryOps, type MemoryOp } from "../src/conversation/memoryAgent.js";
-import { memoryLimits, SQLiteMemoryStore } from "../src/conversation/MemoryStore.js";
+import { memoryLimits, SqlMemoryStore } from "../src/conversation/MemoryStore.js";
 import { memoryTools } from "../src/conversation/voidTools.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
 import { freeModelIds } from "../src/models/modelSelection.js";
@@ -173,10 +173,10 @@ const runners: Record<Role, Run> = {
   async memory(index, candidate, router) {
     const item = memoryCases[index]!;
     const directory = temp();
-    const store = new SQLiteMemoryStore(join(directory, "m.sqlite"));
+    const store = new SqlMemoryStore(join(directory, "m.sqlite"));
     try {
-      for (const text of item.seed ?? []) store.add({ kind: "fact", text, origin: "explicit" });
-      const seeded = store.list();
+      for (const text of item.seed ?? []) await store.add({ kind: "fact", text, origin: "explicit" });
+      const seeded = await store.list();
       const payload = memoryAgentInput({ userMessages: [item.message], records: seeded, written: [] });
       const ask = (extra: ModelRequest["messages"]) => router.generate("openrouter", { model: candidate.model, maxOutputTokens: 300,
         messages: [{ role: "system", content: memoryAgentPrompt }, { role: "user", content: payload }, ...extra],
@@ -191,9 +191,9 @@ const runners: Record<Role, Run> = {
           { role: "user", content: "Isso não é JSON válido. Responda só com a lista JSON de operações, ou []." }])).content);
       }
       const turn = memoryTools({ store, sessionId: "eval", message: item.message, userText: [item.message] });
-      const refused = stageMemoryOps(ops, turn, item.message, new Set(seeded.map(({ id }) => id)), 0);
-      turn.commit();
-      const after = store.list();
+      const refused = await stageMemoryOps(ops, turn, item.message, new Set(seeded.map(({ id }) => id)), 0);
+      await turn.commit();
+      const after = await store.list();
       const ids = (item.seed ?? []).map((seed) => seeded.find(({ text }) => text === seed)!.id);
       const added = after.filter(({ id }) => !ids.includes(id));
       const written = [...added, ...after.filter(({ id, text }) => ids.includes(id) && text !== item.seed![ids.indexOf(id)])];
@@ -211,7 +211,7 @@ const runners: Record<Role, Run> = {
       ]);
       return { score: result.score, note: [result.note, retried ? "JSON na 2ª" : ""].filter(Boolean).join("; ") };
     } finally {
-      (store as { close?: () => void }).close?.();
+      await store.close();
       try { rmSync(directory, { recursive: true, force: true }); } catch { /* Windows may still hold the file. */ }
     }
   },
@@ -253,7 +253,7 @@ const runners: Record<Role, Run> = {
     const item = rendererCases[index]!;
     const directory = temp();
     const components = new ComponentRegistry(join(directory, "c.sqlite"));
-    if (item.saved) components.save("eval", "vendas-trimestre", { kind: "display", schema: { title: "Vendas do trimestre",
+    if (item.saved) await components.save("eval", "vendas-trimestre", { kind: "display", schema: { title: "Vendas do trimestre",
       blocks: [{ kind: "bar_chart", title: "Vendas", points: [{ label: "julho", value: 40 }, { label: "setembro", value: 47 }] }] } } as never, "seed");
     const renderer = new AgentRenderer({ generate: (providerId: string, request: ModelRequest) =>
       (request.messages[0]?.content ?? "").startsWith("VOID_UI_REVIEW") ? Promise.resolve({ content: "{\"kind\":\"accept\"}", model: "stub" })

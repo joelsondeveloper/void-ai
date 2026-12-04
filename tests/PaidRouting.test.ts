@@ -74,7 +74,7 @@ test("the component author falls back to Super VL, with or without quota; a rout
 });
 
 test("a silent budget check leaves the once-per-window notice for the turn the user is waiting on", async () => {
-  const budget = new PaidBudget({ filename: join(tempDirectory("void-silent-"), "b.sqlite"),
+  const budget = new PaidBudget({ storage: join(tempDirectory("void-silent-"), "b.sqlite"),
     readKey: async () => ({ limit: 10, remaining: 0, reset: "monthly" }) });
   try {
     const first = await budget.allow({ silent: true });
@@ -82,7 +82,7 @@ test("a silent budget check leaves the once-per-window notice for the turn the u
     assert.equal("notice" in first, false);
     const told = await budget.allow();
     assert.equal(told.allowed === false && !!told.notice, true);
-  } finally { budget.close(); }
+  } finally { await budget.close(); }
 });
 
 test("the chosen defaults: DeepSeek V4.1 Flash on the research, GPT-6 Luna on every other paid role, both allowlisted", () => {

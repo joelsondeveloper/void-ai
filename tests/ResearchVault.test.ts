@@ -4,24 +4,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
-import { SQLiteMemoryStore } from "../src/conversation/MemoryStore.js";
+import { SqlMemoryStore } from "../src/conversation/MemoryStore.js";
 import { memoryBlockFor } from "../src/conversation/persona.js";
 import { freshnessOf, normalizeQuery, researchRequest, reuseWindows, vaultCommand } from "../src/research/researchIntent.js";
-import { SQLiteResearchVault, vaultLimits, vaultOptions, type NoteInput } from "../src/research/ResearchVault.js";
+import { SqlResearchVault, vaultLimits, vaultOptions, type NoteInput } from "../src/research/ResearchVault.js";
 
 const day = 86_400_000;
 
-function open(t: TestContext, options: ConstructorParameters<typeof SQLiteResearchVault>[1] = {}) {
+function open(t: TestContext, options: ConstructorParameters<typeof SqlResearchVault>[1] = {}) {
   const directory = mkdtempSync(join(tmpdir(), "void-vault-"));
   const filename = join(directory, "vault.sqlite");
   const clock = { at: Date.UTC(2026, 10, 15, 12) };
-  const vault = new SQLiteResearchVault(filename, { now: () => clock.at, ...options });
+  const vault = new SqlResearchVault(filename, { now: () => clock.at, ...options });
   let closed = false;
-  const close = () => { if (!closed) { closed = true; vault.close(); } };
+  const close = async () => { if (!closed) { closed = true; await vault.close(); } };
   // Windows cannot delete an open SQLite file: everything opened on it closes before the directory goes.
-  const others: { close(): void }[] = [];
-  t.after(() => { close(); for (const other of others) other.close(); rmSync(directory, { recursive: true, force: true }); });
-  return { vault, filename, clock, close, track: <T extends { close(): void }>(other: T) => { others.push(other); return other; } };
+  const others: { close(): unknown }[] = [];
+  t.after(async () => { await close(); for (const other of others) await other.close(); rmSync(directory, { recursive: true, force: true }); });
+  return { vault, filename, clock, close, track: <T extends { close(): unknown }>(other: T) => { others.push(other); return other; } };
 }
 
 const note = (query: string, extra: Partial<NoteInput> = {}): NoteInput => ({
@@ -34,9 +34,9 @@ const note = (query: string, extra: Partial<NoteInput> = {}): NoteInput => ({
 
 // ---------- the store ----------
 
-test("a note is stored with its pages, sources, events, size and expiry, and read back whole", (t) => {
+test("a note is stored with its pages, sources, events, size and expiry, and read back whole", async (t) => {
   const { vault } = open(t);
-  const saved = vault.save(note("preço do plano Pro do Nuvemix hoje"));
+  const saved = await vault.save(note("preço do plano Pro do Nuvemix hoje"));
   assert.match(saved.id, /^[0-9a-f-]{36}$/);
   assert.equal(saved.createdAt, "2026-11-15T12:00:00.000Z");
   assert.equal(saved.expiresAt, "2026-12-05T12:00:00.000Z", "20 days by default");
@@ -45,162 +45,162 @@ test("a note is stored with its pages, sources, events, size and expiry, and rea
   assert.equal(saved.normalizedQuery, "preco plano pro nuvemix");
   assert.equal(saved.sourceCount, 1);
   assert.ok(saved.bytes > 100, "the size counts text and pages");
-  assert.deepEqual(vault.get(saved.id), saved);
-  assert.deepEqual(vault.pages(saved.id), [{ url: "https://example.com/a", title: "Fonte", text: "Texto da página.", fetchedAt: "2026-11-15T12:00:00.000Z" }]);
-  assert.deepEqual(vault.list().map(({ id, sourceCount }) => [id, sourceCount]), [[saved.id, 1]]);
-  assert.equal("details" in (vault.list()[0] ?? {}), false, "the list carries no details");
+  assert.deepEqual(await vault.get(saved.id), saved);
+  assert.deepEqual(await vault.pages(saved.id), [{ url: "https://example.com/a", title: "Fonte", text: "Texto da página.", fetchedAt: "2026-11-15T12:00:00.000Z" }]);
+  assert.deepEqual((await vault.list()).map(({ id, sourceCount }) => [id, sourceCount]), [[saved.id, 1]]);
+  assert.equal("details" in ((await vault.list())[0] ?? {}), false, "the list carries no details");
 });
 
-test("the migration is idempotent: reopening the file keeps the notes", (t) => {
+test("the migration is idempotent: reopening the file keeps the notes", async (t) => {
   const { vault, filename, close, track } = open(t);
-  const saved = vault.save(note("node lts"));
-  close();
-  const again = track(new SQLiteResearchVault(filename, { now: () => Date.UTC(2026, 10, 16) }));
-  assert.equal(again.get(saved.id)?.query, "node lts");
-  const third = new SQLiteResearchVault(filename, { now: () => Date.UTC(2026, 10, 16) });
-  third.close();
+  const saved = await vault.save(note("node lts"));
+  await close();
+  const again = track(new SqlResearchVault(filename, { now: () => Date.UTC(2026, 10, 16) }));
+  assert.equal((await again.get(saved.id))?.query, "node lts");
+  const third = new SqlResearchVault(filename, { now: () => Date.UTC(2026, 10, 16) });
+  await third.close();
 });
 
-test("notes expire after the TTL, unless pinned; an expired note is gone for readers even before the purge", (t) => {
+test("notes expire after the TTL, unless pinned; an expired note is gone for readers even before the purge", async (t) => {
   const { vault, clock } = open(t, { ttlDays: 2 });
-  const old = vault.save(note("primeira"));
-  const kept = vault.save(note("fixada"));
-  assert.equal(vault.setPinned(kept.id, true), true);
+  const old = await vault.save(note("primeira"));
+  const kept = await vault.save(note("fixada"));
+  assert.equal(await vault.setPinned(kept.id, true), true);
   clock.at += 2 * day + 1;
-  assert.equal(vault.get(old.id), undefined);
-  assert.equal(vault.latest("s1")?.id, kept.id);
-  assert.deepEqual(vault.list().map(({ id }) => id), [kept.id]);
-  assert.deepEqual(vault.pages(old.id), []);
-  assert.equal(vault.purgeExpired(), 1);
-  assert.equal(vault.purgeExpired(), 0);
-  assert.equal(vault.get(kept.id)?.pinned, true);
+  assert.equal(await vault.get(old.id), undefined);
+  assert.equal((await vault.latest("s1"))?.id, kept.id);
+  assert.deepEqual((await vault.list()).map(({ id }) => id), [kept.id]);
+  assert.deepEqual(await vault.pages(old.id), []);
+  assert.equal(await vault.purgeExpired(), 1);
+  assert.equal(await vault.purgeExpired(), 0);
+  assert.equal((await vault.get(kept.id))?.pinned, true);
   clock.at += 400 * day;
-  assert.equal(vault.purgeExpired(), 0, "pinned notes never expire");
-  assert.equal(vault.setPinned(kept.id, false), true);
-  assert.equal(vault.get(kept.id), undefined, "unpinned and long past its date");
-  assert.equal(vault.setPinned(old.id, true), false);
+  assert.equal(await vault.purgeExpired(), 0, "pinned notes never expire");
+  assert.equal(await vault.setPinned(kept.id, false), true);
+  assert.equal(await vault.get(kept.id), undefined, "unpinned and long past its date");
+  assert.equal(await vault.setPinned(old.id, true), false);
 });
 
-test("the note limit removes the oldest unpinned notes and their pages", (t) => {
+test("the note limit removes the oldest unpinned notes and their pages", async (t) => {
   const { vault, clock, filename } = open(t, { maxNotes: 3 });
   const ids: string[] = [];
-  for (const query of ["a", "b", "c"]) { ids.push(vault.save(note("pergunta " + query)).id); clock.at += 1_000; }
-  vault.setPinned(ids[0] as string, true);
-  const fourth = vault.save(note("pergunta d"));
-  assert.deepEqual(vault.list().map(({ id }) => id), [fourth.id, ids[2], ids[0]], "b was the oldest unpinned");
+  for (const query of ["a", "b", "c"]) { ids.push((await vault.save(note("pergunta " + query))).id); clock.at += 1_000; }
+  await vault.setPinned(ids[0] as string, true);
+  const fourth = await vault.save(note("pergunta d"));
+  assert.deepEqual((await vault.list()).map(({ id }) => id), [fourth.id, ids[2], ids[0]], "b was the oldest unpinned");
   const db = new DatabaseSync(filename);
   const pages = db.prepare("SELECT count(*) n FROM research_pages").get();
   db.close();
   assert.equal(Number(pages?.n), 3, "pages of the removed note went with it");
 });
 
-test("the byte ceiling removes the oldest unpinned notes but never the one just saved", (t) => {
+test("the byte ceiling removes the oldest unpinned notes but never the one just saved", async (t) => {
   const big = "x".repeat(4_000);
   const { vault, clock } = open(t, { maxBytes: 10_000 });
-  const first = vault.save(note("um", { details: big }));
+  const first = await vault.save(note("um", { details: big }));
   clock.at += 1_000;
-  const second = vault.save(note("dois", { details: big }));
+  const second = await vault.save(note("dois", { details: big }));
   clock.at += 1_000;
-  const third = vault.save(note("tres", { details: big }));
-  assert.equal(vault.get(first.id), undefined);
-  assert.ok(vault.get(second.id) && vault.get(third.id), "the two newest stay");
-  assert.ok(vault.totalBytes() <= 10_000, "under the byte ceiling");
-  const huge = vault.save(note("enorme", { details: "y".repeat(20_000) }));
-  assert.ok(vault.get(huge.id), "a note larger than the ceiling still stays until the next one");
-  assert.deepEqual(vault.list().map(({ id }) => id), [huge.id]);
+  const third = await vault.save(note("tres", { details: big }));
+  assert.equal(await vault.get(first.id), undefined);
+  assert.ok(await vault.get(second.id) && await vault.get(third.id), "the two newest stay");
+  assert.ok(await vault.totalBytes() <= 10_000, "under the byte ceiling");
+  const huge = await vault.save(note("enorme", { details: "y".repeat(20_000) }));
+  assert.ok(await vault.get(huge.id), "a note larger than the ceiling still stays until the next one");
+  assert.deepEqual((await vault.list()).map(({ id }) => id), [huge.id]);
 });
 
-test("pages are capped in size and number, and duplicates are dropped", (t) => {
+test("pages are capped in size and number, and duplicates are dropped", async (t) => {
   const { vault } = open(t);
   const pages = Array.from({ length: 12 }, (_, index) => ({ url: `https://example.com/${index % 10}`, title: "T", text: "p".repeat(20_000), fetchedAt: "2026-11-15T12:00:00.000Z" }));
-  const saved = vault.save(note("muitas páginas", { pages }));
-  const stored = vault.pages(saved.id);
+  const saved = await vault.save(note("muitas páginas", { pages }));
+  const stored = await vault.pages(saved.id);
   assert.equal(stored.length, vaultLimits.pagesPerNote);
   assert.ok(stored.every(({ text }) => text.length === vaultLimits.pageChars), "each page is cut at the limit");
 });
 
-test("text fields are data: SQL in a query, a summary or a URL changes nothing else", (t) => {
+test("text fields are data: SQL in a query, a summary or a URL changes nothing else", async (t) => {
   const { vault, filename } = open(t);
-  const keep = vault.save(note("nota inocente"));
+  const keep = await vault.save(note("nota inocente"));
   const attack = "x'); DROP TABLE research_notes; --";
-  const saved = vault.save(note(attack, { summary: attack, details: attack + " [1]",
+  const saved = await vault.save(note(attack, { summary: attack, details: attack + " [1]",
     sources: [{ n: 1, title: attack, url: "https://example.com/?q=' OR 1=1 --", accessed: "2026-11-15", read: false }],
     pages: [{ url: "https://example.com/'; DELETE FROM research_pages; --", title: attack, text: attack, fetchedAt: "2026-11-15T12:00:00.000Z" }] }));
-  assert.equal(vault.get(saved.id)?.query, attack);
-  assert.equal(vault.get(keep.id)?.query, "nota inocente");
-  assert.equal(vault.findReusable(attack, day)?.id, saved.id);
-  assert.deepEqual(vault.search("' OR '1'='1"), []);
-  assert.equal(vault.delete("' OR 1=1 --"), false);
-  assert.equal(vault.get("' OR 1=1 --"), undefined);
-  assert.equal(vault.latest("s1' OR '1'='1"), undefined);
-  assert.equal(vault.setPinned(saved.id + "' OR 1=1", true), false);
-  assert.equal(vault.count(), 2);
+  assert.equal((await vault.get(saved.id))?.query, attack);
+  assert.equal((await vault.get(keep.id))?.query, "nota inocente");
+  assert.equal((await vault.findReusable(attack, day))?.id, saved.id);
+  assert.deepEqual(await vault.search("' OR '1'='1"), []);
+  assert.equal(await vault.delete("' OR 1=1 --"), false);
+  assert.equal(await vault.get("' OR 1=1 --"), undefined);
+  assert.equal(await vault.latest("s1' OR '1'='1"), undefined);
+  assert.equal(await vault.setPinned(saved.id + "' OR 1=1", true), false);
+  assert.equal(await vault.count(), 2);
   const db = new DatabaseSync(filename);
   assert.equal(Number(db.prepare("SELECT count(*) n FROM research_pages").get()?.n), 2);
   db.close();
 });
 
-test("delete removes one note for real; clear removes all, pinned included", (t) => {
+test("delete removes one note for real; clear removes all, pinned included", async (t) => {
   const { vault } = open(t);
-  const a = vault.save(note("a"));
-  const b = vault.save(note("b"));
-  vault.setPinned(b.id, true);
-  vault.linkTurn("turn-1", "s1", a.id);
-  assert.equal(vault.delete(a.id), true);
-  assert.equal(vault.delete(a.id), false);
-  assert.equal(vault.turnNotes("s1").size, 0, "the turn link goes with the note");
-  assert.equal(vault.clear(), 1);
-  assert.equal(vault.count(), 0);
-  assert.equal(vault.totalBytes(), 0);
+  const a = await vault.save(note("a"));
+  const b = await vault.save(note("b"));
+  await vault.setPinned(b.id, true);
+  await vault.linkTurn("turn-1", "s1", a.id);
+  assert.equal(await vault.delete(a.id), true);
+  assert.equal(await vault.delete(a.id), false);
+  assert.equal((await vault.turnNotes("s1")).size, 0, "the turn link goes with the note");
+  assert.equal(await vault.clear(), 1);
+  assert.equal(await vault.count(), 0);
+  assert.equal(await vault.totalBytes(), 0);
 });
 
-test("latest is per session; turn links survive and point to live notes only", (t) => {
+test("latest is per session; turn links survive and point to live notes only", async (t) => {
   const { vault, clock } = open(t, { ttlDays: 1 });
-  const first = vault.save(note("um", { sessionId: "s1" }));
+  const first = await vault.save(note("um", { sessionId: "s1" }));
   clock.at += 1_000;
-  const second = vault.save(note("dois", { sessionId: "s2" }));
-  assert.equal(vault.latest("s1")?.id, first.id);
-  assert.equal(vault.latest("s2")?.id, second.id);
-  assert.equal(vault.latest("s3"), undefined);
-  vault.linkTurn("t1", "s1", first.id);
-  vault.linkTurn("t1", "s1", first.id);
-  assert.deepEqual([...vault.turnNotes("s1")], [["t1", first.id]]);
+  const second = await vault.save(note("dois", { sessionId: "s2" }));
+  assert.equal((await vault.latest("s1"))?.id, first.id);
+  assert.equal((await vault.latest("s2"))?.id, second.id);
+  assert.equal(await vault.latest("s3"), undefined);
+  await vault.linkTurn("t1", "s1", first.id);
+  await vault.linkTurn("t1", "s1", first.id);
+  assert.deepEqual([...await vault.turnNotes("s1")], [["t1", first.id]]);
   clock.at += 2 * day;
-  assert.equal(vault.turnNotes("s1").size, 0);
+  assert.equal((await vault.turnNotes("s1")).size, 0);
 });
 
-test("findReusable needs the same question (or nearly) inside the window", (t) => {
+test("findReusable needs the same question (or nearly) inside the window", async (t) => {
   const { vault, clock } = open(t);
-  const saved = vault.save(note("qual o preço do plano Pro do Nuvemix?"));
-  assert.equal(vault.findReusable("Pesquisa o preço do plano Pro do Nuvemix, por favor", day)?.id, saved.id, "same normalized question");
-  assert.equal(vault.findReusable("preço do plano Família do Nuvemix", day), undefined, "another plan is another question");
-  assert.equal(vault.findReusable("nuvemix", day), undefined);
+  const saved = await vault.save(note("qual o preço do plano Pro do Nuvemix?"));
+  assert.equal((await vault.findReusable("Pesquisa o preço do plano Pro do Nuvemix, por favor", day))?.id, saved.id, "same normalized question");
+  assert.equal(await vault.findReusable("preço do plano Família do Nuvemix", day), undefined, "another plan is another question");
+  assert.equal(await vault.findReusable("nuvemix", day), undefined);
   clock.at += day + 1;
-  assert.equal(vault.findReusable("preço do plano Pro do Nuvemix", day), undefined, "too old for this window");
-  assert.equal(vault.findReusable("preço do plano Pro do Nuvemix", 7 * day)?.id, saved.id);
+  assert.equal(await vault.findReusable("preço do plano Pro do Nuvemix", day), undefined, "too old for this window");
+  assert.equal((await vault.findReusable("preço do plano Pro do Nuvemix", 7 * day))?.id, saved.id);
   clock.at += 1_000;
-  const newer = vault.save(note("preço do plano Pro do Nuvemix"));
-  assert.equal(vault.findReusable("preço do plano pro do nuvemix", 7 * day)?.id, newer.id, "the newest wins");
+  const newer = await vault.save(note("preço do plano Pro do Nuvemix"));
+  assert.equal((await vault.findReusable("preço do plano pro do nuvemix", 7 * day))?.id, newer.id, "the newest wins");
 });
 
-test("search finds a note by an approximate question", (t) => {
+test("search finds a note by an approximate question", async (t) => {
   const { vault } = open(t);
-  const node = vault.save(note("qual a versão mais recente do Node.js"));
-  vault.save(note("compara Next.js e Remix hoje"));
-  assert.equal(vault.search("versão do node.js")[0]?.id, node.id);
-  assert.deepEqual(vault.search("receita de bolo"), []);
+  const node = await vault.save(note("qual a versão mais recente do Node.js"));
+  await vault.save(note("compara Next.js e Remix hoje"));
+  assert.equal((await vault.search("versão do node.js"))[0]?.id, node.id);
+  assert.deepEqual(await vault.search("receita de bolo"), []);
 });
 
-test("the vault never shows up in the user's memory, its search, or the memory block of the prompt", (t) => {
+test("the vault never shows up in the user's memory, its search, or the memory block of the prompt", async (t) => {
   const { vault, filename, track } = open(t);
-  vault.save(note("Zorbex Cloud Pro 9000 existe?", { summary: "Não encontrei o Zorbex Cloud Pro 9000.", details: "Não encontrei o Zorbex Cloud Pro 9000 [1]." }));
-  const memory = track(new SQLiteMemoryStore(filename));
-  assert.deepEqual(memory.list(), []);
-  assert.deepEqual(memory.search("Zorbex Cloud Pro 9000"), []);
-  assert.equal(memoryBlockFor(memory, "o que você sabe sobre mim e sobre o Zorbex?"), undefined);
-  memory.add({ kind: "fact", text: "Prefere TypeScript" });
-  assert.doesNotMatch(memoryBlockFor(memory, "Zorbex")?.text ?? "", /Zorbex/);
-  assert.equal(vault.count(), 1);
+  await vault.save(note("Zorbex Cloud Pro 9000 existe?", { summary: "Não encontrei o Zorbex Cloud Pro 9000.", details: "Não encontrei o Zorbex Cloud Pro 9000 [1]." }));
+  const memory = track(new SqlMemoryStore(filename));
+  assert.deepEqual(await memory.list(), []);
+  assert.deepEqual(await memory.search("Zorbex Cloud Pro 9000"), []);
+  assert.equal(await memoryBlockFor(memory, "o que você sabe sobre mim e sobre o Zorbex?"), undefined);
+  await memory.add({ kind: "fact", text: "Prefere TypeScript" });
+  assert.doesNotMatch((await memoryBlockFor(memory, "Zorbex"))?.text ?? "", /Zorbex/);
+  assert.equal(await vault.count(), 1);
 });
 
 test("vaultOptions and reuseWindows read the environment and fall back on bad values", () => {

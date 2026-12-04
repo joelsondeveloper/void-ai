@@ -31,7 +31,7 @@ async function startServer(database, mode = "MOCK", maxCalls = 2) {
   });
   await new Promise((resolve, reject) => {
     let output = "";
-    const timer = setTimeout(() => reject(new Error("Servidor web indisponível: " + output)), 25_000);
+    const timer = setTimeout(() => { server.kill(); reject(new Error("Servidor web indisponível: " + output)); }, 60_000);
     const append = (chunk) => {
       output += chunk.toString();
       if (output.includes("VOID " + mode + " —")) { clearTimeout(timer); resolve(); }
@@ -456,29 +456,29 @@ test("LIVE without a provider rejects semantic chat dispatch", { timeout: 45_000
 
 /** A database with one stored research and one session whose reply rests on it, written before the server starts. */
 async function seedResearch(filename) {
-  const { SQLiteResearchVault } = await import("../../src/research/ResearchVault.ts");
-  const { SQLiteConversationStore } = await import("../../src/conversation/ConversationStore.ts");
+  const { SqlResearchVault } = await import("../../src/research/ResearchVault.ts");
+  const { SqlConversationStore } = await import("../../src/conversation/ConversationStore.ts");
   const { sourcesLine } = await import("../../src/research/desk.ts");
-  const vault = new SQLiteResearchVault(filename);
-  const conversations = new SQLiteConversationStore(filename);
+  const vault = new SqlResearchVault(filename);
+  const conversations = new SqlConversationStore(filename);
   try {
-    const note = vault.save({ sessionId: "pesquisa-seed", query: "quanto custa o plano Pro do Nuvemix?", freshness: "volatile",
+    const note = await vault.save({ sessionId: "pesquisa-seed", query: "quanto custa o plano Pro do Nuvemix?", freshness: "volatile",
       summary: "O plano Pro do Nuvemix custa R$ 39,90 por mês, com 2 TB.",
       details: "O plano Pro custa R$ 39,90 por mês [1] e tem 2 TB [2].\n\nFontes:\n[1] Preços oficiais — https://oficial.example.com/precos (acesso em 2026-11-16)",
       sources: [{ n: 1, title: "Preços oficiais", url: "https://oficial.example.com/precos", accessed: "2026-11-16", read: true },
         { n: 2, title: "Blog do Nuvemix", url: "https://blog.example.org/pro", accessed: "2026-11-16", read: false }],
       events: { provider: "tavily", searchAvailable: true, queries: ["preço plano pro nuvemix"], opened: [{ url: "https://oficial.example.com/precos", status: 200 }], refused: [] },
       pages: [{ url: "https://oficial.example.com/precos", title: "Preços oficiais", text: "O plano Pro custa R$ 39,90 por mês e tem 2 TB.", fetchedAt: new Date().toISOString() }] });
-    vault.save({ sessionId: "outra", query: "qual a versão mais recente do Node.js", summary: "A Current é a v27.", details: "A Current é a v27 [1].",
+    await vault.save({ sessionId: "outra", query: "qual a versão mais recente do Node.js", summary: "A Current é a v27.", details: "A Current é a v27 [1].",
       sources: [], events: { provider: "tavily", searchAvailable: true, queries: ["node latest"], opened: [], refused: [] }, pages: [] });
-    conversations.createSession("pesquisa-seed");
+    await conversations.createSession("pesquisa-seed");
     const turnId = "00000000-0000-4000-8000-00000000a001";
     const request = "pesquisa o preço do plano Pro do Nuvemix";
-    conversations.beginTurn("pesquisa-seed", turnId, request);
-    conversations.recordDirect("pesquisa-seed", request, "O Pro custa R$ 39,90 por mês, com 2 TB.\n\n" + sourcesLine(2, note.createdAt), turnId);
-    vault.linkTurn(turnId, "pesquisa-seed", note.id);
+    await conversations.beginTurn("pesquisa-seed", turnId, request);
+    await conversations.recordDirect("pesquisa-seed", request, "O Pro custa R$ 39,90 por mês, com 2 TB.\n\n" + sourcesLine(2, note.createdAt), turnId);
+    await vault.linkTurn(turnId, "pesquisa-seed", note.id);
     return note;
-  } finally { vault.close(); conversations.close(); }
+  } finally { await vault.close(); await conversations.close(); }
 }
 
 test("Workspace · the Pesquisas panel lists, opens, pins and deletes stored researches", { timeout: 60_000 }, async (t) => {

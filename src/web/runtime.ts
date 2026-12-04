@@ -3,11 +3,11 @@ import { MainAgent } from "../agents/MainAgent.js";
 import { AgentRenderer } from "../agents/AgentRenderer.js";
 import { DevAgent } from "../agents/DevAgent.js";
 import { ResearchAgent } from "../agents/ResearchAgent.js";
-import { SQLiteResearchVault, vaultOptions } from "../research/ResearchVault.js";
+import { SqlResearchVault, vaultOptions } from "../research/ResearchVault.js";
 import { researchWebFromEnv, type ResearchWeb } from "../research/web.js";
-import { SQLiteConversationStore } from "../conversation/ConversationStore.js";
-import { SQLiteMemoryStore } from "../conversation/MemoryStore.js";
-import { SQLiteCheckpointStore } from "../governance/CheckpointStore.js";
+import { SqlConversationStore } from "../conversation/ConversationStore.js";
+import { SqlMemoryStore } from "../conversation/MemoryStore.js";
+import { SqlCheckpointStore } from "../governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../governance/ExecutionGovernance.js";
 import { resolveEffort, type ExplicitEffort } from "../governance/effort.js";
 import { logGeneration } from "../models/generationTrace.js";
@@ -32,12 +32,17 @@ import { listeningConfiguration } from "./voice-listening.js";
 import { interfaceCommand, interfaceIntent } from "./ui-intents.js";
 import { UiRuntimeService } from "./ui-runtime.js";
 import { ComponentRegistry } from "./ComponentRegistry.js";
+import { databaseFromEnv } from "../storage/index.js";
+import type { Database } from "../storage/database.js";
 import { previewPermission } from "./render-contracts.js";
 
 export { mockProviderId } from "./demo-provider.js";
 
 export function createWebRuntime(options: {
-  filename: string; live?: boolean; key?: string; maxCalls?: number; mockDelay?: number; mock?: ModelProvider;
+  /** The local SQLite file, used when there is no database. */
+  filename: string;
+  /** Overrides the database chosen by the environment (tests). null keeps the SQLite file. */
+  database?: Database | null; live?: boolean; key?: string; maxCalls?: number; mockDelay?: number; mock?: ModelProvider;
   voiceEnv?: NodeJS.ProcessEnv; accountFetch?: typeof fetch;
   /** Overrides the research web (tests). null turns web research off. */
   researchWeb?: ResearchWeb | null;
@@ -46,10 +51,13 @@ export function createWebRuntime(options: {
 }) {
   const mode: SystemInfo["mode"] = options.live ? "LIVE" : "MOCK";
   const local = options.mock ?? demoProvider(options.mockDelay ?? 850);
-  const usage = options.live ? new UsageWindows(options.filename) : undefined;
+  // DATABASE_URL present: Postgres, shared by every store. Otherwise each store opens the local SQLite file.
+  const owned = options.database === undefined ? databaseFromEnv() : undefined;
+  const storage = options.database ?? owned ?? options.filename;
+  const usage = options.live ? new UsageWindows(storage) : undefined;
   const voiceEnv = options.voiceEnv ?? {};
   const voiceConfig = voiceConfiguration(voiceEnv);
-  const providerUsage = new ProviderUsage(options.filename, Date.now, voiceConfig.caps);
+  const providerUsage = new ProviderUsage(storage, Date.now, voiceConfig.caps);
   const listening = listeningConfiguration(voiceEnv);
   const voiceAllowed = voiceEnv.VOID_ELEVENLABS_TTS?.trim() === "1";
   const voiceEnabled = voiceAllowed && voiceConfig.valid;
@@ -64,7 +72,7 @@ export function createWebRuntime(options: {
   // Paid models: only on the orchestrator and the researcher, only from the allowlist, only while the
   // budget derived from the key's own limit allows (src/models/paidBudget.ts). Off when no paid model is chosen.
   const paidConfig = options.paid !== undefined ? options.paid?.config : options.live ? paidModelConfig(process.env) : undefined;
-  const paidBudget = paidConfig && options.live && options.key ? new PaidBudget({ filename: options.filename,
+  const paidBudget = paidConfig && options.live && options.key ? new PaidBudget({ storage,
     readKey: options.paid?.readKey ?? keyCreditReader(options.key, options.accountFetch),
     ...(options.paid?.now ? { now: options.paid.now } : {}),
     monthlyCreditUsd: paidConfig.monthlyCreditUsd, sessionShare: paidConfig.sessionShare }) : undefined;
@@ -74,7 +82,7 @@ export function createWebRuntime(options: {
     const tokens = event.usage;
     // usage.cost is the real cost. Without it, the price cap gives an upper bound, so the budget never undercounts.
     const costUsd = event.costUsd ?? (tokens ? (tokens.inputTokens * paidConfig.maxPrice.prompt + tokens.outputTokens * paidConfig.maxPrice.completion) / 1e6 : 0);
-    paidBudget.record({ role: event.paid, model: event.returnedModel ?? event.requestedModel ?? "unknown", costUsd,
+    void paidBudget.record({ role: event.paid, model: event.returnedModel ?? event.requestedModel ?? "unknown", costUsd,
       ...(event.trace?.executionId ? { turnId: event.trace.executionId } : {}),
       ...(tokens ? { inputTokens: tokens.inputTokens, outputTokens: tokens.outputTokens } : {}),
       ...(event.cachedTokens === undefined ? {} : { cachedTokens: event.cachedTokens }) });
@@ -82,8 +90,8 @@ export function createWebRuntime(options: {
   const openRouter = options.live && options.key
     ? new OpenRouterProvider(options.key, (event) => {
       logGeneration("provider", event);
-      if (event.elapsedMs !== undefined) usage?.record(event.usage, event.failure !== undefined);
-      providerUsage.openRouter(event);
+      if (event.elapsedMs !== undefined) void usage?.record(event.usage, event.failure !== undefined);
+      void providerUsage.openRouter(event);
       try { recordPaid(event); } catch { console.warn("VOID web: falha ao gravar o custo de uma chamada paga."); }
     }, new OpenRouterFreeCatalog(), freeFallbackModels) : undefined;
   const live = openRouter && paidBudget && paidConfig
@@ -105,7 +113,7 @@ export function createWebRuntime(options: {
   const dev = new DevAgent(router, defaults);
   registry.register(dev);
   const ui = new UiRuntimeService();
-  const components = new ComponentRegistry(options.filename);
+  const components = new ComponentRegistry(storage);
   dev.registerUiAuthor(registry);
   const renderer = new AgentRenderer(router, components, ui, defaults);
   registry.register(renderer);
@@ -113,22 +121,23 @@ export function createWebRuntime(options: {
   // LIVE researches on the web (VOID_WEB_RESEARCH=off turns it off). MOCK keeps the evidence synthesizer: its scripted
   // provider has no tool calls and there is nothing to search.
   const configuredWeb = options.researchWeb !== undefined ? options.researchWeb ?? undefined
-    : options.live ? researchWebFromEnv(process.env, { onSearchCall: (event) => providerUsage.search(event) }) : undefined;
+    : options.live ? researchWebFromEnv(process.env, { onSearchCall: (event) => { void providerUsage.search(event); } }) : undefined;
   // The research vault: what each web research found, kept for a short time in its own tables of the same file.
   // It is not the user's memory and never reaches it. Expired notes go at startup and every few hours.
-  const research = new SQLiteResearchVault(options.filename, vaultOptions(process.env));
-  research.purgeExpired();
-  const purge = setInterval(() => { try { research.purgeExpired(); } catch { /* The next round tries again. */ } }, 6 * 3_600_000);
+  const research = new SqlResearchVault(storage, vaultOptions(process.env));
+  const purgeResearch = () => { void research.purgeExpired().catch(() => { console.warn("VOID web: a limpeza do cofre falhou; a próxima rodada tenta de novo."); }); };
+  purgeResearch();
+  const purge = setInterval(purgeResearch, 6 * 3_600_000);
   purge.unref();
   const researchWeb = configuredWeb ? { ...configuredWeb, vault: configuredWeb.vault ?? research } : undefined;
   registry.register(new ResearchAgent(router, defaults, researchWeb));
-  const agentRuntime = new AgentRuntime(registry, (event) => components.trace(event));
+  const agentRuntime = new AgentRuntime(registry, (event) => { void components.trace(event); });
   const permissions = registry.capabilities();
   permissions.add(previewPermission);
-  const conversations = new SQLiteConversationStore(options.filename);
-  // The user's memory: local to this host, in the same SQLite file, plain text. Only the "tools" mode reads it.
-  const memory = new SQLiteMemoryStore(options.filename);
-  const checkpoints = new SQLiteCheckpointStore(options.filename);
+  const conversations = new SqlConversationStore(storage);
+  // The user's memory: in the host's own database, plain text. Only the "tools" mode reads it.
+  const memory = new SqlMemoryStore(storage);
+  const checkpoints = new SqlCheckpointStore(storage);
   const governance = new ExecutionGovernance(agentRuntime, checkpoints, {
     trustedLocalProviders: options.live ? [] : [local.id],
   });
@@ -158,7 +167,7 @@ export function createWebRuntime(options: {
       maxTasks,
     }),
   });
-  function providerDashboard(): ProviderDashboard {
+  async function providerDashboard(): Promise<ProviderDashboard> {
     const at = Date.now();
     const routerAccount = emptyAccount(options.key ? "not_checked" : "not_configured", at);
     const voiceAccount = emptyAccount(voiceConfig.key ? "not_checked" : "not_configured", at);
@@ -170,28 +179,32 @@ export function createWebRuntime(options: {
       catch { /* Invalid route settings are already reported by system(). */ }
     }
     const since = providerUsage.since();
-    const routerReport = providerUsage.report("openrouter", [...configured], since);
-    const legacy = usage?.snapshot().find(({ hours }) => hours === 168);
+    const routerReport = await providerUsage.report("openrouter", [...configured], since);
+    const legacy = (await usage?.snapshot())?.find(({ hours }) => hours === 168);
     return {
-      since, voiceLimits: providerUsage.voiceLimits(),
+      since, voiceLimits: await providerUsage.voiceLimits(),
       legacy: legacy ? { attempts: Math.max(0, legacy.attempts - routerReport.totals.attempts),
         failed: Math.max(0, legacy.failed - routerReport.totals.failed) } : null,
       providers: [
         { provider: "openrouter", enabled: !!live, account: routerAccount, ...routerReport },
         { provider: "elevenlabs", enabled: voiceEnabled, account: voiceAccount,
-          ...providerUsage.report("elevenlabs", voiceConfig.model ? [voiceConfig.model] : [], since) },
+          ...await providerUsage.report("elevenlabs", voiceConfig.model ? [voiceConfig.model] : [], since) },
       ],
     };
   }
+  /** Waits for the writes started from callbacks (usage, costs, traces): before a function is suspended or closed. */
+  async function flush(): Promise<void> {
+    await Promise.all([usage?.flush(), providerUsage.flush(), paidBudget?.flush(), components.flush()]);
+  }
   return {
     main, ui, conversations, memory, research, components, permissions, limits, live: !!options.live, available: !!provider,
-    usage: () => ({ mode: "observe", windows: usage?.snapshot() ?? [] }),
+    usage: async () => ({ mode: "observe" as const, windows: await usage?.snapshot() ?? [] }),
     voice,
     /** VOID_DEBUG_VOICE=1: the API logs each voice request in the server terminal. */
     voiceDebug: listening.debug,
     providerDashboard,
     async refreshProviderDashboard(): Promise<ProviderDashboard> {
-      const dashboard: ProviderDashboard = providerDashboard();
+      const dashboard = await providerDashboard();
       try { dashboard.paid = paidBudget ? { ...await paidBudget.status(), models: paidConfig?.models ?? {} } : null; }
       catch { dashboard.paid = null; }
       await Promise.all(dashboard.providers.map(async (report) => {
@@ -211,9 +224,13 @@ export function createWebRuntime(options: {
           models: null, effort, demoCap: null };
       }
     },
-    close() {
+    flush,
+    async close() {
       clearInterval(purge);
-      conversations.close(); memory.close(); research.close(); checkpoints.close(); usage?.close(); providerUsage.close(); components.close(); paidBudget?.close();
+      await flush();
+      await Promise.all([conversations.close(), memory.close(), research.close(), checkpoints.close(), usage?.close(),
+        providerUsage.close(), components.close(), paidBudget?.close()]);
+      await owned?.close();
     },
   };
 }

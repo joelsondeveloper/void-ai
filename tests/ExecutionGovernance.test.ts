@@ -10,7 +10,7 @@ import { setImmediate } from "node:timers/promises";
 import { DevAgent } from "../src/agents/DevAgent.js";
 import { ExecutionGovernance } from "../src/governance/ExecutionGovernance.js";
 import { resolveEffort } from "../src/governance/effort.js";
-import { SQLiteCheckpointStore, type CheckpointStore } from "../src/governance/CheckpointStore.js";
+import { SqlCheckpointStore, type CheckpointStore } from "../src/governance/CheckpointStore.js";
 import { encodeCheckpoint, transition } from "../src/governance/checkpoint.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
 import { OpenRouterProvider } from "../src/models/providers/OpenRouterProvider.js";
@@ -39,9 +39,9 @@ function runtime(generate: ModelProvider["generate"], provider = "local", model 
 function fixture(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "void-governance-"));
   const filename = join(directory, "checkpoint.sqlite");
-  const store = new SQLiteCheckpointStore(filename);
-  t.after(() => {
-    store.close();
+  const store = new SqlCheckpointStore(filename);
+  t.after(async () => {
+    await store.close();
     rmSync(filename, { force: true });
     rmdirSync(directory);
   });
@@ -93,11 +93,11 @@ test("persists an effort warning and a step limit, then resumes on another store
   assert.ok(events.includes("warning_threshold_reached"));
   assert.ok(events.includes("approval_required"));
 
-  const reopened = new SQLiteCheckpointStore(filename);
+  const reopened = new SqlCheckpointStore(filename);
   try {
     const second = new ExecutionGovernance(agents, reopened, { ...local, now: () => now });
-    assert.equal(second.partial("plan")?.steps.find(({ stepId }) => stepId === "A")?.output, "A");
-    assert.throws(() => second.resume("plan", context(), { steps: 1000 }), /Invalid execution limits/);
+    assert.equal((await second.partial("plan"))?.steps.find(({ stepId }) => stepId === "A")?.output, "A");
+    await assert.rejects(() => second.resume("plan", context(), { steps: 1000 }), /Invalid execution limits/);
     const done = await second.resume("plan", context(), { steps: 1 });
     assert.equal(done.status, "completed");
     assert.deepEqual(seen, ["A", "B"]);
@@ -109,9 +109,9 @@ test("persists an effort warning and a step limit, then resumes on another store
     assert.equal(done.usage.outputTokens, 2);
     assert.equal(done.usage.financialCostUsd, null);
     assert.deepEqual(done.extensions.map(({ limits }) => limits), [{ steps: 1 }]);
-    assert.throws(() => second.resume("plan", context()), /cannot be resumed/);
+    await assert.rejects(() => second.resume("plan", context()), /cannot be resumed/);
     assert.throws(() => transition(done, "running"), /Invalid execution transition/);
-  } finally { reopened.close(); }
+  } finally { await reopened.close(); }
 });
 
 test("operational time pauses only at a safe point and an explicit time extension resumes", async (t) => {
@@ -142,7 +142,7 @@ test("manual pause drains two active calls, leaves new work pending and prevents
     return response(model, objective);
   });
   const gov = new ExecutionGovernance(agentRuntime, store, local);
-  const otherStore = new SQLiteCheckpointStore(filename);
+  const otherStore = new SqlCheckpointStore(filename);
   try {
     const other = new ExecutionGovernance(agentRuntime, otherStore, local);
     const running = gov.start({ id: "manual", plan: ["A", "B", "C"].map((id) => step(id)), context: context(),
@@ -150,10 +150,10 @@ test("manual pause drains two active calls, leaves new work pending and prevents
     try {
       await setImmediate();
       assert.deepEqual(seen, ["A", "B"]);
-      assert.equal(gov.partial("manual")?.usage.callsActive, 2);
+      assert.equal((await gov.partial("manual"))?.usage.callsActive, 2);
       gov.pause("manual");
-      assert.equal(gov.partial("manual")?.status, "pausing");
-      assert.throws(() => other.resume("manual", context()), /already owned/);
+      assert.equal((await gov.partial("manual"))?.status, "pausing");
+      await assert.rejects(() => other.resume("manual", context()), /already owned/);
     } finally { wait.release(); }
     const paused = await running;
     assert.equal(paused.status, "paused");
@@ -161,7 +161,7 @@ test("manual pause drains two active calls, leaves new work pending and prevents
     const done = await other.resume("manual", context());
     assert.equal(done.status, "completed");
     assert.deepEqual(seen, ["A", "B", "C"]);
-  } finally { otherStore.close(); }
+  } finally { await otherStore.close(); }
 });
 
 test("global concurrency shares capacity across executions without busy waiting", async (t) => {
@@ -178,8 +178,8 @@ test("global concurrency shares capacity across executions without busy waiting"
   try {
     await setImmediate();
     assert.deepEqual(seen, ["A"]);
-    assert.equal(gov.partial("one")?.usage.stepsActive, 1);
-    assert.equal(gov.partial("two")?.usage.stepsActive, 0);
+    assert.equal((await gov.partial("one"))?.usage.stepsActive, 1);
+    assert.equal((await gov.partial("two"))?.usage.stepsActive, 0);
   } finally { wait.release(); }
   assert.deepEqual((await Promise.all([first, second])).map(({ status }) => status), ["completed", "completed"]);
   assert.deepEqual(seen, ["A", "B"]);
@@ -263,14 +263,14 @@ test("cancelled calls retain accounting and cannot be resumed", async (t) => {
   }), store, local);
   const running = gov.start({ id: "cancel", plan: [step("A"), step("B")], context: context(), limits: { concurrency: 1 } });
   await setImmediate();
-  gov.cancel("cancel");
+  await gov.cancel("cancel");
   const cancelled = await running;
   assert.equal(cancelled.status, "cancelled");
   assert.equal(cancelled.steps[0]?.failure?.category, "cancelled");
   assert.equal(cancelled.steps[0]?.failure?.retryable, false);
   assert.equal(cancelled.usage.callsFailed, 1);
   assert.equal(cancelled.usage.unknownUsageCalls, 1);
-  assert.throws(() => gov.resume("cancel", context()), /cannot be resumed/);
+  await assert.rejects(() => gov.resume("cancel", context()), /cannot be resumed/);
 });
 
 test("OpenRouter structured rate limit and safe metadata survive all layers", async (t) => {
@@ -297,11 +297,11 @@ test("checkpoint write failure blocks dispatch and the prior durable checkpoint 
   const { store } = fixture(t);
   const failing: CheckpointStore = {
     load: (id) => store.load(id),
-    claim(id, initial) {
-      const lease = store.claim(id, initial);
-      return { ...lease, save(checkpoint) {
+    async claim(id, initial) {
+      const lease = await store.claim(id, initial);
+      return { ...lease, async save(checkpoint) {
         if (checkpoint.usage.callsStarted === 1) throw new Error("disk failed");
-        lease.save(checkpoint);
+        await lease.save(checkpoint);
       } };
     },
   };
@@ -310,7 +310,7 @@ test("checkpoint write failure blocks dispatch and the prior durable checkpoint 
   const gov = new ExecutionGovernance(agents, failing, local);
   await assert.rejects(gov.start({ id: "disk", plan: [step("A")], context: context() }), /Could not persist/);
   assert.equal(calls, 0);
-  const recovered = new ExecutionGovernance(agents, store, local).recover("disk");
+  const recovered = await new ExecutionGovernance(agents, store, local).recover("disk");
   assert.equal(recovered.status, "paused");
   assert.equal(recovered.steps[0]?.failure?.category, "interrupted");
   assert.equal(recovered.usage.callsStarted, 0);
@@ -328,10 +328,10 @@ test("checkpoints reject non-serializable input, damaged data and incompatible v
   try {
     const replace = db.prepare("UPDATE executions SET json = ?, hash = ? WHERE id = ?");
     replace.run("{}", "wrong checksum", "validation");
-    assert.throws(() => gov.partial("validation"), /integrity check failed/);
+    await assert.rejects(() => gov.partial("validation"), /integrity check failed/);
     const incompatible = JSON.stringify({ ...done, version: 99 });
     replace.run(incompatible, createHash("sha256").update(incompatible).digest("hex"), "validation");
-    assert.throws(() => gov.partial("validation"), /Unsupported execution checkpoint version/);
+    await assert.rejects(() => gov.partial("validation"), /Unsupported execution checkpoint version/);
   } finally { db.close(); }
 });
 
@@ -339,12 +339,12 @@ test("recovers a dead process without replaying completed or uncertain steps", a
   const { store, filename } = fixture(t);
   const code = `
     import { ExecutionGovernance } from "./src/governance/ExecutionGovernance.ts";
-    import { SQLiteCheckpointStore } from "./src/governance/CheckpointStore.ts";
+    import { SqlCheckpointStore } from "./src/governance/CheckpointStore.ts";
     import { AgentRegistry } from "./src/runtime/AgentRegistry.ts";
     import { AgentRuntime } from "./src/runtime/AgentRuntime.ts";
     import { ModelRouter } from "./src/models/ModelRouter.ts";
     import { DevAgent } from "./src/agents/DevAgent.ts";
-    const db = new SQLiteCheckpointStore(process.argv[1]);
+    const db = new SqlCheckpointStore(process.argv[1]);
     const router = new ModelRouter([{id: "local", async generate(request) {
       const content = request.messages.at(-1).content;
       if (content === "B") process.exit(23);
@@ -366,7 +366,7 @@ test("recovers a dead process without replaying completed or uncertain steps", a
     seen.push(messages.at(-1)?.content ?? "");
     return response(model);
   }), store, local);
-  const recovered = gov.recover("crash");
+  const recovered = await gov.recover("crash");
   assert.equal(recovered.pauseReason, "recovery");
   assert.equal(recovered.steps[0]?.output, "A");
   assert.equal(recovered.steps[1]?.failure?.category, "interrupted");
@@ -394,7 +394,7 @@ test("approval events expose available actions after the execution lease is rele
   assert.equal(paused.status, "awaiting_approval");
   assert.ok(resumed);
   await resumed;
-  assert.equal(gov.partial("event")?.status, "completed");
+  assert.equal((await gov.partial("event"))?.status, "completed");
 });
 
 test("the model and output limit cannot be changed after admission begins", async (t) => {

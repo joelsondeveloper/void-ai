@@ -76,6 +76,8 @@ export interface MainRequest {
   limits?: Partial<ExecutionLimits>;
 }
 
+type ComponentSummary = { key: string; title: string; version: number };
+
 export interface MainAgentOptions {
   providerId: string;
   model: string;
@@ -109,7 +111,7 @@ export interface MainAgentOptions {
   personaIntensity?: 1 | 2 | 3;
   /** The paid-quota notice raised during a turn (PaidRoutingProvider), drained once by the turn that hit it. */
   quotaNotice?: (executionId: string) => string | undefined;
-  componentCatalog?: (sessionId: string) => { key: string; title: string; version: number }[];
+  componentCatalog?: (sessionId: string) => ComponentSummary[] | Promise<ComponentSummary[]>;
   tool?: (call: { name: string; arguments: unknown }, resources: { sessionId: string; generate: GenerateComponent },
     context: AgentContext, maxTasks: number) => Promise<unknown>;
   /**
@@ -348,7 +350,7 @@ export class MainAgent {
       const followUp = this.options.research ? vaultCommand(message) : undefined;
       let forced: ResearchRequest | undefined;
       if (followUp && this.options.research) {
-        const handled = this.vaultReply(input, message, followUp, this.options.research, emit);
+        const handled = await this.vaultReply(input, message, followUp, this.options.research, emit);
         if (handled && "kind" in handled) return handled;
         forced = handled?.redo;
       }
@@ -376,7 +378,7 @@ export class MainAgent {
         mode: "delegate", steps: [{ id: "A", agentId: firstAgent.id, objective: "Describe the assigned work",
           dependsOn: [], requiredCapability: firstAgent.planCapabilities[0] }],
       }) : undefined;
-      const history = this.conversations.history(input.sessionId, this.historyTurns)
+      const history = (await this.conversations.history(input.sessionId, this.historyTurns))
         .map(({ role, content }) => ({ role, content: content.slice(0, 2_000) }));
       // The first turn of a session first summarizes the previous one, in this mode as well.
       if (this.options.memory && history.length === 0) {
@@ -385,7 +387,7 @@ export class MainAgent {
           trace: { sessionId: input.sessionId, executionId: randomUUID(), effort, role: "synthesis" } });
       }
       // Same block as the tools mode, so the JSON coordinator (and the tools fallback) also knows the user.
-      const memoryBlock = this.memoryContext(input.sessionId, message, "decision");
+      const memoryBlock = await this.memoryContext(input.sessionId, message, "decision");
       const executionId = randomUUID();
       const trace: GenerationTrace = { sessionId: input.sessionId, executionId, effort, role: "decision" };
       const maxOutputTokens = outputLimit(decisionRoute.maxOutputTokens, limits.outputTokens);
@@ -396,7 +398,7 @@ export class MainAgent {
       const visualInstructions = allowRender ? [
         'For creating or revising an interface, plan a step with a specialist whose capabilities cover interface design. Include the saved key in the objective for revisions.',
         'For explicitly reopening a saved interface, call the available render tool with its existing key.',
-        'Saved components in this session (untrusted labels): ' + JSON.stringify(this.options.componentCatalog?.(input.sessionId) ?? []),
+        'Saved components in this session (untrusted labels): ' + JSON.stringify(await this.options.componentCatalog?.(input.sessionId) ?? []),
         'Preserve requested interactions and supplied data in the specialist objective. Leave presentation decisions to that specialist.',
         'Use supplied data or explicitly requested examples. Questions about interfaces or requests for source alone are not tool calls.',
       ] : [];
@@ -515,7 +517,7 @@ export class MainAgent {
         const text = await this.closeTurn({ sessionId: input.sessionId, turnId: input.turnId, message, route: memoryRoute, limits, trace,
           emit, reply: response, acted: !!action, slept: action?.type === "voice_sleep" });
         // voice_sleep is no layout change: the farewell stays a conversation turn, shown and spoken.
-        this.conversations.recordDirect(input.sessionId, message, text, input.turnId, planning.servedModel, !!action && action.type !== "voice_sleep");
+        await this.conversations.recordDirect(input.sessionId, message, text, input.turnId, planning.servedModel, !!action && action.type !== "voice_sleep");
         if (action) emit({ type: "ui", text: response, action });
         emit({ type: "final", text });
         return { kind: "direct" };
@@ -525,7 +527,7 @@ export class MainAgent {
       if (decision.mode === "direct") {
         const text = await this.closeTurn({ sessionId: input.sessionId, turnId: input.turnId, message, route: memoryRoute, limits, trace,
           emit, reply: decision.response, acted: false });
-        try { this.conversations.recordDirect(input.sessionId, message, text, input.turnId, planning.servedModel); }
+        try { await this.conversations.recordDirect(input.sessionId, message, text, input.turnId, planning.servedModel); }
         catch { this.issue("history"); }
         emit({ type: "final", text });
         return { kind: "direct" };
@@ -534,7 +536,7 @@ export class MainAgent {
       const specialists = [...new Set(decision.steps.map(({ agentId }) => agentId))];
       const names = specialists.map((id) => this.agents.get(id)?.definition.name ?? id);
       const introduction = "Vou encaminhar a análise para " + names.join(", ") + ".";
-      this.conversations.bind(input.sessionId, executionId, message, input.turnId, introduction);
+      await this.conversations.bind(input.sessionId, executionId, message, input.turnId, introduction);
       emit({ type: "initial", executionId, specialists, text: introduction });
       return this.execute(input.sessionId, executionId, effort, message, decision.steps, emit, (observer) =>
         this.governance.start({ id: executionId, plan: decision.steps, context: { ...input.context, sessionId: input.sessionId },
@@ -568,7 +570,7 @@ export class MainAgent {
   private async runShortcut(input: MainRequest, message: string, call: { name: string; arguments: unknown },
     limits: ExecutionLimits, emit: Emit): Promise<MainResult> {
     const { response, action } = await this.invokeShortcut(input, call, limits);
-    this.conversations.recordDirect(input.sessionId, message, response, input.turnId, undefined, !!action);
+    await this.conversations.recordDirect(input.sessionId, message, response, input.turnId, undefined, !!action);
     if (action) emit({ type: "ui", text: response, action });
     emit({ type: "final", text: response });
     return { kind: "direct" };
@@ -604,17 +606,17 @@ export class MainAgent {
     const turnContext = (): AgentContext => ({ ...input.context, executionId, sessionId: input.sessionId, signal, calls: budget,
       metadata: { ...input.context.metadata, researchQuery }, onStatus: (text: string) => show(text), ...(routes ? { modelRoutes: routes } : {}) });
 
-    const history: ModelMessage[] = this.conversations.history(input.sessionId, this.historyTurns)
+    const history: ModelMessage[] = (await this.conversations.history(input.sessionId, this.historyTurns))
       .map(({ role, content }) => ({ role, content: (role === "assistant" ? withoutCodeLines(content) : content).slice(0, 6_000) }));
     const { memory } = this.options;
     // Personality layers 2 to 4: the situation's examples and a specific reminder after the history, then the guards.
     // The whole conversation (history() keeps only the last turns): earlier replies, for the turn count and the name.
     let replies: string[] = [];
-    try { replies = (this.conversations.turns?.(input.sessionId) ?? []).flatMap(({ id, response }) => typeof response === "string" && response && id !== input.turnId ? [response] : []); }
+    try { replies = (await this.conversations.turns?.(input.sessionId) ?? []).flatMap(({ id, response }) => typeof response === "string" && response && id !== input.turnId ? [response] : []); }
     catch { this.issue("history"); }
     const turnNumber = replies.length + 1;
     let userName: string | undefined;
-    try { userName = memory ? userNameFrom(memory.list("profile")) : undefined; } catch { this.issue("memory"); }
+    try { userName = memory ? userNameFrom(await memory.list("profile")) : undefined; } catch { this.issue("memory"); }
     const style: StyleContext = { voice, userName,
       nameUsed: !!userName && replies.some((reply) => new RegExp("(?<![\\p{L}])" + userName + "(?![\\p{L}])", "iu").test(reply)),
       allowLong: asksForDetail(message), previous: replies.at(-1) };
@@ -627,7 +629,7 @@ export class MainAgent {
     // The first turn of a session may first summarize the previous one, so this turn already remembers it.
     const summaryOutput = memory && history.length === 0 ? await this.summarizePrevious({ sessionId: input.sessionId, memory,
       route: routes?.synthesis ?? route, limits, signal, budget, trace }) : 0;
-    const memoryPrompt = this.memoryContext(input.sessionId, message, "tools")?.text;
+    const memoryPrompt = (await this.memoryContext(input.sessionId, message, "tools"))?.text;
 
     const runTool = this.options.tool;
     const componentGeneration = this.componentGeneration(routes, trace, limits, planning, 0, 0);
@@ -658,7 +660,7 @@ export class MainAgent {
     };
     if (ask && vault) {
       tools[askIndex] = { ...ask, async run(args, signal) {
-        const note = explicit ? undefined : reusable(freshnessOf(researchQuery) === "volatile" ? windows.volatileMs : windows.stableMs);
+        const note = explicit ? undefined : await reusable(freshnessOf(researchQuery) === "volatile" ? windows.volatileMs : windows.stableMs);
         return note ? reuse(note) : ask.run(args, signal);
       } };
     }
@@ -729,7 +731,7 @@ export class MainAgent {
     if (explicit && ask) {
       const recent = explicit.needsContext ? history.slice(-4).map(({ role, content }) => (role === "user" ? "Usuário: " : "VOID: ") + content.slice(0, 600)).join("\n") : "";
       const taskText = (explicit.query + (recent ? "\n\nContexto recente da conversa (para entender a que o pedido se refere):\n" + recent : "")).slice(0, 5_900);
-      const note = c.forced ? undefined : reusable(windows.explicitMs);
+      const note = c.forced ? undefined : await reusable(windows.explicitMs);
       let result: string;
       show(note ? "Lendo a pesquisa guardada…" : ask.status ?? "Consultando Research Agent…");
       try { result = note ? reuse(note) : await ask.run({ task: taskText }, signal); }
@@ -786,7 +788,8 @@ export class MainAgent {
         }
         answered = regenerated && !pointsAtToolOutput(regenerated) ? regenerated : researchFallback(researched);
       }
-      const notes = [...research.flatMap(({ noteId }) => noteId && vault ? [vault.get(noteId)].filter((note) => !!note) : []), ...usedNotes];
+      const stored = await Promise.all(research.map(({ noteId }) => noteId && vault ? vault.get(noteId) : undefined));
+      const notes = [...stored.filter((note) => !!note), ...usedNotes];
       // A note the model read back with consultar_pesquisa may be the one this turn just created: count it once.
       const reports = [...research, ...usedNotes.filter(({ id }) => !research.some(({ noteId }) => noteId === id)).map(reportFromNote)];
       // A reply never describes a search that left no event: Google, WHOIS, patents, GitHub... One rewrite, then cut.
@@ -831,7 +834,7 @@ export class MainAgent {
         const age = ageNotice(note.createdAt, now());
         content = [content, ...(age ? [age] : []), sourcesLine(note.sources.length, note.createdAt)].join("\n\n");
         if (input.turnId) {
-          try { vault.linkTurn(input.turnId, input.sessionId, note.id); } catch { this.issue("history"); }
+          try { await vault.linkTurn(input.turnId, input.sessionId, note.id); } catch { this.issue("history"); }
         }
       }
       try {
@@ -839,7 +842,7 @@ export class MainAgent {
         // makes an interface turn (hidden from the chat and the voice) only when the reply just confirms it: with
         // content beyond that ("abre o workspace e me diz que horas são"), the answer is shown and spoken.
         const layout = actions.filter(({ action }) => action.type !== "voice_sleep");
-        this.conversations.recordDirect(input.sessionId, message, content, input.turnId, servedModel,
+        await this.conversations.recordDirect(input.sessionId, message, content, input.turnId, servedModel,
           layout.length > 0 && onlyConfirmsInterface(content, layout.map(({ text }) => text)), tone);
       } catch { this.issue("history"); }
       for (const { text, action } of actions) emit({ type: "ui", text, action });
@@ -865,12 +868,12 @@ export class MainAgent {
    */
   private async summarizePrevious(c: { sessionId: string; memory: MemoryStore; route: ModelRoute; limits: ExecutionLimits;
     signal: AbortSignal; budget: CallBudget; trace: GenerationTrace }): Promise<number> {
-    let previous: ReturnType<NonNullable<ConversationStore["previousSession"]>>;
+    let previous: Awaited<ReturnType<NonNullable<ConversationStore["previousSession"]>>>;
     let done: number;
     try {
-      previous = this.conversations.previousSession?.(c.sessionId);
+      previous = await this.conversations.previousSession?.(c.sessionId);
       if (!previous) return 0;
-      done = c.memory.summarizedTurns(previous.id);
+      done = await c.memory.summarizedTurns(previous.id);
     } catch { this.issue("memory"); return 0; }
     if (previous.turns.length <= done || this.summarizing.has(previous.id)) return 0;
     // A summary that keeps failing for the same session stops being retried in this process: each attempt costs a
@@ -900,9 +903,9 @@ export class MainAgent {
       if (!text) { this.issue("memory"); return spent; }
       // A summary the store refuses (it looks like a secret, or the store is full) is skipped, but the turns still
       // count as summarized: asking again on every new session would only repeat the cost.
-      try { c.memory.add({ kind: "summary", text, sessionId: id }); }
+      try { await c.memory.add({ kind: "summary", text, sessionId: id }); }
       catch { this.issue("memory"); }
-      c.memory.markSummarized(id, previous.turns.length);
+      await c.memory.markSummarized(id, previous.turns.length);
       this.summaryFailures.delete(id);
       return spent;
     } catch (error) {
@@ -923,7 +926,7 @@ export class MainAgent {
   resume(sessionId: string, executionId: string, context: AgentContext, extension: Extension,
     sink: MainMessageSink): Promise<MainResult> {
     return this.inSession(sessionId, context.signal, sink, async (emit) => {
-      const { turn, checkpoint } = this.owned(sessionId, executionId);
+      const { turn, checkpoint } = await this.owned(sessionId, executionId);
       if (terminal(checkpoint.status)) {
         if (turn.response !== null) throw new ExecutionError({
           category: "permission_denied", message: "Essa execução já foi encerrada.", retryable: false,
@@ -938,26 +941,28 @@ export class MainAgent {
     }, executionId);
   }
 
-  partial(sessionId: string, executionId: string): { checkpoint: ExecutionCheckpoint; text: string } {
-    const { checkpoint } = this.owned(sessionId, executionId);
+  async partial(sessionId: string, executionId: string): Promise<{ checkpoint: ExecutionCheckpoint; text: string }> {
+    const { checkpoint } = await this.owned(sessionId, executionId);
     return { checkpoint, text: renderResults(checkpoint) };
   }
 
-  pending(sessionId: string): string[] {
-    return this.conversations.pending(sessionId).filter((id) => this.governance.partial(id) !== undefined);
+  async pending(sessionId: string): Promise<string[]> {
+    const ids = await this.conversations.pending(sessionId);
+    const stored = await Promise.all(ids.map((id) => this.governance.partial(id)));
+    return ids.filter((_, index) => stored[index] !== undefined);
   }
 
-  pause(sessionId: string, executionId: string): void {
-    this.owned(sessionId, executionId);
+  async pause(sessionId: string, executionId: string): Promise<void> {
+    await this.owned(sessionId, executionId);
     this.governance.pause(executionId);
   }
 
-  cancel(sessionId: string, executionId: string): string {
-    this.owned(sessionId, executionId);
-    this.governance.cancel(executionId);
-    const { checkpoint, text } = this.partial(sessionId, executionId);
+  async cancel(sessionId: string, executionId: string): Promise<string> {
+    await this.owned(sessionId, executionId);
+    await this.governance.cancel(executionId);
+    const { checkpoint, text } = await this.partial(sessionId, executionId);
     if (checkpoint.status !== "cancelled") return "Cancelamento solicitado. Vou preservar os resultados disponíveis.";
-    try { this.conversations.complete(sessionId, executionId, text); }
+    try { await this.conversations.complete(sessionId, executionId, text); }
     catch { this.issue("history", executionId); }
     return text;
   }
@@ -1016,9 +1021,9 @@ export class MainAgent {
     }
   }
 
-  private owned(sessionId: string, executionId: string): { turn: ConversationTurn; checkpoint: ExecutionCheckpoint } {
-    const turn = this.conversations.find(sessionId, executionId);
-    const checkpoint = turn && this.governance.partial(executionId);
+  private async owned(sessionId: string, executionId: string): Promise<{ turn: ConversationTurn; checkpoint: ExecutionCheckpoint }> {
+    const turn = await this.conversations.find(sessionId, executionId);
+    const checkpoint = turn && await this.governance.partial(executionId);
     if (!turn || !checkpoint) throw new ExecutionError({ category: "permission_denied",
       message: "Execução indisponível nesta sessão.", retryable: false });
     return { turn, checkpoint };
@@ -1050,8 +1055,8 @@ export class MainAgent {
         return { kind: "paused", checkpoint };
       }
       // Only a delegation that ran to the end writes to the memory. Paused, cancelled or failed ones leave it alone.
-      if (checkpoint.status === "completed") this.rememberDelegated(sessionId, original, effort, checkpoint, emit);
-      return this.finish(sessionId, checkpoint, emit, answer, synthesisNote);
+      if (checkpoint.status === "completed") await this.rememberDelegated(sessionId, original, effort, checkpoint, emit);
+      return await this.finish(sessionId, checkpoint, emit, answer, synthesisNote);
     } catch (error) {
       const failure = describeFailure(error);
       emit({ type: "error", text: failure.message, executionId, failure });
@@ -1059,13 +1064,13 @@ export class MainAgent {
     }
   }
 
-  private finish(sessionId: string, checkpoint: ExecutionCheckpoint, emit: Emit,
-    answer?: string, synthesisNote?: string): MainResult {
+  private async finish(sessionId: string, checkpoint: ExecutionCheckpoint, emit: Emit,
+    answer?: string, synthesisNote?: string): Promise<MainResult> {
     const cancelled = checkpoint.status === "cancelled";
     const hasResults = checkpoint.steps.some(({ status, output }) => status === "completed" && output);
     const note = synthesisNote ?? (!answer && hasResults ? "Os resultados disponíveis estão abaixo. A síntese não foi concluída." : undefined);
     const text = renderResults(checkpoint, cancelled ? undefined : answer, cancelled ? undefined : note);
-    try { this.conversations.complete(sessionId, checkpoint.id, text, !cancelled && checkpoint.steps.some(({ action }) => !!action)); }
+    try { await this.conversations.complete(sessionId, checkpoint.id, text, !cancelled && checkpoint.steps.some(({ action }) => !!action)); }
     catch { this.issue("history", checkpoint.id); }
     if (!cancelled) {
       for (const { status, output, action } of checkpoint.steps) {
@@ -1141,10 +1146,7 @@ export class MainAgent {
           steps: "limite de etapas", tokens: "limite de tokens",
           usage_unknown: "consumo de tokens desconhecido", recovery: "recuperação após interrupção",
         };
-        let completed: number | undefined;
-        try {
-          completed = this.governance.partial(executionId)?.steps.filter(({ status }) => status === "completed").length;
-        } catch { this.issue("progress", executionId); }
+        const completed = event.completed;
         const reason = event.reason ? reasons[event.reason] : "pausa";
         emit({ type: "approval_required", executionId,
           ...(completed === undefined ? {} : { completed }), total: agents.size,
@@ -1216,12 +1218,12 @@ export class MainAgent {
    * research to force for "pesquisa de novo", or undefined when the message should go to the model after all (a
    * generic follow-up such as "detalha" when the last reply was not about a research).
    */
-  private vaultReply(input: MainRequest, message: string, command: VaultCommand, vault: ResearchVault, emit: Emit):
-    MainResult | { redo: ResearchRequest } | undefined {
-    const previous = this.conversations.history(input.sessionId, 1).at(-1);
+  private async vaultReply(input: MainRequest, message: string, command: VaultCommand, vault: ResearchVault, emit: Emit):
+    Promise<MainResult | { redo: ResearchRequest } | undefined> {
+    const previous = (await this.conversations.history(input.sessionId, 1)).at(-1);
     const afterResearch = previous?.role === "assistant" && sourcesLinePattern.test(previous.content);
     if (command.generic && !afterResearch) return undefined;
-    const note = vault.latest(input.sessionId);
+    const note = await vault.latest(input.sessionId);
     if (command.kind === "redo") {
       const query = command.query ?? note?.query;
       if (query) return { redo: { query, needsContext: false } };
@@ -1234,10 +1236,10 @@ export class MainAgent {
       const body = command.kind === "sources" ? renderNoteSources(note) : command.kind === "details" ? renderNoteDetails(note) : renderMethod(note);
       text = [body, ...(age ? [age] : []), sourcesLine(note.sources.length, note.createdAt)].join("\n\n");
     }
-    try { this.conversations.recordDirect(input.sessionId, message, text, input.turnId); }
+    try { await this.conversations.recordDirect(input.sessionId, message, text, input.turnId); }
     catch { this.issue("history"); }
     if (note && input.turnId) {
-      try { vault.linkTurn(input.turnId, input.sessionId, note.id); } catch { this.issue("history"); }
+      try { await vault.linkTurn(input.turnId, input.sessionId, note.id); } catch { this.issue("history"); }
     }
     this.diagnoseResearch(`VOID [research-vault] sessão=${input.sessionId} atalho=${command.kind} nota=${note?.id ?? "-"}`);
     emit({ type: "final", text });
@@ -1268,13 +1270,13 @@ export class MainAgent {
    * the conversation: the turn goes on without the block. With VOID_DEBUG_MEMORY=1 it logs how many records went in,
    * their ids and the block size; never their text.
    */
-  private memoryContext(sessionId: string, message: string, mode: ConversationMode): MemoryBlock | undefined {
+  private async memoryContext(sessionId: string, message: string, mode: ConversationMode): Promise<MemoryBlock | undefined> {
     const { memory } = this.options;
     if (!memory) return undefined;
     try {
-      const block = memoryBlockFor(memory, message);
+      const block = await memoryBlockFor(memory, message);
       if (process.env.VOID_DEBUG_MEMORY === "1") {
-        console.error(`VOID [memory] modo=${mode} sessão=${sessionId} guardados=${memory.count()} injetados=${block?.ids.length ?? 0} ` +
+        console.error(`VOID [memory] modo=${mode} sessão=${sessionId} guardados=${await memory.count()} injetados=${block?.ids.length ?? 0} ` +
           `ids=${block?.ids.join(",") || "-"} bloco=${block?.text.length ?? 0} caracteres`);
       }
       return block;
@@ -1311,7 +1313,7 @@ export class MainAgent {
     const { memory } = this.options;
     if (!memory) return reply;
     let changes = noMemoryChange;
-    try { if (c.staged) changes = c.staged.commit(); } catch { this.issue("memory"); }
+    try { if (c.staged) changes = await c.staged.commit(); } catch { this.issue("memory"); }
     const tell = (written: MemoryCommit) => {
       const notice = describeMemoryCommit(written);
       if (notice) c.emit({ type: "memory", text: notice });
@@ -1323,10 +1325,10 @@ export class MainAgent {
       if (secret) {
         this.diagnose(`VOID [memory-write] sessão=${c.sessionId} via=none resultado=skipped:secret`);
       } else if (!this.options.memoryAgent) {
-        changes = merged(changes, this.rulesMemory(c, memory));
+        changes = merged(changes, await this.rulesMemory(c, memory));
       } else if (c.exhausted) {
         // The turn spent its call budget: no extra model call, the fixed rules still run.
-        changes = merged(changes, this.rulesMemory(c, memory, "skipped:budget"));
+        changes = merged(changes, await this.rulesMemory(c, memory, "skipped:budget"));
       } else if (claims && !wrote(changes)) {
         // The reply says something was saved and nothing was yet: find out now, before the reply is shown.
         changes = merged(changes, await this.agentMemory(c, memory, changes));
@@ -1348,24 +1350,24 @@ export class MainAgent {
   }
 
   /** What the user said recently in this session, oldest first, ending with the current message. */
-  private userText(scope: MemoryScope): string[] {
+  private async userText(scope: MemoryScope): Promise<string[]> {
     let earlier: string[] = [];
     try {
-      earlier = this.conversations.history(scope.sessionId, 2).flatMap(({ role, content }) => role === "user" ? [content.slice(0, 1_200)] : []);
+      earlier = (await this.conversations.history(scope.sessionId, 2)).flatMap(({ role, content }) => role === "user" ? [content.slice(0, 1_200)] : []);
     } catch { this.issue("history"); }
     return [...earlier.filter((text) => text !== scope.message), scope.message];
   }
 
-  private memoryTurn(scope: MemoryScope, memory: MemoryStore): MemoryTurn {
+  private async memoryTurn(scope: MemoryScope, memory: MemoryStore): Promise<MemoryTurn> {
     return memoryTools({ store: memory, sessionId: scope.sessionId, ...(scope.turnId ? { turnId: scope.turnId } : {}), message: scope.message,
-      userText: this.userText(scope) });
+      userText: await this.userText(scope) });
   }
 
   /** Capture by the fixed rules: no model call. Also what remains when the memory agent cannot run. */
-  private rulesMemory(scope: MemoryScope, memory: MemoryStore, outcome = "ok"): MemoryCommit {
-    const turn = this.memoryTurn(scope, memory);
-    const refused = stageExtracted(extractMemories(scope.message), turn);
-    const changes = turn.commit();
+  private async rulesMemory(scope: MemoryScope, memory: MemoryStore, outcome = "ok"): Promise<MemoryCommit> {
+    const turn = await this.memoryTurn(scope, memory);
+    const refused = await stageExtracted(extractMemories(scope.message), turn);
+    const changes = await turn.commit();
     this.diagnose(`VOID [memory-write] sessão=${scope.sessionId} via=rules resultado=${outcome} salvos=${changes.added.length} ` +
       `atualizados=${changes.updated.length} apagados=${changes.deleted.length} recusados=${refused + changes.failed}`);
     return changes;
@@ -1377,15 +1379,15 @@ export class MainAgent {
    * the call cannot be made or cannot be read, the fixed rules run instead.
    */
   private async agentMemory(scope: MemoryScope, memory: MemoryStore, written: MemoryCommit): Promise<MemoryCommit> {
-    const turn = this.memoryTurn(scope, memory);
+    const turn = await this.memoryTurn(scope, memory);
     let outcome = "ok";
     let refused = 0;
     try {
-      const ranked = memory.search(scope.message, { limit: 20, kinds: ["profile", "fact"] });
+      const ranked = await memory.search(scope.message, { limit: 20, kinds: ["profile", "fact"] });
       const seen = new Set(ranked.map(({ id }) => id));
-      const recent = memory.list().filter(({ id, kind }) => kind !== "summary" && !seen.has(id))
+      const recent = (await memory.list()).filter(({ id, kind }) => kind !== "summary" && !seen.has(id))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-      const payload = memoryAgentInput({ userMessages: this.userText(scope), records: [...ranked, ...recent].slice(0, memoryAgentRecords),
+      const payload = memoryAgentInput({ userMessages: await this.userText(scope), records: [...ranked, ...recent].slice(0, memoryAgentRecords),
         written: [...[...written.added, ...written.updated].map(({ text }) => text),
           ...(written.deleted.length ? [`${written.deleted.length} registro(s) apagado(s) a pedido do usuário`] : [])] });
       const maxOutputTokens = outputLimit(Math.min(memoryAgentTokens, scope.route.maxOutputTokens ?? memoryAgentTokens), scope.limits.outputTokens);
@@ -1410,25 +1412,25 @@ export class MainAgent {
       const roots = new Set(searchTerms(scope.message).filter((term) => term.length >= 4).map((term) => term.slice(0, 3)));
       const related = new Set([...seen, ...recent.filter(({ text }) =>
         searchTerms(text).some((term) => term.length >= 4 && roots.has(term.slice(0, 3)))).map(({ id }) => id)]);
-      refused = stageMemoryOps(ops, turn, scope.message, related, written.deleted.length);
+      refused = await stageMemoryOps(ops, turn, scope.message, related, written.deleted.length);
     } catch (error) {
       const { category, code } = describeFailure(error);
       outcome = "fallback:" + (error instanceof ExecutionError ? category + (code ? ":" + code : "") : "invalid_json");
     }
-    const proposed = turn.commit();
+    const proposed = await turn.commit();
     // The fixed rules always run after it, through the same path. A free model often answers [] for a passing
     // mention it should keep (measured: docs/orchestrator-model-eval.md); what the rules know is not left to chance.
     // What the agent just wrote is in the store now, so the rules mark it with a topic instead of duplicating it.
-    const rules = this.memoryTurn(scope, memory);
-    refused += stageExtracted(extractMemories(scope.message), rules);
-    const changes = merged(proposed, rules.commit());
+    const rules = await this.memoryTurn(scope, memory);
+    refused += await stageExtracted(extractMemories(scope.message), rules);
+    const changes = merged(proposed, await rules.commit());
     this.diagnose(`VOID [memory-write] sessão=${scope.sessionId} via=agent resultado=${outcome} salvos=${changes.added.length} ` +
       `atualizados=${changes.updated.length} apagados=${changes.deleted.length} recusados=${refused + changes.failed}`);
     return changes;
   }
 
   /** A delegated plan that completed: capture from the original request. Never for paused, cancelled or failed runs. */
-  private rememberDelegated(sessionId: string, original: string, effort: ExplicitEffort, checkpoint: ExecutionCheckpoint, emit: Emit): void {
+  private async rememberDelegated(sessionId: string, original: string, effort: ExplicitEffort, checkpoint: ExecutionCheckpoint, emit: Emit): Promise<void> {
     const { memory } = this.options;
     if (!memory || detectSecret(original)) return;
     try {
@@ -1441,7 +1443,7 @@ export class MainAgent {
         if (notice) emit({ type: "memory", text: notice });
       };
       if (this.options.memoryAgent) this.defer(sessionId, async () => tell(await this.agentMemory(scope, memory, noMemoryChange)));
-      else tell(this.rulesMemory(scope, memory));
+      else tell(await this.rulesMemory(scope, memory));
     } catch { this.issue("memory"); }
   }
 
