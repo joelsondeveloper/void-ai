@@ -45,13 +45,15 @@ export class PostgresDatabase implements Database {
 
   constructor(connectionString: string, options: PostgresOptions = {}) {
     if (options.schema && !/^[a-z0-9_]+$/.test(options.schema)) throw new Error("Invalid schema name.");
-    this.pool = new pg.Pool({ connectionString, max: options.max ?? 5, idleTimeoutMillis: 5_000, connectionTimeoutMillis: 15_000 });
+    const path = options.schema ? `SET search_path TO ${options.schema}, public` : undefined;
+    // onConnect runs before the new connection is handed to anyone (pg-pool; not in @types/pg yet).
+    const settings: pg.PoolConfig & { onConnect?: (client: pg.ClientBase) => Promise<unknown> } = {
+      connectionString, max: options.max ?? 5, idleTimeoutMillis: 5_000, connectionTimeoutMillis: 15_000,
+      ...(path ? { onConnect: (client) => client.query(path) } : {}),
+    };
+    this.pool = new pg.Pool(settings);
     // An idle connection the server dropped (a database that went to sleep) must not bring the process down.
     this.pool.on("error", () => console.warn("VOID storage: conexão ociosa com o Postgres encerrada."));
-    if (options.schema) {
-      const path = `SET search_path TO ${options.schema}, public`;
-      this.pool.on("connect", (client) => { void client.query(path).catch(() => {}); });
-    }
     if (process.env.VERCEL) attachDatabasePool(this.pool);
     this.base = queryable(this.pool);
   }
