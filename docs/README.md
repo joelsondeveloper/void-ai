@@ -11,6 +11,7 @@
 | [tool-calling-mode.md](tool-calling-mode.md) | modo de conversa com ferramentas e memória | atual |
 | [orchestrator-model-eval.md](orchestrator-model-eval.md) | medições do modelo do orquestrador | registro de medições |
 | [research-model-eval.md](research-model-eval.md) | medições do modelo do pesquisador | registro de medições |
+| [model-roles-eval.md](model-roles-eval.md) | modelo pago e gratuito de cada papel | atual |
 | [model-routing.md](model-routing.md) | rotas gratuitas e benchmarks | parcialmente desatualizado: anterior aos modelos pagos da 0.2 |
 | [ui-runtime.md](ui-runtime.md) | comandos de interface, componentes e janelas | parcialmente desatualizado: anterior ao núcleo de partículas |
 | [manual-test-voice.md](manual-test-voice.md) | roteiro com microfone | atual |

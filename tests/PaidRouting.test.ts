@@ -4,10 +4,11 @@ import test, { type TestContext } from "node:test";
 import type { MainMessage } from "../src/agents/MainAgent.js";
 import { withGenerationTrace, type GenerationTrace } from "../src/models/generationTrace.js";
 import { freeModelIds } from "../src/models/modelSelection.js";
-import type { KeyCredit } from "../src/models/paidBudget.js";
+import { PaidBudget, type KeyCredit } from "../src/models/paidBudget.js";
 import { paidModelConfig, share, type PaidModelConfig } from "../src/models/paidModels.js";
 import { OpenRouterProvider, type OpenRouterDiagnostic } from "../src/models/providers/OpenRouterProvider.js";
-import { paidRole } from "../src/models/providers/PaidRoutingProvider.js";
+import { PaidRoutingProvider, paidRole } from "../src/models/providers/PaidRoutingProvider.js";
+import type { ModelRequest } from "../src/types/model.js";
 import { createWebRuntime } from "../src/web/runtime.js";
 import { tempDirectory } from "./support/sqliteTemp.js";
 
@@ -15,18 +16,86 @@ const paid = "vendor/paid-model";
 const trace = (role: GenerationTrace["role"], extra: Partial<GenerationTrace> = {}): GenerationTrace =>
   ({ sessionId: "s", executionId: "e", effort: "low", role, ...extra });
 
-test("only the orchestrator and every researcher call are paid roles", () => {
+const opening = (content: string) => ({ messages: [{ role: "system" as const, content }] });
+const dev = trace("specialist", { agentId: "dev-agent" });
+const renderer = trace("specialist", { agentId: "agent-renderer" });
+
+test("each paid role is told by its trace and, where one trace does two jobs, by its prompt's marker", () => {
   assert.equal(paidRole(trace("decision")), "orchestrator");
   assert.equal(paidRole(trace("specialist", { agentId: "research-agent" })), "research", "search rounds and synthesis alike");
-  for (const free of [trace("memory"), trace("synthesis"), trace("specialist", { agentId: "dev-agent" }),
-    trace("specialist", { agentId: "ui-renderer" }), trace("memory", { agentId: "research-agent" }),
-    trace("decision", { agentId: "dev-agent" }), undefined]) assert.equal(paidRole(free), undefined, JSON.stringify(free));
+  assert.equal(paidRole(trace("memory"), opening("VOID_MEMORY. …")), "memory");
+  assert.equal(paidRole(trace("synthesis"), opening("VOID_SUMMARY. …")), "summary");
+  assert.equal(paidRole(dev, opening("You are a software development specialist.")), "dev");
+  assert.equal(paidRole(dev, opening("VOID_UI_AUTHOR. …")), "author");
+  assert.equal(paidRole(renderer, opening("VOID_UI_DESIGN. …")), "renderer");
+  for (const [free, prompt] of [[trace("synthesis"), "VOID_SYNTHESIS. …"], [renderer, "VOID_UI_REVIEW. …"],
+    [trace("specialist", { agentId: "ui-renderer" }), "VOID_UI_DESIGN. …"], [trace("memory", { agentId: "research-agent" }), ""],
+    [trace("decision", { agentId: "dev-agent" }), ""], [undefined, "VOID_SUMMARY. …"]] as const) {
+    assert.equal(paidRole(free, opening(prompt)), undefined, JSON.stringify([free, prompt]));
+  }
 });
 
-test("the chosen defaults: GPT-6 Luna on the orchestrator, DeepSeek V4.1 Flash on the research, both allowlisted", () => {
-  assert.deepEqual(paidModelConfig({})?.models, { orchestrator: "openai/gpt-6-luna", research: "deepseek/deepseek-v4.1-flash" });
-  assert.deepEqual(paidModelConfig({ VOID_PAID_MODELS: "openai/gpt-6-luna", VOID_PAID_RESEARCH_MODEL: "openai/gpt-6-luna" })?.models,
-    { orchestrator: "openai/gpt-6-luna", research: "openai/gpt-6-luna" });
+/** A routing provider over a recording one, with a budget that always answers the same way. */
+function routed(allowed: boolean, fail = false) {
+  const requests: ModelRequest[] = [];
+  const asked: ({ silent?: boolean } | undefined)[] = [];
+  const inner = { id: "openrouter", async generate(request: ModelRequest) {
+    requests.push(request);
+    if (fail && request.paid) throw new Error("upstream");
+    return { content: "ok", model: request.model };
+  } };
+  const budget = { allow: async (options?: { silent?: boolean }) => { asked.push(options);
+    return allowed ? { allowed: true } : { allowed: false, reason: "session", renewsAt: 0 }; } };
+  const provider = new PaidRoutingProvider(inner, budget as never, paidModelConfig({})!);
+  const run = (at: GenerationTrace, prompt: string, model: string) => withGenerationTrace(at, () =>
+    provider.generate({ model, maxOutputTokens: 300, ...opening(prompt) }));
+  return { requests, asked, run };
+}
+
+test("a support role runs on Luna with its own reasoning, never takes the quota notice, and falls back to the free route", async () => {
+  const { requests, asked, run } = routed(true, true);
+  await run(trace("memory"), "VOID_MEMORY. …", freeModelIds.ultra);
+  await run(dev, "You are a software development specialist.", freeModelIds.particle);
+  assert.deepEqual(requests.map(({ model, reasoning, paid: isPaid }) => [model, reasoning, isPaid?.role]), [
+    ["openai/gpt-6-luna", { effort: "none" }, "memory"], [freeModelIds.ultra, undefined, undefined],
+    ["openai/gpt-6-luna", { effort: "low" }, "dev"], [freeModelIds.particle, undefined, undefined],
+  ]);
+  assert.deepEqual(asked, [{ silent: true }, { silent: true }]);
+});
+
+test("the component author falls back to Super VL, with or without quota; a route the user changed is kept", async () => {
+  for (const [allowed, fail] of [[true, true], [false, false]] as const) {
+    const { requests, run } = routed(allowed, fail);
+    await run(dev, "VOID_UI_AUTHOR. …", freeModelIds.particle);
+    assert.equal(requests.at(-1)?.model, freeModelIds.superVl);
+    await run(dev, "VOID_UI_AUTHOR. …", freeModelIds.dots);
+    assert.equal(requests.at(-1)?.model, freeModelIds.dots);
+  }
+});
+
+test("a silent budget check leaves the once-per-window notice for the turn the user is waiting on", async () => {
+  const budget = new PaidBudget({ filename: join(tempDirectory("void-silent-"), "b.sqlite"),
+    readKey: async () => ({ limit: 10, remaining: 0, reset: "monthly" }) });
+  try {
+    const first = await budget.allow({ silent: true });
+    assert.equal(first.allowed, false);
+    assert.equal("notice" in first, false);
+    const told = await budget.allow();
+    assert.equal(told.allowed === false && !!told.notice, true);
+  } finally { budget.close(); }
+});
+
+test("the chosen defaults: DeepSeek V4.1 Flash on the research, GPT-6 Luna on every other paid role, both allowlisted", () => {
+  const luna = "openai/gpt-6-luna";
+  const support = { memory: luna, summary: luna, dev: luna, renderer: luna, author: luna };
+  assert.deepEqual(paidModelConfig({})?.models, { orchestrator: luna, research: "deepseek/deepseek-v4.1-flash", ...support });
+  assert.deepEqual(paidModelConfig({ VOID_PAID_MODELS: luna, VOID_PAID_RESEARCH_MODEL: luna })?.models,
+    { orchestrator: luna, research: luna, ...support });
+  const narrow = "deepseek/deepseek-v4.1-flash";
+  assert.deepEqual(paidModelConfig({ VOID_PAID_MODELS: narrow, VOID_PAID_ORCHESTRATOR_MODEL: narrow, VOID_PAID_MEMORY_MODEL: narrow })?.models,
+    { orchestrator: narrow, research: narrow, memory: narrow }, "a narrowed-away default leaves its role free");
+  assert.equal(paidModelConfig({ VOID_PAID_DEV_MODEL: "off" })?.models.dev, undefined);
+  assert.throws(() => paidModelConfig({ VOID_PAID_AUTHOR_MODEL: "vendor/expensive" }), /allowlist/);
   assert.equal(paidModelConfig({ VOID_PAID: "off" }), undefined);
 });
 
@@ -168,7 +237,20 @@ test("LIVE: a paid call that fails is answered by the free route", async (t) => 
   assert.ok(calls.some(({ model, tools }) => tools && model === freeModelIds.ultra), "then the free conversation model");
 });
 
-test("no paid call outside a turn: without a trace, or as the memory agent, nothing is paid", async () => {
-  assert.equal(paidRole(undefined), undefined);
-  assert.equal(await withGenerationTrace(trace("memory"), async () => paidRole(trace("memory"))), undefined);
+test("LIVE: the memory agent and the session summary are paid and recorded under their own roles", async (t) => {
+  const both = { ...config(), models: { orchestrator: paid, memory: "vendor/memory", summary: "vendor/summary" } };
+  const { runtime, calls } = liveRuntime(t, both, { limit: 10, remaining: 10, reset: "monthly" });
+  // No turnId: the agent records the turn itself (with one, the API layer opens it first).
+  const say = async (sessionId: string, message: string) => {
+    await runtime.main.run({ sessionId, message, context: { executionId: sessionId, signal: new AbortController().signal,
+      permissions: runtime.permissions, budgetLimit: 0, metadata: {} } }, () => {});
+    await runtime.main.settled();
+  };
+  await say("first", "eu trabalho na Florarte");
+  assert.ok(calls.some(({ model, paid: isPaid }) => model === "vendor/memory" && isPaid), JSON.stringify(calls));
+  // A new session summarizes the previous one before its first answer.
+  await say("next", "oi");
+  assert.ok(calls.some(({ model, paid: isPaid }) => model === "vendor/summary" && isPaid), JSON.stringify(calls));
+  const roles = (await runtime.refreshProviderDashboard()).paid?.perRole;
+  assert.ok(roles?.memory && roles.summary, JSON.stringify(roles));
 });

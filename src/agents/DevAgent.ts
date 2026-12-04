@@ -37,7 +37,7 @@ export class DevAgent implements ExecutableAgent {
   readonly definition: AgentDefinition = {
     id: "dev-agent",
     name: "Dev Agent",
-    model: { configKey: "DEV", fallback: freeModelIds.north },
+    model: { configKey: "DEV", fallback: freeModelIds.particle },
     description: "Software development, code review, and debugging specialist",
     capabilities: ["code-analysis", "debugging", "testing", "code-review", "software-architecture"],
   };

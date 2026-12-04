@@ -33,7 +33,7 @@ type AgentRouteDefinition = { id: string; model?: { configKey: string; fallback:
 
 // Defaults for standalone callers that do not supply a channel registry.
 const standaloneAgents = [
-  { id: "dev-agent", model: { configKey: "DEV", fallback: freeModelIds.north } },
+  { id: "dev-agent", model: { configKey: "DEV", fallback: freeModelIds.particle } },
   { id: "research-agent", model: { configKey: "RESEARCH", fallback: researchModel } },
 ];
 

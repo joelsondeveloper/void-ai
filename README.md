@@ -26,7 +26,7 @@ Para o modo **LIVE**, copie `.env.example` para `.env`, preencha ao menos `OPENR
 npm.cmd run dev:web:live
 ```
 
-No LIVE, a conversa e a pesquisa usam modelos pagos econômicos dentro de cotas em dólar; `VOID_PAID=off` mantém tudo em modelos gratuitos.
+No LIVE, a conversa, a pesquisa, a memória, o resumo de sessão, o especialista dev e a criação de interfaces usam modelos pagos econômicos dentro de cotas em dólar, com um modelo gratuito de reserva ([medições](docs/model-roles-eval.md)); `VOID_PAID=off` mantém tudo em modelos gratuitos.
 
 Build de produção local: `npm.cmd run build:web` e depois `npm.cmd run start:web` (ou `start:web:live`). No terminal, sem navegador: `npm.cmd run chat:void` (MOCK) ou `chat:void:live`.
 

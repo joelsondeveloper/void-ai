@@ -41,7 +41,7 @@ export interface PaidBudgetOptions {
   timeZone?: string;
 }
 
-export type PaidRole = "orchestrator" | "research";
+export type PaidRole = "orchestrator" | "research" | "memory" | "summary" | "dev" | "renderer" | "author";
 
 export interface WindowStatus {
   startedAt: number;
@@ -203,13 +203,17 @@ export class PaidBudget {
     return new Date(at).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", ...(this.options.timeZone ? { timeZone: this.options.timeZone } : {}) });
   }
 
-  /** Whether the next call may use a paid model. Opens the windows on the first paid call after they expired. */
-  async allow(): Promise<PaidDecision> {
+  /**
+   * Whether the next call may use a paid model. Opens the windows on the first paid call after they expired. A
+   * `silent` caller (a role the user is not waiting on) never takes the once-per-window notice: a capture that runs
+   * after the reply has no turn left to show it in.
+   */
+  async allow(options: { silent?: boolean } = {}): Promise<PaidDecision> {
     const at = this.now();
     const { week, session, month } = await this.windows(true);
     const deny = (reason: "session" | "week" | "credit", renewsAt: number, row: WindowRow | undefined, notice: string): PaidDecision => {
       // Told once per window: the flag lives with the window, so a new window (or a recharge) tells again.
-      if (row && !row.notified) {
+      if (row && !row.notified && !options.silent) {
         this.db.prepare("UPDATE paid_windows SET notified = 1 WHERE kind = ?").run(row.kind);
         return { allowed: false, reason, renewsAt, notice };
       }
