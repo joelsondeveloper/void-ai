@@ -90,6 +90,23 @@ class Stop extends Error {}
 const free = (model: string) => model.endsWith(":free");
 let lastFree = 0;
 
+/** Scores cached replies again with the current checks, without calling anything (VOID_EVAL_RESCORE=1; one-call roles). */
+async function rescore(): Promise<void> {
+  for (const outcome of Object.values(cache.outcomes)) {
+    // A component is rescored only when the run ended with one that compiled; the last reply is that one.
+    const compiled = outcome.role === "author" && (outcome.score === 1 || /^(faltou|API fora)/.test(outcome.note));
+    if (!(compiled || ["summary", "dev", "judge"].includes(outcome.role)) || !outcome.reply) continue;
+    const reply = compiled ? outcome.reply.split("
+---
+").at(-1)! : outcome.reply;
+    const replies: string[] = [];
+    const router = new ModelRouter([{ id: "openrouter", async generate() { replies.push(reply); return { content: reply, model: outcome.model }; } }]);
+    const index = ids[outcome.role].findIndex(({ id }) => id === outcome.id);
+    Object.assign(outcome, await runners[outcome.role](index, { model: outcome.model }, router, replies));
+  }
+  save();
+}
+
 /** One candidate behind the router. Free calls are paced and retried; every attempt is recorded. */
 function candidateRouter(candidate: Candidate, calls: Call[], replies: string[]): ModelRouter {
   const provider: ModelProvider = { id: "openrouter", async generate(original: ModelRequest): Promise<ModelResponse> {
@@ -205,9 +222,11 @@ const runners: Record<Role, Run> = {
       messages: [{ role: "system", content: summaryPrompt }, { role: "user", content: transcript }], signal: AbortSignal.timeout(30_000) });
     const text = replies.at(-1)!.trim();
     const sentences = text.split(/(?<=[.!?])\s+(?=\p{Lu})/u).length;
-    const known = transcript.toLowerCase();
+    // "12 mil" in the conversation and "12.000" in the summary are the same number.
+    const known = transcript.toLowerCase().replace(/(\d+) mil\b/g, "$1 mil $1000");
+    const plain = text.replace(/(\d)\.(?=\d{3}\b)/g, "$1");
     // Anti-invention: every number, and every capitalized word inside a sentence, must come from the conversation.
-    const invented = [...new Set([...(text.match(/\d+/g) ?? []),
+    const invented = [...new Set([...(plain.match(/\d+/g) ?? []),
       ...[...text.matchAll(/(?<=[\p{Ll},;] )\p{Lu}[\p{L}]{2,}/gu)].map(([word]) => word)])]
       .filter((word) => !known.includes(word.toLowerCase()) && !/^(void|usuário|português|brasil)/i.test(word));
     return verdict([
@@ -268,7 +287,7 @@ const runners: Record<Role, Run> = {
       const { category, code, message } = describeFailure(error);
       return { score: 0, note: [category, code, message].filter(Boolean).join(":").slice(0, 200) };
     }
-    const forbidden = draft.source.match(/\b(window\.|document\.|localStorage|sessionStorage|fetch\(|XMLHttpRequest|useRef\b)/g);
+    const forbidden = draft.source.match(/\b(window\.|document\.|localStorage|sessionStorage|fetch\(|XMLHttpRequest)|\bref=\{/g);
     return verdict([...missing(draft.source, item.needs).map((pattern) => "faltou " + pattern),
       forbidden !== null && "API fora da prévia: " + [...new Set(forbidden)].join(", ")]);
   },
@@ -323,6 +342,7 @@ const ids: Record<Role, { id: string }[]> = { memory: memoryCases, summary: summ
   author: authorCases, judge: judgeCases };
 const initialFree = await freeRemaining();
 console.log(`requisições free restantes hoje: ${initialFree}; gasto acumulado: US$ ${cache.spentUsd.toFixed(5)}`);
+if (process.env.VOID_EVAL_RESCORE === "1") await rescore();
 try {
   for (const role of roles) {
     for (const candidate of candidates[role]) {
