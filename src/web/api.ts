@@ -4,6 +4,7 @@ import type { Readable } from "node:stream";
 import type { MainMessageSink } from "../agents/MainAgent.js";
 import { isMemoryId, memoryLimits } from "../conversation/MemoryStore.js";
 import { isNoteId } from "../research/ResearchVault.js";
+import { isTone } from "../conversation/tone.js";
 import type { ExecutionCheckpoint } from "../governance/checkpoint.js";
 import { positiveInteger, safetyCaps, validateLimits } from "../governance/effort.js";
 import { failureCategories, isOutputLimit, type ExecutionFailure, type FailureCategory } from "../types/failure.js";
@@ -258,6 +259,7 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
       const introduction = asString(row.introduction);
       return [{ id, request, response, executionId, failure, model: asString(row.model),
         ...(row.ui === 1 ? { ui: true as const } : {}),
+        ...(isTone(row.tone) ? { tone: row.tone } : {}),
         ...(introduction ? { introduction } : {}),
         ...(isFailureDetail(detail) ? { failureDetail: detail } : {}) }];
     });
@@ -339,7 +341,7 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
           ...(message.type === "progress" && message.stepId ? { stepId: message.stepId } : {}),
           ...(message.type === "progress" && message.chatText ? { chatText: message.chatText } : {}),
           // Memory changes show up in the chat, under the turn that made them.
-          ...(message.type === "memory" ? { chatText: message.text } : {}) });
+          ...(message.type === "memory" || message.type === "quota" ? { chatText: message.text } : {}) });
       }
       notify(sessionId);
     };

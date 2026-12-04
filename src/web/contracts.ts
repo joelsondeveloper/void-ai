@@ -22,12 +22,14 @@ export interface Turn {
   model: string | null;
   /** The research note this turn created or used; the reply's sources line opens it. */
   research?: string;
+  /** The tone the model chose for the reply (neutro, calmo, animado, serio). The interface uses it; never shown. */
+  tone?: import("../conversation/tone.js").Tone;
 }
 export interface Notice {
   id: string;
   turnId: string;
   at: string;
-  type: "initial" | "progress" | "approval_required" | "action" | "generation_warning" | "memory";
+  type: "initial" | "progress" | "approval_required" | "action" | "generation_warning" | "memory" | "quota";
   text: string;
   executionId?: string;
   stepId?: string;

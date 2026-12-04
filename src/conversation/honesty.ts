@@ -46,6 +46,26 @@ export const claimsListeningStop = (reply: string) => sentences(reply).some((sen
 export const claimsInterfaceChange = (reply: string) =>
   sentences(reply).some((sentence) => claims(interfaceVerb, sentence) && interfaceNoun.test(sentence));
 
+// "Pronto.", "Feito!", "Claro, ": acknowledgements that carry no content of their own.
+const acknowledgement = new RegExp("^(?:(?:pronto|feito|ok|okay|certo|claro|beleza|combinado|perfeito|tudo certo|aqui est[áa]|prontinho|t[áa] na m[ãa]o)" +
+  "(?:[,!.…]+\\s*|\\s+|$))+", "iu");
+const normalized = (text: string) => text.toLocaleLowerCase("pt-BR").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/**
+ * True when the reply only confirms the interface actions of the turn: every sentence is an acknowledgement, an
+ * interface claim ("Abri o workspace.") or one of the host's confirmations ("Modo Workspace ativado."). Anything
+ * else (the time, an answer, a question) makes it a conversation turn, shown and spoken.
+ */
+export function onlyConfirmsInterface(reply: string, confirmations: readonly string[]): boolean {
+  const known = new Set(confirmations.map(normalized));
+  return sentences(reply.trim()).every((sentence) => {
+    const rest = sentence.replace(acknowledgement, "").trim();
+    const words = normalized(rest);
+    // A claim with more in the same sentence ("Abri o workspace e são 14h32.") is content: short and without numbers only.
+    return !words || known.has(words) || (claimsInterfaceChange(rest) && !/\p{N}/u.test(words) && words.split(" ").length <= 8);
+  });
+}
+
 // "Pesquisei", "busquei na web", "segundo a minha pesquisa": claims that the web was consulted in this turn. Phrases
 // about "as fontes" or "a página" are left out on purpose: the user may have pasted them into the message.
 const researchClaim = new RegExp(start + "(?:pesquisei|pesquisamos|fiz (?:uma|a) (?:pesquisa|busca)|" +

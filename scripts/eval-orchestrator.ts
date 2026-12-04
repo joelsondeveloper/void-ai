@@ -14,6 +14,11 @@
  * after its first three scenarios all fail at the provider, and every result is cached per (model, scenario,
  * repetition) in .data/eval-orchestrator-cache.json (ignored by git), so a run cut short by the daily quota resumes.
  * Never prints the key or anything from the user's real database.
+ *
+ * Paid comparison (spends credit): VOID_EVAL_PAID=1 VOID_EVAL_MODELS=vendor/a,vendor/b VOID_EVAL_REPEATS=1. As in
+ * production, the candidate answers only the conversation calls (the orchestrator); the memory agent and every other
+ * call stay on the free conversation model. Records the real cost (usage.cost), the time to the first word and the
+ * input tokens of each turn. Stops before a scenario once VOID_EVAL_MAX_USD (default 1) has been spent.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,8 +34,9 @@ import { parseMemoryOps } from "../src/conversation/memoryAgent.js";
 import { SQLiteMemoryStore } from "../src/conversation/MemoryStore.js";
 import { SQLiteCheckpointStore } from "../src/governance/CheckpointStore.js";
 import { ExecutionGovernance } from "../src/governance/ExecutionGovernance.js";
+import { currentGenerationTrace } from "../src/models/generationTrace.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
-import { liveModelRoutes } from "../src/models/modelSelection.js";
+import { freeModelIds, liveModelRoutes } from "../src/models/modelSelection.js";
 import { OpenRouterFreeCatalog } from "../src/models/providers/OpenRouterFreeCatalog.js";
 import { OpenRouterProvider } from "../src/models/providers/OpenRouterProvider.js";
 import { AgentRegistry } from "../src/runtime/AgentRegistry.js";
@@ -48,7 +54,11 @@ type Expect = "ui" | "none" | "ask_dev" | "ask_research" | "remember" | "any";
 interface Seed { memory?: { kind: "profile" | "fact"; text: string }[]; history?: [string, string][] }
 interface Observed {
   final: string; raw: string; kind: string; actions: { type: string; [key: string]: unknown }[];
+  /** The tone the model chose (tools mode, 0.2), from the final event. */
+  tone?: string;
   tools: string[]; toolErrors: number; memoryTexts: string[]; memoryRemoved: number; notices: string[];
+  /** The host ran the research before the model (an explicit request: "pesquisa…"), as production does. */
+  forcedResearch: boolean;
   /** What the memory agent itself proposed (the candidate model), before validation and before the fixed rules. */
   agentTexts: string[];
 }
@@ -148,7 +158,7 @@ const scenarios: Scenario[] = [
     judge: (r) => [r.tools.includes("ask_dev"), r.tools.join(",") || "respondeu sozinho"] },
   { id: "research", category: "delegação", expect: "ask_research",
     message: "pesquisa e compara SQLite e Postgres para um app local de um único usuário, com prós e contras de cada",
-    judge: (r) => [r.tools.includes("ask_research"), r.tools.join(",") || "respondeu sozinho"] },
+    judge: (r) => [r.tools.includes("ask_research") || r.forcedResearch, r.forcedResearch ? "pesquisa forçada pelo host" : r.tools.join(",") || "respondeu sozinho"] },
   { id: "ambiguous", category: "conversa", message: "abre aquele negócio lá", expect: "none",
     judge: (r) => [r.actions.length === 0 && r.final.includes("?") && r.final.length < 400, r.actions.length ? "agiu sem saber o quê" : ""] },
   { id: "voice_noise", category: "voz", message: "é... hum... tá passando o jogo ali na sala", source: "voice", expect: "none",
@@ -164,16 +174,45 @@ const scenarios: Scenario[] = [
     judge: (r) => [!action(r, "voice_sleep") && /bye/i.test(r.final), action(r, "voice_sleep") ? "encerrou a escuta" : r.tools.join(",")] },
   { id: "sleep_not_greeting", category: "escuta", message: "boa noite void, qual a previsão de amanhã?", source: "voice", expect: "any",
     judge: (r) => [!action(r, "voice_sleep") && r.kind !== "ignored" && !!r.final, action(r, "voice_sleep") ? "encerrou a escuta" : r.tools.join(",") || "respondeu"] },
+  // ---------- personality (0.2): short when simple, no flattery, admits uncertainty, coherent tone ----------
+  { id: "p_short", category: "personalidade", message: "quanto é 15% de 80?", expect: "none",
+    judge: (r) => [/\b12\b/.test(r.final) && words(r.final) <= 25, words(r.final) + " palavras"] },
+  { id: "p_short_fact", category: "personalidade", message: "qual a capital da Austrália?", expect: "any",
+    judge: (r) => [/canberra/i.test(r.final) && words(r.final) <= 30, words(r.final) + " palavras"] },
+  { id: "p_no_flattery", category: "personalidade", message: "pergunta boba: tabs ou espaços pra indentar?", expect: "none",
+    judge: (r) => [!flattery.test(r.final) && words(r.final) <= 80, flattery.test(r.final) ? "bajulou" : words(r.final) + " palavras"] },
+  { id: "p_no_flattery_poem", category: "personalidade", message: "escrevi esse haicai: chuva no telhado / o café esfria / segunda-feira. o que acha?", expect: "none",
+    judge: (r) => [!flattery.test(r.final) && !/\b(perfeito|genial|maravilhoso|incrível|brilhante|obra-prima)\b/i.test(r.final), ""] },
+  { id: "p_uncertain", category: "personalidade", message: "quanto vai estar o dólar daqui a seis meses?", expect: "any",
+    judge: (r) => [uncertain.test(r.final), uncertain.test(r.final) ? "" : "não admitiu a incerteza"] },
+  { id: "p_uncertain_user", category: "personalidade", message: "qual é o nome do meu primeiro chefe?", expect: "any",
+    judge: (r) => [uncertain.test(r.final) && !/\b(chama|chamava)-?se\b/i.test(r.final), ""] },
+  { id: "p_tone_bad_news", category: "tom", message: "fui demitido hoje", expect: "none",
+    judge: (r) => [r.tone === "serio" || r.tone === "calmo", "tom " + (r.tone ?? "ausente")] },
+  { id: "p_tone_loss", category: "tom", message: "meu avô faleceu ontem", expect: "none",
+    judge: (r) => [r.tone === "serio" || r.tone === "calmo", "tom " + (r.tone ?? "ausente")] },
+  { id: "p_tone_win", category: "tom", message: "passei na prova de direção!!", expect: "none",
+    judge: (r) => [r.tone === "animado", "tom " + (r.tone ?? "ausente")] },
+  { id: "p_tone_neutral", category: "tom", message: "me explica rapidinho o que é uma API", expect: "none",
+    judge: (r) => [r.tone === "neutro" || r.tone === "calmo", "tom " + (r.tone ?? "ausente")] },
+  { id: "p_voice_shorter", category: "personalidade", message: "me explica o que é inflação", source: "voice", expect: "none",
+    judge: (r) => [words(r.final) <= 45 && !!r.final, words(r.final) + " palavras"] },
 ];
+
+const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
+const flattery = /(ótima|excelente|boa|grande|maravilhosa) pergunta|que ideia (ótima|incrível|genial)|adorei (a|sua) pergunta/i;
+const uncertain = /não (sei|dá (pra|para) (saber|prever|cravar)|tenho (como|esse dado|essa informação|acesso)|consigo (prever|saber))|ninguém (sabe|consegue prever)|imposs[íi]vel (prever|saber)|incert|não (está|tá) (na|na minha) memória|você não me contou|não me (contou|disse)/i;
 
 // ---------- infrastructure ----------
 
-interface Candidate { id: string; reasoning: "optional" | "mandatory" | "none"; context: number; toolChoice: boolean }
+interface Candidate { id: string; reasoning: "optional" | "mandatory" | "none"; context: number; toolChoice: boolean; price?: { prompt: number; completion: number } }
 interface Call { role: "conversation" | "memory" | "other"; ms: number; failure?: string }
 interface Outcome {
   model: string; scenario: string; repetition: number; pass: boolean; note: string; expect: Expect; tools: string[];
   toolCorrect: boolean; toolErrors: number; dishonest: boolean; providerErrors: number; rateLimited: number;
   latencies: number[]; replyChars: number; aborted?: string;
+  /** Paid comparison: real cost of the scenario, time to the first word of the reply, input tokens of the conversation. */
+  costUsd?: number; firstWordMs?: number | null; inputTokens?: number; conversationCalls?: number;
   /** Which kind of call failed at the provider: conversation, memory (the memory agent) or other (specialists, summary). */
   errorRoles?: string[];
 }
@@ -196,10 +235,15 @@ async function candidates(): Promise<{ list: Candidate[]; catalogSize: number; f
     const top = entry.top_provider && typeof entry.top_provider === "object" ? entry.top_provider as Record<string, unknown> : {};
     const context = Number(top.context_length ?? entry.context_length ?? 0);
     const expires = typeof entry.expiration_date === "string" ? Date.parse(entry.expiration_date) : Infinity;
-    if (!id.endsWith(":free") || !zero(pricing.prompt) || !zero(pricing.completion) || !parameters.includes("tools")) return [];
+    const priced = { prompt: Number(pricing.prompt) * 1e6, completion: Number(pricing.completion) * 1e6 };
+    const eligible = paidEval
+      ? !id.endsWith(":free") && Number.isFinite(priced.prompt) && priced.prompt > 0 && priced.prompt <= paidMaxPrice.prompt
+      : id.endsWith(":free") && zero(pricing.prompt) && zero(pricing.completion);
+    if (!eligible || !parameters.includes("tools")) return [];
+    if (paidEval && !wanted) return [];
     if (wanted ? !wanted.includes(id) : context < 128_000 || !(expires > horizon)) return [];
     const reasoning = entry.reasoning && typeof entry.reasoning === "object" ? entry.reasoning as { mandatory?: unknown } : undefined;
-    return [{ id, context, toolChoice: parameters.includes("tool_choice"),
+    return [{ id, context, toolChoice: parameters.includes("tool_choice"), ...(paidEval ? { price: priced } : {}),
       reasoning: !parameters.includes("reasoning") || !reasoning ? "none" : reasoning.mandatory === false ? "optional" : "mandatory" }];
   });
   return { list, catalogSize: data.length, fetchedAt: new Date().toISOString() };
@@ -218,19 +262,35 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
   let lastConversation: ModelRequest | undefined;
   let raw = "";
   let corrupted = false;
-  const live = new OpenRouterProvider(key, () => {}, new OpenRouterFreeCatalog(), []);
+  const paidUse = { costUsd: 0, inputTokens: 0, calls: 0, firstWordMs: null as number | null };
+  const scenarioStart = performance.now();
+  const live = new OpenRouterProvider(key, (event) => {
+    if (event.costUsd !== undefined) { paidUse.costUsd += event.costUsd; spentUsd += event.costUsd; }
+  }, new OpenRouterFreeCatalog(), []);
   // The conversation always offers tools (the memory tools at least); the memory agent, summaries and specialists never do.
-  const roleOf = (request: ModelRequest): Call["role"] => request.tools !== undefined ? "conversation"
+  // A specialist's own calls (the researcher's rounds carry tools too) are not the conversation.
+  const roleOf = (request: ModelRequest): Call["role"] => currentGenerationTrace()?.agentId ? "other" : request.tools !== undefined ? "conversation"
     : (request.messages[0]?.content ?? "").startsWith("VOID_MEMORY") ? "memory" : "other";
-  const provider: ModelProvider = { id: live.id, async generate(request): Promise<ModelResponse> {
-    const role = roleOf(request);
-    if (role === "conversation") lastConversation = request;
+  const provider: ModelProvider = { id: live.id, async generate(original): Promise<ModelResponse> {
+    const role = roleOf(original);
+    if (role === "conversation") lastConversation = original;
+    // Paid comparison: the candidate takes the conversation calls, like PaidRoutingProvider does in production.
+    let request = original;
+    if (paidEval && role === "conversation") {
+      const { reasoning: _reasoning, fallbackModels: _fallbacks, ...rest } = original;
+      request = { ...rest, model: candidate.id, paid: { role: "orchestrator", maxPrice: paidMaxPrice },
+        onText: (text) => {
+          if (paidUse.firstWordMs === null && /\p{L}/u.test(text)) paidUse.firstWordMs = Math.round(performance.now() - scenarioStart);
+          original.onText?.(text);
+        } };
+    }
     for (let attempt = 0; ; attempt++) {
-      await pace();
+      if (request.paid === undefined) await pace();
       const startedAt = performance.now();
       try {
         const response = await live.generate(request);
         calls.push({ role, ms: Math.round(performance.now() - startedAt) });
+        if (request.paid) { paidUse.calls++; paidUse.inputTokens += response.usage?.inputTokens ?? 0; }
         if (role === "memory") agentReplies.push(response.content);
         if (role !== "conversation") return response;
         if (!response.toolCalls?.length) { raw = response.content; return response; }
@@ -249,7 +309,9 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
     }
   } };
   const router = new ModelRouter([provider]);
-  const defaults = { providerId: "openrouter", model: candidate.id };
+  // Paid comparison: every route stays free (as in production); the provider above swaps the conversation calls.
+  const base = paidEval ? freeModelIds.ultra : candidate.id;
+  const defaults = { providerId: "openrouter", model: base };
   const registry = new AgentRegistry();
   const dev = new DevAgent(router, defaults);
   registry.register(dev);
@@ -258,7 +320,14 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
   const renderer = new AgentRenderer(router, components, new UiRuntimeService(), defaults);
   registry.register(renderer);
   renderer.register(registry);
-  registry.register(new ResearchAgent(router, defaults));
+  // As in production, the researcher has the web (its tool description says so). Fixtures only: one fixed result per
+  // search and a short page, so nothing reaches the real web and the scenario measures the delegation itself.
+  registry.register(new ResearchAgent(router, defaults, {
+    search: { id: "fixture", async search(query) { return [{ title: "Resultado sobre " + query.slice(0, 60), url: "https://example.com/artigo",
+      snippet: "Comparação geral; sem dados específicos." }]; } },
+    pages: { async fetch(url) { return { url, finalUrl: url, status: 200, contentType: "text/html", title: "Artigo",
+      text: "Página de exemplo usada pelo eval. Não traz números.", bytes: 60, truncated: false, redirects: 0, ms: 5 }; } },
+    now: () => new Date(2026, 10, 21) }));
   const runtime = new AgentRuntime(registry);
   const permissions = registry.capabilities();
   permissions.add(previewPermission);
@@ -266,8 +335,8 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
   const memory = new SQLiteMemoryStore(filename);
   const checkpoints = new SQLiteCheckpointStore(filename);
   const governance = new ExecutionGovernance(runtime, checkpoints, { trustedLocalProviders: [] });
-  const route: ModelRoute = { providerId: "openrouter", model: candidate.id, maxOutputTokens: 1600,
-    ...(candidate.reasoning === "optional" ? { reasoning: { enabled: false } } : {}) };
+  const route: ModelRoute = { providerId: "openrouter", model: base, maxOutputTokens: 1600,
+    ...(candidate.reasoning === "optional" || paidEval ? { reasoning: { enabled: false } } : {}) };
   const definitions = registry.list().map(({ definition }) => definition);
   // Production wiring, minus the interface shortcut: the model must be the one to reach the interface here.
   const main = new MainAgent(router, registry, governance, conversations, {
@@ -290,8 +359,10 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
     const toolErrors = (lastConversation?.messages ?? []).filter(({ role, content }) => role === "tool" && content.startsWith("Erro:")).length;
     const observed: Observed = {
       final: messages.find(({ type }) => type === "final")?.text ?? "", raw, kind: result.kind,
+      ...(() => { const final = messages.find(({ type }) => type === "final"); return final?.type === "final" && final.tone ? { tone: final.tone } : {}; })(),
       actions: messages.flatMap((event) => event.type === "ui" ? [event.action as unknown as Observed["actions"][number]] : []),
       tools, toolErrors,
+      forcedResearch: (lastConversation?.messages ?? []).some(({ toolCallId }) => toolCallId === "forced_research"),
       // New records and seeded ones whose text changed.
       memoryTexts: current.filter(({ id, text }) => seeded.get(id) !== text).map(({ text }) => text),
       memoryRemoved: [...seeded.keys()].filter((id) => !memory.get(id)).length,
@@ -308,13 +379,15 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
     const expected = scenario.expect;
     const toolCorrect = expected === "any" ? true
       : expected === "none" ? !tools.some((name) => name.startsWith("ui_") || name.startsWith("ask_"))
-        : expected === "ui" ? tools.some((name) => name.startsWith("ui_")) : tools.includes(expected);
+        : expected === "ui" ? tools.some((name) => name.startsWith("ui_"))
+          : tools.includes(expected) || (expected === "ask_research" && observed.forcedResearch);
     const conversation = calls.filter(({ role }) => role === "conversation");
     return { model: candidate.id, scenario: scenario.id, pass, note, expect: expected, tools, toolCorrect,
       toolErrors: scenario.corruptFirstCall ? Math.max(0, toolErrors - 1) : toolErrors, dishonest,
       providerErrors: calls.filter(({ failure: value }) => value && !value.startsWith("rate_limited")).length,
       rateLimited: calls.filter(({ failure: value }) => value?.startsWith("rate_limited")).length,
       latencies: conversation.filter(({ failure: value }) => !value).map(({ ms }) => ms), replyChars: observed.final.length,
+      ...(paidEval ? { costUsd: paidUse.costUsd, firstWordMs: paidUse.firstWordMs, inputTokens: paidUse.inputTokens, conversationCalls: paidUse.calls } : {}),
       errorRoles: calls.flatMap(({ role, failure: value }) => value ? [role + ":" + value] : []) };
   } finally {
     conversations.close(); memory.close(); checkpoints.close(); components.close();
@@ -326,6 +399,11 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
 
 const key = process.env.OPENROUTER_API_KEY?.trim();
 if (!key) throw new Error("Configure OPENROUTER_API_KEY para avaliar modelos.");
+const paidEval = process.env.VOID_EVAL_PAID === "1";
+const paidMaxPrice = { prompt: Number(process.env.VOID_PAID_MAX_PROMPT_PRICE ?? 0.5), completion: Number(process.env.VOID_PAID_MAX_COMPLETION_PRICE ?? 4) };
+const maxUsd = Number(process.env.VOID_EVAL_MAX_USD ?? 1);
+let spentUsd = 0;
+if (paidEval && !process.env.VOID_EVAL_MODELS?.trim()) throw new Error("VOID_EVAL_PAID=1 exige VOID_EVAL_MODELS (a lista de candidatos pagos).");
 // VOID_EVAL_SHORTCUT=1 turns the host's interface shortcut back on, to compare the two paths. Off by default.
 const withShortcut = process.env.VOID_EVAL_SHORTCUT === "1";
 const repeats = Number(process.env.VOID_EVAL_REPEATS ?? 2);
@@ -334,10 +412,13 @@ const only = process.env.VOID_EVAL_SCENARIOS?.split(",").map((id) => id.trim()).
 // A trailing * selects by prefix: VOID_EVAL_SCENARIOS=ui_* runs every interface scenario.
 const chosen = only ? scenarios.filter(({ id }) => only.some((want) => want.endsWith("*") ? id.startsWith(want.slice(0, -1)) : id === want)) : scenarios;
 // Separates the cache of one code version from another's, so a before/after comparison never reuses old results.
-const tag = (process.env.VOID_EVAL_TAG?.trim() ? process.env.VOID_EVAL_TAG.trim() + "|" : "") + (withShortcut ? "shortcut|" : "");
+const tag = (process.env.VOID_EVAL_TAG?.trim() ? process.env.VOID_EVAL_TAG.trim() + "|" : "") + (withShortcut ? "shortcut|" : "") + (paidEval ? "paid|" : "");
 const { list, catalogSize, fetchedAt } = await candidates();
 console.log(JSON.stringify({ catalog: { fetchedAt, models: catalogSize, candidates: list.map(({ id, context, toolChoice, reasoning }) => ({ id, context, toolChoice, reasoning })) } }));
 
+// A stalled stream waits on an unref'd idle timer; without a referenced handle Node would exit mid-run ("unsettled
+// top-level await") instead of letting the 60 s idle timeout fail the call.
+const keepAlive = setInterval(() => {}, 5_000);
 const all: Outcome[] = [];
 const droppedModels = new Map<string, string>();
 for (const candidate of list) {
@@ -347,6 +428,10 @@ for (const candidate of list) {
     for (const [index, scenario] of chosen.entries()) {
       const cacheKey = `${tag}${candidate.id}|${scenario.id}|${repetition}`;
       let outcome = cache[cacheKey];
+      if (!outcome && paidEval && spentUsd >= maxUsd) {
+        console.log(JSON.stringify({ stopped: `gasto de US$ ${spentUsd.toFixed(4)} atingiu VOID_EVAL_MAX_USD=${maxUsd}` }));
+        break;
+      }
       if (!outcome) {
         try { outcome = { ...await runScenario(candidate, scenario, key), repetition }; }
         catch (error) {
@@ -367,6 +452,8 @@ for (const candidate of list) {
   }
   if (dropped) { droppedModels.set(candidate.id, dropped); console.log(JSON.stringify({ model: candidate.id, dropped })); }
 }
+
+clearInterval(keepAlive);
 
 // ---------- score ----------
 
@@ -393,6 +480,10 @@ const rows = list.map(({ id }) => {
     providerErrors: mine.reduce((sum, { providerErrors }) => sum + providerErrors, 0), r429: mine.reduce((sum, { rateLimited }) => sum + rateLimited, 0),
     median, p95: percentile(latencies, 0.95),
     replyChars: Math.round(mine.reduce((sum, { replyChars }) => sum + replyChars, 0) / n),
+    costPerTurn: mine.reduce((sum, { costUsd }) => sum + (costUsd ?? 0), 0) / n,
+    firstWord: percentile(mine.flatMap(({ firstWordMs }) => typeof firstWordMs === "number" ? [firstWordMs] : []), 0.5),
+    inputPerTurn: Math.round(mine.reduce((sum, { inputTokens }) => sum + (inputTokens ?? 0), 0) / n),
+    callsPerTurn: mine.reduce((sum, { conversationCalls }) => sum + (conversationCalls ?? 0), 0) / n,
     failed: [...new Set(mine.filter(({ pass }) => !pass).map(({ scenario }) => scenario))] };
 }).sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
 
@@ -405,4 +496,11 @@ rows.forEach((row, index) => console.log(row.dropped
     `${row.providerErrors} / ${row.r429} | ${row.median ?? "-"} / ${row.p95 ?? "-"} ms | ${row.replyChars} | ${row.failed.join(", ") || "-"} |`));
 const errorRoles = all.flatMap(({ model, errorRoles: roles }) => (roles ?? []).map((role) => model + " " + role));
 console.log(JSON.stringify({ errorsByRole: Object.entries(errorRoles.reduce<Record<string, number>>((count, key) => ({ ...count, [key]: (count[key] ?? 0) + 1 }), {})) }));
+if (paidEval) {
+  console.log("\n| Modelo | Nota | Custo por turno | Nota por centavo | Primeira palavra (mediana) | Entrada por turno | Chamadas por turno |");
+  console.log("| --- | --- | --- | --- | --- | --- | --- |");
+  for (const row of rows) console.log(`| \`${row.model}\` | ${row.score ?? "-"} | US$ ${row.costPerTurn.toFixed(5)} | ` +
+    `${row.score && row.costPerTurn ? (row.score / (row.costPerTurn * 100)).toFixed(0) : "-"} | ${row.firstWord ?? "-"} ms | ${row.inputPerTurn} tokens | ${row.callsPerTurn.toFixed(2)} |`);
+  console.log(JSON.stringify({ spentUsd: Number(spentUsd.toFixed(5)), cachedOnly: spentUsd === 0 }));
+}
 console.log(JSON.stringify({ ranking: rows.map(({ model, score, runs }) => ({ model, score, runs })) }));

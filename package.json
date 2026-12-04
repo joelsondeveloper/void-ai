@@ -1,12 +1,12 @@
 {
   "name": "void-ai",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "**One intelligence. Multiple minds.**",
   "main": "index.js",
   "scripts": {
     "test": "node --unhandled-rejections=strict --import tsx --test \"tests/**/*.test.ts\"",
     "dev": "tsx watch src/index.ts",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node -e \"require('node:fs').cpSync('src/conversation/personality.md', 'dist/conversation/personality.md')\"",
     "typecheck": "tsc -p tsconfig.json",
     "demo:plan": "tsx src/examples/manualPlan.ts",
     "demo:plan:live": "node --env-file-if-exists=.env --import tsx src/examples/manualPlan.ts --live",
@@ -27,7 +27,8 @@
     "start:web": "node --env-file-if-exists=.env --import tsx web/server.mjs",
     "start:web:live": "node --env-file-if-exists=.env --import tsx web/server.mjs --live",
     "test:web:browser": "node --import tsx --test web/browser/*.test.mjs",
-    "lint": "biome lint src tests scripts web/app web/browser web/server.mjs"
+    "lint": "biome lint src tests scripts web/app web/browser web/server.mjs",
+    "eval:personality": "node --env-file-if-exists=.env --import tsx scripts/eval-personality.ts"
   },
   "repository": {
     "type": "git",

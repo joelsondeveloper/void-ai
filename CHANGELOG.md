@@ -1,5 +1,77 @@
 # Changelog
 
+## 0.2.0 — VOID 0.2 (2026-12-04)
+
+### Base
+
+- **Banco no lugar certo.** O servidor web grava em `.data/void-live.sqlite` (ou `void-mock.sqlite`) na raiz do projeto, calculado a partir do próprio código, não da pasta de onde foi iniciado. Na 0.1 o padrão era `web/.data`, relativo à pasta atual: copiar só a `.data` da raiz (que guarda os caches dos evals) deixava o banco para trás, e o servidor criava um novo, vazio. Um banco antigo em `web/.data` é avisado no terminal e nunca migrado. `VOID_WEB_DB` relativo é lido a partir da raiz.
+- **Turno misto aparece e é falado** (item 10 da 0.1). "abre o workspace e me diz que horas são" abre o workspace e responde a hora. Só fica como turno "de interface" (fora da conversa e da fala) a resposta que apenas confirma a ação.
+- O teste de barge-in roda com relógio falso e deixou de ser `todo`.
+- CI no GitHub Actions: `npm ci`, testes, typecheck, typecheck:web, lint e build:web em cada PR e push na main, Node 22.
+
+### Modelos pagos, econômicos
+
+- No servidor web LIVE, **GPT-6 Luna** responde a conversa e **DeepSeek V4.1 Flash** faz a pesquisa inteira. Os dois estão na allowlist (`src/models/paidModels.ts`), e nenhum fallback troca para outro modelo pago. O agente de memória, os resumos de sessão e os outros especialistas continuam nos modelos free.
+- **Cotas em dólar**, com o custo real de cada chamada gravado no banco:
+  - semana móvel de 7 dias, com o saldo da chave dividido pelas semanas até a renovação;
+  - sessão de 5 horas, com 1/6 do que resta da semana (`VOID_SESSION_SHARE`).
+- Saldo e renovação vêm de `GET /api/v1/key`, consultado no máximo a cada 5 minutos. Sem limite na chave, vale o teto `VOID_MONTHLY_CREDIT_USD` (padrão 10). Uma recarga recalcula as cotas na hora.
+- Ao estourar a sessão, a semana ou o crédito, o VOID volta para os modelos free e avisa uma vez, embaixo da resposta. Uma chamada paga que falha é respondida pela rota free.
+- O painel **Uso** mostra a sessão (% usada e quando renova), a semana, o saldo do mês, o custo médio por turno e por papel e os tokens de entrada.
+- Cache de prompt: o system prompt é o prefixo estável de cada turno. Nos modelos Anthropic, ele recebe um marcador explícito de cache.
+- `VOID_PAID=off` desliga tudo. `VOID_PAID_ORCHESTRATOR_MODEL`, `VOID_PAID_RESEARCH_MODEL` e `VOID_PAID_MODELS` escolhem modelos e restringem a allowlist, mas nunca a ampliam.
+- `eval:orchestrator` e `eval:research` ganharam o modo `VOID_EVAL_PAID=1`, que mede custo real, latência até a primeira palavra e tokens de entrada, e para em `VOID_EVAL_MAX_USD`. Os números da escolha estão em `docs/orchestrator-model-eval.md` e `docs/research-model-eval.md`; a comparação custou US$ 0,25.
+
+### Personalidade
+
+A personalidade é montada em camadas, descritas em `docs/personality.md`.
+
+- **Ficha de personagem** em `src/conversation/personality.md`, separada das regras técnicas: calmo, frio e preciso, leal ao usuário, com ironia seca contra o problema e nunca contra a pessoa. Em temas delicados, o teatro some.
+- **Intensidade** com `VOID_PERSONA_INTENSITY`: 1 sóbrio, 2 perceptível (padrão) ou 3 teatral. Só o nível ativo vai para o prompt.
+- **Tom por resposta** (neutro, calmo, animado, sério): o modelo escolhe junto com a resposta, sem chamada extra. O servidor remove o marcador antes de mostrar, gravar e falar, e manda o tom com o turno.
+- **Exemplos por situação:** 12 situações com 5 exemplos cada. O código escolhe 2 ou 3 por turno e os injeta depois do histórico, o que custa de 110 a 165 tokens a mais por turno.
+- **Lembrete** perto do fim do prompt. A partir do turno 6, ou quando uma trava age, ele nomeia o desvio.
+- **Travas sem modelo:**
+  - remove emoji;
+  - usa o nome do usuário no máximo uma vez por conversa;
+  - limita o tamanho a 110 palavras no texto e 45 na voz;
+  - corta exclamações em série;
+  - detecta cópia de exemplo e abertura repetida.
+- **Erro do VOID:** quando dizem que ele errou, ele pergunta qual foi a informação e confere antes de concordar. Na 0.2 em desenvolvimento, ele chegou a inventar um erro.
+- **Delegação:** pedidos de revisão de código chamam o especialista. No eval com o Luna, `code_review` e `research` passaram de 1/2 para 2/2.
+- **Voz:** a sugestão de configuração da ElevenLabs para o personagem está em `docs/voice.md`. A voz não foi trocada.
+- **`npm run eval:personality`:** conversa longa de 20 turnos e 11 cenários, com regras e um juiz free.
+
+### Interface de partículas
+
+- **Modo foco** é uma tela preta com o núcleo de partículas. Ele é a reimplementação em React e canvas 2D do protótipo aprovado (`docs/design/void-particles-prototype.html`), com os mesmos estados, parâmetros e tons.
+- **Os estados seguem o VOID de verdade:** dormindo, ouvindo, pensando, pesquisando, falando e sem conexão. Ao acordar, a poeira se junta no círculo; ao dormir, se desfaz. Os sons curtos de acordar e dormir usam Web Audio e podem ser desligados.
+- **Reação real, sem simulação:**
+  - ouvindo: o nível do microfone, lido do analisador da captura;
+  - falando: o áudio da ElevenLabs, lido do stream do elemento, ou as palavras da voz do sistema.
+  
+  O tom da resposta muda o ritmo e a intensidade. As partículas desviam do mouse.
+- **Configurações:** 2D ou 3D (padrão 2D, com a transição suave do protótipo) e "Sons de acordar e dormir".
+- **Falando sem estourar:** uma voz real fica perto do topo do medidor, e o círculo crescia até a borda. O nível agora é comprimido para a faixa do protótipo, os anéis ficam junto do círculo e o centro tem só um halo fraco.
+- **Foco minimalista:** só a frase atual e uma dica discreta enquanto dorme.
+  - Digitar com a aba em foco ou apertar espaço abre a barra de texto embaixo do círculo. Enter envia, Esc fecha.
+  - O painel de comando (microfone, parar, última resposta) continua a um atalho (Ctrl+K) ou a um botão discreto.
+- **Workspace:** ao abrir, o núcleo encolhe para um orbe no canto, que continua mostrando o estado. Clicar no orbe volta ao foco.
+- **Desempenho e acessibilidade:** a animação pausa com a aba oculta, respeita `prefers-reduced-motion` e limita a densidade de pixels. Os controles são botões reais, com foco visível. No celular, o círculo é menor e a barra fica embaixo.
+- **Prints** dos estados, do workspace, da barra e do celular estão em `docs/design/v0.2/`.
+
+### Próximos passos
+
+- Testar modelos mais sofisticados para a personalidade, com avaliação às cegas e roteamento híbrido: Luna nos turnos práticos e um modelo de personagem em opinião, conselho e conversa.
+- Separar mais os níveis 1, 2 e 3, com exemplos próprios para o 1 e o 3 (hoje o banco é todo do nível 2).
+- Deixar o ego ferido mais firme diante de comparação com outro assistente.
+- Usar um juiz pago no eval de personalidade: o juiz free bate no limite diário.
+- Cenários mais difíceis no `eval:orchestrator`, que saturou entre 95 e 97:
+  - fidelidade de números vindos da pesquisa;
+  - pedido misto de interface e pergunta;
+  - duas pesquisas na mesma conversa;
+  - personalidade.
+
 ## 0.1.0 — VOID protótipo
 
 Primeira versão fechada do VOID: um assistente pessoal em português, com conversa por texto e por voz, memória e pesquisa na web. Roda só com modelos gratuitos do OpenRouter.

@@ -1,22 +1,42 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { RecognitionMock, sleep, until, voiceInputHarness } from "./support/voiceInputHarness.js";
+import { RecognitionMock, voiceInputHarness } from "./support/voiceInputHarness.js";
 
-// Barge-in with the real VoiceInput and real timers: the volume the analyser reads, what the recognizer shows.
+// Barge-in with the real VoiceInput: the volume the analyser reads, what the recognizer shows.
 const recognition = () => RecognitionMock.current as RecognitionMock | null;
 
-// todo (0.1): passes alone (3/3) and with the whole suite in a fresh worktree outside OneDrive (699/0 at b8bd9b1 and at
-// 21ae975), but times out at "second duck" with the whole suite in the main checkout, serial or parallel (3/3). Each
-// file runs in its own process, so no test shares memory with this one; the difference is the machine and the folder,
-// not the code. Suspect: real timers under load. The duck bar follows the adaptive noise gate
-// (max(gate.threshold * 2, 0.025)), and a slow loop keeps the first 0.1 level on long enough for the gate to learn it.
-// To be moved to a fake clock in 0.2; the deadline stays as it is.
-test("barge-in: sound only ducks; echo and silence restore; real words stop the voice and are sent without the wake word", {
-  todo: "sensível a carga (timers reais); migrar para relógio falso na 0.2",
-}, async (t) => {
+/**
+ * A fake clock for VoiceInput: setTimeout, setInterval, Date and performance.now all follow t.mock.timers, so the
+ * test never waits on real time and the load of the machine cannot change what the noise gate learns (0.1: this test
+ * timed out at "second duck" under the whole suite with real timers). setImmediate stays real, to let promises settle.
+ */
+function fakeClock(t: TestContext) {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+  const original = Object.getOwnPropertyDescriptor(globalThis, "performance");
+  Object.defineProperty(globalThis, "performance", { configurable: true, value: { now: () => Date.now() } });
+  t.after(() => { if (original) Object.defineProperty(globalThis, "performance", original); });
+  const settle = async () => { for (let i = 0; i < 5; i++) await setImmediate(); };
+  /** Advances the clock in 10 ms steps until the condition holds, up to `ms` of fake time. */
+  async function until(condition: () => boolean, what: string, ms = 4_000) {
+    await settle();
+    for (let spent = 0; !condition(); spent += 10) {
+      if (spent > ms) throw new Error("timed out waiting for " + what);
+      t.mock.timers.tick(10);
+      await settle();
+    }
+  }
+  /** Lets `ms` of fake time pass, in 10 ms steps. */
+  async function advance(ms: number) {
+    for (let spent = 0; spent < ms; spent += 10) { t.mock.timers.tick(10); await settle(); }
+  }
+  return { settle, until, advance };
+}
+
+test("barge-in: sound only ducks; echo and silence restore; real words stop the voice and are sent without the wake word", async (t) => {
+  const { settle, until } = fakeClock(t);
   const { input, ducks, sent, stops, state, setLevel } = voiceInputHarness(t);
-  await setImmediate();
+  await settle();
   await input.startAutomatically();
   await until(() => state().phase === "wake", "the wake phase");
   input.setPlayback(true, true);
@@ -55,13 +75,14 @@ test("barge-in: sound only ducks; echo and silence restore; real words stop the 
 });
 
 test("barge-in off (VOID_BARGE_IN=off): the microphone closes while VOID speaks and nothing ducks", async (t) => {
+  const { settle, until, advance } = fakeClock(t);
   const { input, ducks, state, setLevel } = voiceInputHarness(t, { listening: { bargeIn: false } });
-  await setImmediate();
+  await settle();
   await input.startAutomatically();
   await until(() => state().phase === "wake", "the wake phase");
   input.setPlayback(true, true);
   assert.equal(state().phase, "paused");
   setLevel(0.1);
-  await sleep(1_200);
+  await advance(1_200);
   assert.deepEqual(ducks, []);
 });

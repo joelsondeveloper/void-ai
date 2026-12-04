@@ -163,6 +163,32 @@ Configurações → Voz de saída: ativar voz, provedor (ElevenLabs ou voz do si
 
 As variáveis de escuta chegam ao navegador em `GET /api/system` (`listening`). Elas nunca carregam chaves.
 
+## Sugestão de voz para o personagem (0.2)
+
+A personalidade da 0.2 (`src/conversation/personality.md`) é calma, fria e precisa. Uma voz que combina com ela:
+
+- **Voz:** masculina, grave, de fala pausada e articulada, sem entusiasmo de locutor. Na biblioteca da ElevenLabs, busque algo como "deep", "calm", "narrative" ou "authoritative" em português, e ouça a frase de teste do painel de configurações antes de escolher. **O VOID não troca de voz sozinho:** você escolhe e coloca o ID em `ELEVENLABS_VOICE_ID`.
+- **Ajustes sugeridos**, todos configuráveis no `.env` e lidos a cada início do servidor:
+
+| Variável | Hoje (padrão) | Sugestão | Por quê |
+| --- | --- | --- | --- |
+| `ELEVENLABS_STABILITY` | 0,45 | 0,70 | menos variação de emoção entre frases: soa frio e constante |
+| `ELEVENLABS_SIMILARITY_BOOST` | 0,75 | 0,80 | mais fiel ao timbre grave da voz escolhida |
+| `ELEVENLABS_STYLE` | 0 | 0 a 0,10 | estilo alto exagera a interpretação; o personagem não é teatral |
+| `ELEVENLABS_SPEED` | 1,0 | 0,92 | um pouco mais lento: calma e precisão, sem arrastar |
+| `ELEVENLABS_SPEAKER_BOOST` | true | true | mantém a presença em alto-falante de notebook |
+
+Exemplo de `.env` (valores, sem chave):
+
+```
+ELEVENLABS_STABILITY=0.7
+ELEVENLABS_SIMILARITY_BOOST=0.8
+ELEVENLABS_STYLE=0.05
+ELEVENLABS_SPEED=0.92
+```
+
+A voz falada também é mais curta que o texto: no máximo 45 palavras por resposta (`src/conversation/styleGuard.ts`, `lengthLimits.voice`).
+
 ## Privacidade
 
 Áudio e transcrições não vão para logs. A transcrição enviada vira uma mensagem da conversa, como uma digitada, e nada além disso: o servidor não registra texto de voz em log; `provider_attempts` guarda só modelo, caracteres, resultado e limites. O cache de áudio fica só na memória do processo. O modo `VOID_DEBUG_VOICE=1` escreve o texto reconhecido apenas no console do navegador local; no terminal do servidor, só turno, parte, status, código, cache e tempo.

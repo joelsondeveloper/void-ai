@@ -49,6 +49,7 @@ class Capture extends EventEmitter {
   response() { return new Response(this.channel.readable, { status: this.statusCode, headers: this.headers }); }
 }
 
+// The LIVE tests below check the free routes; paid routing (on by default since 0.2) has its own tests in PaidRouting.test.ts.
 async function serve(runtime: WebRuntime, voice?: ReturnType<typeof createVoiceService>, voiceLog?: (line: string) => void) {
   const port = 3030;
   const api = createWebApi(runtime, () => port, voice, voiceLog);
@@ -345,7 +346,7 @@ test("voice API sends a safe fallback error without a key and aborts on disconne
 
 test("provider dashboard exposes allowlisted read-only metrics, coalesces reads and rejects other origins", async (t) => {
   const reads: string[] = [];
-  const api = await serve(createWebRuntime({ filename: ":memory:", live: true, key: "test-router-secret",
+  const api = await serve(createWebRuntime({ filename: ":memory:", live: true, key: "test-router-secret", paid: null,
     voiceEnv: { VOID_ELEVENLABS_TTS: "1", ELEVENLABS_API_KEY: "test-voice-secret", ELEVENLABS_VOICE_ID: "PrivateVoiceId" },
     accountFetch: async (input, init) => {
       const url = String(input);
@@ -637,7 +638,7 @@ test("web LIVE preserves safe failure details and accepts a later send after tra
     assert.ok(next);
     return next();
   });
-  const api = await serve(createWebRuntime({ filename: ":memory:", live: true, key: "test-key", maxCalls: 2 }));
+  const api = await serve(createWebRuntime({ filename: ":memory:", live: true, key: "test-key", maxCalls: 2, paid: null }));
   t.after(api.close);
   const path = await api.session();
   const expectations = [
@@ -707,7 +708,7 @@ test("LIVE streams direct text, falls back only to a verified JSON model and can
     }), { headers: { "content-type": "text/event-stream" } });
   });
 
-  const api = await serve(createWebRuntime({ filename: ":memory:", live: true, key: "test-key" }));
+  const api = await serve(createWebRuntime({ filename: ":memory:", live: true, key: "test-key", paid: null }));
   t.after(api.close);
   const path = await api.session();
   const events = await subscribe(api, path);
@@ -786,7 +787,7 @@ for (const effort of ["auto", "medium"] as const) {
       webRequest = JSON.parse(String(init.body));
       return Response.json(completion);
     });
-    const api = await serve(createWebRuntime({ filename: ":memory:", live: true, key: "test-key", maxCalls: 1 }));
+    const api = await serve(createWebRuntime({ filename: ":memory:", live: true, key: "test-key", maxCalls: 1, paid: null }));
     t.after(api.close);
     const path = await api.session();
     assert.equal((await api.post(path + "/messages", { ...message(input), effort })).status, 202);
@@ -888,4 +889,21 @@ test("MainAgent executes registered window tools and rejects unknown components 
     assert.equal(state.turns.at(-1)?.failure, "invalid_response");
     assert.deepEqual(state.ui, accepted.ui);
   }
+});
+
+test("the session snapshot carries each turn's tone, and only a known tone", async (t) => {
+  const runtime = demoRuntime();
+  const api = await serve(runtime);
+  t.after(api.close);
+  const path = await api.session();
+  const session = path.split("/").at(-1)!;
+  const [toned, plain] = [randomUUID(), randomUUID()];
+  runtime.conversations.beginTurn(session, toned, "passei na prova!");
+  runtime.conversations.recordDirect(session, "passei na prova!", "Aí sim!", toned, undefined, false, "animado");
+  runtime.conversations.beginTurn(session, plain, "oi");
+  runtime.conversations.recordDirect(session, "oi", "Oi.", plain);
+  const state = await (await api.get(path)).json() as import("../src/web/contracts.js").Snapshot;
+  assert.equal(state.turns.find(({ id }) => id === toned)?.tone, "animado");
+  assert.equal("tone" in (state.turns.find(({ id }) => id === plain) ?? {}), false);
+  assert.doesNotMatch(JSON.stringify(state), /\[tom:/);
 });
