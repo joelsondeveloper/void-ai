@@ -41,3 +41,35 @@ jobs:
       - run: npm run typecheck:web
       - run: npm run lint
       - run: npm run build:web
+
+  # The deployment as the host builds it: Vercel's own builder, with the migrations on a throwaway Postgres. No account,
+  # no secret and nothing deployed.
+  vercel-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: void-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://postgres:void-ci@127.0.0.1:5432/postgres
+      VERCEL_TELEMETRY_DISABLED: "1"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: |
+          mkdir -p .vercel
+          echo '{"projectId":"prj_ci","orgId":"team_ci","settings":{"framework":"nextjs","nodeVersion":"22.x","createdAt":1}}' > .vercel/project.json
+      - run: npx --yes vercel@48.8.2 build --prod --yes
+      - run: node scripts/check-vercel-output.mjs
+
