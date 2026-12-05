@@ -22,6 +22,7 @@ dist/
 build/
 out/
 .next/
+.vercel/
 coverage/
 next-env.d.ts
 *.tsbuildinfo

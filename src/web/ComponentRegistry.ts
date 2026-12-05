@@ -108,6 +108,11 @@ export class ComponentRegistry {
     }, () => console.warn("VOID: falha ao gravar o rastro de uma tarefa."));
   }
 
+  async deleteSession(sessionId: string): Promise<void> {
+    await this.flush();
+    await this.db.run("DELETE FROM ui_components WHERE session_id = ?", [sessionId]);
+  }
+
   flush(): Promise<void> { return this.writes.settled(); }
 
   async close(): Promise<void> {

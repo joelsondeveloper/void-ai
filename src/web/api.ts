@@ -71,6 +71,8 @@ const actionNames = ["pause", "cancel", "resume", "approve"] as const;
 export const clearMemoryConfirmation = "apagar-tudo";
 /** Body required by DELETE /api/research, for the same reason. */
 export const clearResearchConfirmation = "apagar-tudo";
+/** Body required by DELETE /api/sessions/:id. */
+export const deleteSessionConfirmation = "apagar-sessao";
 /** A turn that has to end before the function does says so before the answer it could give. */
 export const partialTurnNote = (seconds: number) =>
   `Resposta parcial: o limite de ${seconds} s por turno neste servidor acabou antes de eu terminar.`;
@@ -711,7 +713,10 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       if (!await auth.authenticated(request)) throw new HttpError(401, "unauthenticated", "Entre com a sua senha.");
     }
     if (api !== "api" || extra.length) missing();
-    if (method === "DELETE" && resource !== "memory" && resource !== "research") throw new HttpError(405, "method_not_allowed", "Método indisponível.");
+    if (method === "DELETE" && resource !== "memory" && resource !== "research" &&
+        !(resource === "sessions" && sessionId && subresource === undefined)) {
+      throw new HttpError(405, "method_not_allowed", "Método indisponível.");
+    }
     if (resource === "health" && sessionId === undefined && method === "GET") {
       const status = { mode: runtime.live ? "LIVE" : "MOCK", storage: runtime.storage };
       try { await state.revision("health"); }
@@ -838,7 +843,15 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
         typeof row.id === "string" ? [{ id: row.id, title: asString(row.title)?.replace(/\s+/g, " ").slice(0, 72) || "Nova sessão" }] : []));
     } else {
       if (resource !== "sessions" || !sessionId || !sessionPattern.test(sessionId) || !await conversations.hasSession(sessionId)) missing();
-      if (method === "GET" && subresource === undefined) return json(200, await snapshot(sessionId));
+      if (method === "DELETE") {
+        const data = await body(request, 1024);
+        if (data.confirm !== deleteSessionConfirmation || Object.keys(data).length !== 1) {
+          invalid(`Para apagar a sessão, envie {"confirm":"${deleteSessionConfirmation}"}.`);
+        }
+        if (await activeTurn(sessionId)) conflict("A sessão está em processamento. Pare a geração antes de apagá-la.");
+        await runtime.deleteSession(sessionId);
+        return json(200, { id: sessionId });
+      } else if (method === "GET" && subresource === undefined) return json(200, await snapshot(sessionId));
       else if (method === "GET" && subresource === "components" && id && /^[a-f0-9]{64}$/.test(id) &&
           operation && /^[1-9][0-9]{0,14}$/.test(operation)) {
         const fetchSite = request.headers.get("sec-fetch-site");

@@ -205,6 +205,14 @@ export function createWebRuntime(options: {
     await Promise.all([usage?.flush(), providerUsage.flush(), paidBudget?.flush(), components.flush(), state.flush()]);
   }
   return {
+    /** A conversation and what was kept only for it. Memory records and research notes are the user's and stay. */
+    async deleteSession(sessionId: string): Promise<void> {
+      await state.flush();
+      for (const execution of await conversations.deleteSession(sessionId)) await checkpoints.delete(execution);
+      await research.unlinkSession(sessionId);
+      await components.deleteSession(sessionId);
+      await state.forgetSession(sessionId);
+    },
     main, ui, state, auth, conversations, memory, research, components, permissions, limits, live: !!options.live, available: !!provider,
     /** Which database answers: the local SQLite file or Postgres. */
     storage: typeof storage === "string" ? "sqlite" as const : storage.dialect,

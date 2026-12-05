@@ -53,6 +53,10 @@ export class SqlCheckpointStore implements CheckpointStore {
     await this.closeDatabase();
   }
 
+  async delete(id: string): Promise<void> {
+    await this.db.run("DELETE FROM executions WHERE id = ?", [id]);
+  }
+
   async load(id: string): Promise<ExecutionCheckpoint | undefined> {
     const row = await this.db.get("SELECT json, hash FROM executions WHERE id = ?", [id]);
     return row ? this.read(id, row) : undefined;

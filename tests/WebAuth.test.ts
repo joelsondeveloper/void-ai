@@ -43,7 +43,7 @@ function host(t: TestContext, auth: AuthSettings | null = settings) {
 const session = "sessao-1", id = randomUUID(), digest = "a".repeat(64);
 const protectedRoutes: [string, string][] = [
   ["GET", "/api/auth/session"], ["POST", "/api/auth/logout"],
-  ["GET", "/api/sessions"], ["POST", "/api/sessions"], ["GET", `/api/sessions/${session}`],
+  ["GET", "/api/sessions"], ["POST", "/api/sessions"], ["GET", `/api/sessions/${session}`], ["DELETE", `/api/sessions/${session}`],
   ["GET", `/api/sessions/${session}/events`], ["POST", `/api/sessions/${session}/messages`],
   ["POST", `/api/sessions/${session}/messages/${id}/cancel`], ["POST", `/api/sessions/${session}/messages/${id}/voice`],
   ["GET", `/api/sessions/${session}/executions/${id}`], ["POST", `/api/sessions/${session}/executions/${id}/action`],

@@ -300,6 +300,11 @@ export class SqlResearchVault {
       [turnId, sessionId, noteId]);
   }
 
+  /** The session is gone: its turns no longer point at notes. The notes themselves stay in the vault. */
+  async unlinkSession(sessionId: string): Promise<void> {
+    await this.db.run("DELETE FROM research_turns WHERE session_id = ?", [sessionId]);
+  }
+
   async turnNotes(sessionId: string): Promise<Map<string, string>> {
     return new Map((await this.db.all(`SELECT t.turn_id, t.note_id FROM research_turns t JOIN research_notes n ON n.id = t.note_id
       WHERE t.session_id = ? AND (n.pinned = 1 OR n.expires_at > ?)`, [sessionId, this.now()]))

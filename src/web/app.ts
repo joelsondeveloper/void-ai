@@ -1,4 +1,5 @@
 import { mkdirSync } from "node:fs";
+import { deployment } from "../storage/deploy.js";
 import { createWebHandler } from "./api.js";
 import { createAuth, type AuthSettings } from "./auth.js";
 import { webDatabasePath } from "./paths.js";
@@ -41,6 +42,14 @@ export function webAuthSettings(env: NodeJS.ProcessEnv): AuthSettings | undefine
   return { passwordHash: env.VOID_AUTH_PASSWORD_HASH?.trim(), sessionSecret: env.VOID_SESSION_SECRET?.trim() };
 }
 
+/**
+ * A preview deployment spends no paid credit, whatever its variables say: no paid models and no ElevenLabs.
+ */
+export function spending(env: NodeJS.ProcessEnv): { voiceEnv: NodeJS.ProcessEnv; paid?: null } {
+  if (deployment(env) !== "preview") return { voiceEnv: env };
+  return { voiceEnv: { ...env, VOID_ELEVENLABS_TTS: "0" }, paid: null };
+}
+
 function create(env: NodeJS.ProcessEnv, defer: (work: Promise<unknown>) => void) {
   const { hosted, live, port } = webSettings(env);
   if (hosted && !env.DATABASE_URL?.trim()) throw new Error("DATABASE_URL é obrigatória na hospedagem: o disco da função não persiste.");
@@ -56,7 +65,7 @@ function create(env: NodeJS.ProcessEnv, defer: (work: Promise<unknown>) => void)
   }
   const key = env.OPENROUTER_API_KEY?.trim();
   const runtime = createWebRuntime({
-    live, voiceEnv: env, filename, periodicPurge: !hosted,
+    live, ...spending(env), filename, periodicPurge: !hosted,
     ...(key ? { key } : {}),
     ...(env.VOID_WEB_MAX_CALLS === undefined ? {} : { maxCalls: Number(env.VOID_WEB_MAX_CALLS) }),
   });
