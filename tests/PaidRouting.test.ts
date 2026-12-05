@@ -24,7 +24,7 @@ test("each paid role is told by its trace and, where one trace does two jobs, by
   assert.equal(paidRole(trace("decision")), "orchestrator");
   assert.equal(paidRole(trace("specialist", { agentId: "research-agent" })), "research", "search rounds and synthesis alike");
   assert.equal(paidRole(trace("memory"), opening("VOID_MEMORY. …")), "memory");
-  assert.equal(paidRole(trace("synthesis"), opening("VOID_SUMMARY. …")), "summary");
+  assert.equal(paidRole(trace("summary"), opening("VOID_SUMMARY. …")), "summary");
   assert.equal(paidRole(dev, opening("You are a software development specialist.")), "dev");
   assert.equal(paidRole(dev, opening("VOID_UI_AUTHOR. …")), "author");
   assert.equal(paidRole(renderer, opening("VOID_UI_DESIGN. …")), "renderer");

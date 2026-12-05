@@ -56,7 +56,7 @@ No modo LIVE, fora das rotas pagas com cota da 0.2 ([CHANGELOG](../CHANGELOG.md)
 
 ### Servidor e API local
 
-`web/server.mjs` mantém um único processo Node e serve a interface Next.js e a API HTTP na mesma origem. O navegador compartilha os contratos da interface e as funções que preparam o texto de voz. MainAgent, governança, ModelRouter, credenciais e SQLite ficam no servidor.
+`web/server.mjs` mantém um único processo Node que roda o Next preso ao endereço local; a interface e a API (um Route Handler sobre `src/web/api.ts`, o mesmo da hospedagem, ver [serverless.md](serverless.md)) ficam na mesma origem. Depois de mudar o código do servidor, `start:web` precisa de um novo `build:web`. O navegador compartilha os contratos da interface e as funções que preparam o texto de voz. MainAgent, governança, ModelRouter, credenciais e SQLite ficam no servidor.
 
 | Método | Rota | Função |
 | --- | --- | --- |

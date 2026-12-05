@@ -2,6 +2,9 @@
 
 ## Não lançado (rumo à 0.3.0)
 
+- **API pronta para serverless.** As rotas passaram para um Route Handler do Next, o mesmo no computador e na hospedagem. Turno em andamento, pedidos de parada, avisos, ações de interface e emendas da voz ficam no banco; o canal de eventos reconecta sozinho; na hospedagem cada turno tem um limite de 240 s com resposta parcial honesta; a captura de memória roda com `after()`; a limpeza vira cron protegido por `CRON_SECRET`. Novo `/api/health`. Detalhes em [docs/serverless.md](docs/serverless.md).
+- Diferença no modo local: os avisos de uma sessão agora sobrevivem a um reinício do servidor.
+- O papel do resumo de sessão passa a vir do próprio trace, e o painel Uso dá nome aos papéis pagos novos.
 - **Armazenamento com dois bancos.** Interface assíncrona com SQLite (local) e Postgres (quando há `DATABASE_URL`), migrações em `migrations/postgres/` (`npm run db:migrate`), cotas, reservas e posse de execuções com locks do banco, e a mesma suíte de contrato nos dois, também no CI. Detalhes em `docs/storage.md`.
 - **Mais papéis pagos, com o free de reserva.** Memória, resumo de sessão, dev, desenho do renderer e autor de componente usam o GPT-6 Luna quando há cota; sem cota ou em falha, o pedido volta ao modelo free de cada papel. `VOID_PAID_<PAPEL>_MODEL=off` mantém o papel no free. Só a conversa e a pesquisa avisam que a cota acabou. O juiz continua free. Números e método em [docs/model-roles-eval.md](docs/model-roles-eval.md); `npm run eval:roles` repete a medição.
 - O free padrão do dev passa a ser o Particle: `cohere/north-mini-code:free` saiu do catálogo grátis, e a autoria de componentes falhava por isso.

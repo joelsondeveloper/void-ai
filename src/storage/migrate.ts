@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { projectFile } from "../projectFiles.js";
 import type { PostgresDatabase } from "./postgres.js";
 
-export const migrationsDirectory = fileURLToPath(new URL("../../migrations/postgres", import.meta.url));
+export const migrationsDirectory = projectFile("migrations/postgres");
 
 /**
  * Applies the SQL files of migrations/postgres that were not applied yet, in name order, all in one transaction

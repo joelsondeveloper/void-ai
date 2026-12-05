@@ -1,4 +1,5 @@
 import { runToolLoop, type LoopTool, type ToolLoopTurn } from "../conversation/toolLoop.js";
+import { turnTimeLeft } from "../governance/turnDeadline.js";
 import { withoutToolEcho } from "../conversation/persona.js";
 import { researchFallbackModels, researchModel } from "../models/modelSelection.js";
 import type { ModelRouter } from "../models/ModelRouter.js";
@@ -35,6 +36,9 @@ const instructions = [
 /** Model calls the research loop may make on its own, besides the turn's budget. The last one never offers tools. */
 const maxLoopCalls = 5;
 const researchTimeoutMs = 120_000;
+/** On a host that cuts the turn: what the research leaves for the conversation to write its answer, and one more round. */
+const answerReserveMs = 45_000;
+const roundReserveMs = 40_000;
 const defaultOutputTokens = 1_500;
 
 const finalRound = "Rodada final: escreva agora a resposta em texto, sem chamar ferramentas e sem escrever chamadas de ferramenta, " +
@@ -181,7 +185,10 @@ export class ResearchAgent implements ExecutableAgent {
       // Refused before any model call: the answer says why even if the model never tries to open it.
       catch (error) { state.refused.push({ url, reason: error instanceof Error ? error.message : "Recusei por segurança." }); }
     }
-    const signal = AbortSignal.any([context.signal, AbortSignal.timeout(researchTimeoutMs)]);
+    const left = turnTimeLeft();
+    const timer = AbortSignal.timeout(left === undefined ? researchTimeoutMs
+      : Math.max(1_000, Math.min(researchTimeoutMs, left - answerReserveMs)));
+    const signal = AbortSignal.any([context.signal, timer]);
     const tools = researchTools({ state, search: web.search, pages: web.pages, limits: this.limits, status: context.onStatus,
       trace: (event) => { try { web.trace?.(event); } catch { /* Trace sinks never break the task. */ } },
       onSearchCall: (event) => { try { web.onSearchCall?.(event); } catch { /* Telemetry never breaks the task. */ } } });
@@ -233,7 +240,8 @@ export class ResearchAgent implements ExecutableAgent {
           messages: [{ role: "system", content: system }, { role: "user", content: task.objective }],
           tools, signal, maxIterations: maxLoopCalls, maxToolCallsPerTurn: 4, maxResultChars: this.limits.pageChars + 1_500,
           // With the budget almost spent, the next call must be the answer: the call after it would not be allowed.
-          forceFinal: (iteration) => !!calls && calls.remaining < (iteration === 0 ? 2 : 3),
+          forceFinal: (iteration) => (!!calls && calls.remaining < (iteration === 0 ? 2 : 3)) ||
+            (iteration > 0 && (turnTimeLeft() ?? Infinity) < answerReserveMs + roundReserveMs),
           onToolStart: () => {},
           generate: async (turn) => {
             if (turn.toolChoice !== "none" || turn.iteration === 0) return ask(turn.messages, true, turn.toolChoice);
@@ -257,7 +265,8 @@ export class ResearchAgent implements ExecutableAgent {
             research: report([]) };
         }
         // Budget or loop limits after some reading: what was read still reaches the user, honestly labeled.
-        const limited = category === "budget_exceeded" || code === "tool_loop_exhausted" || code === "written_tool_call";
+        const limited = category === "budget_exceeded" || code === "tool_loop_exhausted" || code === "written_tool_call" ||
+          (left !== undefined && timer.aborted);
         if (limited && registry.size > 0) {
           outcome = "partial:" + (code ?? category);
           return partial();

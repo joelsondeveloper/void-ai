@@ -21,6 +21,7 @@ import { migrate } from "../src/storage/migrate.js";
 import { SqliteDatabase } from "../src/storage/sqlite.js";
 import { ComponentRegistry } from "../src/web/ComponentRegistry.js";
 import { ProviderUsage } from "../src/web/provider-usage.js";
+import { SqlWebState, turnLeaseMs } from "../src/web/state.js";
 import { postgresSchema, withoutPostgres } from "./support/postgres.js";
 import { tempDirectory } from "./support/sqliteTemp.js";
 
@@ -227,6 +228,52 @@ contract("components: versions saved by two instances never collide", async (_t,
   await first.trace({ taskId: "task", executionId: "run", caller: "main-agent", agentId: "dev-agent", capability: "text",
     status: "running", at: "2026-12-01T00:00:00.000Z" } as never);
   await first.flush();
+});
+
+contract("web state: one running turn per session, requests to stop it, notices, interface actions and voice", async (_t, db) => {
+  let now = 1_000_000;
+  const first = db.track(new SqlWebState(db.source(), () => now)), second = db.track(new SqlWebState(db.source(), () => now));
+  const turn = { turnId: "t1", executionId: null, request: "Olá" };
+  const claims = await Promise.all([first.claimTurn("s", turn), second.claimTurn("s", { ...turn, turnId: "t2" })]);
+  assert.equal(claims.filter(Boolean).length, 1, "two instances, one slot");
+  const [owner, holder] = claims[0] ? [claims[0], first] : [claims[1]!, second];
+  const running = await second.runningTurn("s");
+  assert.ok(running);
+  assert.equal(await second.controlTurn("s", running.turnId, "abort"), true);
+  assert.equal(await holder.beatTurn("s", owner, { ...running, draft: "Escrevendo", executionId: "e1" }), "abort");
+  assert.equal(await holder.beatTurn("s", owner, { ...running, draft: "Escrevendo", executionId: "e1" }), undefined, "asked once");
+  assert.deepEqual(await first.runningTurn("s"), { turnId: running.turnId, executionId: "e1", request: "Olá", draft: "Escrevendo" });
+  // An instance that stops renewing loses the slot.
+  now += turnLeaseMs;
+  assert.equal(await second.runningTurn("s"), undefined);
+  assert.equal(await second.controlTurn("s", running.turnId, "abort"), false);
+  assert.ok(await second.claimTurn("s", { ...turn, turnId: "t3" }));
+  assert.equal(await first.beatTurn("s", owner, running), undefined, "the old owner changes nothing");
+
+  const before = await first.revision("s");
+  for (let n = 0; n < 82; n++) void first.addNotice("s", { id: "n" + n, at: "2026-12-01T00:00:00.000Z", turnId: "t1", type: n === 81 ? "memory" : "progress", text: String(n) });
+  await first.flush();
+  const kept = await second.notices("s");
+  assert.deepEqual([kept.length, kept[0]?.id, kept.at(-1)?.id], [80, "n2", "n81"]);
+  assert.equal(await second.revision("s"), before + 82);
+  await second.forgetMemoryNotices();
+  assert.equal((await first.notices("s")).length, 79);
+
+  await first.publishUi("s", { turnId: "t1", action: { type: "reset_layout" } });
+  assert.deepEqual(await second.latestUi("s"), { turnId: "t1", action: { type: "reset_layout" } });
+  await first.saveStitch("s/t1", 1, "req-b");
+  await second.saveStitch("s/t1", 0, "req-a");
+  assert.deepEqual(await first.stitches("s/t1"), ["req-a", "req-b"]);
+
+  const older = await first.claimVoice();
+  assert.equal(await first.voiceSuperseded(older), false);
+  const newer = await second.claimVoice();
+  assert.equal(await first.voiceSuperseded(older), true);
+  assert.equal(await second.voiceBusy(newer), true);
+  await first.releaseVoice(older);
+  assert.equal(await second.voiceBusy(newer), false);
+  now += 25 * 3_600_000;
+  assert.equal(await second.sweep(), 3, "the dead turn, the stitching ids and the voice token");
 });
 
 test("[postgres] migrations are idempotent, even run by two instances at once", { skip: withoutPostgres }, async (t) => {
