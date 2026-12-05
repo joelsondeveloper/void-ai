@@ -522,7 +522,8 @@ test("web restores approval from SQLite and rejects cross-session or duplicate a
   await api.close();
   api = await serve(demoRuntime(database, 2));
   const restored = await api.waitFor(path, () => true);
-  assert.equal(restored.notices.length, 0);
+  // Notices are in the database now (state.ts): they survive a restart, as they do between serverless instances.
+  assert.deepEqual(restored.notices, stopped.notices);
   assert.deepEqual(restored.executions[0], before);
   const runPath = path + "/executions/" + before.id;
   const other = await api.session();

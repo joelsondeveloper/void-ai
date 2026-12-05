@@ -90,6 +90,8 @@ function DelegatedReply({ text }: { text: string }) {
   });
 }
 
+const wakeEvent = "void:wake";
+
 async function request<T>(path: string, body?: object): Promise<T> {
   const response = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body) } : { cache: "no-store" });
@@ -98,6 +100,8 @@ async function request<T>(path: string, body?: object): Promise<T> {
     const failure = data as ApiError;
     throw new Error(failure.error?.message ?? "O servidor recusou a solicitação.");
   }
+  // Something changed: an event stream the host closed for being idle is opened again.
+  if (body) window.dispatchEvent(new Event(wakeEvent));
   return data as T;
 }
 
@@ -370,28 +374,53 @@ export function Console() {
     if (!sessionId) return;
     voice.current?.selectSession(sessionId);
     localStorage.setItem("void:session", sessionId);
-    const events = new EventSource(sessionPath(sessionId) + "/events");
+    // A serverless host ends the stream before its function is cut ("bye": reopen at once) and when nothing is running
+    // ("idle": reopen when something happens). Every event is the whole snapshot, so nothing is lost in between.
+    let events: EventSource | null = null;
     let open = true;
     let lastId = "";
-    events.addEventListener("snapshot", (event: MessageEvent<string>) => {
-      if (!open || lastId === event.lastEventId) return;
-      const next = JSON.parse(event.data) as Snapshot;
-      if (next.sessionId !== sessionId) return;
-      lastId = event.lastEventId;
-      const pending = pendingUi.current;
-      if (pending?.sessionId === sessionId && isUiEvent(next.ui) && next.ui.turnId === pending.turnId) {
-        pendingUi.current = null;
-        receiveUiAction(next.ui.action);
-      }
-      setSnapshot(next);
-      voice.current?.observe(next);
-      setConnection("online");
-      const first = next.turns.find((turn) => !turn.ui);
-      if (first) setSessions((previous) => previous.map((session) => session.id === sessionId
-        ? { ...session, title: first.request.replace(/\s+/g, " ").slice(0, 72) } : session));
-    });
-    events.onerror = () => { if (open) setConnection("reconnecting"); };
-    return () => { open = false; events.close(); };
+    let wokenAt = 0;
+    const connect = () => {
+      const source = new EventSource(sessionPath(sessionId) + "/events");
+      events = source;
+      source.addEventListener("snapshot", (event: MessageEvent<string>) => {
+        if (!open) return;
+        setConnection("online");
+        if (lastId === event.lastEventId) return;
+        const next = JSON.parse(event.data) as Snapshot;
+        if (next.sessionId !== sessionId) return;
+        lastId = event.lastEventId;
+        const pending = pendingUi.current;
+        if (pending?.sessionId === sessionId && isUiEvent(next.ui) && next.ui.turnId === pending.turnId) {
+          pendingUi.current = null;
+          receiveUiAction(next.ui.action);
+        }
+        setSnapshot(next);
+        voice.current?.observe(next);
+        const first = next.turns.find((turn) => !turn.ui);
+        if (first) setSessions((previous) => previous.map((session) => session.id === sessionId
+          ? { ...session, title: first.request.replace(/\s+/g, " ").slice(0, 72) } : session));
+      });
+      source.addEventListener("bye", () => { source.close(); if (open) connect(); });
+      source.addEventListener("idle", () => {
+        source.close();
+        if (events === source) events = null;
+        // Something was sent while this stream was already closing.
+        if (open && !events && Date.now() - wokenAt < 5_000) connect();
+      });
+      source.onerror = () => { if (open) setConnection("reconnecting"); };
+    };
+    const wake = () => { wokenAt = Date.now(); if (open && !events && !document.hidden) connect(); };
+    const woken = [wakeEvent, "focus", "online"];
+    for (const name of woken) window.addEventListener(name, wake);
+    document.addEventListener("visibilitychange", wake);
+    connect();
+    return () => {
+      open = false;
+      events?.close();
+      for (const name of woken) window.removeEventListener(name, wake);
+      document.removeEventListener("visibilitychange", wake);
+    };
   }, [sessionId, reload]);
 
   useEffect(() => {

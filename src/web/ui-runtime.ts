@@ -1,4 +1,4 @@
-import { isLocalUiToolCall, isRenderToolCall, panelRegistry, type BuiltinWindow, type UiAction, type UiEvent } from "./ui-contracts.js";
+import { isLocalUiToolCall, isRenderToolCall, panelRegistry, type BuiltinWindow, type UiAction } from "./ui-contracts.js";
 
 import type { ModelTool } from "../runtime/AgentOperation.js";
 
@@ -49,8 +49,6 @@ export interface UiCommand { response: string; action?: UiAction }
 export const voiceSleepFarewell = "Até mais. Quando precisar, é só dizer VOID.";
 
 export class UiRuntimeService {
-  private readonly events = new Map<string, UiEvent>();
-
   call(value: unknown): UiCommand | undefined {
     if (!isLocalUiToolCall(value)) return;
     if (value.name === "ui.switchMode") return { response: `Modo ${value.arguments.mode === "workspace" ? "Workspace" : "Focus"} ativado.`,
@@ -65,19 +63,5 @@ export class UiRuntimeService {
     }
     const panel = value.arguments.component;
     return { response: "Painel dispensado.", action: panel === "current" ? { type: "close_current" } : { type: "close_panel", panel } };
-  }
-
-  publish(sessionId: string, event: UiEvent): void {
-    // Snapshots carry the latest action, including after a brief SSE disconnection.
-    this.events.delete(sessionId);
-    this.events.set(sessionId, event);
-    if (this.events.size > 128) {
-      const oldest = this.events.keys().next().value;
-      if (oldest !== undefined) this.events.delete(oldest);
-    }
-  }
-
-  latest(sessionId: string): UiEvent | undefined {
-    return this.events.get(sessionId);
   }
 }

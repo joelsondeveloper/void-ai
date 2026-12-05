@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { buildSync } from "esbuild";
-
-import { fileURLToPath } from "node:url";
+import { projectFile } from "../projectFiles.js";
 
 const bundles = new Map<string, string>();
 
@@ -9,7 +8,7 @@ function runtime(file: string): string {
   const cached = bundles.get(file);
   if (cached) return cached;
   const output = buildSync({
-    entryPoints: [fileURLToPath(new URL(file, import.meta.url))], bundle: true, write: false,
+    entryPoints: [projectFile("src/web/" + file)], bundle: true, write: false,
     minify: true, platform: "browser", define: { "process.env.NODE_ENV": '"production"' },
   }).outputFiles[0];
   if (!output) throw new Error("Preview runtime bundle is missing.");
@@ -34,7 +33,7 @@ export function previewDocument(compiled: string) {
     "script-src 'nonce-" + nonce + "'", "style-src 'unsafe-inline'", "worker-src blob:",
   ].join("; ");
   // This string becomes a worker program, never a script in the DOM realm.
-  const worker = runtime("./preview-worker.mjs") +
+  const worker = runtime("preview-worker.mjs") +
     "\nglobalThis.loadVoidComponent = function(require, module, exports, React, Counter, Toggle) {\n" +
     compiled + "\n;return module.exports.default ?? (typeof Component === 'function' ? Component : undefined);\n};";
   const payload = JSON.stringify(worker).replace(/</g, "\\u003c");
@@ -43,6 +42,6 @@ export function previewDocument(compiled: string) {
     html: '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width">' +
       '<title>Prévia isolada</title><style>' + style + '</style><main id="preview"></main>' +
       '<script type="application/json" id="worker-source">' + payload + '</script>' +
-      '<script nonce="' + nonce + '">' + runtime("./preview-frame.mjs") + '</script></html>',
+      '<script nonce="' + nonce + '">' + runtime("preview-frame.mjs") + '</script></html>',
   };
 }

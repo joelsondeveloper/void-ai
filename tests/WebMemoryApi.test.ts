@@ -17,7 +17,7 @@ function capture() {
   return Object.assign(state, {
     setHeader() {},
     writeHead(status: number) { state.status = status; state.headersSent = true; },
-    write(chunk: string) { state.body += chunk; },
+    write(chunk: string | Uint8Array) { state.body += Buffer.from(chunk as Uint8Array).toString(); },
     end(chunk?: string | Uint8Array) { if (typeof chunk === "string") state.body += chunk; },
     once() {},
     destroy() { state.destroyed = true; },

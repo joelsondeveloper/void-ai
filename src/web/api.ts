@@ -1,63 +1,65 @@
-import { createHash, randomUUID } from "node:crypto";
-import type { IncomingMessage } from "node:http";
-import type { Readable } from "node:stream";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type { MainMessageSink } from "../agents/MainAgent.js";
 import { isMemoryId, memoryLimits } from "../conversation/MemoryStore.js";
 import { isNoteId } from "../research/ResearchVault.js";
 import { isTone } from "../conversation/tone.js";
 import type { ExecutionCheckpoint } from "../governance/checkpoint.js";
 import { positiveInteger, safetyCaps, validateLimits } from "../governance/effort.js";
+import { withTurnDeadline } from "../governance/turnDeadline.js";
 import { failureCategories, isOutputLimit, type ExecutionFailure, type FailureCategory } from "../types/failure.js";
 import { efforts, isFailureDetail, type FailureDetail, type ActionName, type Effort, type Execution, type Extension, type Notice, type Snapshot } from "./contracts.js";
 import { previewDocument } from "./component-preview.js";
+import { nodeHandler } from "./node-handler.js";
 import type { WebRuntime } from "./runtime.js";
+import type { Control, RunningTurn } from "./state.js";
 import { VoiceError, type VoiceAudio, type VoiceService } from "./voice.js";
 import { finalReply, speakableText, voiceParts, voiceScript } from "./voice-text.js";
 
 /** What the voice panel's "ouvir exemplo" speaks. Fixed text: the cache makes repeated tests free. */
 export const voiceSample = "Olá, eu sou o VOID. É assim que eu vou ler as respostas para você.";
 
-/** Streams audio as it arrives, with backpressure. Errors after the headers close the connection. True when sent to the end. */
-async function sendAudio(response: Response, audio: VoiceAudio, headers: Record<string, string>, signal: AbortSignal) {
+/**
+ * The audio as it arrives, pulled at the reader's pace. `ended(sent)` is told once whether it went to the end, and is
+ * awaited before the stream closes: by then the quota reservation is closed and the outcome logged.
+ */
+function audioBody(audio: VoiceAudio, abort: AbortController, ended: (sent: boolean) => Promise<unknown>) {
   const iterator = audio.chunks[Symbol.asyncIterator]();
-  // An abort lets go of the audio at once, also while a chunk is still being awaited: the reservation is free then.
-  const letGo = () => void iterator.return?.();
-  signal.addEventListener("abort", letGo, { once: true });
-  let sent = false;
-  try {
-    response.writeHead(200, { "Content-Type": "audio/mpeg", ...headers, ...(audio.cached ? { "X-Voice-Cache": "hit" } : {}) });
-    for (;;) {
-      if (signal.aborted || response.destroyed) break;
-      const next = await iterator.next();
-      if (next.done) break;
-      if (response.write(next.value) === false) {
-        await new Promise<void>((resolve) => { response.once("drain", resolve); response.once("close", resolve); });
-      }
-    }
-    if (!response.destroyed && !signal.aborted) { response.end(); sent = true; }
-    else if (!response.destroyed) response.end();
-  } catch {
-    response.destroy();
-  } finally {
-    signal.removeEventListener("abort", letGo);
-    await iterator.return?.();
+  let over = false;
+  let out: ReadableStreamDefaultController<Uint8Array>;
+  async function finish(sent: boolean) {
+    if (over) return false;
+    over = true;
+    abort.signal.removeEventListener("abort", letGo);
+    try { await iterator.return?.(); }
+    finally { await ended(sent); }
+    return true;
   }
-  return sent;
+  const close = async (sent: boolean) => { if (await finish(sent)) { try { out.close(); } catch { /* Already cancelled. */ } } };
+  // An abort lets go of the audio at once, also while a chunk is still being awaited: the reservation is free then.
+  const letGo = () => void close(false);
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      out = controller;
+      abort.signal.addEventListener("abort", letGo, { once: true });
+    },
+    async pull() {
+      if (abort.signal.aborted) return close(false);
+      try {
+        const next = await iterator.next();
+        if (over) return;
+        if (next.done) return close(!abort.signal.aborted);
+        out.enqueue(next.value);
+      } catch (error) {
+        if (await finish(false)) out.error(error);
+      }
+    },
+    async cancel() {
+      abort.abort();
+      await finish(false);
+    },
+  });
 }
 
-type Request = Pick<IncomingMessage, "url" | "method" | "headers"> & Pick<Readable, "iterator" | "resume">;
-interface Response {
-  readonly headersSent: boolean;
-  readonly destroyed: boolean;
-  readonly writableLength: number;
-  setHeader(name: string, value: string): unknown;
-  writeHead(status: number, headers: Record<string, string>): unknown;
-  /** false asks the caller to wait for "drain" (Node backpressure). */
-  write(chunk: string | Uint8Array): unknown;
-  end(chunk?: string | Uint8Array): unknown;
-  once(event: "close" | "drain", listener: () => void): unknown;
-  destroy(): unknown;
-}
 const sessionPattern = /^[a-zA-Z0-9_-]{1,128}$/;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const activeStates = ["running", "pausing"];
@@ -68,6 +70,9 @@ const actionNames = ["pause", "cancel", "resume", "approve"] as const;
 export const clearMemoryConfirmation = "apagar-tudo";
 /** Body required by DELETE /api/research, for the same reason. */
 export const clearResearchConfirmation = "apagar-tudo";
+/** A turn that has to end before the function does says so before the answer it could give. */
+export const partialTurnNote = (seconds: number) =>
+  `Resposta parcial: o limite de ${seconds} s por turno neste servidor acabou antes de eu terminar.`;
 
 function allowedExtension(reason: ExecutionCheckpoint["pauseReason"]): keyof Extension | null {
   switch (reason) {
@@ -83,10 +88,10 @@ class HttpError extends Error {
 function invalid(message = "Dados da solicitação inválidos."): never { throw new HttpError(400, "invalid_input", message); }
 function missing(): never { throw new HttpError(404, "not_found", "Sessão ou execução não encontrada."); }
 function conflict(message: string): never { throw new HttpError(409, "conflict", message); }
+function unconfigured(): never { throw new VoiceError(503, "voice_not_configured", "ElevenLabs sem configuração válida."); }
 
-function json(response: Response, status: number, value: unknown) {
-  response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
-  response.end(JSON.stringify(value));
+function json(status: number, value: unknown) {
+  return new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json; charset=utf-8" } });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -100,17 +105,17 @@ function asString(value: unknown): string | null {
 }
 
 async function body(request: Request, limit = 128_000) {
-  if (request.headers["content-type"]?.split(";")[0]?.trim() !== "application/json") invalid("Envie JSON.");
-  const chunks: Buffer[] = [];
+  if (request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json") invalid("Envie JSON.");
+  const chunks: Uint8Array[] = [];
   let size = 0;
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    size += bytes.length;
+  const reader = request.body?.getReader();
+  for (let next = await reader?.read(); next && !next.done; next = await reader?.read()) {
+    size += next.value.byteLength;
     if (size > limit) {
-      request.resume();
+      void reader?.cancel().catch(() => {});
       throw new HttpError(413, "too_large", "Solicitação muito grande.");
     }
-    chunks.push(bytes);
+    chunks.push(next.value);
   }
   let value: unknown;
   try { value = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
@@ -164,27 +169,65 @@ function project(checkpoint: ExecutionCheckpoint, active: boolean): Execution {
   };
 }
 
-type Job = { turnId: string; executionId: string | null; controller: AbortController; request?: string; draft?: string; speech?: string };
+type Job = RunningTurn & {
+  controller: AbortController;
+  /** The database slot of this turn. */
+  owner?: string;
+  /** Draft, speech or execution changed since the last write to the database. */
+  dirty?: boolean;
+  /** The host's time limit ran out. */
+  expired?: boolean;
+  beat?: () => Promise<void>;
+};
 
-/**
- * `voiceLog`: VOID_DEBUG_VOICE=1, one line per voice request in the server terminal (turn, part, HTTP status, error
- * code, cache, time to the first byte). Never the text being spoken, never the key.
- */
-export function createWebApi(runtime: WebRuntime, port: () => number, voice: VoiceService | undefined = runtime.voice,
-  voiceLog: ((line: string) => void) | undefined = runtime.voiceDebug ? (line) => console.log(line) : undefined) {
-  const { main, conversations, memory, ui, research } = runtime;
+interface Listener { send(snapshot: Snapshot): void }
+
+export interface StreamTimings {
+  heartbeatMs: number;
+  /** Serverless only: how often an event stream looks for changes made by another instance. */
+  pollMs: number;
+  /** Serverless only: a stream with no turn running closes after this long; the browser reopens it when needed. */
+  idleMs: number;
+  /** Serverless only: a stream closes itself before the function is cut, and the browser reconnects. */
+  maxMs: number;
+}
+const streamDefaults: StreamTimings = { heartbeatMs: 15_000, pollMs: 1_000, idleMs: 30_000, maxMs: 280_000 };
+/** How often a running turn writes its draft and looks for a request to stop it. */
+const beatMs = 1_000;
+
+export interface WebHandlerOptions {
+  /** A serverless host (Vercel): other instances share the database, and requests have a time limit. */
+  hosted?: boolean;
+  /** On this computer only requests for this port of the local address are accepted. */
+  port?: () => number;
+  voice?: VoiceService | undefined;
+  /** VOID_DEBUG_VOICE=1: one line per voice request in the server terminal. Never the text spoken, never the key. */
+  voiceLog?: ((line: string) => void) | undefined;
+  /** Keeps the function alive for work that goes on after the response (next/server `after`). */
+  defer?: (work: Promise<unknown>) => void;
+  /** The longest a turn may take. Past it, the answer is what there is, and says so. */
+  turnLimitMs?: number | undefined;
+  /** Required by /api/cron/*, sent by the scheduler as a bearer token. */
+  cronSecret?: string | undefined;
+  timings?: Partial<StreamTimings>;
+}
+
+const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+
+function bearer(request: Request, secret: string | undefined) {
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  return !!secret && timingSafeEqual(digest(request.headers.get("authorization") ?? ""), digest("Bearer " + secret));
+}
+
+/** The API over standard requests and responses: the Next route handler uses it as it is. */
+export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions = {}) {
+  const { main, conversations, memory, research, state } = runtime;
+  const hosted = options.hosted === true;
+  const voice = options.voice ?? runtime.voice;
+  const voiceLog = options.voiceLog ?? (runtime.voiceDebug ? (line: string) => console.log(line) : undefined);
+  const timings = { ...streamDefaults, ...options.timings };
+  // The turns running in this instance. Their slot, drafts and notices are also in the database (state.ts).
   const jobs = new Map<string, Job>();
-  // ElevenLabs request ids of the parts already spoken, per turn, for stitching the next part. Small and in memory.
-  const stitches = new Map<string, (string | null)[]>();
-  const stitchesFor = (key: string) => {
-    let ids = stitches.get(key);
-    if (!ids) {
-      ids = [];
-      stitches.set(key, ids);
-      for (const oldest of stitches.keys()) { if (stitches.size <= 64) break; stitches.delete(oldest); }
-    }
-    return ids;
-  };
   // ElevenLabs takes one synthesis at a time (VoiceCaps.concurrent). The browser asks for the next part as soon as it
   // cuts the current one (the final reply after the sentence spoken ahead, Reproduzir): the newer request supersedes
   // the one still streaming and waits for its reservation to close, instead of being refused as voice_usage_limit.
@@ -194,6 +237,8 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
     let release!: () => void;
     const entry = { abort, done: new Promise<void>((resolve) => { release = resolve; }) };
     speaking = entry;
+    let token: string | undefined;
+    let watching: ReturnType<typeof setInterval> | undefined;
     try {
       if (previous) {
         previous.abort.abort();
@@ -201,8 +246,19 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
         await Promise.race([previous.done, new Promise<void>((resolve) => { timer = setTimeout(resolve, 2_000); })]);
         clearTimeout(timer);
       }
+      // The stream being superseded may be on another instance.
+      if (hosted) {
+        const claimed = token = await state.claimVoice();
+        watching = setInterval(() => {
+          void state.voiceSuperseded(claimed).then((yes) => { if (yes) abort.abort(); }).catch(() => {});
+        }, 700);
+        watching.unref();
+        for (let waited = 0; waited < 2_000 && await state.voiceBusy(claimed); waited += 100) await pause(100);
+      }
       await run();
     } finally {
+      if (watching) clearInterval(watching);
+      if (token) await state.releaseVoice(token).catch(() => {});
       release();
       if (speaking === entry) speaking = undefined;
     }
@@ -230,25 +286,63 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
       throw error;
     }
   }
-  const subscribers = new Map<string, Set<Response>>();
-  const notices = new Map<string, Notice[]>();
-  let sequence = 0;
-  const epoch = randomUUID();
-  const eventId = () => epoch + ":" + ++sequence;
+
+  /**
+   * One voice request: `prepare` reads the request and returns what synthesizes it. The response goes out with the
+   * first chunk; the rest streams while the voice slot is held.
+   */
+  function speak(request: Request, turn: string, entry: { part: string; ahead: boolean },
+    prepare: () => Promise<(abort: AbortSignal) => Promise<{ audio: VoiceAudio; headers: Record<string, string> }>>) {
+    return new Promise<Response>((respond, reject) => {
+      const abort = new AbortController();
+      const gone = () => abort.abort();
+      let answered = false;
+      const superseded = () => respond(json(409, { error: { code: "voice_superseded", message: "Um pedido de voz mais novo assumiu." } }));
+      const work: Promise<void> = logVoice(turn, entry, async (heard) => {
+        const synthesize = await prepare();
+        if (request.signal.aborted) return;
+        request.signal.addEventListener("abort", gone, { once: true });
+        await exclusiveVoice(abort, async () => {
+          const { audio, headers } = await synthesize(abort.signal);
+          heard(audio.cached);
+          if (abort.signal.aborted) { heard(audio.cached, false); await audio.chunks[Symbol.asyncIterator]().return?.(); return; }
+          let report!: (sent: boolean) => void;
+          const sent = new Promise<boolean>((resolve) => { report = resolve; });
+          const stream = audioBody(audio, abort, async (value) => { report(value); await work.catch(() => {}); });
+          answered = true;
+          respond(new Response(stream, { status: 200, headers: { "Content-Type": "audio/mpeg", ...headers,
+            ...(audio.cached ? { "X-Voice-Cache": "hit" } : {}) } }));
+          heard(audio.cached, await sent);
+        });
+      }).finally(() => request.signal.removeEventListener("abort", gone));
+      work.then(() => { if (!answered) superseded(); }, (error) => {
+        if (!answered && abort.signal.aborted) superseded();
+        else reject(error);
+      });
+      options.defer?.(work.catch(() => {}));
+    });
+  }
+
+  const subscribers = new Map<string, Set<Listener>>();
 
   async function execution(sessionId: string, id: string): Promise<Execution | undefined> {
     if (!await conversations.find(sessionId, id)) return;
-    const running = () => jobs.get(sessionId)?.executionId === id;
+    const running = async () => (await activeTurn(sessionId))?.executionId === id;
     try {
-      const before = running();
+      const before = await running();
       const { checkpoint } = await main.partial(sessionId, id);
-      return project(checkpoint, before || running());
+      return project(checkpoint, before || await running());
     } catch { return undefined; }
+  }
+
+  /** The turn being answered for a session, here or on another instance. */
+  async function activeTurn(sessionId: string): Promise<RunningTurn | undefined> {
+    return jobs.get(sessionId) ?? await state.runningTurn(sessionId);
   }
 
   /** Reading takes several queries. If the session's job started or ended meanwhile, it reads again. */
   async function snapshot(sessionId: string, attempt = 0): Promise<Snapshot> {
-    const before = jobs.get(sessionId);
+    const before = await activeTurn(sessionId);
     const executions: Execution[] = [];
     const turns = [];
     for (const row of await conversations.turns(sessionId)) {
@@ -272,18 +366,13 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
       const note = researchTurns.get(turn.id);
       if (note) Object.assign(turn, { research: note });
     }
-    const active = jobs.get(sessionId);
-    if (active !== before && attempt < 2) return snapshot(sessionId, attempt + 1);
-    const uiEvent = ui.latest(sessionId);
-    return { sessionId, turns, executions, ...(uiEvent ? { ui: uiEvent } : {}), notices: notices.get(sessionId) ?? [],
+    const uiEvent = await state.latestUi(sessionId);
+    const notices = await state.notices(sessionId);
+    const active = await activeTurn(sessionId);
+    if (active?.turnId !== before?.turnId && attempt < 2) return snapshot(sessionId, attempt + 1);
+    return { sessionId, turns, executions, ...(uiEvent ? { ui: uiEvent } : {}), notices,
       active: active ? { turnId: active.turnId, executionId: active.executionId, ...(active.draft ? { draft: active.draft } : {}),
         ...(active.speech ? { speech: active.speech } : {}) } : null };
-  }
-
-  function writeEvent(response: Response, id: string, current: Snapshot) {
-    if (response.destroyed) return;
-    if (response.writableLength > 512_000) { response.destroy(); return; }
-    response.write("id: " + id + "\nevent: snapshot\ndata: " + JSON.stringify(current) + "\n\n");
   }
 
   // Snapshots of one session are read and sent one at a time, so a client never gets an older one after a newer one.
@@ -304,47 +393,174 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
       waiting.delete(sessionId);
       const listeners = subscribers.get(sessionId);
       if (!listeners?.size) return;
-      const current = await snapshot(sessionId), id = eventId();
-      for (const response of listeners) writeEvent(response, id, current);
+      const current = await snapshot(sessionId);
+      for (const listener of listeners) listener.send(current);
     }).catch(() => { console.error("VOID web: falha ao atualizar a sessão."); });
   }
 
   function append(sessionId: string, entry: Omit<Notice, "id" | "at">) {
-    notices.set(sessionId, [...(notices.get(sessionId) ?? []).slice(-79),
-      { id: eventId(), at: new Date().toISOString(), ...entry }]);
+    void state.addNotice(sessionId, { id: randomUUID(), at: new Date().toISOString(), ...entry });
   }
 
-  function stream(sessionId: string, response: Response) {
-    return inOrder(sessionId, async () => {
-      const current = await snapshot(sessionId);
-      if (response.destroyed) return;
-      response.writeHead(200, {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-store, no-transform",
-        "X-Accel-Buffering": "no",
-      });
-      const listeners = subscribers.get(sessionId) ?? new Set<Response>();
-      subscribers.set(sessionId, listeners);
-      listeners.add(response);
-      const heartbeat = setInterval(() => {
-        if (response.writableLength > 512_000) response.destroy();
-        else response.write(": heartbeat\n\n");
-      }, 15_000);
-      heartbeat.unref();
-      response.once("close", () => {
-        clearInterval(heartbeat);
-        listeners.delete(response);
-        if (!listeners.size) subscribers.delete(sessionId);
-      });
-      writeEvent(response, eventId(), current);
+  /**
+   * The event stream of a session. Every event is the whole snapshot, so a client that reconnects (with or without
+   * Last-Event-ID) misses nothing; the id names the content, and the client skips what it already has.
+   */
+  function stream(sessionId: string, request: Request): Promise<Response> {
+    return new Promise((respond, reject) => {
+      void inOrder(sessionId, async () => {
+        // Read before the snapshot: a change made meanwhile by another instance is then seen by the next look.
+        let revision = hosted ? await state.revision(sessionId) : 0;
+        const current = await snapshot(sessionId);
+        const encoder = new TextEncoder();
+        const listeners = subscribers.get(sessionId) ?? new Set<Listener>();
+        const timers: ReturnType<typeof setInterval>[] = [];
+        let out!: ReadableStreamDefaultController<Uint8Array>;
+        let closed = false;
+        function drop() {
+          if (closed) return false;
+          closed = true;
+          for (const timer of timers) clearInterval(timer);
+          request.signal.removeEventListener("abort", end);
+          listeners.delete(listener);
+          if (!listeners.size && subscribers.get(sessionId) === listeners) subscribers.delete(sessionId);
+          return true;
+        }
+        function end() { if (drop()) { try { out.close(); } catch { /* Already cancelled. */ } } }
+        function write(chunk: string) {
+          if (closed) return;
+          // A reader that stopped reading is dropped; it reconnects and gets the current state.
+          if ((out.desiredSize ?? 0) <= 0) { if (drop()) out.error(new Error("Event stream reader too slow.")); return; }
+          out.enqueue(encoder.encode(chunk));
+        }
+        const listener: Listener = { send(next) {
+          const data = JSON.stringify(next);
+          write("id: " + createHash("sha256").update(data).digest("hex").slice(0, 24) + "\nevent: snapshot\ndata: " + data + "\n\n");
+        } };
+        const events = new ReadableStream<Uint8Array>({ start(controller) { out = controller; }, cancel() { drop(); } },
+          new ByteLengthQueuingStrategy({ highWaterMark: 512_000 }));
+        subscribers.set(sessionId, listeners);
+        listeners.add(listener);
+        const every = (ms: number, work: () => void) => { const timer = setInterval(work, ms); timer.unref(); timers.push(timer); };
+        every(timings.heartbeatMs, () => write(": heartbeat\n\n"));
+        if (hosted) {
+          write("retry: 1000\n\n");
+          let changedAt = Date.now(), looking = false;
+          every(timings.pollMs, () => {
+            if (looking) return;
+            looking = true;
+            void (async () => {
+              const latest = await state.revision(sessionId);
+              if (latest !== revision) {
+                revision = latest;
+                changedAt = Date.now();
+                if (!jobs.has(sessionId)) notify(sessionId);
+              } else if (await activeTurn(sessionId)) changedAt = Date.now();
+              else if (Date.now() - changedAt >= timings.idleMs) {
+                // Nothing is running: an open stream would only keep the function and the database awake.
+                write("event: idle\ndata: {}\n\n");
+                end();
+              }
+            })().catch(() => {}).finally(() => { looking = false; });
+          });
+          const lifetime = setTimeout(() => { write("event: bye\ndata: {}\n\n"); end(); }, timings.maxMs);
+          lifetime.unref();
+          timers.push(lifetime);
+        }
+        request.signal.addEventListener("abort", end, { once: true });
+        listener.send(current);
+        if (request.signal.aborted) end();
+        respond(new Response(events, { status: 200, headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-store, no-transform",
+          "X-Accel-Buffering": "no",
+        } }));
+      }).catch(reject);
     });
   }
 
-  /** Takes the session's single job slot. Synchronous, so two requests cannot both take it. */
-  function reserve(sessionId: string, turnId: string, executionId: string | null, request?: string): Job {
+  /**
+   * Takes the session's single turn slot: here at once (two requests cannot both take it), then in the database, where
+   * another instance may hold it. Returns undefined when that instance is already answering this very message.
+   */
+  async function reserve(sessionId: string, turnId: string, executionId: string | null, request?: string): Promise<Job | undefined> {
     const job: Job = { turnId, executionId, controller: new AbortController(), ...(request === undefined ? {} : { request }) };
     jobs.set(sessionId, job);
-    return job;
+    try {
+      const owner = await state.claimTurn(sessionId, job);
+      if (owner) { job.owner = owner; return job; }
+      const other = await state.runningTurn(sessionId);
+      if (request !== undefined && other?.turnId === turnId && other.request === request) { jobs.delete(sessionId); return undefined; }
+      return conflict("A sessão já está em processamento.");
+    } catch (error) {
+      jobs.delete(sessionId);
+      throw error;
+    }
+  }
+
+  async function release(sessionId: string, job: Job) {
+    if (job.owner) await state.releaseTurn(sessionId, job.owner).catch(() => { console.error("VOID web: falha ao liberar a sessão."); });
+    if (jobs.get(sessionId) === job) jobs.delete(sessionId);
+  }
+
+  function obey(sessionId: string, job: Job, control: Control) {
+    const { executionId } = job;
+    if (control === "abort" || !executionId) { if (control !== "pause") job.controller.abort(); return; }
+    void (control === "pause" ? main.pause(sessionId, executionId) : main.cancel(sessionId, executionId))
+      .catch(() => { console.warn("VOID web: o pedido de parada chegou tarde."); });
+  }
+
+  /** While a turn runs here: renews its slot, publishes the draft for other instances and takes their requests. */
+  function watch(sessionId: string, job: Job) {
+    let beating: Promise<void> | undefined;
+    const beat = () => beating ??= (async () => {
+      if (!job.owner) return;
+      const changed = job.dirty;
+      job.dirty = false;
+      const control = await state.beatTurn(sessionId, job.owner, job);
+      if (changed) await state.bump(sessionId);
+      if (control) obey(sessionId, job, control);
+    })().catch(() => { console.warn("VOID web: falha ao renovar a sessão em andamento."); }).finally(() => { beating = undefined; });
+    job.beat = beat;
+    const timer = setInterval(() => void beat(), beatMs);
+    timer.unref();
+    return async () => { clearInterval(timer); await beating; };
+  }
+
+  /**
+   * The host's time limit for one turn. A plan is paused with room to spare, so it can be resumed; whatever else is
+   * still running at the limit is stopped, and the answer is what there is.
+   */
+  function timeLimit(sessionId: string, job: Job) {
+    const ms = options.turnLimitMs;
+    if (ms === undefined) return () => {};
+    const soft = setTimeout(() => {
+      const { executionId } = job;
+      if (!executionId) return;
+      void main.pause(sessionId, executionId).then(() => {
+        append(sessionId, { turnId: job.turnId, executionId, type: "action",
+          text: "Execução pausada: o limite de tempo deste servidor está perto. Retome para continuar." });
+        notify(sessionId);
+      }).catch(() => { /* No plan is running: the conversation answers within the limit or is cut at it. */ });
+    }, Math.max(ms - 45_000, ms * 0.75));
+    const hard = setTimeout(() => { job.expired = true; job.controller.abort(); }, ms);
+    soft.unref();
+    hard.unref();
+    return () => { clearTimeout(soft); clearTimeout(hard); };
+  }
+
+  /** The turn ran out of time: keep what was written or completed, and say it is partial. */
+  async function salvage(sessionId: string, job: Job, fail: (category: FailureCategory) => void) {
+    const note = partialTurnNote(Math.round((options.turnLimitMs ?? 0) / 1000));
+    try {
+      const { executionId } = job;
+      if (executionId && await conversations.find(sessionId, executionId)) {
+        const { text } = await main.partial(sessionId, executionId);
+        await conversations.complete(sessionId, executionId, [note, text].filter(Boolean).join("\n\n"));
+      } else if (job.request !== undefined) {
+        await conversations.recordDirect(sessionId, job.request, [job.draft?.trim(), note].filter(Boolean).join("\n\n"), job.turnId);
+      }
+    } catch { fail("incomplete"); }
   }
 
   function start(sessionId: string, job: Job, run: (signal: AbortSignal, sink: MainMessageSink) => Promise<{ kind: string }>) {
@@ -355,17 +571,22 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
       failing = conversations.failTurn(sessionId, turnId, detail ? category + ":" + detail : category)
         .catch(() => { console.error("VOID web: falha ao registrar o estado da conversa."); });
     };
+    const publish = () => { job.dirty = true; void job.beat?.(); };
     const sink: MainMessageSink = (message) => {
-      if (message.executionId) job.executionId = message.executionId;
+      if (message.executionId && job.executionId !== message.executionId) { job.executionId = message.executionId; publish(); }
       if (message.type === "ui") {
-        ui.publish(sessionId, { turnId, action: message.action });
+        void state.publishUi(sessionId, { turnId, action: message.action });
       } else if (message.type === "draft") {
         job.draft = message.text;
+        job.dirty = true;
       } else if (message.type === "speech") {
         // Only the first one counts: the browser may already be speaking it.
-        job.speech ??= message.text;
+        if (job.speech === undefined) { job.speech = message.text; publish(); }
       } else if (message.type === "error") {
+        // Cut by the time limit: not a failure, the partial answer follows.
+        if (job.expired) return;
         delete job.draft;
+        job.dirty = true;
         fail(message.failure.category, publicDetail(message.failure));
         reported = true;
         void failing.then(() => notify(sessionId));
@@ -380,19 +601,33 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
       }
       notify(sessionId);
     };
-    void (async () => {
+    const work = (async () => {
+      const unwatch = watch(sessionId, job);
+      const unlimit = timeLimit(sessionId, job);
       try {
         notify(sessionId);
-        const result = await run(job.controller.signal, sink);
-        if (result.kind === "error" && !reported) fail("internal_error");
+        const answer = () => run(job.controller.signal, sink);
+        const result = options.turnLimitMs === undefined ? await answer()
+          : await withTurnDeadline(Date.now() + options.turnLimitMs, answer);
+        if (job.expired) await salvage(sessionId, job, fail);
+        else if (result.kind === "error" && !reported) fail("internal_error");
       } catch {
-        fail("internal_error");
+        if (job.expired) await salvage(sessionId, job, fail);
+        else fail("internal_error");
       } finally {
+        unlimit();
+        await unwatch();
         await failing;
-        jobs.delete(sessionId);
+        await state.flush();
+        await release(sessionId, job);
+        await state.bump(sessionId);
         notify(sessionId);
       }
-    })();
+      // The memory capture and the usage records come after the answer: the function waits for them.
+      await main.settled();
+      await runtime.flush();
+    })().catch(() => { console.error("VOID web: falha depois da resposta."); });
+    options.defer?.(work);
   }
 
   const context = (sessionId: string, signal: AbortSignal) =>
@@ -426,10 +661,14 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
       try { validateLimits(next); } catch { invalid("A extensão ultrapassa os limites de segurança."); }
     } else if (payload.extension !== undefined) invalid();
     if (requested === "pause" || requested === "cancel") {
-      try {
+      const elsewhere = jobs.has(sessionId) ? undefined : await state.runningTurn(sessionId);
+      const changed = () => conflict("A execução mudou de estado. Atualize os detalhes antes de tentar novamente.");
+      if (elsewhere?.executionId === id) {
+        if (!await state.controlTurn(sessionId, elsewhere.turnId, requested)) changed();
+      } else try {
         if (requested === "pause") await main.pause(sessionId, id);
         else await main.cancel(sessionId, id);
-      } catch { conflict("A execução mudou de estado. Atualize os detalhes antes de tentar novamente."); }
+      } catch { changed(); }
       append(sessionId, { turnId, executionId: id, type: "action",
         text: requested === "pause" ? "Pausa solicitada pelo usuário." : "Cancelamento solicitado pelo usuário." });
       notify(sessionId);
@@ -437,240 +676,259 @@ export function createWebApi(runtime: WebRuntime, port: () => number, voice: Voi
     }
     if (jobs.has(sessionId)) conflict("A sessão já está em processamento.");
     if (!runtime.available) checkAvailable(current.effort);
+    const job = await reserve(sessionId, turnId, id) ?? conflict("A sessão já está em processamento.");
     append(sessionId, { turnId, executionId: id, type: "action",
       text: requested === "approve" ? "Extensão autorizada pelo usuário." : "Retomada solicitada pelo usuário." });
-    start(sessionId, reserve(sessionId, turnId, id), (signal, sink) => main.resume(sessionId, id, context(sessionId, signal), extension, sink));
+    start(sessionId, job, (signal, sink) => main.resume(sessionId, id, context(sessionId, signal), extension, sink));
   }
 
-  return async (request: Request, response: Response) => {
-    response.setHeader("Cache-Control", "no-store");
-    response.setHeader("X-Content-Type-Options", "nosniff");
-    response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
-    try {
-      const host = request.headers.host;
-      const method = request.method;
-      if (host !== "127.0.0.1:" + port() && host !== "localhost:" + port()) {
-        throw new HttpError(403, "invalid_host", "Acesso permitido apenas pelo endereço local.");
-      }
-      if (method !== "GET" && method !== "POST" && method !== "DELETE") throw new HttpError(405, "method_not_allowed", "Método indisponível.");
-      if (method !== "GET" && request.headers.origin !== "http://" + host) {
-        throw new HttpError(403, "invalid_origin", "Origem da solicitação não autorizada.");
-      }
-      const url = new URL(request.url ?? "/", "http://" + host);
-      const [, api, resource, sessionId, subresource, id, operation, ...extra] = url.pathname.split("/");
-      if (api !== "api" || extra.length) missing();
-      if (method === "DELETE" && resource !== "memory" && resource !== "research") throw new HttpError(405, "method_not_allowed", "Método indisponível.");
-      if (resource === "memory") {
-        // /api/memory and /api/memory/:id. The memory belongs to the host's user, not to a session.
-        const recordId = sessionId;
-        if (subresource !== undefined || recordId === "") missing();
-        if (method === "GET" && recordId === undefined) {
-          const fetchSite = request.headers["sec-fetch-site"];
-          if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
-            throw new HttpError(403, "invalid_origin", "Origem da solicitação não autorizada.");
-          }
-          json(response, 200, { records: await memory.list(), limits: { records: memoryLimits.records } });
-        } else if (method === "DELETE" && recordId === undefined) {
-          const data = await body(request, 1024);
-          if (data.confirm !== clearMemoryConfirmation || Object.keys(data).length !== 1) {
-            invalid(`Para apagar toda a memória, envie {"confirm":"${clearMemoryConfirmation}"}.`);
-          }
-          json(response, 200, { deleted: await memory.clear() });
-        } else if (method === "DELETE" && recordId !== undefined) {
-          if (!isMemoryId(recordId) || !await memory.delete(recordId)) {
-            throw new HttpError(404, "not_found", "Registro de memória não encontrado.");
-          }
-          json(response, 200, { id: recordId });
-        } else throw new HttpError(405, "method_not_allowed", "Método indisponível.");
-      } else if (resource === "voice") {
-        // POST /api/voice/sample: the voice panel's test. A fixed text, never one the client sends.
-        if (method !== "POST" || sessionId !== "sample" || subresource !== undefined) missing();
-        const fetchSite = request.headers["sec-fetch-site"];
-        if (fetchSite && fetchSite !== "same-origin") throw new HttpError(403, "invalid_origin", "Origem da solicitação não autorizada.");
-        await logVoice("amostra", { part: "0", ahead: false }, async (heard) => {
-          if (Object.keys(await body(request, 1024)).length) invalid();
-          if (!voice) throw new VoiceError(503, "voice_not_configured", "ElevenLabs sem configuração válida.");
-          const abort = new AbortController();
-          response.once("close", () => abort.abort());
-          await exclusiveVoice(abort, async () => {
-            const audio = await voice.stream({ text: speakableText(voiceSample) }, abort.signal);
-            heard(audio.cached);
-            heard(audio.cached, await sendAudio(response, audio, { "X-Voice-Part": "0", "X-Voice-Parts": "1" }, abort.signal));
-          });
-        });
-      } else if (resource === "research") {
-        // /api/research, /api/research/:id and /api/research/:id/pin. The vault of web researches: its own store, never the memory.
-        const noteId = sessionId;
-        if (noteId === "" || id !== undefined || (subresource !== undefined && subresource !== "pin")) missing();
-        const sameSite = () => {
-          const fetchSite = request.headers["sec-fetch-site"];
-          if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
-            throw new HttpError(403, "invalid_origin", "Origem da solicitação não autorizada.");
-          }
-        };
-        const absent = () => { throw new HttpError(404, "not_found", "Pesquisa não encontrada."); };
-        if (subresource === "pin") {
-          if (method !== "POST") throw new HttpError(405, "method_not_allowed", "Método indisponível.");
-          const data = await body(request, 1024);
-          if (typeof data.pinned !== "boolean" || Object.keys(data).length !== 1) invalid('Envie {"pinned": true} ou {"pinned": false}.');
-          if (!isNoteId(noteId) || !await research.setPinned(noteId, data.pinned)) absent();
-          json(response, 200, { id: noteId, pinned: data.pinned });
-        } else if (method === "GET" && noteId === undefined) {
-          sameSite();
-          json(response, 200, { notes: await research.list(), limits: research.limits });
-        } else if (method === "GET") {
-          sameSite();
-          const note = (isNoteId(noteId) ? await research.get(noteId) : undefined) ?? absent();
-          json(response, 200, { note, pages: await research.pages(note.id) });
-        } else if (method === "DELETE" && noteId === undefined) {
-          const data = await body(request, 1024);
-          if (data.confirm !== clearResearchConfirmation || Object.keys(data).length !== 1) {
-            invalid(`Para apagar todas as pesquisas, envie {"confirm":"${clearResearchConfirmation}"}.`);
-          }
-          json(response, 200, { deleted: await research.clear() });
-        } else if (method === "DELETE") {
-          if (!isNoteId(noteId) || !await research.delete(noteId)) absent();
-          json(response, 200, { id: noteId });
-        } else throw new HttpError(405, "method_not_allowed", "Método indisponível.");
-      } else if (resource === "system" && sessionId === undefined && method === "GET") {
-        json(response, 200, runtime.system(effort(url.searchParams.get("effort") ?? "auto")));
-      } else if (resource === "usage" && sessionId === undefined && method === "GET") {
-        json(response, 200, await runtime.usage());
-      } else if (resource === "provider-usage" && sessionId === undefined) {
-        if (method === "POST" && Object.keys(await body(request, 1024)).length) invalid();
-        json(response, 200, method === "GET" ? await runtime.providerDashboard() : await runtime.refreshProviderDashboard());
-      } else if (resource === "sessions" && sessionId === undefined) {
-        if (method === "POST") {
-          if (Object.keys(await body(request)).length) invalid();
-          const id = randomUUID();
-          await conversations.createSession(id);
-          json(response, 201, { id, title: "Nova sessão" });
-        } else json(response, 200, (await conversations.sessions()).flatMap((row) =>
-          typeof row.id === "string" ? [{ id: row.id, title: asString(row.title)?.replace(/\s+/g, " ").slice(0, 72) || "Nova sessão" }] : []));
-      } else {
-        if (resource !== "sessions" || !sessionId || !sessionPattern.test(sessionId) || !await conversations.hasSession(sessionId)) missing();
-        if (method === "GET" && subresource === undefined) json(response, 200, await snapshot(sessionId));
-        else if (method === "GET" && subresource === "components" && id && /^[a-f0-9]{64}$/.test(id) &&
-            operation && /^[1-9][0-9]{0,14}$/.test(operation)) {
-          const fetchSite = request.headers["sec-fetch-site"];
-          if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") missing();
-          const draft = await runtime.components.preview(sessionId, { id, version: Number(operation) }) ?? missing();
-          const { policy, html } = previewDocument(draft.compiled);
-          response.writeHead(200, {
-            "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": policy,
-            "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
-            "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
-          });
-          response.end(html);
+  async function route(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const host = request.headers.get("host") ?? url.host;
+    const method = request.method;
+    const port = options.port?.();
+    if (!hosted && host !== "127.0.0.1:" + port && host !== "localhost:" + port) {
+      throw new HttpError(403, "invalid_host", "Acesso permitido apenas pelo endereço local.");
+    }
+    if (method !== "GET" && method !== "POST" && method !== "DELETE") throw new HttpError(405, "method_not_allowed", "Método indisponível.");
+    if (method !== "GET" && request.headers.get("origin") !== (hosted ? "https://" : "http://") + host) {
+      throw new HttpError(403, "invalid_origin", "Origem da solicitação não autorizada.");
+    }
+    const [, api, resource, sessionId, subresource, id, operation, ...extra] = url.pathname.split("/");
+    if (api !== "api" || extra.length) missing();
+    if (method === "DELETE" && resource !== "memory" && resource !== "research") throw new HttpError(405, "method_not_allowed", "Método indisponível.");
+    if (resource === "health" && sessionId === undefined && method === "GET") {
+      const status = { mode: runtime.live ? "LIVE" : "MOCK", storage: runtime.storage };
+      try { await state.revision("health"); }
+      catch { return json(503, { ok: false, ...status }); }
+      return json(200, { ok: true, ...status });
+    } else if (resource === "cron" && sessionId === "purge" && subresource === undefined && method === "GET") {
+      if (!bearer(request, options.cronSecret)) throw new HttpError(401, "unauthorized", "Segredo do agendador ausente ou inválido.");
+      return json(200, { ok: true, research: await research.purgeExpired(), state: await state.sweep() });
+    } else if (resource === "memory") {
+      // /api/memory and /api/memory/:id. The memory belongs to the host's user, not to a session.
+      const recordId = sessionId;
+      if (subresource !== undefined || recordId === "") missing();
+      if (method === "GET" && recordId === undefined) {
+        const fetchSite = request.headers.get("sec-fetch-site");
+        if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+          throw new HttpError(403, "invalid_origin", "Origem da solicitação não autorizada.");
         }
-        else if (method === "GET" && subresource === "events" && id === undefined) await stream(sessionId, response);
-        else if (method === "POST" && subresource === "messages" && id === undefined) {
-          const data = await body(request);
-          const { id, message, source, spoken } = data;
-          const level = effort(data.effort);
-          if (typeof id !== "string" || !uuid.test(id) || typeof message !== "string" ||
-              !message.trim() || message.length > 16_000 ||
-              (source !== undefined && source !== "voice") || (spoken !== undefined && spoken !== true) ||
-              Object.keys(data).some((key) => !["id", "message", "effort", "source", "spoken"].includes(key))) invalid();
-          const text = message.trim();
-          const existing = (await conversations.turns(sessionId)).find((turn) => turn.id === id);
-          const pending = jobs.get(sessionId);
-          if (existing) {
-            if (existing.request !== text) conflict("Identificador já utilizado nesta sessão.");
-          } else if (pending?.turnId !== id || pending.request !== text) {
-            checkAvailable(level);
-            if (jobs.has(sessionId)) conflict("A sessão já está em processamento.");
-            const job = reserve(sessionId, id, null, text);
-            try {
-              if (!await conversations.beginTurn(sessionId, id, text)) conflict("Identificador já utilizado.");
-            } catch (error) {
-              jobs.delete(sessionId);
-              throw error;
-            }
-            start(sessionId, job, async (signal, sink) => {
-              const result = await main.run({
-                sessionId, message: text, turnId: id, context: context(sessionId, signal), effort: level,
-                limits: runtime.limits, stream: runtime.live, ...(source === "voice" ? { source } : {}), ...(spoken ? { spoken } : {}),
-              }, sink);
-              if (result.kind === "ignored") await conversations.recordDirect(sessionId, text, "", id);
-              return result;
-            });
+        return json(200, { records: await memory.list(), limits: { records: memoryLimits.records } });
+      } else if (method === "DELETE" && recordId === undefined) {
+        const data = await body(request, 1024);
+        if (data.confirm !== clearMemoryConfirmation || Object.keys(data).length !== 1) {
+          invalid(`Para apagar toda a memória, envie {"confirm":"${clearMemoryConfirmation}"}.`);
+        }
+        const deleted = await memory.clear();
+        await state.forgetMemoryNotices();
+        return json(200, { deleted });
+      } else if (method === "DELETE" && recordId !== undefined) {
+        if (!isMemoryId(recordId) || !await memory.delete(recordId)) {
+          throw new HttpError(404, "not_found", "Registro de memória não encontrado.");
+        }
+        await state.forgetMemoryNotices();
+        return json(200, { id: recordId });
+      } else throw new HttpError(405, "method_not_allowed", "Método indisponível.");
+    } else if (resource === "voice") {
+      // POST /api/voice/sample: the voice panel's test. A fixed text, never one the client sends.
+      if (method !== "POST" || sessionId !== "sample" || subresource !== undefined) missing();
+      const fetchSite = request.headers.get("sec-fetch-site");
+      if (fetchSite && fetchSite !== "same-origin") throw new HttpError(403, "invalid_origin", "Origem da solicitação não autorizada.");
+      return speak(request, "amostra", { part: "0", ahead: false }, async () => {
+        if (Object.keys(await body(request, 1024)).length) invalid();
+        const service = voice ?? unconfigured();
+        return async (abort) => ({ audio: await service.stream({ text: speakableText(voiceSample) }, abort),
+          headers: { "X-Voice-Part": "0", "X-Voice-Parts": "1" } });
+      });
+    } else if (resource === "research") {
+      // /api/research, /api/research/:id and /api/research/:id/pin. The vault of web researches: its own store, never the memory.
+      const noteId = sessionId;
+      if (noteId === "" || id !== undefined || (subresource !== undefined && subresource !== "pin")) missing();
+      const sameSite = () => {
+        const fetchSite = request.headers.get("sec-fetch-site");
+        if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+          throw new HttpError(403, "invalid_origin", "Origem da solicitação não autorizada.");
+        }
+      };
+      const absent = () => { throw new HttpError(404, "not_found", "Pesquisa não encontrada."); };
+      if (subresource === "pin") {
+        if (method !== "POST") throw new HttpError(405, "method_not_allowed", "Método indisponível.");
+        const data = await body(request, 1024);
+        if (typeof data.pinned !== "boolean" || Object.keys(data).length !== 1) invalid('Envie {"pinned": true} ou {"pinned": false}.');
+        if (!isNoteId(noteId) || !await research.setPinned(noteId, data.pinned)) absent();
+        return json(200, { id: noteId, pinned: data.pinned });
+      } else if (method === "GET" && noteId === undefined) {
+        sameSite();
+        // Expired notes also go when the list is read: a serverless host has no timer of its own.
+        await research.purgeExpired().catch(() => {});
+        return json(200, { notes: await research.list(), limits: research.limits });
+      } else if (method === "GET") {
+        sameSite();
+        const note = (isNoteId(noteId) ? await research.get(noteId) : undefined) ?? absent();
+        return json(200, { note, pages: await research.pages(note.id) });
+      } else if (method === "DELETE" && noteId === undefined) {
+        const data = await body(request, 1024);
+        if (data.confirm !== clearResearchConfirmation || Object.keys(data).length !== 1) {
+          invalid(`Para apagar todas as pesquisas, envie {"confirm":"${clearResearchConfirmation}"}.`);
+        }
+        return json(200, { deleted: await research.clear() });
+      } else if (method === "DELETE") {
+        if (!isNoteId(noteId) || !await research.delete(noteId)) absent();
+        return json(200, { id: noteId });
+      } else throw new HttpError(405, "method_not_allowed", "Método indisponível.");
+    } else if (resource === "system" && sessionId === undefined && method === "GET") {
+      return json(200, runtime.system(effort(url.searchParams.get("effort") ?? "auto")));
+    } else if (resource === "usage" && sessionId === undefined && method === "GET") {
+      return json(200, await runtime.usage());
+    } else if (resource === "provider-usage" && sessionId === undefined) {
+      if (method === "POST" && Object.keys(await body(request, 1024)).length) invalid();
+      return json(200, method === "GET" ? await runtime.providerDashboard() : await runtime.refreshProviderDashboard());
+    } else if (resource === "sessions" && sessionId === undefined) {
+      if (method === "POST") {
+        if (Object.keys(await body(request)).length) invalid();
+        const id = randomUUID();
+        await conversations.createSession(id);
+        return json(201, { id, title: "Nova sessão" });
+      } else return json(200, (await conversations.sessions()).flatMap((row) =>
+        typeof row.id === "string" ? [{ id: row.id, title: asString(row.title)?.replace(/\s+/g, " ").slice(0, 72) || "Nova sessão" }] : []));
+    } else {
+      if (resource !== "sessions" || !sessionId || !sessionPattern.test(sessionId) || !await conversations.hasSession(sessionId)) missing();
+      if (method === "GET" && subresource === undefined) return json(200, await snapshot(sessionId));
+      else if (method === "GET" && subresource === "components" && id && /^[a-f0-9]{64}$/.test(id) &&
+          operation && /^[1-9][0-9]{0,14}$/.test(operation)) {
+        const fetchSite = request.headers.get("sec-fetch-site");
+        if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") missing();
+        const draft = await runtime.components.preview(sessionId, { id, version: Number(operation) }) ?? missing();
+        const { policy, html } = previewDocument(draft.compiled);
+        return new Response(html, { status: 200, headers: {
+          "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": policy,
+          "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
+          "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+        } });
+      }
+      else if (method === "GET" && subresource === "events" && id === undefined) return stream(sessionId, request);
+      else if (method === "POST" && subresource === "messages" && id === undefined) {
+        const data = await body(request);
+        const { id, message, source, spoken } = data;
+        const level = effort(data.effort);
+        if (typeof id !== "string" || !uuid.test(id) || typeof message !== "string" ||
+            !message.trim() || message.length > 16_000 ||
+            (source !== undefined && source !== "voice") || (spoken !== undefined && spoken !== true) ||
+            Object.keys(data).some((key) => !["id", "message", "effort", "source", "spoken"].includes(key))) invalid();
+        const text = message.trim();
+        const existing = (await conversations.turns(sessionId)).find((turn) => turn.id === id);
+        const pending = jobs.get(sessionId);
+        if (existing) {
+          if (existing.request !== text) conflict("Identificador já utilizado nesta sessão.");
+        } else if (pending?.turnId !== id || pending.request !== text) {
+          checkAvailable(level);
+          if (jobs.has(sessionId)) conflict("A sessão já está em processamento.");
+          const job = await reserve(sessionId, id, null, text);
+          if (!job) return json(202, { id });
+          try {
+            if (!await conversations.beginTurn(sessionId, id, text)) conflict("Identificador já utilizado.");
+          } catch (error) {
+            await release(sessionId, job);
+            throw error;
           }
-          json(response, 202, { id });
-        } else if (method === "POST" && subresource === "messages" && id && uuid.test(id) && operation === "cancel") {
-          if (Object.keys(await body(request)).length) invalid();
-          const job = jobs.get(sessionId);
-          if (!job || job.turnId !== id) conflict("A geração já foi encerrada ou mudou.");
-          job.controller.abort();
-          json(response, 202, { id });
-        } else if (method === "POST" && subresource === "messages" && id && uuid.test(id) && operation === "voice") {
-          const fetchSite = request.headers["sec-fetch-site"];
-          if (fetchSite && fetchSite !== "same-origin") {
-            throw new HttpError(403, "invalid_origin", "Origem da solicitação não autorizada.");
-          }
-          const entry = { part: "?", ahead: false };
-          await logVoice(id.slice(0, 8), entry, async (heard) => {
-            // { part?: n, ahead?: true }. The text always comes from the server: the final reply (or, ahead, the first
-            // sentence of the reply still being written). The client only says which part.
-            const data = await body(request, 1024);
-            const requested: unknown = data.part ?? 0;
-            const part = typeof requested === "number" ? requested : -1;
-            entry.part = Number.isSafeInteger(part) && part >= 0 && part <= 32 ? String(part) : "?";
-            entry.ahead = data.ahead === true;
-            if (!Number.isSafeInteger(part) || part < 0 || part > 32 || (data.ahead !== undefined && data.ahead !== true) ||
-              Object.keys(data).some((key) => key !== "part" && key !== "ahead")) invalid();
-            if (!voice) throw new VoiceError(503, "voice_not_configured", "ElevenLabs sem configuração válida.");
-            let script: string;
-            if (data.ahead) {
-              const job = jobs.get(sessionId);
-              if (!job || job.turnId !== id || !job.speech || part !== 0) missing();
-              script = speakableText(job.speech);
-            } else {
-              const current = await snapshot(sessionId);
-              const turn = current.turns.find((item) => item.id === id);
-              const reply = turn && finalReply(current, turn);
-              if (!reply) missing();
-              // Over the per-response limit, a short summary is spoken (the researcher's RESUMO when there is one).
-              const note = turn.research ? await research.get(turn.research) : undefined;
-              script = voiceScript(speakableText(reply), voice.caps.perResponse, note?.summary);
-            }
-            const parts = data.ahead ? [script] : voiceParts(script);
-            const text = parts[part];
-            if (!text) missing();
-            const ids = stitchesFor(sessionId + "/" + id);
-            const abort = new AbortController();
-            if (response.destroyed) return;
-            response.once("close", () => abort.abort());
-            await exclusiveVoice(abort, async () => {
-              const audio = await voice.stream({
-                text,
-                ...(part > 0 ? { previousText: parts[part - 1] } : {}),
-                ...(parts[part + 1] ? { nextText: parts[part + 1] } : {}),
-                previousRequestIds: ids.slice(0, part).filter((item): item is string => !!item),
-              }, abort.signal);
-              ids[part] = audio.requestId;
-              heard(audio.cached);
-              if (abort.signal.aborted) { heard(audio.cached, false); await audio.chunks[Symbol.asyncIterator]().return?.(); return; }
-              heard(audio.cached, await sendAudio(response, audio, { "X-Voice-Part": String(part), "X-Voice-Parts": String(parts.length) }, abort.signal));
-            });
+          start(sessionId, job, async (signal, sink) => {
+            const result = await main.run({
+              sessionId, message: text, turnId: id, context: context(sessionId, signal), effort: level,
+              limits: runtime.limits, stream: runtime.live, ...(source === "voice" ? { source } : {}), ...(spoken ? { spoken } : {}),
+            }, sink);
+            if (result.kind === "ignored") await conversations.recordDirect(sessionId, text, "", id);
+            return result;
           });
-        } else if (subresource === "executions" && id && uuid.test(id)) {
-          if (method === "GET" && operation === undefined) json(response, 200, await execution(sessionId, id) ?? missing());
-          else if (method === "POST" && operation === "action") {
-            await action(sessionId, id, await body(request));
-            json(response, 202, { id });
-          } else missing();
+        }
+        return json(202, { id });
+      } else if (method === "POST" && subresource === "messages" && id && uuid.test(id) && operation === "cancel") {
+        if (Object.keys(await body(request)).length) invalid();
+        const job = jobs.get(sessionId);
+        if (job?.turnId === id) job.controller.abort();
+        else if (job || !await state.controlTurn(sessionId, id, "abort")) conflict("A geração já foi encerrada ou mudou.");
+        return json(202, { id });
+      } else if (method === "POST" && subresource === "messages" && id && uuid.test(id) && operation === "voice") {
+        const fetchSite = request.headers.get("sec-fetch-site");
+        if (fetchSite && fetchSite !== "same-origin") {
+          throw new HttpError(403, "invalid_origin", "Origem da solicitação não autorizada.");
+        }
+        const entry = { part: "?", ahead: false };
+        return speak(request, id.slice(0, 8), entry, async () => {
+          // { part?: n, ahead?: true }. The text always comes from the server: the final reply (or, ahead, the first
+          // sentence of the reply still being written). The client only says which part.
+          const data = await body(request, 1024);
+          const requested: unknown = data.part ?? 0;
+          const part = typeof requested === "number" ? requested : -1;
+          entry.part = Number.isSafeInteger(part) && part >= 0 && part <= 32 ? String(part) : "?";
+          entry.ahead = data.ahead === true;
+          if (!Number.isSafeInteger(part) || part < 0 || part > 32 || (data.ahead !== undefined && data.ahead !== true) ||
+            Object.keys(data).some((key) => key !== "part" && key !== "ahead")) invalid();
+          const service = voice ?? unconfigured();
+          let script: string;
+          if (data.ahead) {
+            const turn = await activeTurn(sessionId);
+            if (!turn || turn.turnId !== id || !turn.speech || part !== 0) missing();
+            script = speakableText(turn.speech);
+          } else {
+            const current = await snapshot(sessionId);
+            const turn = current.turns.find((item) => item.id === id);
+            const reply = turn && finalReply(current, turn);
+            if (!reply) missing();
+            // Over the per-response limit, a short summary is spoken (the researcher's RESUMO when there is one).
+            const note = turn.research ? await research.get(turn.research) : undefined;
+            script = voiceScript(speakableText(reply), service.caps.perResponse, note?.summary);
+          }
+          const parts = data.ahead ? [script] : voiceParts(script);
+          const text = parts[part];
+          if (!text) missing();
+          const key = sessionId + "/" + id;
+          return async (abort) => {
+            // Read with the voice slot held: the part before this one has saved its request id by now.
+            const ids = await state.stitches(key);
+            const audio = await service.stream({
+              text,
+              ...(part > 0 ? { previousText: parts[part - 1] } : {}),
+              ...(parts[part + 1] ? { nextText: parts[part + 1] } : {}),
+              previousRequestIds: ids.slice(0, part).filter((item): item is string => !!item),
+            }, abort);
+            await state.saveStitch(key, part, audio.requestId);
+            return { audio, headers: { "X-Voice-Part": String(part), "X-Voice-Parts": String(parts.length) } };
+          };
+        });
+      } else if (subresource === "executions" && id && uuid.test(id)) {
+        if (method === "GET" && operation === undefined) return json(200, await execution(sessionId, id) ?? missing());
+        else if (method === "POST" && operation === "action") {
+          await action(sessionId, id, await body(request));
+          return json(202, { id });
         } else missing();
-      }
+      } else missing();
+    }
+    return missing();
+  }
+
+  return async (request: Request): Promise<Response> => {
+    let response: Response;
+    try {
+      response = await route(request);
     } catch (error) {
-      if (response.headersSent || response.destroyed) { response.destroy(); return; }
       if (error instanceof HttpError || error instanceof VoiceError) {
-        json(response, error.status, { error: { code: error.code, message: error.message } });
-      }
-      else {
-        console.error("VOID web: erro interno na API local.");
-        json(response, 500, { error: { code: "internal_error", message: "O servidor não conseguiu atender à solicitação." } });
+        response = json(error.status, { error: { code: error.code, message: error.message } });
+      } else {
+        console.error("VOID web: erro interno na API.");
+        response = json(500, { error: { code: "internal_error", message: "O servidor não conseguiu atender à solicitação." } });
       }
     }
+    if (!response.headers.has("Cache-Control")) response.headers.set("Cache-Control", "no-store");
+    response.headers.set("X-Content-Type-Options", "nosniff");
+    response.headers.set("Cross-Origin-Resource-Policy", "same-origin");
+    if (options.defer && request.method !== "GET") options.defer(runtime.flush().catch(() => {}));
+    return response;
   };
+}
+
+/** The same API behind a Node server, on this computer (the tests drive it this way). */
+export function createWebApi(runtime: WebRuntime, port: () => number, voice: VoiceService | undefined = runtime.voice,
+  voiceLog?: (line: string) => void) {
+  return nodeHandler(createWebHandler(runtime, { port, voice, voiceLog }));
 }

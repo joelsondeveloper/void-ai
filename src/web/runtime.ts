@@ -31,6 +31,7 @@ import { listeningConfiguration } from "./voice-listening.js";
 
 import { interfaceCommand, interfaceIntent } from "./ui-intents.js";
 import { UiRuntimeService } from "./ui-runtime.js";
+import { SqlWebState } from "./state.js";
 import { ComponentRegistry } from "./ComponentRegistry.js";
 import { databaseFromEnv } from "../storage/index.js";
 import type { Database } from "../storage/database.js";
@@ -48,6 +49,8 @@ export function createWebRuntime(options: {
   researchWeb?: ResearchWeb | null;
   /** Overrides the paid routing from the environment (tests). null turns it off. */
   paid?: { config: PaidModelConfig; readKey?: () => Promise<KeyCredit>; now?: () => number } | null;
+  /** false on a serverless host: expired research is then swept by the daily cron route, not by a timer. */
+  periodicPurge?: boolean;
 }) {
   const mode: SystemInfo["mode"] = options.live ? "LIVE" : "MOCK";
   const local = options.mock ?? demoProvider(options.mockDelay ?? 850);
@@ -55,7 +58,7 @@ export function createWebRuntime(options: {
   const owned = options.database === undefined ? databaseFromEnv() : undefined;
   const storage = options.database ?? owned ?? options.filename;
   const usage = options.live ? new UsageWindows(storage) : undefined;
-  const voiceEnv = options.voiceEnv ?? {};
+  const voiceEnv = options.voiceEnv ?? ({} as NodeJS.ProcessEnv);
   const voiceConfig = voiceConfiguration(voiceEnv);
   const providerUsage = new ProviderUsage(storage, Date.now, voiceConfig.caps);
   const listening = listeningConfiguration(voiceEnv);
@@ -123,18 +126,21 @@ export function createWebRuntime(options: {
   const configuredWeb = options.researchWeb !== undefined ? options.researchWeb ?? undefined
     : options.live ? researchWebFromEnv(process.env, { onSearchCall: (event) => { void providerUsage.search(event); } }) : undefined;
   // The research vault: what each web research found, kept for a short time in its own tables of the same file.
-  // It is not the user's memory and never reaches it. Expired notes go at startup and every few hours.
+  // It is not the user's memory and never reaches it. Expired notes go at startup and every few hours (on a serverless
+  // host: at each cold start, when the list is read and once a day by the cron route).
   const research = new SqlResearchVault(storage, vaultOptions(process.env));
   const purgeResearch = () => { void research.purgeExpired().catch(() => { console.warn("VOID web: a limpeza do cofre falhou; a próxima rodada tenta de novo."); }); };
   purgeResearch();
-  const purge = setInterval(purgeResearch, 6 * 3_600_000);
-  purge.unref();
+  const purge = options.periodicPurge === false ? undefined : setInterval(purgeResearch, 6 * 3_600_000);
+  purge?.unref();
   const researchWeb = configuredWeb ? { ...configuredWeb, vault: configuredWeb.vault ?? research } : undefined;
   registry.register(new ResearchAgent(router, defaults, researchWeb));
   const agentRuntime = new AgentRuntime(registry, (event) => { void components.trace(event); });
   const permissions = registry.capabilities();
   permissions.add(previewPermission);
   const conversations = new SqlConversationStore(storage);
+  // What the web API keeps between requests: running turns, notices, interface actions.
+  const state = new SqlWebState(storage);
   // The user's memory: in the host's own database, plain text. Only the "tools" mode reads it.
   const memory = new SqlMemoryStore(storage);
   const checkpoints = new SqlCheckpointStore(storage);
@@ -194,10 +200,12 @@ export function createWebRuntime(options: {
   }
   /** Waits for the writes started from callbacks (usage, costs, traces): before a function is suspended or closed. */
   async function flush(): Promise<void> {
-    await Promise.all([usage?.flush(), providerUsage.flush(), paidBudget?.flush(), components.flush()]);
+    await Promise.all([usage?.flush(), providerUsage.flush(), paidBudget?.flush(), components.flush(), state.flush()]);
   }
   return {
-    main, ui, conversations, memory, research, components, permissions, limits, live: !!options.live, available: !!provider,
+    main, ui, state, conversations, memory, research, components, permissions, limits, live: !!options.live, available: !!provider,
+    /** Which database answers: the local SQLite file or Postgres. */
+    storage: typeof storage === "string" ? "sqlite" as const : storage.dialect,
     usage: async () => ({ mode: "observe" as const, windows: await usage?.snapshot() ?? [] }),
     voice,
     /** VOID_DEBUG_VOICE=1: the API logs each voice request in the server terminal. */
@@ -226,10 +234,10 @@ export function createWebRuntime(options: {
     },
     flush,
     async close() {
-      clearInterval(purge);
+      if (purge) clearInterval(purge);
       await flush();
       await Promise.all([conversations.close(), memory.close(), research.close(), checkpoints.close(), usage?.close(),
-        providerUsage.close(), components.close(), paidBudget?.close()]);
+        providerUsage.close(), components.close(), paidBudget?.close(), state.close()]);
       await owned?.close();
     },
   };

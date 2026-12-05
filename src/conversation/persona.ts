@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { projectFile } from "../projectFiles.js";
 import type { MemoryRecord, MemoryStore } from "./MemoryStore.js";
 import { tones } from "./tone.js";
 
@@ -86,7 +87,7 @@ export function personaIntensity(value: string | undefined): Intensity {
  * The sheet without its HTML comments and, from INTENSIDADE, only the active level's line (the "qualquer nível" line
  * always stays), so the model never reads three conflicting levels.
  */
-export function personalityText(source = readFileSync(new URL("./personality.md", import.meta.url), "utf8"), intensity: Intensity = 2): string {
+export function personalityText(source = readFileSync(projectFile("src/conversation/personality.md"), "utf8"), intensity: Intensity = 2): string {
   return source.replace(/<!--[\s\S]*?-->/g, "").replace(/\r\n/g, "\n").trim().split("\n")
     .filter((line) => { const level = /^- ([123]) \(/.exec(line)?.[1]; return !level || Number(level) === intensity; })
     .map((line) => /^- [123] \(/.test(line) ? line.replace(/^- ([123]) \(([^)]+)\):/, "- Nível ativo, $1 ($2):") : line).join("\n");
