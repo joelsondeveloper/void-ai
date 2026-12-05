@@ -147,6 +147,8 @@ test("Focus · cria uma janela com contador e reabre o componente salvo", async 
 });
 
 async function enterWorkspace(page) {
+  // After a reload the console only appears once the session check answers: typing needs it on screen.
+  await page.locator('[aria-label="Estado do sistema"]').waitFor();
   await command(page, "modo workspace");
   await page.locator(".shell.wide").waitFor();
 }

@@ -45,6 +45,28 @@ test("speaking · a voice at full level keeps the circle and its rings inside th
   }
 });
 
+test("particles · a frame stamped before the last one never turns a radius negative", () => {
+  Object.assign(globalThis, { window: { devicePixelRatio: 1 } });
+  const radii: number[] = [];
+  const context = {
+    fillRect: () => {}, beginPath: () => {}, stroke: () => {}, arc: () => {}, ellipse: () => {},
+    createRadialGradient: (_x0: number, _y0: number, _r0: number, _x1: number, _y1: number, r1: number) => {
+      radii.push(r1);
+      return { addColorStop: () => {} };
+    },
+  };
+  const canvas = { clientWidth: width, clientHeight: height, width, height, getContext: () => context };
+  let mode: "think" | "error" = "think";
+  const engine = new ParticleEngine(canvas as unknown as HTMLCanvasElement,
+    () => ({ mode, tone: "neutro", dim: "2d", level: () => 0, docked: false, count: 100 }), { reduced: false });
+  const start = performance.now();
+  engine.frame(start);
+  mode = "error"; // A wider and dimmer target: running backwards shrinks the radius and keeps the glow.
+  engine.frame(start - 2000);
+  engine.frame(start - 1984);
+  assert.ok(radii.length > 0 && radii.every((radius) => radius >= 0), `radii: ${radii.join(", ")}`);
+});
+
 test("speaking · the meter is compressed: quiet stays small and loud tops out", () => {
   assert.equal(speechLevel(0), 0);
   assert.equal(speechLevel(1), speaking.ceiling);
