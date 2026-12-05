@@ -118,7 +118,7 @@ Isolamento: nada disso entra no `MemoryStore`, em `/api/memory`, no bloco de mem
 
 - Notas fixadas não expiram e não saem pelos tetos.
 - Passando o número de notas ou o tamanho total, saem as mais antigas não fixadas, nunca a recém-gravada.
-- Os vencidos são apagados ao subir o servidor e a cada 6 horas. Antes disso, uma nota vencida já não aparece para nenhum leitor.
+- Os vencidos são apagados ao subir o servidor, ao listar as pesquisas e a cada 6 horas (na hospedagem serverless, pelo cron diário no lugar do intervalo). Antes disso, uma nota vencida já não aparece para nenhum leitor.
 - Todas as consultas SQL são parametrizadas. Há um teste com texto de injeção SQL em todos os campos.
 
 ### API

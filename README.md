@@ -42,6 +42,7 @@ Build de produção local: `npm.cmd run build:web` e depois `npm.cmd run start:w
 | `VOID_PAID`, `VOID_SESSION_SHARE`, `VOID_MONTHLY_CREDIT_USD` | modelos pagos e cotas |
 | `VOID_WEB_DB`, `VOID_WEB_PORT` | arquivo do banco e porta |
 | `DATABASE_URL` | usa Postgres no lugar do SQLite ([docs/storage.md](docs/storage.md)) |
+| `CRON_SECRET`, `VOID_TURN_LIMIT_SECONDS` | hospedagem serverless ([docs/serverless.md](docs/serverless.md)) |
 
 ## Seus dados
 
