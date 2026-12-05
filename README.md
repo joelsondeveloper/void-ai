@@ -45,9 +45,17 @@ Build de produção local: `npm.cmd run build:web` e depois `npm.cmd run start:w
 | `CRON_SECRET`, `VOID_TURN_LIMIT_SECONDS` | hospedagem serverless ([docs/serverless.md](docs/serverless.md)) |
 | `VOID_AUTH`, `VOID_AUTH_PASSWORD_HASH`, `VOID_SESSION_SECRET` | login: obrigatório na hospedagem, opcional no local ([docs/auth.md](docs/auth.md)) |
 
+## Deploy
+
+O VOID roda na Vercel (plano Hobby) com Postgres da Neon, com login obrigatório; o modo local continua em SQLite. Cada push na `main` publica a produção, com as migrações aplicadas no build; cada PR gera um preview sem gasto pago. Passo a passo, variáveis, rollback e limites em [docs/deploy.md](docs/deploy.md).
+
+```powershell
+npm.cmd run smoke:production -- https://SEU-PROJETO.vercel.app
+```
+
 ## Seus dados
 
-Conversas, memória, pesquisas e uso ficam em **texto em claro** no SQLite em `.data/`, na raiz do projeto. O servidor local escuta só em loopback e não tem login: não o exponha na rede. Nunca comite `.env` nem o banco.
+Conversas, memória, pesquisas e uso ficam em **texto em claro** no SQLite em `.data/`, na raiz do projeto. O servidor local escuta só em loopback e, salvo `VOID_AUTH=on`, não tem login: não o exponha na rede. Na hospedagem os dados ficam no Postgres da Neon. Nunca comite `.env` nem o banco.
 
 ## Verificações
 

@@ -130,7 +130,8 @@ test("the two stores stay apart: the memory API never lists research, and cleari
   assert.equal((await send("DELETE", "/api/memory", { confirm: "apagar-tudo" })).json.deleted, 1);
   assert.equal(await runtime.research.count(), 1);
   assert.equal((await send("DELETE", "/api/research", { confirm: "apagar-tudo" })).json.deleted, 1);
-  assert.equal((await send("DELETE", "/api/sessions/x")).status, 405, "DELETE stays limited to the two stores");
+  assert.equal((await send("DELETE", "/api/system")).status, 405, "DELETE stays limited to the stores and sessions");
+  assert.equal((await send("DELETE", "/api/sessions/x")).status, 404, "a session that does not exist");
 });
 
 test("the runtime purges expired notes when it starts", async (t) => {
