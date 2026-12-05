@@ -1,5 +1,6 @@
 "use client";
 
+import { api } from "./session";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { paidRoleLabels, type PaidUsage, type ProviderDashboard, type ProviderModel, type ProviderReport, type ProviderTotals, type Quota, type QuotaStatus } from "../../src/web/provider-contracts";
 
@@ -84,7 +85,7 @@ function Usage({ usage, voice }: { usage: ProviderTotals; voice: boolean }) {
 }
 
 async function readDashboard(method: "GET" | "POST", signal: AbortSignal) {
-  const response = await fetch("/api/provider-usage", { method, signal,
+  const response = await api("/api/provider-usage", { method, signal,
     ...(method === "POST" ? { headers: { "Content-Type": "application/json" }, body: "{}" } : {}) });
   if (!response.ok) return { error: "HTTP " + response.status + (response.status === 404
     ? " · endpoint indisponível. Reinicie o servidor local do VOID e recarregue a página." : ".") };

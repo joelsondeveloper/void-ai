@@ -1,5 +1,6 @@
 "use client";
 
+import { api } from "./session";
 import { useEffect, useState, type ReactNode } from "react";
 
 interface Source { n: number; title: string; url: string; accessed: string; published?: string; read: boolean }
@@ -39,7 +40,7 @@ export function ResearchPanel({ focus, onResearchAgain }: { focus?: string | nul
 
   async function load() {
     try {
-      const response = await fetch("/api/research", { cache: "no-store" });
+      const response = await api("/api/research", { cache: "no-store" });
       if (!response.ok) throw new Error();
       const data = await response.json() as { notes: NoteMeta[]; limits: { notes: number; ttlDays: number } };
       setNotes(data.notes); setLimits(data.limits); setError("");
@@ -48,7 +49,7 @@ export function ResearchPanel({ focus, onResearchAgain }: { focus?: string | nul
 
   async function show(id: string) {
     try {
-      const response = await fetch("/api/research/" + id, { cache: "no-store" });
+      const response = await api("/api/research/" + id, { cache: "no-store" });
       if (response.status === 404) { setSelected(null); setNote(null); setError("Essa pesquisa não está mais guardada."); return; }
       if (!response.ok) throw new Error();
       setNote(await response.json() as { note: Note; pages: Page[] }); setError("");
@@ -62,7 +63,7 @@ export function ResearchPanel({ focus, onResearchAgain }: { focus?: string | nul
   async function change(path: string, method: "DELETE" | "POST", body?: object, after?: () => void) {
     setBusy(true);
     try {
-      const response = await fetch(path, { method, ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
+      const response = await api(path, { method, ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
       if (!response.ok) throw new Error();
       after?.();
       await load();

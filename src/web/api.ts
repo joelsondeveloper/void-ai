@@ -8,6 +8,7 @@ import { positiveInteger, safetyCaps, validateLimits } from "../governance/effor
 import { withTurnDeadline } from "../governance/turnDeadline.js";
 import { failureCategories, isOutputLimit, type ExecutionFailure, type FailureCategory } from "../types/failure.js";
 import { efforts, isFailureDetail, type FailureDetail, type ActionName, type Effort, type Execution, type Extension, type Notice, type Snapshot } from "./contracts.js";
+import { clientAddress, createAuth, maxPasswordLength, type AuthSettings } from "./auth.js";
 import { previewDocument } from "./component-preview.js";
 import { nodeHandler } from "./node-handler.js";
 import type { WebRuntime } from "./runtime.js";
@@ -89,6 +90,9 @@ function invalid(message = "Dados da solicitação inválidos."): never { throw 
 function missing(): never { throw new HttpError(404, "not_found", "Sessão ou execução não encontrada."); }
 function conflict(message: string): never { throw new HttpError(409, "conflict", message); }
 function unconfigured(): never { throw new VoiceError(503, "voice_not_configured", "ElevenLabs sem configuração válida."); }
+function unprotected(): never {
+  throw new HttpError(503, "auth_not_configured", "Login sem configuração: defina VOID_AUTH_PASSWORD_HASH e VOID_SESSION_SECRET.");
+}
 
 function json(status: number, value: unknown) {
   return new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json; charset=utf-8" } });
@@ -209,6 +213,8 @@ export interface WebHandlerOptions {
   turnLimitMs?: number | undefined;
   /** Required by /api/cron/*, sent by the scheduler as a bearer token. */
   cronSecret?: string | undefined;
+  /** The single user's login. Absent: no login (this computer only; the host always has one). */
+  auth?: AuthSettings | undefined;
   timings?: Partial<StreamTimings>;
 }
 
@@ -226,6 +232,7 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
   const voice = options.voice ?? runtime.voice;
   const voiceLog = options.voiceLog ?? (runtime.voiceDebug ? (line: string) => console.log(line) : undefined);
   const timings = { ...streamDefaults, ...options.timings };
+  const auth = options.auth && createAuth(options.auth, runtime.auth, hosted);
   // The turns running in this instance. Their slot, drafts and notices are also in the database (state.ts).
   const jobs = new Map<string, Job>();
   // ElevenLabs takes one synthesis at a time (VoiceCaps.concurrent). The browser asks for the next part as soon as it
@@ -695,6 +702,14 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       throw new HttpError(403, "invalid_origin", "Origem da solicitação não autorizada.");
     }
     const [, api, resource, sessionId, subresource, id, operation, ...extra] = url.pathname.split("/");
+    // Everything needs the session, also what does not exist, except signing in, the health check and the
+    // scheduler, which has its own secret.
+    const open = (resource === "health" && sessionId === undefined) || (resource === "cron" && sessionId === "purge") ||
+      (resource === "auth" && sessionId === "login" && subresource === undefined);
+    if (auth && !open) {
+      if (!auth.configured) unprotected();
+      if (!await auth.authenticated(request)) throw new HttpError(401, "unauthenticated", "Entre com a sua senha.");
+    }
     if (api !== "api" || extra.length) missing();
     if (method === "DELETE" && resource !== "memory" && resource !== "research") throw new HttpError(405, "method_not_allowed", "Método indisponível.");
     if (resource === "health" && sessionId === undefined && method === "GET") {
@@ -704,7 +719,36 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       return json(200, { ok: true, ...status });
     } else if (resource === "cron" && sessionId === "purge" && subresource === undefined && method === "GET") {
       if (!bearer(request, options.cronSecret)) throw new HttpError(401, "unauthorized", "Segredo do agendador ausente ou inválido.");
-      return json(200, { ok: true, research: await research.purgeExpired(), state: await state.sweep() });
+      return json(200, { ok: true, research: await research.purgeExpired(), state: await state.sweep() + await runtime.auth.sweep() });
+    } else if (resource === "auth") {
+      // /api/auth/session, /api/auth/login and /api/auth/logout.
+      if (subresource !== undefined) missing();
+      if (method === "GET" && sessionId === "session") return json(200, { required: !!auth });
+      if (!auth || method !== "POST") missing();
+      if (sessionId === "logout") {
+        if (Object.keys(await body(request, 1024)).length) invalid();
+        const response = json(200, { ok: true });
+        response.headers.set("Set-Cookie", await auth.logout(request));
+        return response;
+      }
+      if (sessionId !== "login") missing();
+      if (!auth.configured) unprotected();
+      const data = await body(request, 4096);
+      const { password } = data;
+      if (typeof password !== "string" || !password || password.length > maxPasswordLength || Object.keys(data).length !== 1) {
+        invalid("Informe a senha.");
+      }
+      const result = await auth.login(password, clientAddress(request, hosted));
+      if ("wait" in result) {
+        const seconds = Math.ceil(result.wait / 1000);
+        const response = json(429, { error: { code: "too_many_attempts", message: `Muitas tentativas. Tente de novo em ${seconds} s.` } });
+        response.headers.set("Retry-After", String(seconds));
+        return response;
+      }
+      if ("wrong" in result) throw new HttpError(401, "wrong_password", "Senha incorreta.");
+      const response = json(200, { ok: true });
+      response.headers.set("Set-Cookie", result.cookie);
+      return response;
     } else if (resource === "memory") {
       // /api/memory and /api/memory/:id. The memory belongs to the host's user, not to a session.
       const recordId = sessionId;
@@ -922,6 +966,11 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     if (!response.headers.has("Cache-Control")) response.headers.set("Cache-Control", "no-store");
     response.headers.set("X-Content-Type-Options", "nosniff");
     response.headers.set("Cross-Origin-Resource-Policy", "same-origin");
+    // The component preview brings its own policy; everything else here is data, never a page.
+    if (!response.headers.has("Content-Security-Policy")) {
+      response.headers.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+    }
+    if (!response.headers.has("Referrer-Policy")) response.headers.set("Referrer-Policy", "no-referrer");
     if (options.defer && request.method !== "GET") options.defer(runtime.flush().catch(() => {}));
     return response;
   };

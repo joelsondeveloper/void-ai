@@ -19,6 +19,7 @@ import { AgentRuntime } from "../src/runtime/AgentRuntime.js";
 import type { Database, StorageSource } from "../src/storage/database.js";
 import { migrate } from "../src/storage/migrate.js";
 import { SqliteDatabase } from "../src/storage/sqlite.js";
+import { attempts, SqlAuthStore } from "../src/web/auth.js";
 import { ComponentRegistry } from "../src/web/ComponentRegistry.js";
 import { ProviderUsage } from "../src/web/provider-usage.js";
 import { SqlWebState, turnLeaseMs } from "../src/web/state.js";
@@ -228,6 +229,22 @@ contract("components: versions saved by two instances never collide", async (_t,
   await first.trace({ taskId: "task", executionId: "run", caller: "main-agent", agentId: "dev-agent", capability: "text",
     status: "running", at: "2026-12-01T00:00:00.000Z" } as never);
   await first.flush();
+});
+
+contract("web login: attempts counted across instances, the wait, and sessions signed out", async (_t, db) => {
+  let now = 1_000_000;
+  const first = db.track(new SqlAuthStore(db.source(), () => now)), second = db.track(new SqlAuthStore(db.source(), () => now));
+  const waits = await Promise.all(Array.from({ length: 12 }, (_, index) => (index % 2 ? first : second).reserveAttempt("a")));
+  assert.equal(waits.filter((wait) => wait === 0).length, attempts.free, "two instances, one count");
+  assert.equal(await second.reserveAttempt("b"), 0);
+  await first.forgetAttempts("a");
+  assert.equal(await second.reserveAttempt("a"), 0);
+  await first.revoke("s1", now + 1_000);
+  await second.revoke("s1", now + 1_000);
+  assert.deepEqual([await second.revoked("s1"), await second.revoked("s2")], [true, false]);
+  now += attempts.forgetMs;
+  assert.equal(await first.sweep(), 3);
+  assert.equal(await second.revoked("s1"), false);
 });
 
 contract("web state: one running turn per session, requests to stop it, notices, interface actions and voice", async (_t, db) => {

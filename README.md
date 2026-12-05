@@ -43,6 +43,7 @@ Build de produção local: `npm.cmd run build:web` e depois `npm.cmd run start:w
 | `VOID_WEB_DB`, `VOID_WEB_PORT` | arquivo do banco e porta |
 | `DATABASE_URL` | usa Postgres no lugar do SQLite ([docs/storage.md](docs/storage.md)) |
 | `CRON_SECRET`, `VOID_TURN_LIMIT_SECONDS` | hospedagem serverless ([docs/serverless.md](docs/serverless.md)) |
+| `VOID_AUTH`, `VOID_AUTH_PASSWORD_HASH`, `VOID_SESSION_SECRET` | login: obrigatório na hospedagem, opcional no local ([docs/auth.md](docs/auth.md)) |
 
 ## Seus dados
 

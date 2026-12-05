@@ -318,6 +318,12 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
 .focus-bar:focus-within { border-color: #ffffffb3; }
 .focus-send { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border: 0; border-radius: 50%; background: #fff; color: #000; }
 .focus-send:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+/* On a phone the way out takes the room of the label beside it; the button keeps its name. */
+@media (max-width: 520px) {
+  .focus-tools:has(.focus-exit) .focus-enter-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+.login-shell h1 { margin: 0; }
+.login-retry { justify-content: center; padding-left: 6px; }
 @media (prefers-reduced-motion: no-preference) {
   .focus-bar { animation: bar-in .28s cubic-bezier(.2,.8,.2,1); }
   .focus-caption { animation: caption-in .5s ease; }

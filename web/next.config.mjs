@@ -17,9 +17,22 @@ const runtimeFiles = [
   "../node_modules/scheduler/**",
 ];
 
+// Pages and files; their Content-Security-Policy is per request (proxy.ts), and the API sets its own headers.
+const securityHeaders = Object.entries({
+  "Referrer-Policy": "no-referrer",
+  // The microphone only for this origin; nothing else of the device.
+  "Permissions-Policy": "microphone=(self), camera=(), geolocation=(), payment=(), usb=()",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  // Browsers ignore it over http, so it changes nothing on this computer.
+  "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
+}).map(([key, value]) => ({ key, value }));
+
 /** @type {import("next").NextConfig} */
 const config = {
   poweredByHeader: false,
+  headers: async () => [{ source: "/((?!api/).*)", headers: securityHeaders }],
   devIndicators: false,
   serverExternalPackages: ["esbuild"],
   outputFileTracingRoot: root,
