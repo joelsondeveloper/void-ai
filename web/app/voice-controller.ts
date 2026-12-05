@@ -1,6 +1,7 @@
 import type { ApiError, Snapshot, VoiceAvailability } from "../../src/web/contracts.js";
 import { finalReply, sentenceChunks, speakableText, voiceParts } from "../../src/web/voice-text.ts";
 import { detach as detachLevel, meterElement, speechBoundary } from "./audio-level.ts";
+import { api } from "./session.ts";
 export { finalReply, speakableText } from "../../src/web/voice-text.ts";
 
 type SpeechEngine = Pick<SpeechSynthesis, "getVoices" | "addEventListener" | "removeEventListener" | "speak" | "cancel">;
@@ -530,7 +531,7 @@ async function loadElevenLabs(sessionId: string, turnId: string, signal: AbortSi
   const path = request.sample ? "/api/voice/sample"
     : "/api/sessions/" + encodeURIComponent(sessionId) + "/messages/" + encodeURIComponent(turnId) + "/voice";
   const body = request.sample ? {} : { ...(request.part ? { part: request.part } : {}), ...(request.ahead ? { ahead: true } : {}) };
-  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+  const response = await api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
   if (!response.ok) {
     const failure = await response.json().catch(() => null) as ApiError | null;
     throw new RemoteVoiceError(failure?.error?.message ?? "ElevenLabs indisponível.", failure?.error?.code ?? "");

@@ -1,5 +1,6 @@
 "use client";
 
+import { api } from "./session";
 import { useEffect, useState } from "react";
 
 interface MemoryItem {
@@ -22,7 +23,7 @@ export function MemoryPanel() {
 
   async function load() {
     try {
-      const response = await fetch("/api/memory", { cache: "no-store" });
+      const response = await api("/api/memory", { cache: "no-store" });
       if (!response.ok) throw new Error();
       const data = await response.json() as { records: MemoryItem[]; limits: { records: number } };
       setRecords(data.records); setLimit(data.limits.records); setError("");
@@ -34,7 +35,7 @@ export function MemoryPanel() {
   async function remove(path: string, body?: object) {
     setBusy(true);
     try {
-      const response = await fetch(path, { method: "DELETE",
+      const response = await api(path, { method: "DELETE",
         ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
       if (!response.ok) throw new Error();
       await load();

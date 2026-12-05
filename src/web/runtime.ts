@@ -31,6 +31,7 @@ import { listeningConfiguration } from "./voice-listening.js";
 
 import { interfaceCommand, interfaceIntent } from "./ui-intents.js";
 import { UiRuntimeService } from "./ui-runtime.js";
+import { SqlAuthStore } from "./auth.js";
 import { SqlWebState } from "./state.js";
 import { ComponentRegistry } from "./ComponentRegistry.js";
 import { databaseFromEnv } from "../storage/index.js";
@@ -141,6 +142,7 @@ export function createWebRuntime(options: {
   const conversations = new SqlConversationStore(storage);
   // What the web API keeps between requests: running turns, notices, interface actions.
   const state = new SqlWebState(storage);
+  const auth = new SqlAuthStore(storage);
   // The user's memory: in the host's own database, plain text. Only the "tools" mode reads it.
   const memory = new SqlMemoryStore(storage);
   const checkpoints = new SqlCheckpointStore(storage);
@@ -203,7 +205,7 @@ export function createWebRuntime(options: {
     await Promise.all([usage?.flush(), providerUsage.flush(), paidBudget?.flush(), components.flush(), state.flush()]);
   }
   return {
-    main, ui, state, conversations, memory, research, components, permissions, limits, live: !!options.live, available: !!provider,
+    main, ui, state, auth, conversations, memory, research, components, permissions, limits, live: !!options.live, available: !!provider,
     /** Which database answers: the local SQLite file or Postgres. */
     storage: typeof storage === "string" ? "sqlite" as const : storage.dialect,
     usage: async () => ({ mode: "observe" as const, windows: await usage?.snapshot() ?? [] }),
@@ -237,7 +239,7 @@ export function createWebRuntime(options: {
       if (purge) clearInterval(purge);
       await flush();
       await Promise.all([conversations.close(), memory.close(), research.close(), checkpoints.close(), usage?.close(),
-        providerUsage.close(), components.close(), paidBudget?.close(), state.close()]);
+        providerUsage.close(), components.close(), paidBudget?.close(), state.close(), auth.close()]);
       await owned?.close();
     },
   };

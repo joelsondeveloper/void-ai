@@ -14,6 +14,7 @@ Uma função só: o turno, o canal de eventos e o botão de parar costumam cair 
 | `Origin` nas escritas | `http://<host>` | `https://<host>` |
 | Limite por turno | nenhum | 240 s (`VOID_TURN_LIMIT_SECONDS`, até 280) |
 | Canal de eventos | fica aberto | fecha ocioso (30 s) ou aos 280 s; o navegador reabre |
+| Login | desligado (`VOID_AUTH=on` liga) | obrigatório ([auth.md](auth.md)) |
 | Limpeza do cofre | ao iniciar, a cada 6 h e ao listar | a cada partida fria, ao listar e pelo cron |
 
 ## Canal de eventos

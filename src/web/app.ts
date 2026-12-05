@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { createWebHandler } from "./api.js";
+import { createAuth, type AuthSettings } from "./auth.js";
 import { webDatabasePath } from "./paths.js";
 import { createWebRuntime } from "./runtime.js";
 
@@ -30,6 +31,16 @@ export function webSettings(env: NodeJS.ProcessEnv): WebSettings {
   return { hosted, live: hosted ? env.VOID_LIVE !== "0" : env.VOID_LIVE === "1", port };
 }
 
+/**
+ * Who may use the API. The host always asks for the password; this computer only with VOID_AUTH=on.
+ */
+export function webAuthSettings(env: NodeJS.ProcessEnv): AuthSettings | undefined {
+  const choice = env.VOID_AUTH?.trim().toLowerCase();
+  if (choice && choice !== "on" && choice !== "off") throw new Error('VOID_AUTH inválida: use "on" ou "off".');
+  if (!webSettings(env).hosted && choice !== "on") return undefined;
+  return { passwordHash: env.VOID_AUTH_PASSWORD_HASH?.trim(), sessionSecret: env.VOID_SESSION_SECRET?.trim() };
+}
+
 function create(env: NodeJS.ProcessEnv, defer: (work: Promise<unknown>) => void) {
   const { hosted, live, port } = webSettings(env);
   if (hosted && !env.DATABASE_URL?.trim()) throw new Error("DATABASE_URL é obrigatória na hospedagem: o disco da função não persiste.");
@@ -49,8 +60,12 @@ function create(env: NodeJS.ProcessEnv, defer: (work: Promise<unknown>) => void)
     ...(key ? { key } : {}),
     ...(env.VOID_WEB_MAX_CALLS === undefined ? {} : { maxCalls: Number(env.VOID_WEB_MAX_CALLS) }),
   });
+  const auth = webAuthSettings(env);
+  if (auth && !createAuth(auth, runtime.auth, hosted).configured) {
+    console.warn("VOID: login exigido, mas VOID_AUTH_PASSWORD_HASH ou VOID_SESSION_SECRET falta ou está inválida; a API recusa tudo.");
+  }
   return createWebHandler(runtime, {
-    hosted, port: () => port, defer,
+    hosted, port: () => port, defer, auth,
     turnLimitMs: turnLimit(env.VOID_TURN_LIMIT_SECONDS, hosted),
     cronSecret: env.CRON_SECRET?.trim(),
   });

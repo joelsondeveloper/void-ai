@@ -5,6 +5,7 @@
 | [core.md](core.md) | planos, governança, terminal, persona, memória e pesquisa | atual (em parte em inglês) |
 | [web.md](web.md) | interface web, voz, microfone, uso, API local e diagnóstico | atual para o modo local |
 | [storage.md](storage.md) | SQLite e Postgres, migrações, locks e diferenças | atual |
+| [auth.md](auth.md) | login do usuário único, sessão, força bruta e cabeçalhos de segurança | atual |
 | [serverless.md](serverless.md) | API em Route Handlers, estado no banco, limites e diferenças entre local e hospedado | atual |
 | [personality.md](personality.md) | camadas da personalidade | atual |
 | [voice.md](voice.md) | desenho, variáveis e limites da escuta e da fala | atual |

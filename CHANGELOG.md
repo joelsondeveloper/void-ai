@@ -2,6 +2,7 @@
 
 ## Não lançado (rumo à 0.3.0)
 
+- **Login.** Um único usuário, senha guardada só como hash `scrypt` (`npm run auth:hash`), sessão de 30 dias em cookie assinado, botão Sair, espera crescente para senhas erradas, todas as rotas protegidas e cabeçalhos de segurança com `Content-Security-Policy` por nonce. Obrigatório na hospedagem; no local fica desligado salvo `VOID_AUTH=on`. Detalhes em [docs/auth.md](docs/auth.md).
 - **API pronta para serverless.** As rotas passaram para um Route Handler do Next, o mesmo no computador e na hospedagem. Turno em andamento, pedidos de parada, avisos, ações de interface e emendas da voz ficam no banco; o canal de eventos reconecta sozinho; na hospedagem cada turno tem um limite de 240 s com resposta parcial honesta; a captura de memória roda com `after()`; a limpeza vira cron protegido por `CRON_SECRET`. Novo `/api/health`. Detalhes em [docs/serverless.md](docs/serverless.md).
 - Diferença no modo local: os avisos de uma sessão agora sobrevivem a um reinício do servidor.
 - O papel do resumo de sessão passa a vir do próprio trace, e o painel Uso dá nome aos papéis pagos novos.

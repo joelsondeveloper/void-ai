@@ -13,6 +13,7 @@ import { MemoryPanel } from "./memory-panel";
 import { ResearchPanel } from "./research-panel";
 import { browserVoice, finalReply, type VoiceController, type VoiceState } from "./voice-controller";
 import { browserVoiceInput, localMissesMessage, type InputState, type VoiceInput } from "./voice-input";
+import { api } from "./session";
 import { outputLevel } from "./audio-level";
 import { coreModes, type CoreDim, type CoreMode, type CoreTone } from "./particle-core";
 import { VoidCore } from "./void-core";
@@ -93,7 +94,7 @@ function DelegatedReply({ text }: { text: string }) {
 const wakeEvent = "void:wake";
 
 async function request<T>(path: string, body?: object): Promise<T> {
-  const response = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" },
+  const response = await api(path, body ? { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body) } : { cache: "no-store" });
   const data = await response.json() as T | ApiError;
   if (!response.ok) {
@@ -120,7 +121,7 @@ function ringState(snapshot: Snapshot | null): RingState {
   return turn?.response ? "completed" : "idle";
 }
 
-export function Console() {
+export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | undefined }) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionId, setSessionId] = useState("");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -408,7 +409,12 @@ export function Console() {
         // Something was sent while this stream was already closing.
         if (open && !events && Date.now() - wokenAt < 5_000) connect();
       });
-      source.onerror = () => { if (open) setConnection("reconnecting"); };
+      source.onerror = () => {
+        if (!open) return;
+        setConnection("reconnecting");
+        // An event stream does not say why it was refused: a session that ended shows up here.
+        void api("/api/auth/session", { cache: "no-store" }).catch(() => {});
+      };
     };
     const wake = () => { wokenAt = Date.now(); if (open && !events && !document.hidden) connect(); };
     const woken = [wakeEvent, "focus", "online"];
@@ -501,6 +507,10 @@ export function Console() {
   function send(event: FormEvent) {
     event.preventDefault();
     void sendMessage(draft.trim(), "text");
+  }
+
+  async function signOut() {
+    try { await onSignOut?.(); } catch (failure) { setError(report(failure)); }
   }
 
   async function sendMessage(message: string, source: "text" | "voice") {
@@ -814,8 +824,9 @@ export function Console() {
             onClick={() => setCommandOpen((value) => !value)}><Icon name="message"/><span className="sr-only">Comando</span></button>
           {/* The one manual way out of Focus. It asks no model anything. */}
           <button className="focus-tool focus-enter" type="button" onClick={() => applyLayout({ type: "switch_mode", mode: "workspace" })}>
-            <Icon name="workspace"/> Abrir workspace
+            <Icon name="workspace"/> <span className="focus-enter-label">Abrir workspace</span>
           </button>
+          {onSignOut && <button className="focus-tool focus-exit" type="button" aria-label="Sair" title="Sair" onClick={signOut}><Icon name="exit"/></button>}
         </div>
       </header>
       <span className="sr-only" role="status">{ringLabels[state]} · {micStatus}</span>
@@ -881,6 +892,7 @@ export function Console() {
             <button type="button" aria-haspopup="dialog" onClick={() => openPanel("usage")}>Uso</button>
             <button type="button" aria-haspopup="dialog" onClick={() => openPanel("memory")}>Memória</button>
             <button type="button" aria-haspopup="dialog" onClick={() => { setResearchFocus(null); openPanel("research"); }}>Pesquisas</button>
+            {onSignOut && <button type="button" onClick={signOut}>Sair</button>}
           </div>
         </div>
       </header>
