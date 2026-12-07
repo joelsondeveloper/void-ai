@@ -23,6 +23,8 @@
     "dev:web:live": "node --env-file-if-exists=.env --import tsx web/server.mjs --dev --live",
     "typecheck:web": "tsc -p web/tsconfig.json",
     "build:web": "next build web --webpack",
+    "vercel-build": "node --import tsx scripts/db-migrate.ts && next build web --webpack",
+    "smoke:production": "tsx scripts/smoke-production.ts",
     "start:web": "node --env-file-if-exists=.env --import tsx web/server.mjs",
     "start:web:live": "node --env-file-if-exists=.env --import tsx web/server.mjs --live",
     "test:web:browser": "node --import tsx --test web/browser/*.test.mjs",
@@ -38,6 +40,9 @@
   "author": "",
   "license": "ISC",
   "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
   "bugs": {
     "url": "https://github.com/joelsondeveloper/void-ai/issues"
   },

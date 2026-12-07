@@ -1,0 +1,110 @@
+# Deploy na Vercel com Postgres da Neon
+
+## Arquitetura
+
+| | Produção | Preview | Local |
+| --- | --- | --- | --- |
+| Onde roda | Vercel (Hobby), região `gru1` | idem | `npm run start:web` |
+| Banco | Neon, banco principal | branch ou banco próprio da Neon | SQLite em `.data/` |
+| Modelos | pagos (Luna e DeepSeek) com cotas, free de reserva | só free | MOCK, ou LIVE com `--live` |
+| ElevenLabs | ligada, se configurada | sempre desligada | conforme o `.env` |
+| Login | obrigatório | obrigatório, o mesmo | desligado, salvo `VOID_AUTH=on` |
+
+O projeto na Vercel usa a **raiz do repositório** (`vercel.json`): o Next está em `web/`, o código em `src/`, a saída em `web/.next`. A API é uma função Node (22.x, Fluid compute, até 300 s). Detalhes em [serverless.md](serverless.md), [storage.md](storage.md) e [auth.md](auth.md).
+
+## Variáveis
+
+Só os valores vão para a Vercel (Settings → Environment Variables). Marque as secretas como *Sensitive*.
+
+| Variável | Production | Preview | Para quê |
+| --- | --- | --- | --- |
+| `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | integração Neon | integração Neon (branch próprio) | banco |
+| `OPENROUTER_API_KEY` | sim | sim | modelos |
+| `TAVILY_API_KEY` | sim | sim | pesquisa |
+| `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `VOID_ELEVENLABS_TTS=1` | sim | não precisa | voz |
+| `VOID_AUTH_PASSWORD_HASH`, `VOID_SESSION_SECRET` | sim | sim | login ([auth.md](auth.md)) |
+| `CRON_SECRET` | sim | não precisa | limpeza diária |
+| `VOID_MONTHLY_CREDIT_USD`, `VOID_SESSION_SHARE` | opcional | não | cotas dos modelos pagos (padrões: 10 e 1/6) |
+| `VOID_VOICE_DAILY_CHARS`, `VOID_VOICE_RESPONSE_CHARS`, `VOID_VOICE_MINUTE_REQUESTS` | opcional | não | cotas de voz |
+
+`VERCEL_ENV` vem da própria Vercel (deixe ligada a opção de expor as variáveis de sistema). Sem ela, um deploy é tratado como preview.
+
+Ficam no padrão e não precisam existir: `VOID_LIVE` (a hospedagem é LIVE), `VOID_AUTH` (obrigatório), `VOID_TURN_LIMIT_SECONDS` (240).
+
+## Primeiro deploy
+
+1. Em [vercel.com](https://vercel.com), entre com a conta do GitHub (plano Hobby) e instale o app da Vercel no repositório.
+2. **Add New → Project**, importe `void-ai`. Deixe *Root Directory* na raiz e não mude os comandos: o `vercel.json` já os define.
+3. Antes do primeiro build, em **Storage** (Marketplace), adicione a **Neon**, plano Free, e conecte ao projeto para *Production* e *Preview*. Escolha a região **São Paulo (`sa-east-1`)**. Se ela não aparecer, escolha uma região dos EUA e troque `regions` no `vercel.json` para a vizinha (`iad1`): a função e o banco precisam ficar perto.
+4. Na conexão, ligue a criação de **branch de banco por preview** (*Deployments Configuration → Preview*). O branch é uma cópia da produção, protegida pelo mesmo login. Para um preview vazio, crie um banco Neon separado e aponte as variáveis de *Preview* para ele.
+5. No seu computador, gere o hash da senha e os dois segredos. Rode cada um e cole o resultado direto na Vercel:
+
+   ```powershell
+   npm run auth:hash
+   ```
+
+   ```powershell
+   node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+   ```
+
+   O segundo comando roda duas vezes: um valor para `VOID_SESSION_SECRET`, outro para `CRON_SECRET`.
+6. Cadastre as variáveis da tabela e faça o deploy.
+
+Faça o **primeiro deploy de produção antes de qualquer preview**: é ele que marca o banco principal como o de produção.
+
+## Como um deploy acontece
+
+- Cada push na `main` gera um deploy de produção; cada PR, um preview.
+- O build roda `npm run vercel-build`: primeiro as migrações (`scripts/db-migrate.ts`, na conexão direta), depois o Next. A versão nova só recebe pedidos depois disso. Se a migração falhar, o build falha e a versão anterior continua no ar.
+- Migrações são sempre aditivas, para a versão anterior continuar funcionando durante e depois do build.
+- O banco guarda a qual ambiente pertence. Um preview apontado para o banco de produção **falha no build** (e o contrário também). Se isso acontecer por engano num banco novo, corrija as variáveis; se o banco certo ficou com a marca errada, apague a linha: `DELETE FROM void_environment;` no editor SQL da Neon.
+- O preview não gasta crédito pago: modelos pagos e ElevenLabs são desligados pelo código. Pesquisa (Tavily) e modelos free usam as cotas gratuitas das mesmas chaves.
+- Os previews ficam atrás da proteção de deploy da própria Vercel, além do login do VOID.
+
+## Conferir: smoke
+
+Contra o endereço de produção. Pede a senha e o `CRON_SECRET` sem mostrá-los:
+
+```powershell
+npm run smoke:production -- https://SEU-PROJETO.vercel.app
+```
+
+Faz login, um turno de texto, uma pesquisa com fontes, grava, lembra e esquece uma memória em sessões novas, abre o workspace, chama a voz, confere o painel Uso e o cron, e no fim apaga as sessões, memórias e pesquisas que criou. Usa os modelos pagos e alguns caracteres da ElevenLabs.
+
+Para medir o banco "frio", deixe o site parado por mais de 5 minutos antes: o roteiro mostra o tempo da primeira resposta e o da seguinte.
+
+## Rollback
+
+- **Código:** em *Deployments*, abra o último deploy bom e use **Instant Rollback** (no Hobby, volta ao deploy de produção anterior). Depois reverta o commit na `main`, senão o próximo push traz o problema de volta.
+- **Banco:** o rollback do código não desfaz migrações, e não precisa: são aditivas. Para perda de dados, a Neon permite restaurar um ponto recente (no plano Free, uma janela curta).
+- **Variáveis:** mudar uma variável só vale a partir do próximo deploy (*Redeploy*).
+
+## Limites do plano gratuito
+
+| Limite | Efeito no VOID |
+| --- | --- |
+| 300 s por pedido | o turno para em 240 s, com resposta parcial que diz que é parcial; planos longos pausam e podem ser retomados |
+| Cron uma vez por dia | pesquisas vencidas também são apagadas quando a lista é lida |
+| A Neon suspende o banco parado | o primeiro pedido depois de um tempo parado demora mais |
+| Cota de computação e armazenamento da Neon | estourada, o banco para até o mês virar: acompanhe no painel da Neon |
+| Cotas de função e tráfego da Vercel | estouradas, o projeto é pausado; uso pessoal fica bem abaixo |
+| Hobby é para uso pessoal, não comercial | |
+
+## Se algo cair
+
+| Sintoma | Onde olhar |
+| --- | --- |
+| Tela de login diz "Login sem configuração" | falta `VOID_AUTH_PASSWORD_HASH` ou `VOID_SESSION_SECRET`; cadastre e refaça o deploy |
+| "Não consegui falar com o servidor" | `https://SEU-PROJETO.vercel.app/api/health`; depois *Logs* na Vercel |
+| `/api/health` responde 503 | o banco: painel da Neon (suspenso, cota, indisponível) |
+| Build falha em "Este banco é o de…" | preview e produção com o mesmo banco: veja *Como um deploy acontece* |
+| Respostas só com modelos free | painel **Uso**: cota de sessão ou semana esgotada, ou saldo da chave no OpenRouter |
+| Voz muda para a do sistema | cota diária de voz, saldo da ElevenLabs ou variáveis de voz |
+| Muitas tentativas de login | espere o tempo indicado (até 1 h) |
+| Senha esquecida | gere outro hash com `npm run auth:hash`, troque a variável e refaça o deploy |
+
+Para tirar o VOID do ar na hora: *Settings → Pause Project*. O modo local continua funcionando, com os próprios dados em SQLite.
+
+## O que não vai junto
+
+A produção começa vazia. Conversas, memória, pesquisas e histórico de uso do computador ficam no SQLite local; não há migração de dados entre os dois.

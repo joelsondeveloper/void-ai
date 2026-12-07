@@ -150,7 +150,9 @@ export class ParticleEngine {
   frame(now: number): void {
     const canvas = this.canvas;
     const input = this.input();
-    let dt = Math.min(0.05, (now - this.last) / 1000);
+    // A frame's timestamp may come before the time read when the loop resumed: time never runs backwards here,
+    // which would push the parameters past their targets (down to a negative radius).
+    let dt = Math.max(0, Math.min(0.05, (now - this.last) / 1000));
     this.last = now;
     this.frames++;
     if (now - this.fpsAt >= 1000) { this.fps = Math.round(this.frames * 1000 / (now - this.fpsAt || 1)); this.frames = 0; this.fpsAt = now; }

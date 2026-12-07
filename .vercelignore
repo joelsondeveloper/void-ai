@@ -1,0 +1,10 @@
+# What a deployment from this folder must never take along (a Git deployment has none of it).
+.env
+.env.*
+.data
+*.sqlite*
+*.db
+*.log
+dist
+web/.next
+node_modules

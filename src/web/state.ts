@@ -219,6 +219,14 @@ export class SqlWebState {
     await this.db.run("DELETE FROM web_voice WHERE token = ?", [token]);
   }
 
+  /** Everything kept for a session that is being deleted. */
+  async forgetSession(sessionId: string): Promise<void> {
+    await this.flush();
+    for (const table of ["web_turns", "web_notices", "web_ui", "web_revisions"]) {
+      await this.db.run(`DELETE FROM ${table} WHERE session_id = ?`, [sessionId]);
+    }
+  }
+
   /** Leftovers of instances that died, and stitching ids nobody will ask for again. */
   async sweep(): Promise<number> {
     const now = this.now();

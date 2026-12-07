@@ -66,6 +66,17 @@ export class SqlConversationStore implements ConversationStore {
     await this.db.run("INSERT INTO conversation_sessions (id) VALUES (?)", [id]);
   }
 
+  /** Removes the session and its turns. Returns the executions those turns started. */
+  deleteSession(id: string): Promise<string[]> {
+    return this.db.transaction("session:" + id, async (tx) => {
+      const executions = (await tx.all("SELECT execution_id FROM conversation_turns WHERE session_id = ? AND execution_id IS NOT NULL", [id]))
+        .map((row) => String(row.execution_id));
+      await tx.run("DELETE FROM conversation_turns WHERE session_id = ?", [id]);
+      await tx.run("DELETE FROM conversation_sessions WHERE id = ?", [id]);
+      return executions;
+    });
+  }
+
   /** Sessions, newest first. */
   async sessions(): Promise<Row[]> {
     return (await this.db.all(`
