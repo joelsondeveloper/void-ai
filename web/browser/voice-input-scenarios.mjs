@@ -429,4 +429,44 @@ export function voiceInputTests(test, open, assert, command) {
     await page.getByText(/Serviço do navegador · diga/).waitFor();
     assert.equal(await page.evaluate(() => window.inputMock.live), 1);
   });
+
+  test("microphone · ?debug=voz shows the events and runs the A/B test on the page, without VOID's own capture", { timeout: 60_000 }, async (t) => {
+    const page = await open(t, { width: 390, height: 844 }, async (page) => {
+      await page.addInitScript(() => sessionStorage.setItem("mic-test-pack", "unavailable"));
+      await page.addInitScript(mockInput);
+    });
+    const panel = page.getByRole("region", { name: "Depuração de voz" });
+    assert.equal(await panel.count(), 0, "only when asked for");
+    await page.goto(page.url() + "?debug=voz");
+    await panel.waitFor();
+    await panel.getByRole("button", { name: "Recolher" }).click();
+    // A phone opens in Focus: the microphone button is in the command overlay.
+    await page.getByRole("button", { name: "Abrir comando de texto e voz" }).click();
+    await page.getByRole("button", { name: "Permitir microfone" }).click();
+    await page.locator(".voice-indicator").getByText(/Serviço do navegador · diga/).waitFor();
+    await panel.getByRole("button", { name: "Abrir" }).click();
+    await panel.getByText("rec.onstart", { exact: true }).waitFor();
+    await panel.getByText(/getUserMedia=1 starts=1/).waitFor();
+    await page.evaluate(() => window.inputMock.recognition.onerror({ error: "no-speech" }));
+    await panel.getByText(/mute=1/).waitFor();
+
+    // Test A: VOID lets the microphone go, and the recognizer runs alone.
+    await panel.getByRole("button", { name: "Teste A" }).click();
+    await panel.getByRole("button", { name: "Fale agora…" }).waitFor();
+    assert.equal(await page.evaluate(() => window.inputMock.live), 0);
+    await page.evaluate(() => {
+      window.inputMock.recognition.onresult({ resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: "void que horas são", confidence: 0.9 } }] });
+      window.inputMock.recognition.onend();
+    });
+    await panel.getByText(/Teste A .*1 resultados, 1 finais.*void que horas são/).waitFor();
+    // Test B: a capture is open next to it, and is closed at the end.
+    await page.evaluate(() => { window.inputMock.level = 0.1; });
+    await panel.getByRole("button", { name: "Teste B" }).click();
+    await page.waitForFunction(() => window.inputMock.live === 1 && window.inputMock.recognition);
+    await page.waitForTimeout(200);
+    await page.evaluate(() => window.inputMock.recognition.onend());
+    await panel.getByText(/Causa confirmada/).waitFor();
+    assert.equal(await page.evaluate(() => window.inputMock.live), 0);
+    assert.equal(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth), true, "fits a phone");
+  });
 }

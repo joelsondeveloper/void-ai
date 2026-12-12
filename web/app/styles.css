@@ -442,3 +442,17 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
 .research-page { padding: 8px 0; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
 .sources-chip { margin-top: 8px; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: color-mix(in srgb, currentColor 6%, transparent); color: inherit; font: inherit; font-size: .82rem; cursor: pointer; text-align: left; }
 .sources-chip:hover, .sources-chip:focus-visible { background: color-mix(in srgb, currentColor 12%, transparent); }
+
+/* ?debug=voz: the voice events and the A/B test, over everything, so a phone shows them without a cable. */
+.voice-debug { position: fixed; z-index: 60; top: max(60px, env(safe-area-inset-top)); left: 8px; width: min(520px, calc(100vw - 16px)); max-height: 56dvh;
+  overflow: auto; overscroll-behavior: contain; padding: 10px 12px; border: 1px solid #47718899; border-radius: 12px; background: #070b10f2; color: #dbe6ee; font-size: 12px; }
+.voice-debug header, .voice-debug-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.voice-debug header { justify-content: space-between; }
+.voice-debug p { margin: 8px 0; overflow-wrap: anywhere; }
+.voice-debug p:empty { display: none; }
+.voice-debug .button { min-height: 44px; }
+.voice-debug-verdict { font-weight: 600; }
+.voice-debug-counters, .voice-debug ol { font-family: ui-monospace, monospace; font-size: 11px; }
+.voice-debug ol { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.voice-debug li { padding: 2px 0; border-top: 1px solid #ffffff14; }
+.voice-debug textarea { width: 100%; }
