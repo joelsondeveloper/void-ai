@@ -1,6 +1,11 @@
 # Changelog
 
-## Não lançado (rumo à 0.3.0)
+## 0.3.0 — Primeira versão em produção (2026-12-11)
+
+O VOID passa a rodar na Vercel (plano Hobby) com Postgres da Neon, sem perder nada do modo local (SQLite). Visão geral em [docs/deploy.md](docs/deploy.md).
+
+- **Em produção.** Smoke automatizado contra o endereço real (`npm run smoke:production`): health, login, turno de texto, pesquisa com fontes, memória gravar, lembrar e esquecer, workspace, voz, painel Uso e cron. Apaga no fim tudo o que criou e confere, pela API, que sobrou zero de cada. Voz limitada (créditos, taxa ou teto diário) conta como aviso.
+- **Problemas conhecidos.** Com o modelo pago, "esqueça isso" às vezes não apaga a memória (falhou em 1 de 3 rodadas de produção); no local e com modelo free passa. O `pg` avisa que `sslmode` será mais estrito: o comportamento atual já é o estrito.
 
 - **Pronto para a Vercel com Neon.** `vercel.json` (região `gru1`, cron diário), migrações no build antes de a versão nova servir pedidos, preview sem modelos pagos nem ElevenLabs e impedido de usar o banco de produção, `npm run smoke:production`, e um job de CI que constrói com o construtor da Vercel. Nova rota `DELETE /api/sessions/:id`. Guia em [docs/deploy.md](docs/deploy.md).
 - **Login.** Um único usuário, senha guardada só como hash `scrypt` (`npm run auth:hash`), sessão de 30 dias em cookie assinado, botão Sair, espera crescente para senhas erradas, todas as rotas protegidas e cabeçalhos de segurança com `Content-Security-Policy` por nonce. Obrigatório na hospedagem; no local fica desligado salvo `VOID_AUTH=on`. Detalhes em [docs/auth.md](docs/auth.md).
