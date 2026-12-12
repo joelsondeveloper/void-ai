@@ -1,5 +1,7 @@
 import { detectBrowser, embeddedAdvice, describePolicy, type BrowserInfo, type PolicyReport } from "../../src/web/voice-diagnostics.ts";
 import { formatData, type TraceData } from "../../src/web/voice-trace.ts";
+import { maxMuteTurns, SyntheticLevel, withoutWakeWord } from "../../src/web/voice-turns.ts";
+import { RecognizerTurn, type TurnOutcome } from "./recognizer-turn.ts";
 import { voiceTrace } from "./voice-recorder.ts";
 import {
   applyCorrections, bargeVerdict, defaultListening, finalWaitMs, matchWake, NoiseGate, pauseFor, utteranceShape, vocabulary, vocabularyBoost,
@@ -55,12 +57,27 @@ const frameMs = 40;
 const maxRetries = 3;
 const retryDelayMs = 400;
 const packTimeoutMs = 4_000;
+/** Touch profile: the pause before the next turn's start(), so the recognizer has let the microphone go. */
+const nextTurnMs = 500;
+/** Touch profile: a message that was sent but did not put VOID to work (refused) reopens the microphone after this. */
+const refusedTurnMs = 1_500;
 /** A pause of the microphone (hidden tab, settings open) longer than this ends the awake window. */
 const hiddenGraceMs = 120_000;
 const clock = (ms: number) => {
   const seconds = Math.max(0, Math.ceil(ms / 1000));
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 };
+
+/** What a recognizer's error code means to the person. */
+function recognitionMessage(error: string, local: boolean) {
+  return error === "language-not-supported" && local
+    ? "O pacote local pt-BR deixou de estar disponível. Verifique o pacote em Configurações."
+    : error === "not-allowed" || error === "service-not-allowed"
+      ? "O navegador bloqueou o reconhecimento de fala " + (local ? "local" : "do navegador") + " após abrir o microfone. Verifique as permissões e políticas do navegador."
+      : error === "audio-capture" ? "O reconhecimento perdeu a entrada de áudio. Verifique o dispositivo e tente novamente."
+        : error === "network" ? "O serviço de reconhecimento do navegador não respondeu. Verifique a conexão e tente novamente."
+          : "O reconhecimento de fala foi interrompido. Clique para retomar.";
+}
 
 export type InputStatus = "checking" | "unavailable" | Pack;
 export type InputPhase = "off" | "starting" | "wake" | "listening" | "transcribing" | "paused" | "barge";
@@ -92,7 +109,7 @@ function audioContextClass(): AudioContextConstructor | undefined {
   return scope.AudioContext ?? scope.webkitAudioContext;
 }
 /** A phone or tablet: the first sound must start from a tap, because nothing can be unlocked without one. */
-function touchDevice() {
+export function touchDevice() {
   return !!window.matchMedia?.("(pointer: coarse)").matches;
 }
 /** What the Settings diagnostics screen shows about this browser, read at the moment it is opened. */
@@ -198,6 +215,14 @@ export class VoiceInput {
   private emptyEnds = 0;
   private resumeTimer: ReturnType<typeof setTimeout> | undefined;
   private previous: { text: string; at: number } | undefined;
+  /**
+   * The touch profile (a phone on the browser's recognizer): each turn is one recognizer session and VOID opens no
+   * capture of its own, because the two fight for the one microphone and the recognizer goes deaf without an error.
+   */
+  private turns = false;
+  private turn: RecognizerTurn | undefined;
+  private muteTurns = 0;
+  private readonly synthetic = new SyntheticLevel();
 
   constructor(
     private readonly speech: Speech | undefined,
@@ -290,6 +315,8 @@ export class VoiceInput {
     this.awakeUntil = 0;
     this.suspended = undefined;
     this.sleepPending = false;
+    // On a phone nothing listens for the name: asleep is the microphone off, and the next touch wakes VOID.
+    if (this.turns) this.halt("", reason);
     if (this.state.mode === "hands-free" && this.state.phase === "listening") this.set({ phase: "wake" });
     this.syncAwake();
   }
@@ -314,7 +341,10 @@ export class VoiceInput {
     const left = !this.awakeUntil ? 0 : held ? this.settings.idleMs : Math.max(0, this.awakeUntil - performance.now());
     const awakeMs = Math.ceil(left / 1000) * 1000;
     if (awakeMs !== this.state.awakeMs) this.set({ awakeMs });
-    if (this.awakeUntil && !this.awakeTimer && !this.disposed) this.awakeTimer = setInterval(() => this.syncAwake(), 1_000);
+    if (this.awakeUntil && !this.awakeTimer && !this.disposed) this.awakeTimer = setInterval(() => {
+      this.syncAwake();
+      this.expireTurns();
+    }, 1_000);
     else if (!this.awakeUntil && this.awakeTimer) { clearInterval(this.awakeTimer); this.awakeTimer = undefined; }
   }
 
@@ -337,7 +367,7 @@ export class VoiceInput {
     this.set({ suggestBrowser: false });
     const capture = this.capture;
     if (!this.state.mode) return;
-    if (!this.engine) { this.halt(); return; }
+    if (!this.engine || touchDevice()) { this.halt(); return; }
     this.set({ engine: this.engine });
     if (capture && !capture.monitoring) {
       clearTimeout(capture.endTimer);
@@ -348,10 +378,16 @@ export class VoiceInput {
     }
   }
 
-  private canStart() {
-    return !this.state.captureIssue && !this.state.mode && !this.processing && !this.playback &&
-      !document.hidden && !this.disposed && this.state.status !== "checking" && !!this.speech;
+  private canStart() { return !this.refusal(); }
+
+  /** Why the microphone cannot open now, or empty. */
+  private refusal() {
+    return this.state.captureIssue ? "captura indisponível" : this.state.mode ? "já ligado" : this.processing ? "processando"
+      : this.playback ? "falando" : document.hidden ? "aba oculta" : this.disposed ? "encerrado"
+        : this.state.status === "checking" ? "verificando pacote" : !this.speech ? "sem reconhecimento" : "";
   }
+
+  private get touchTurns() { return touchDevice() && this.engine === "browser"; }
 
   private get engine() {
     if (this.preferBrowser && this.speech) return "browser";
@@ -360,6 +396,13 @@ export class VoiceInput {
 
   async startAutomatically() {
     if (!this.canStart() || !this.engine) return;
+    if (this.touchTurns) {
+      // Only an awake conversation goes on by itself (back from Settings or another app). Asleep, it takes a touch.
+      this.forgetLongPause();
+      if (this.awakeUntil > performance.now()) this.startTurns("hands-free");
+      else this.sleep("expirou");
+      return;
+    }
     const generation = this.generation;
     const permission = await microphonePermission();
     if (generation !== this.generation || !this.canStart() || !this.engine) return;
@@ -372,14 +415,17 @@ export class VoiceInput {
   }
 
   start(mode: NonNullable<InputState["mode"]>) {
-    if (!this.canStart()) return;
     const engine = this.engine;
+    this.trace("toque", { modo: mode, motor: engine ?? "nenhum", recusado: this.refusal() || undefined });
+    if (!this.canStart()) return;
     if (!engine && mode === "manual") return;
-    const paused = this.suspended;
-    if (paused && performance.now() - paused.at > (this.settings.hiddenGraceMs ?? hiddenGraceMs)) {
-      this.sleep(paused.hidden ? "aba oculta por muito tempo" : "microfone pausado por muito tempo");
+    this.forgetLongPause();
+    if (this.touchTurns) {
+      // The touch is the wake word.
+      this.wake(performance.now() + this.settings.idleMs, "toque");
+      this.startTurns(mode);
+      return;
     }
-    this.suspended = undefined;
     this.trace("sessao.inicio", { modo: mode, motor: engine ?? "nenhum", acordado: !!this.awakeUntil });
     try {
       if (engine) {
@@ -394,6 +440,108 @@ export class VoiceInput {
       this.stop("O navegador não conseguiu ativar o áudio. Clique para tentar novamente.", "Web Audio · inicialização");
     }
   }
+
+  private forgetLongPause() {
+    const paused = this.suspended;
+    if (paused && performance.now() - paused.at > (this.settings.hiddenGraceMs ?? hiddenGraceMs)) {
+      this.sleep(paused.hidden ? "aba oculta por muito tempo" : "microfone pausado por muito tempo");
+    }
+    this.suspended = undefined;
+  }
+
+  // ---------- the touch profile: one recognizer session per turn ----------
+
+  private startTurns(mode: NonNullable<InputState["mode"]>) {
+    this.suspended = undefined;
+    this.trace("sessao.inicio", { modo: mode, motor: "navegador", perfil: "toque", acordado: !!this.awakeUntil });
+    this.turns = true;
+    this.muteTurns = 0;
+    this.set({ mode, phase: "starting", engine: "browser", error: "", code: "", partial: "" });
+    this.openTurn();
+  }
+
+  private openTurn() {
+    if (!this.turns || this.turn || !this.canOpen() || !this.speech) return;
+    if (!this.awakeUntil) { this.stop(); return; }
+    let recognition: Recognition;
+    try { recognition = new this.speech(); }
+    catch (error) {
+      this.stop("Este navegador não conseguiu iniciar o reconhecimento. Confira as opções em Configurações.", "start · " + (error instanceof Error ? error.name : "erro desconhecido"));
+      return;
+    }
+    const turn = new RecognizerTurn(recognition, {
+      started: () => {
+        this.set({ phase: "listening", permission: "granted" });
+        if (this.state.mode === "hands-free") this.authorizeHandsFree();
+      },
+      partial: (partial) => { if (partial !== this.state.partial) this.set({ partial }); },
+      sign: (sign) => this.synthetic.sign(sign, performance.now()),
+      trace: (type, data) => this.trace(type, data),
+      ended: (outcome) => {
+        if (this.turn !== turn) return;
+        this.turn = undefined;
+        this.finishTurn(outcome);
+      },
+    });
+    this.turn = turn;
+    turn.start();
+  }
+
+  private nextTurn(ms: number) {
+    clearTimeout(this.resumeTimer);
+    this.resumeTimer = setTimeout(() => this.openTurn(), ms);
+  }
+
+  private finishTurn({ text: raw, results, error }: TurnOutcome) {
+    this.set({ partial: "", ...(raw ? { heard: raw } : {}) });
+    const fatal = error === "not-allowed" || error === "service-not-allowed" || error === "audio-capture" || error === "language-not-supported" ||
+      error === "start · NotAllowedError";
+    if (fatal && !raw) {
+      if (error === "not-allowed") this.set({ permission: "denied" });
+      this.stop(error === "not-allowed" ? micDenied : recognitionMessage(error, false), "serviço do navegador · " + error);
+      return;
+    }
+    // Text that never closed as final is not a message either: three of those also stop with a reason.
+    this.muteTurns = raw ? 0 : this.muteTurns + 1;
+    const text = applyCorrections(withoutWakeWord(raw, this.listening.wakeWords), this.listening.corrections).trim().slice(0, 16_000);
+    const key = normalize(text), now = performance.now();
+    if (key && !(this.previous?.text === key && now - this.previous.at < 2_000)) {
+      this.previous = { text: key, at: now };
+      const manual = this.state.mode === "manual";
+      if (manual) this.stop();
+      else {
+        this.wake(now + this.settings.idleMs, "mensagem enviada");
+        this.set({ phase: "transcribing" });
+        this.nextTurn(refusedTurnMs);
+      }
+      this.sentAt = now;
+      this.trace("turno.enviado", { caracteres: text.length });
+      this.submit(text);
+      return;
+    }
+    if (this.state.mode === "manual") {
+      this.stop(error === "network" ? recognitionMessage(error, false) : "Nenhuma fala reconhecida. Toque para tentar de novo.", "serviço do navegador · " + (error || "sem resultado"));
+    } else if (this.muteTurns >= maxMuteTurns) {
+      this.stop(error === "network" ? recognitionMessage(error, false) : (results ? "Não consegui entender as" : "Não ouvi nada nas") + " últimas " + maxMuteTurns + " tentativas. Toque para tentar de novo.",
+        "serviço do navegador · " + maxMuteTurns + " sessões sem resultado" + (error ? " · " + error : ""));
+    } else {
+      this.trace("rec.reinicio", { motivo: error || "sem texto", emMs: nextTurnMs, mudas: this.muteTurns });
+      this.nextTurn(nextTurnMs);
+    }
+  }
+
+  /** The awake window ran out between sentences: the microphone goes off until the next touch. */
+  private expireTurns() {
+    if (this.turns && this.awakeUntil && !this.processing && !this.playback && !this.turn?.speaking && performance.now() >= this.awakeUntil) this.sleep("expirou");
+  }
+
+  /** Touch profile, before the voice is stopped by a touch: the person goes on talking, even over a farewell. */
+  interrupt() {
+    this.trace("toque.interrompeu");
+    if (this.turns) this.sleepPending = false;
+  }
+
+  // ---------- the rest is shared or belongs to the open capture ----------
 
   setProcessing(processing: boolean) {
     if (processing === this.processing) return;
@@ -425,7 +573,7 @@ export class VoiceInput {
 
   /** Barge-in needs an open microphone during playback, which only the hands-free mode keeps. */
   private get bargeIn() {
-    return this.listening.bargeIn && this.state.mode === "hands-free";
+    return this.listening.bargeIn && this.state.mode === "hands-free" && !this.turns;
   }
 
   private reconcile(delay = 0) {
@@ -457,6 +605,7 @@ export class VoiceInput {
 
   private async resume() {
     if (!this.canOpen()) return;
+    if (this.turns) { this.muteTurns = 0; this.openTurn(); return; }
     const generation = this.generation;
     const permission = await microphonePermission();
     if (generation !== this.generation || !this.canOpen()) return;
@@ -492,6 +641,7 @@ export class VoiceInput {
     void this.audio?.context.close().catch(() => {});
     this.audio = undefined;
     this.previous = undefined;
+    this.turns = false;
     this.set({ phase: "off", mode: null, engine: null, error, code, partial: "" });
   }
 
@@ -505,6 +655,7 @@ export class VoiceInput {
    * while listening). Zero when no capture has sampled in the last 300 ms.
    */
   level(): number {
+    if (this.turns) return this.synthetic.read(performance.now());
     return performance.now() - this.micLevel.at > 300 ? 0 : Math.min(1, this.micLevel.rms * 8);
   }
 
@@ -515,6 +666,8 @@ export class VoiceInput {
 
   private release() {
     this.generation++;
+    this.turn?.abort();
+    this.turn = undefined;
     const capture = this.capture;
     this.capture = undefined;
     if (!capture) return;
@@ -811,14 +964,7 @@ export class VoiceInput {
           ended(error);
           return;
         }
-        const engine = local ? "local" : "do navegador";
-        this.recognitionFailed(capture, error, error === "language-not-supported" && local
-          ? "O pacote local pt-BR deixou de estar disponível. Verifique o pacote em Configurações."
-          : error === "not-allowed" || error === "service-not-allowed"
-            ? "O navegador bloqueou o reconhecimento de fala " + engine + " após abrir o microfone. Verifique as permissões e políticas do navegador."
-            : error === "audio-capture" ? "O reconhecimento perdeu a entrada de áudio. Verifique o dispositivo e tente novamente."
-              : error === "network" ? "O serviço de reconhecimento do navegador não respondeu. Verifique a conexão e tente novamente."
-                : "O reconhecimento de fala foi interrompido. Clique para retomar.",
+        this.recognitionFailed(capture, error, recognitionMessage(error, local),
         // The browser service drops its connection now and then: start again before giving up.
         error === "network" && !local);
         if (error === "language-not-supported" && local) void this.checkPack();
@@ -853,6 +999,15 @@ export class VoiceInput {
       this.debug("reconhecimento: " + code + "; tentando de novo (" + capture.retries + "/" + maxRetries + ")");
       if (capture.closing) { this.finish(capture); return; }
       capture.restartTimer = setTimeout(() => this.recognize(capture), retryDelayMs * capture.retries);
+      return;
+    }
+    if (local && this.browserFallback && touchDevice()) {
+      // The browser's recognizer wants the microphone for itself: the capture closes before the first turn.
+      const { mode } = this.state;
+      const awake = this.awakeUntil;
+      this.halt("", code);
+      if (!mode || !awake) { this.stop(message, code); return; }
+      this.startTurns(mode);
       return;
     }
     if (local && this.browserFallback) {

@@ -14,7 +14,7 @@ import { ResearchPanel } from "./research-panel";
 import { browserVoice, finalReply, type VoiceController, type VoiceState } from "./voice-controller";
 import { VoiceDebug, voiceDebugRequested } from "./voice-debug";
 import { voiceTrace } from "./voice-recorder";
-import { browserVoiceInput, localMissesMessage, voiceEnvironment, type InputState, type VoiceEnvironment, type VoiceInput } from "./voice-input";
+import { browserVoiceInput, localMissesMessage, touchDevice, voiceEnvironment, type InputState, type VoiceEnvironment, type VoiceInput } from "./voice-input";
 import { api } from "./session";
 import { outputLevel } from "./audio-level";
 import { coreModes, type CoreDim, type CoreMode, type CoreTone } from "./particle-core";
@@ -193,13 +193,19 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const micPhase = inputState?.phase ?? "off";
   const localReady = inputState?.status === "available";
   const captureIssue = inputState?.captureIssue;
+  // A phone: the session starts from a touch, so the button says so.
+  const touchOnly = typeof window !== "undefined" && touchDevice();
+  // One recognizer session per turn (voice-input.ts): the touch wakes VOID, and the microphone off is VOID asleep.
+  const touchTalk = touchOnly && handsFree && (preferBrowserEngine || !localReady);
   const micReady = !!inputState && !captureIssue && inputState.status !== "checking" &&
     (localReady || ((browserRecognition || preferBrowserEngine) && inputState.browserSupported));
   const packLabel = inputState?.status === "checking" || !inputState ? "Verificando reconhecimento local…"
     : inputState.status === "downloadable" || inputState.status === "downloading"
       ? "Pacote de voz pt-BR pendente" : "Reconhecimento local pt-BR indisponível";
   const firstSetup = !microphoneSetup && !inputState?.error;
-  const micStatus = micPhase === "off" ? inputState?.error || captureIssue || (!micReady ? packLabel
+  const micStatus = touchTalk && micPhase === "off" && !inputState?.error && micReady ? "Microfone desligado · toque para falar"
+    : touchTalk && micMode && playing ? "Toque na tela para interromper"
+    : micPhase === "off" ? inputState?.error || captureIssue || (!micReady ? packLabel
     : handsFree && firstSetup ? "Mãos livres · permita o microfone para começar" : micLabels.off)
     : micPhase === "wake" && inputState?.engine === "browser" ? "Serviço do navegador · diga “VOID”" : micLabels[micPhase];
   const engineStatus = micPhase !== "wake" && inputState?.engine === "browser" ? "Serviço do navegador" : "";
@@ -213,8 +219,6 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const awakeLabel = awakeSeconds > 0 ? "Ouvindo · " + Math.floor(awakeSeconds / 60) + ":" + String(awakeSeconds % 60).padStart(2, "0") : "";
   const micIdle = !micBlocked && !playing && (!sessionId || !!current);
   const canListen = micReady && micIdle;
-  // A phone: the session starts from a touch, so the button says so.
-  const touchOnly = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
   const canRequestMic = !!inputState?.browserSupported && !captureIssue && inputState.status !== "checking";
 
   // ---------- the particle core (Part D): its state follows the real state of VOID ----------
@@ -227,7 +231,8 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const coreMode: CoreMode = waiting || (!system && !booting && !!error) ? "error"
     : speaking ? "speak"
       : activeTurnId || optimisticTurn ? (researching ? "research" : "think")
-        : micAwake || barOpen || awakeUntil > clock ? "listen" : "sleep";
+        // On a phone "Ouvindo" means the microphone is on; only the reply lingers on the screen.
+        : micAwake || barOpen || (!touchTalk && awakeUntil > clock) ? "listen" : "sleep";
   const coreTone: CoreTone = latestTurn?.tone ?? "neutro";
   const coreLevel = useEffectEvent(() => coreMode === "listen" ? input.current?.level() ?? 0 : coreMode === "speak" ? outputLevel() : 0);
   useEffect(() => {
@@ -247,7 +252,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     : coreMode === "think" || coreMode === "research" ? (activeDraft.trim() ? activeDraft.slice(-240) : coreModes[coreMode].caption)
       : coreMode === "speak" ? (latestReply ?? activeDraft).slice(-280)
         : coreMode === "listen" ? (inputState?.partial ? "“" + inputState.partial + "”" : latestReply ? latestReply.slice(-280) : coreModes.listen.caption)
-          : coreModes.sleep.caption;
+          : touchTalk ? (latestReply && awakeUntil > clock ? latestReply.slice(-280) : "Toque para falar.") : coreModes.sleep.caption;
   const openBar = (initial: string) => { setBarDraft(initial); setBarOpen(true); };
   const closeBar = () => { setBarOpen(false); setBarDraft(""); };
   // Typing with the tab in focus, or the space bar, opens the text bar under the core (Focus only).
@@ -272,6 +277,32 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   }, []);
   useEffect(() => { if (barOpen) bar.current?.focus(); }, [barOpen]);
   useEffect(() => { if (mode !== "focus") closeBar(); }, [mode]);
+
+  const toggleTalk = () => { if (micMode) input.current?.stop(); else input.current?.start("hands-free"); };
+  const talkLabel = micMode ? "Encerrar escuta" : inputState?.error ? "Tocar para tentar de novo" : "Tocar para falar";
+  const talkDisabled = !micMode && !canListen;
+  // A phone does not listen while VOID speaks: a touch on the screen (not on a control, not a scroll) stops the voice.
+  const canTouchInterrupt = useEffectEvent(() => touchOnly && playing);
+  const touchInterrupts = useEffectEvent(() => {
+    input.current?.interrupt();
+    voice.current?.stop(undefined, "touched");
+  });
+  useEffect(() => {
+    let down: { x: number; y: number; at: number } | null = null;
+    const pressed = (event: PointerEvent) => {
+      const control = (event.target as Element | null)?.closest?.("button, a, input, textarea, select, label, summary, iframe, [role=dialog], .voice-debug");
+      // Decided when the finger goes down: the same touch may start a reply the browser had blocked.
+      down = event.isPrimary && !control && canTouchInterrupt() ? { x: event.clientX, y: event.clientY, at: event.timeStamp } : null;
+    };
+    const released = (event: PointerEvent) => {
+      const from = down;
+      down = null;
+      if (from && event.isPrimary && Math.hypot(event.clientX - from.x, event.clientY - from.y) < 12 && event.timeStamp - from.at < 600) touchInterrupts();
+    };
+    window.addEventListener("pointerdown", pressed);
+    window.addEventListener("pointerup", released);
+    return () => { window.removeEventListener("pointerdown", pressed); window.removeEventListener("pointerup", released); };
+  }, []);
 
   const submitSpeech = useEffectEvent((text: string) => { void sendMessage(text, "voice"); });
   const resumeHandsFree = useEffectEvent(() => {
@@ -628,6 +659,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     if (!enabled) input.current?.stop();
       }}/> Modo mãos livres</label>
       <p>Na primeira vez, toque no anel e permita o microfone. Depois, o VOID tenta retomar a escuta quando a aba está visível e o navegador já concedeu acesso. Diga “VOID” para começar, sozinho ou depois de um cumprimento (“ei, VOID”, “oi, VOID”).</p>
+      {touchTalk && <p>Neste aparelho, toque em “Tocar para falar” e fale: o toque já acorda o VOID, sem precisar dizer o nome. A conversa segue sem novo toque durante o tempo de inatividade. Enquanto o VOID fala ele não escuta; toque na tela para interromper.</p>}
       <p>O reconhecimento dá preferência ao pacote pt-BR do dispositivo. A transcrição enviada segue a mesma rota das mensagens digitadas.</p>
       <label><input type="checkbox" checked={browserRecognition} disabled={!inputState?.browserSupported || !!captureIssue}
     onChange={(event) => {
@@ -667,7 +699,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       {inputState && <dl className="listening-diagnostics" aria-label="Diagnóstico da escuta">
         <div><dt>Estado da escuta</dt><dd>Estado da escuta · {micLabels[micPhase]}</dd></div>
         <div><dt>Motor</dt><dd>Motor em uso · {engineInUse === "local" ? "reconhecimento local" : engineInUse === "browser" ? "serviço do navegador" : "nenhum"}</dd></div>
-        <div><dt>Interromper</dt><dd>Interromper o VOID falando · {system?.listening?.bargeIn === false ? "desligado (VOID_BARGE_IN=off)" : "ligado no modo mãos livres"}</dd></div>
+        <div><dt>Interromper</dt><dd>Interromper o VOID falando · {touchTalk ? "com um toque na tela" : system?.listening?.bargeIn === false ? "desligado (VOID_BARGE_IN=off)" : "ligado no modo mãos livres"}</dd></div>
         <div><dt>Última frase</dt><dd>Última frase reconhecida · {inputState.heard || "nenhuma ainda"}</dd></div>
         {inputState.failure && inputState.failure !== inputState.error && <div><dt>Falha</dt><dd>Último motivo de falha · {inputState.failure}</dd></div>}
         {system?.listening?.debug && <div><dt>Depuração</dt><dd>VOID_DEBUG_VOICE=1 · o console deste navegador mostra o texto reconhecido, as alternativas e a decisão do wake.</dd></div>}
@@ -775,11 +807,12 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
           }
         }}/>
       <div className="composer-actions">
-        <button type="button" className="button" disabled={micMode === "hands-free" ||
+        {touchTalk ? <button type="button" className="button" disabled={talkDisabled} onClick={toggleTalk}>{talkLabel}</button>
+          : <button type="button" className="button" disabled={micMode === "hands-free" ||
           (!micMode && !canListen)}
           onClick={() => micMode === "manual" ? input.current?.stop() : input.current?.start("manual")}>
           {micMode === "manual" ? "Cancelar gravação" : "Clique para falar"}
-        </button>
+        </button>}
         {(activeTurnId || playing || audioBlocked) && <button type="button" className="button" disabled={busy && !playing && !audioBlocked}
           onClick={() => void stop(activeTurnId)}>Parar</button>}
         <button className="send" aria-label="Enviar mensagem" disabled={!draft.trim() || textBlocked}><Icon name="arrow" size={21}/></button>
@@ -803,7 +836,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
         <button type="button" className="button" onClick={() => chooseEngine(true)}>Usar o serviço do navegador</button>
         <button type="button" className="button" onClick={() => input.current?.dismissSuggestion()}>Agora não</button>
       </>}
-      {handsFree && !micMode && canRequestMic && (!microphoneSetup || (micReady && inputState?.error)) &&
+      {!touchTalk && handsFree && !micMode && canRequestMic && (!microphoneSetup || (micReady && inputState?.error)) &&
         <button type="button" className="button" disabled={!micIdle} onClick={() => input.current?.start("hands-free")}>
           {touchOnly ? "Tocar para falar" : firstSetup ? "Permitir microfone" : "Retomar escuta"}
         </button>}
@@ -866,7 +899,11 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       <span className="sr-only" role="status">{ringLabels[state]} · {micStatus}</span>
       <div className="focus-caption-wrap">
         <p className="focus-caption" key={coreMode + (latestTurn?.id ?? "")} aria-live="polite">{focusCaption}</p>
-        {coreMode === "sleep" && !barOpen && <span className="focus-hint">fale “VOID” · ou aperte espaço para escrever</span>}
+        {touchTalk ? !barOpen && !commandOpen && <>
+          {inputState?.error && <span className="focus-hint" role="status">{inputState.error}</span>}
+          {micMode && playing ? <span className="focus-hint">toque na tela para interromper</span>
+            : <button type="button" className="focus-talk" disabled={talkDisabled} onClick={toggleTalk}>{talkLabel}</button>}
+        </> : coreMode === "sleep" && !barOpen && <span className="focus-hint">fale “VOID” · ou aperte espaço para escrever</span>}
       </div>
       {barOpen && <form className="focus-bar" onSubmit={(event) => {
         event.preventDefault();

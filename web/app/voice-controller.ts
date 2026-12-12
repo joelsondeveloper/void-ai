@@ -70,6 +70,7 @@ const reasons = {
   muted: "Volume da voz em zero.",
   empty: "Esta resposta não tem texto para ler em voz alta.",
   interrupted: "A resposta foi interrompida porque o microfone ouviu fala durante a leitura.",
+  touched: "A resposta foi interrompida pelo toque na tela.",
 };
 /** The voice panel's local test. The ElevenLabs test speaks the server's fixed sample. */
 export const localSample = "Olá, eu sou o VOID. É assim que eu vou ler as respostas para você.";
@@ -474,9 +475,9 @@ export class VoiceController {
 
   /**
    * `turnId`: the user pressed Parar for that turn (not a skipped reply). `reason: "interrupted"`: the microphone heard
-   * speech over the reply (barge-in); the reply is offered again with Reproduzir.
+   * speech over the reply (barge-in); "touched": the person touched the screen. The reply is offered again with Reproduzir.
    */
-  stop(turnId?: string, reason?: "interrupted") {
+  stop(turnId?: string, reason?: "interrupted" | "touched") {
     if (turnId) {
       this.expected.delete(turnId);
       this.handled.add(turnId);
@@ -494,7 +495,7 @@ export class VoiceController {
     job.remote?.dispose();
     if (job.utterance) this.engine?.cancel();
     this.set({ playback: "idle", playingProvider: null });
-    if (reason === "interrupted" && !job.sample) this.skip(job.key, job.source, reasons.interrupted);
+    if (reason && !job.sample) this.skip(job.key, job.source, reasons[reason]);
   }
 
   dispose() {

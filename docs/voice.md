@@ -7,11 +7,26 @@ O que mudou na voz v2, como funciona e o que dá para configurar. A auditoria qu
 ### Motor de reconhecimento e celular (Fase 0, hotfix)
 
 - **Causa do microfone travado:** o serviço do navegador era opt-in. Sem o pacote local pt-BR (todo celular, e Chrome de computador sem o pacote), `engine` ficava `null` e o microfone nunca abria. Agora o **serviço do navegador é o padrão** quando o local não está disponível (`configureFallback` começa ligado; só `void:voice-browser-recognition=off` o desliga). Aviso discreto "O áudio é reconhecido pelo serviço do navegador" com botão **Desligar**; a mesma opção está em Configurações → Microfone.
-- **Toque inicial:** `getUserMedia`, `AudioContext.resume()` e o primeiro `play()` acontecem dentro do toque. No celular o botão é **Tocar para falar**; depois de recarregar a página, um celular que já concedeu o microfone **não** abre sozinho (o áudio não destrava sem toque): pede o toque. `webkitAudioContext` serve iPhones antigos.
+- **Toque inicial (no celular, substituído pelo modo turno abaixo):** `getUserMedia`, `AudioContext.resume()` e o primeiro `play()` acontecem dentro do toque. No celular o botão é **Tocar para falar**; depois de recarregar a página, um celular que já concedeu o microfone **não** abre sozinho (o áudio não destrava sem toque): pede o toque. `webkitAudioContext` serve iPhones antigos.
 - **Consulta do pacote** que nunca responde: depois de 4 s vira "indisponível" e o motor do navegador assume.
 - **Diagnóstico de voz** (Configurações → Microfone): contexto seguro, permissão do microfone, Permissions-Policy efetiva (microfone e `on-device-speech-recognition`), motor e estado do pacote, último erro (nome e código), navegador detectado e, se for um navegador embutido (WhatsApp, Instagram, Facebook, TikTok…), a instrução de abrir no Chrome/Safari (`src/web/voice-diagnostics.ts`).
 - **Cabeçalhos:** `Permissions-Policy: microphone=(self), on-device-speech-recognition=(self), …`; a CSP não precisa mudar (o reconhecimento do navegador não passa pelo `connect-src`).
-- **A verificar em aparelho real:** em alguns Android e no iPhone o reconhecimento e o `getUserMedia` disputam o microfone; se o círculo não reagir ao volume, o fim da fala segue pelo texto parcial.
+- **Confirmado em aparelho real (Android 10, Chrome 158):** com `getUserMedia` aberto, o reconhecedor fica mudo e não dá erro. Daí o modo turno.
+
+### Modo turno no celular (Fase 1)
+
+Vale quando o ponteiro principal é o dedo (`(pointer: coarse)`) **e** o motor é o serviço do navegador. O computador segue com a captura aberta, a palavra de ativação e a interrupção por voz. Código: `web/app/recognizer-turn.ts` (uma sessão do reconhecedor), `src/web/voice-turns.ts` (regras puras) e os métodos `startTurns`/`openTurn`/`finishTurn` de `VoiceInput`.
+
+- **Um microfone, um dono.** O VOID não abre `getUserMedia` nem `AudioContext` para escutar. As partículas usam um nível **sintético**, movido pelos eventos do reconhecedor: mostra que o VOID ouve, não o volume real.
+- **Um turno é um `start()`** com `continuous=false`; o próprio reconhecedor encerra quando a pessoa para. O turno seguinte abre 500 ms depois de um fim sem mensagem, ou 350 ms depois que o VOID termina de falar.
+- **O toque é a palavra de ativação.** "Tocar para falar" abre a janela acordada (5 min por padrão), renovada a cada mensagem e resposta. Um "void" no começo da frase é retirado; só "void" não envia nada. "boi" e "voi" ficam, porque aqui são palavras comuns.
+- **Só o resultado final vira mensagem,** e com confiança diferente de 0 (o Android marca parciais como finais com confiança 0). Os parciais aparecem na tela.
+- **Três sessões seguidas sem texto final** desligam o microfone com aviso e "Tocar para tentar de novo". Com o reconhecedor do Android encerrando em cerca de 5 s de silêncio, isso dá **uns 15 s calado**, antes do fim da janela de 5 min.
+- **Half-duplex:** o VOID não escuta enquanto trabalha ou fala. Um toque na tela (fora de botões, campos e janelas, sem arrastar) interrompe a fala e volta a escutar.
+- **Janela encerrada ou despedida** desligam o microfone: no celular ninguém espera a palavra "void". Ao voltar de outro app em até 2 min, com a janela ainda aberta, a escuta continua sozinha.
+- **Bipe:** o Android pode tocar um som a cada `start()`. A página não consegue ouvi-lo nem desligá-lo; o painel `?debug=voz` pergunta "Tocou um bipe quando o microfone abriu?" e grava o evento `bipe`.
+- **Evento `toque`** no painel: todo pedido de início fica registrado, com `recusado=` quando o microfone não pôde abrir.
+- **Não testado em iPhone:** o perfil também vale lá.
 
 ### Palavra de ativação
 
@@ -146,6 +161,7 @@ Uma resposta nunca fica muda sem explicação. Se não for falada, aparece ao la
 | Voz desligada nas Configurações. | "Ativar voz" desmarcado |
 | Volume da voz em zero. | volume no mínimo |
 | Nenhuma voz local pt-BR disponível neste dispositivo. | voz do sistema sem voz pt-BR local (ou ElevenLabs falhou e não há voz local) |
+| A resposta foi interrompida pelo toque na tela. | celular: toque na tela durante a fala |
 | A resposta foi interrompida porque o microfone ouviu fala durante a leitura. | barge-in: palavras reais (não eco) por cima da resposta |
 | Esta resposta não tem texto para ler em voz alta. | a resposta é só código, tabela ou links |
 

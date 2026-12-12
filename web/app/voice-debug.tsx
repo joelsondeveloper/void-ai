@@ -53,6 +53,11 @@ export function VoiceDebug({ onTest, idle }: { onTest: (running: boolean) => voi
         <button type="button" className="button" onClick={() => void copy()}>Copiar tudo</button>
         <button type="button" className="button" onClick={() => { voiceTrace.clear(); setTests({}); setCopied(""); setManual(""); }}>Limpar</button>
       </div>
+      <div className="voice-debug-actions">
+        <span>Tocou um bipe quando o microfone abriu?</span>
+        {(["sim", "não"] as const).map((answer) => <button type="button" className="button" key={answer}
+          onClick={() => { voiceTrace.add("bipe", { ouvido: answer }); setCopied("Anotado: bipe " + answer + "."); }}>{answer === "sim" ? "Sim" : "Não"}</button>)}
+      </div>
       <p role="status">{copied}</p>
       {manual && <textarea readOnly rows={4} value={manual} aria-label="Diagnóstico para copiar" onFocus={(event) => event.currentTarget.select()}/>}
       {kinds.map((kind) => tests[kind] && <p key={kind}>{describeTest(tests[kind])}</p>)}

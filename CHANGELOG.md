@@ -1,5 +1,9 @@
 # Changelog
 
+## Não lançado
+
+- **Voz no celular: modo turno.** O microfone é só do reconhecedor do navegador (aberto junto com a captura do VOID, ele ficava mudo). O toque já acorda o VOID, cada frase é uma sessão do reconhecedor, a conversa segue sem novo toque durante a janela acordada e um toque na tela interrompe a fala. O computador não muda. Detalhes em [docs/voice.md](docs/voice.md).
+
 ## 0.3.0 — Primeira versão em produção (2026-12-11)
 
 O VOID passa a rodar na Vercel (plano Hobby) com Postgres da Neon, sem perder nada do modo local (SQLite). Visão geral em [docs/deploy.md](docs/deploy.md).
