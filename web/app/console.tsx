@@ -12,6 +12,8 @@ import { ProviderPanel } from "./provider-panel";
 import { MemoryPanel } from "./memory-panel";
 import { ResearchPanel } from "./research-panel";
 import { browserVoice, finalReply, type VoiceController, type VoiceState } from "./voice-controller";
+import { VoiceDebug, voiceDebugRequested } from "./voice-debug";
+import { voiceTrace } from "./voice-recorder";
 import { browserVoiceInput, localMissesMessage, voiceEnvironment, type InputState, type VoiceEnvironment, type VoiceInput } from "./voice-input";
 import { api } from "./session";
 import { outputLevel } from "./audio-level";
@@ -149,6 +151,8 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const [microphoneSetup, setMicrophoneSetup] = useState(false);
   const [browserRecognition, setBrowserRecognition] = useState(false);
   const [preferBrowserEngine, setPreferBrowserEngine] = useState(false);
+  const [voiceDebug] = useState(voiceDebugRequested);
+  const voiceTesting = useRef(false);
   const [environment, setEnvironment] = useState<VoiceEnvironment>();
   const [pageReturn, setPageReturn] = useState(0);
   const [voicePause, setVoicePause] = useState(2);
@@ -271,12 +275,13 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
 
   const submitSpeech = useEffectEvent((text: string) => { void sendMessage(text, "voice"); });
   const resumeHandsFree = useEffectEvent(() => {
-    if (handsFree && microphoneSetup && canListen && !settingsOpen && !inputState?.error) {
+    if (handsFree && microphoneSetup && canListen && !settingsOpen && !inputState?.error && !voiceTesting.current) {
       void input.current?.startAutomatically();
     }
   });
 
   useEffect(() => {
+    voiceTrace.enabled = voiceDebug;
     const controller = browserVoiceInput(setInputState, (text) => submitSpeech(text), () => {
       voicePreference(microphoneSetupKey, "granted");
       setMicrophoneSetup(true);
@@ -830,8 +835,12 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       src={`/api/sessions/${sessionId}/components/${component.id}/${component.version}`}/>}
   </FloatingWindow>;
 
-  const core = <VoidCore key="void-core" mode={coreMode} tone={coreTone} dim={coreDim} docked={mode !== "focus"} level={coreLevel}
-    sound={coreSound} onUndock={() => applyLayout({ type: "switch_mode", mode: "focus" })}/>;
+  const core = <>{voiceDebug && <VoiceDebug idle={!playing} onTest={(running) => {
+    // The test needs the microphone for itself: VOID's own capture goes off and does not come back by itself.
+    voiceTesting.current = running;
+    if (running) input.current?.stop();
+  }}/>}<VoidCore key="void-core" mode={coreMode} tone={coreTone} dim={coreDim} docked={mode !== "focus"} level={coreLevel}
+    sound={coreSound} onUndock={() => applyLayout({ type: "switch_mode", mode: "focus" })}/></>;
 
   if (mode === "focus") {
     const latest = chatTurns.at(-1);

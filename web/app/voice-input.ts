@@ -1,4 +1,6 @@
 import { detectBrowser, embeddedAdvice, describePolicy, type BrowserInfo, type PolicyReport } from "../../src/web/voice-diagnostics.ts";
+import { formatData, type TraceData } from "../../src/web/voice-trace.ts";
+import { voiceTrace } from "./voice-recorder.ts";
 import {
   applyCorrections, bargeVerdict, defaultListening, finalWaitMs, matchWake, NoiseGate, pauseFor, utteranceShape, vocabulary, vocabularyBoost,
   type ListeningConfig,
@@ -10,7 +12,7 @@ const micDenied = "O acesso ao microfone foi recusado. Confira a permissão dest
 const localMisses = "O reconhecimento local não entendeu as últimas falas. Você pode experimentar o serviço do navegador.";
 
 type PackOptions = { langs: string[]; processLocally: true };
-type Alternative = { transcript: string };
+type Alternative = { transcript: string; confidence?: number };
 type Result = { isFinal: boolean; length?: number; 0: Alternative; [index: number]: Alternative | undefined };
 type Recognition = {
   lang: string;
@@ -23,6 +25,12 @@ type Recognition = {
   onstart: (() => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
+  /** Not every browser reports these; they only feed the trace. */
+  onaudiostart?: (() => void) | null;
+  onsoundstart?: (() => void) | null;
+  onspeechstart?: (() => void) | null;
+  onspeechend?: (() => void) | null;
+  onaudioend?: (() => void) | null;
   start(track?: MediaStreamTrack): void;
   stop(): void;
   abort(): void;
@@ -140,6 +148,8 @@ type Capture = {
   startedAt: number;
   lastSound: number;
   soundFrames: number;
+  /** The loudest moment since the recognizer started, for the trace: sound here and no result there is a lost microphone. */
+  peak: number;
   /** The volume detector, not only the recognizer, heard speech in this utterance. */
   heardSound: boolean;
   /** The recognizer delivered words (even only the wake word) in this utterance. */
@@ -216,6 +226,13 @@ export class VoiceInput {
   /** VOID_DEBUG_VOICE=1 only: what was heard and why, in this browser's console. Nothing is stored or sent. */
   private debug(...parts: unknown[]) {
     if (this.listening.debug) console.debug("[voz]", ...parts);
+    if (voiceTrace.enabled) voiceTrace.add("voz", { texto: parts.filter(Boolean).join(" ") });
+  }
+
+  /** A step of the capture or the recognizer: kept for ?debug=voz, and on the console with VOID_DEBUG_VOICE=1. */
+  private trace(type: string, data: TraceData = {}) {
+    voiceTrace.add(type, data);
+    if (this.listening.debug) console.debug("[voz]", type, formatData(data));
   }
 
   private async checkPack(install = false) {
@@ -363,6 +380,7 @@ export class VoiceInput {
       this.sleep(paused.hidden ? "aba oculta por muito tempo" : "microfone pausado por muito tempo");
     }
     this.suspended = undefined;
+    this.trace("sessao.inicio", { modo: mode, motor: engine ?? "nenhum", acordado: !!this.awakeUntil });
     try {
       if (engine) {
         // Unlock Web Audio in the click, before waiting for the permission prompt.
@@ -391,6 +409,10 @@ export class VoiceInput {
   setPlayback(playback: boolean, audible = playback) {
     const capture = this.capture;
     if (audible && !this.audible && capture?.monitoring) capture.monitorStart = performance.now();
+    if (playback && audible && !this.audible && voiceTrace.enabled) {
+      this.trace("tts.audio", { desdeEnvioMs: this.sentAt ? Math.round(performance.now() - this.sentAt) : undefined });
+      this.sentAt = 0;
+    }
     this.audible = playback && audible;
     if (playback === this.playback) return;
     this.playback = playback;
@@ -464,6 +486,7 @@ export class VoiceInput {
 
   /** Turns the microphone off without ending the awake window. */
   private halt(error = "", code = "") {
+    if (this.state.mode) this.trace("sessao.fim", { codigo: code || undefined, erro: error || undefined });
     clearTimeout(this.resumeTimer);
     this.release();
     void this.audio?.context.close().catch(() => {});
@@ -471,6 +494,9 @@ export class VoiceInput {
     this.previous = undefined;
     this.set({ phase: "off", mode: null, engine: null, error, code, partial: "" });
   }
+
+  /** When the last spoken message was sent, for the time to the first sound. */
+  private sentAt = 0;
 
   private micLevel = { rms: 0, at: -Infinity };
 
@@ -498,15 +524,18 @@ export class VoiceInput {
     clearTimeout(capture.endTimer);
     clearTimeout(capture.restartTimer);
     capture.stream.getTracks().forEach((track) => track.stop());
+    this.trace("mic.fechado", { abertoMs: Math.round(performance.now() - capture.openedAt) });
     this.detach(capture);
     capture.source.disconnect();
   }
 
-  private detach(capture: Capture) {
+  private detach(capture: Capture, ended = false) {
     const recognition = capture.recognition;
     if (!recognition) return;
+    if (!ended) this.trace("rec.abortado");
     delete capture.recognition;
     recognition.onstart = recognition.onresult = recognition.onerror = recognition.onend = null;
+    recognition.onaudiostart = recognition.onsoundstart = recognition.onspeechstart = recognition.onspeechend = recognition.onaudioend = null;
     try { recognition.abort(); } catch { /* Already ended. */ }
   }
 
@@ -523,9 +552,12 @@ export class VoiceInput {
     const generation = this.generation;
     if (!this.playback) this.set({ phase: "starting" });
     let stream: MediaStream;
+    const requestedAt = performance.now();
+    this.trace("mic.pedido");
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     } catch (error) {
+      this.trace("mic.erro", { codigo: error instanceof Error ? error.name : "desconhecido" });
       if (generation !== this.generation || !this.canOpen()) return;
       const name = error instanceof Error ? error.name : "erro desconhecido";
       const denied = name === "NotAllowedError" || name === "SecurityError";
@@ -537,6 +569,7 @@ export class VoiceInput {
       return;
     }
 
+    this.trace("mic.aberto", { ms: Math.round(performance.now() - requestedAt) });
     const audio = this.audio;
     if (generation !== this.generation || !this.canOpen()) {
       stream.getTracks().forEach((track) => track.stop());
@@ -556,11 +589,14 @@ export class VoiceInput {
       const source = audio.context.createMediaStreamSource(stream);
       source.connect(meter);
       const capture: Capture = { stream, source, meter, samples: new Float32Array(meter.fftSize), gate: new NoiseGate(),
-        openedAt: performance.now(), text: [], partial: "", startedAt: 0, lastSound: 0, soundFrames: 0, heardSound: false,
+        openedAt: performance.now(), text: [], partial: "", startedAt: 0, lastSound: 0, soundFrames: 0, peak: 0, heardSound: false,
         transcribed: false, closing: false, shortEnds: 0, retries: 0, monitoring: false, monitorStart: 0, bargeFrames: 0 };
       this.capture = capture;
       for (const track of stream.getTracks()) {
+        track.addEventListener("mute", () => this.trace("mic.mudo"));
+        track.addEventListener("unmute", () => this.trace("mic.voltou"));
         track.addEventListener("ended", () => {
+          this.trace("mic.encerrado");
           if (this.capture === capture) this.stop("O microfone foi interrompido. Verifique o dispositivo e tente novamente.", "captura · faixa encerrada");
         });
       }
@@ -673,12 +709,21 @@ export class VoiceInput {
       }
       const seen = new Set<number>();
       const openedAt = performance.now();
+      let received = 0;
+      capture.peak = 0;
+      this.trace("rec.inicio", { motor: local ? "local" : "navegador", continuo: recognition.continuous, micAberto: track.readyState === "live" });
+      recognition.onaudiostart = () => this.trace("rec.audiostart");
+      recognition.onsoundstart = () => this.trace("rec.soundstart");
+      recognition.onspeechstart = () => this.trace("rec.speechstart");
+      recognition.onspeechend = () => this.trace("rec.speechend");
+      recognition.onaudioend = () => this.trace("rec.audioend");
       capture.readyTimer = setTimeout(() => {
         if (capture.recognition === recognition) this.recognitionFailed(capture, "tempo limite", "O reconhecimento demorou para iniciar. Clique para retomar.", true);
       }, 8_000);
       recognition.onstart = () => {
         if (capture.recognition !== recognition) return;
         clearTimeout(capture.readyTimer);
+        this.trace("rec.onstart", { ms: Math.round(performance.now() - openedAt) });
         if (!capture.closing && !capture.barge) this.set({ phase: this.awakeUntil ? "listening" : "wake" });
       };
       recognition.onresult = ({ resultIndex, results }) => {
@@ -688,6 +733,8 @@ export class VoiceInput {
         for (let i = resultIndex; i < results.length; i++) {
           const result = results[i];
           if (!result) continue;
+          received++;
+          this.trace("rec.resultado", { indice: i, final: result.isFinal, confianca: result[0]?.confidence, texto: result[0]?.transcript.trim() });
           if (!result.isFinal) {
             const text = result[0]?.transcript.trim() ?? "";
             if (speechText.test(text)) partial.push(text);
@@ -736,7 +783,8 @@ export class VoiceInput {
       const ended = (reason: string) => {
         if (capture.recognition !== recognition) return;
         clearTimeout(capture.readyTimer);
-        this.detach(capture);
+        this.trace("rec.fim", { motivo: reason, ms: Math.round(performance.now() - openedAt), resultados: received, picoMic: Number(capture.peak.toFixed(3)) });
+        this.detach(capture, true);
         if (capture.closing) {
           this.finish(capture);
           return;
@@ -744,10 +792,14 @@ export class VoiceInput {
         capture.shortEnds = performance.now() - openedAt < 300 ? capture.shortEnds + 1 : 0;
         if (capture.shortEnds >= 3) {
           this.recognitionFailed(capture, reason, "O reconhecimento encerrou repetidamente. Clique para retomar.", true);
-        } else capture.restartTimer = setTimeout(() => this.recognize(capture), 250);
+        } else {
+          this.trace("rec.reinicio", { motivo: reason, emMs: 250 });
+          capture.restartTimer = setTimeout(() => this.recognize(capture), 250);
+        }
       };
       recognition.onerror = ({ error }) => {
         if (capture.recognition !== recognition) return;
+        this.trace("rec.erro", { codigo: error, ms: Math.round(performance.now() - openedAt) });
         if (error === "no-speech" || error === "aborted") {
           ended(error);
           return;
@@ -834,6 +886,7 @@ export class VoiceInput {
     const rms = Math.sqrt(sum / capture.samples.length);
     const now = performance.now();
     this.micLevel = { rms, at: now };
+    capture.peak = Math.max(capture.peak, rms);
     const loud = capture.gate.observe(rms, now - capture.openedAt);
     if (capture.monitoring) {
       if (capture.barge) {
@@ -867,6 +920,8 @@ export class VoiceInput {
 
   private endUtterance(capture: Capture) {
     capture.closing = true;
+    this.trace("turno.fim", { por: performance.now() - capture.startedAt >= 45_000 ? "teto" : "pausa",
+      falaMs: Math.round(capture.lastSound - capture.startedAt), silencioMs: Math.round(performance.now() - capture.lastSound) });
     if (this.awakeUntil) this.set({ phase: "transcribing" });
     if (!capture.recognition) { this.finish(capture); return; }
     // A recognizer still holding a partial result gets more time to deliver its final one.
@@ -898,6 +953,8 @@ export class VoiceInput {
       this.wake(now + this.settings.idleMs, "mensagem enviada");
       if (this.state.mode === "manual") this.stop();
       this.set({ partial: "" });
+      this.sentAt = now;
+      this.trace("turno.enviado", { caracteres: text.length });
       this.submit(text);
       if (this.capture !== capture) return;
     } else if (this.state.mode === "manual") {

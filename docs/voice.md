@@ -69,6 +69,17 @@ O que mudou na voz v2, como funciona e o que dá para configurar. A auditoria qu
 - A despedida é falada até o fim; depois, a janela fecha e o Void volta a esperar "Void". O microfone continua aberto no modo mãos livres.
 - A trava de honestidade corrige "encerrei a escuta", "desliguei o microfone", "vou descansar" e parecidos quando a ferramenta não rodou no turno ("A escuta continua ligada.").
 
+### Depuração sem cabo: `?debug=voz` (Fase 0 da migração)
+
+Abra o VOID com `?debug=voz` no fim do endereço (`https://void-ai-roan.vercel.app/?debug=voz`). Um painel aparece por cima da página, nos dois modos, com:
+
+- **Eventos** em memória (os últimos 400; a tela mostra 80), do mais novo para o mais antigo: `mic.pedido`, `mic.aberto`, `mic.mudo`, `mic.fechado` (o `getUserMedia` do VOID); `rec.inicio`, `rec.onstart`, `rec.audiostart`, `rec.speechstart`, `rec.resultado` (com confiança), `rec.erro` (inclui `no-speech`), `rec.fim` (duração, resultados e o pico do microfone do VOID na mesma sessão), `rec.reinicio`, `rec.abortado`; `turno.fim` (por pausa ou teto), `turno.enviado`, `tts.audio` (tempo entre o envio e o primeiro som).
+- **Contadores:** `mute` são sessões do reconhecedor que terminaram sem nenhum resultado, `muteInARow` as seguidas. `rec.fim` com `resultados=0` e `picoMic` alto é o sinal de microfone perdido: o VOID ouviu som e o reconhecedor, não.
+- **Teste A/B** do relatório (`docs/research/voice-any-device.md`), sem console: **A** só o reconhecimento; **B** com o microfone do VOID aberto junto; **C** só o reconhecimento com `continuous=false`. A escuta do VOID fica desligada enquanto o teste roda.
+- **Copiar tudo** põe o diagnóstico em texto na área de transferência (inclui o que foi reconhecido e o navegador).
+
+Sem `?debug=voz` nada é guardado. Com ele, tudo fica na memória da página, some ao fechar e nada é enviado. Com `VOID_DEBUG_VOICE=1` os mesmos eventos saem também no console (nível Verbose).
+
 ### Diagnóstico
 
 - O indicador mostra o estado (aguardando wake, escutando, finalizando, "fale para interromper"), o motor e o texto parcial entre aspas.

@@ -1,0 +1,65 @@
+"use client";
+
+import { useState, useSyncExternalStore } from "react";
+import { detectBrowser } from "../../src/web/voice-diagnostics.ts";
+import { describeTest, formatData, testVerdict, traceReport, voiceTests, type VoiceTestKind, type VoiceTestResult } from "../../src/web/voice-trace.ts";
+import { runVoiceTest } from "./voice-ab";
+import { voiceTrace } from "./voice-recorder";
+
+export const voiceDebugRequested = () => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("debug") === "voz";
+
+const kinds: VoiceTestKind[] = ["A", "B", "C"];
+
+/** The last voice events and the A/B test, on the page itself: a phone needs no cable to show them. */
+export function VoiceDebug({ onTest, idle }: { onTest: (running: boolean) => void; idle: boolean }) {
+  const events = useSyncExternalStore(voiceTrace.subscribe, voiceTrace.list, voiceTrace.list);
+  const counters = useSyncExternalStore(voiceTrace.subscribe, voiceTrace.totals, voiceTrace.totals);
+  const [open, setOpen] = useState(true);
+  const [running, setRunning] = useState<VoiceTestKind | null>(null);
+  const [tests, setTests] = useState<Partial<Record<VoiceTestKind, VoiceTestResult>>>({});
+  const [copied, setCopied] = useState("");
+  const [manual, setManual] = useState("");
+  const start = events[0]?.at ?? 0;
+
+  async function test(kind: VoiceTestKind) {
+    setRunning(kind);
+    onTest(true);
+    try {
+      const result = await runVoiceTest(kind, voiceTrace);
+      setTests((previous) => ({ ...previous, [kind]: result }));
+    } finally {
+      setRunning(null);
+      onTest(false);
+    }
+  }
+
+  async function copy() {
+    const browser = detectBrowser(navigator.userAgent);
+    const report = traceReport({ browser: browser.name + " em " + browser.platform + " · " + navigator.userAgent, counters, events, tests });
+    try { await navigator.clipboard.writeText(report); setCopied("Copiado."); setManual(""); }
+    catch { setCopied("Selecione e copie o texto abaixo."); setManual(report); }
+  }
+
+  return <section className="voice-debug" aria-label="Depuração de voz">
+    <header>
+      <b>Depuração de voz</b>
+      <button type="button" className="button" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{open ? "Recolher" : "Abrir"}</button>
+    </header>
+    {open && <>
+      <p>Toque em um teste e diga <b>“void, que horas são”</b>. Cada um dura até 9 segundos; a escuta do VOID fica desligada enquanto ele roda.</p>
+      <div className="voice-debug-actions">
+        {kinds.map((kind) => <button type="button" className="button" key={kind} disabled={!!running || !idle} title={voiceTests[kind]}
+          onClick={() => void test(kind)}>{running === kind ? "Fale agora…" : "Teste " + kind}</button>)}
+        <button type="button" className="button" onClick={() => void copy()}>Copiar tudo</button>
+        <button type="button" className="button" onClick={() => { voiceTrace.clear(); setTests({}); setCopied(""); setManual(""); }}>Limpar</button>
+      </div>
+      <p role="status">{copied}</p>
+      {manual && <textarea readOnly rows={4} value={manual} aria-label="Diagnóstico para copiar" onFocus={(event) => event.currentTarget.select()}/>}
+      {kinds.map((kind) => tests[kind] && <p key={kind}>{describeTest(tests[kind])}</p>)}
+      <p className="voice-debug-verdict">{testVerdict(tests)}</p>
+      <p className="voice-debug-counters">{formatData(counters)}</p>
+      <ol>{events.slice(-80).reverse().map((event) => <li key={event.id}>{((event.at - start) / 1000).toFixed(2)}s <b>{event.type}</b> {formatData(event.data)}</li>)}</ol>
+      <p className="muted">Fica só na memória desta página e some ao fechar. Nada é enviado.</p>
+    </>}
+  </section>;
+}
