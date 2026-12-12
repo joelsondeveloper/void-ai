@@ -5,6 +5,7 @@
 O VOID passa a rodar na Vercel (plano Hobby) com Postgres da Neon, sem perder nada do modo local (SQLite). Visão geral em [docs/deploy.md](docs/deploy.md).
 
 - **Em produção.** Smoke automatizado contra o endereço real (`npm run smoke:production`): health, login, turno de texto, pesquisa com fontes, memória gravar, lembrar e esquecer, workspace, voz, painel Uso e cron. Apaga no fim tudo o que criou e confere, pela API, que sobrou zero de cada. Voz limitada (créditos, taxa ou teto diário) conta como aviso.
+- **Voz: o microfone abre sem o pacote local pt-BR (hotfix).** Celulares e Chrome sem o pacote deixavam o reconhecimento sem motor e o microfone nunca abria; agora o reconhecimento do navegador assume (com aviso e opção de desligar), a consulta ao pacote tem tempo limite e, no celular, a fala começa por um toque. Configurações ganha um bloco de diagnóstico da voz, e a `Permissions-Policy` libera `on-device-speech-recognition` para a própria origem. Detalhes em [docs/voice.md](docs/voice.md).
 - **Limitações conhecidas da 0.3.0.**
   - **Voz (fica para a reformulação da voz, não esta versão):** no celular, a fala aparece na tela mas não é enviada, e a palavra de ativação "void" não aciona. Login, texto e interface funcionam no celular. A síntese da ElevenLabs depende de créditos: sem eles a rota responde `voice_quota` e o VOID usa a voz do sistema.
   - Com o modelo pago, "esqueça isso" às vezes não apaga a memória (falhou em 1 de 3 rodadas de produção); no local e com modelo free passa.
