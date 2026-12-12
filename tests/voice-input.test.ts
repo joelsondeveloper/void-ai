@@ -45,6 +45,8 @@ test("quiet final transcripts wake VOID without VAD, deduplicate and stop withou
   }
   const input = new VoiceInput(RecognitionMock, next => { state = next; }, text => { sent.push(text); }, () => {});
   t.after(() => input.dispose());
+  // The user turned the browser engine off: a failure of the local one stops the microphone.
+  input.configureFallback(false);
   await setImmediate();
   await input.startAutomatically();
   await setImmediate();

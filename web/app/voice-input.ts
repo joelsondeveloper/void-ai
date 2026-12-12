@@ -1,3 +1,4 @@
+import { detectBrowser, embeddedAdvice, describePolicy, type BrowserInfo, type PolicyReport } from "../../src/web/voice-diagnostics.ts";
 import {
   applyCorrections, bargeVerdict, defaultListening, finalWaitMs, matchWake, NoiseGate, pauseFor, utteranceShape, vocabulary, vocabularyBoost,
   type ListeningConfig,
@@ -45,6 +46,7 @@ const frameMs = 40;
 /** A recognizer hiccup (a refused start, a dropped connection, quick ends) is retried this many times, later each time. */
 const maxRetries = 3;
 const retryDelayMs = 400;
+const packTimeoutMs = 4_000;
 /** A pause of the microphone (hidden tab, settings open) longer than this ends the awake window. */
 const hiddenGraceMs = 120_000;
 const clock = (ms: number) => {
@@ -76,6 +78,27 @@ type PolicyDocument = Document & {
   permissionsPolicy?: { allowsFeature(feature: string): boolean; features?(): string[] };
   featurePolicy?: { allowsFeature(feature: string): boolean; features?(): string[] };
 };
+type AudioContextConstructor = new () => AudioContext;
+function audioContextClass(): AudioContextConstructor | undefined {
+  const scope = globalThis as { AudioContext?: AudioContextConstructor; webkitAudioContext?: AudioContextConstructor };
+  return scope.AudioContext ?? scope.webkitAudioContext;
+}
+/** A phone or tablet: the first sound must start from a tap, because nothing can be unlocked without one. */
+function touchDevice() {
+  return !!window.matchMedia?.("(pointer: coarse)").matches;
+}
+/** What the Settings diagnostics screen shows about this browser, read at the moment it is opened. */
+export type VoiceEnvironment = {
+  secure: boolean; browser: BrowserInfo; advice: string; policy: PolicyReport; permission: PermissionState | "unknown";
+};
+export async function voiceEnvironment(): Promise<VoiceEnvironment> {
+  const doc = document as PolicyDocument;
+  const browser = detectBrowser(navigator.userAgent);
+  return {
+    secure: window.isSecureContext, browser, advice: embeddedAdvice(browser),
+    policy: describePolicy(doc.permissionsPolicy ?? doc.featurePolicy), permission: await microphonePermission(),
+  };
+}
 function policyBlocks(feature: string) {
   const doc = document as PolicyDocument;
   const policy = doc.permissionsPolicy ?? doc.featurePolicy;
@@ -146,7 +169,8 @@ export class VoiceInput {
   private listening: ListeningConfig = defaultListening();
   private capture: Capture | undefined;
   private audio: { context: AudioContext; ready: Promise<boolean> } | undefined;
-  private browserFallback = false;
+  /** The browser's own recognizer takes over when the local pt-BR one is unavailable. On unless the user turned it off. */
+  private browserFallback = true;
   private preferBrowser = false;
   private phrasesUnsupported = false;
   private generation = 0;
@@ -177,7 +201,7 @@ export class VoiceInput {
       browserSupported: !!speech,
       captureIssue: !window.isSecureContext ? "Abra o VOID em localhost ou por HTTPS para usar o microfone."
         : policyBlocks("microphone") ? "A política desta página bloqueia o microfone. Abra o VOID diretamente em uma aba."
-          : !navigator.mediaDevices?.getUserMedia || !window.AudioContext ? "Este navegador não oferece captura de áudio compatível." : "",
+          : !navigator.mediaDevices?.getUserMedia || !audioContextClass() ? "Este navegador não oferece captura de áudio compatível." : "",
     });
     void this.checkPack();
   }
@@ -206,7 +230,11 @@ export class VoiceInput {
         return;
       }
       const installed = !install || await this.speech.install?.(packOptions).catch(() => false);
-      const status = await this.speech.available(packOptions);
+      // A browser that never answers must not keep the microphone closed: the browser engine is the way out.
+      const status = await Promise.race([
+        this.speech.available(packOptions),
+        new Promise<"unavailable">((resolve) => setTimeout(() => resolve("unavailable"), packTimeoutMs)),
+      ]);
       this.set({
         status: ["available", "downloadable", "downloading"].includes(status) ? status : "unavailable",
         packError: !installed && status !== "available" && status !== "downloading"
@@ -319,7 +347,10 @@ export class VoiceInput {
     const permission = await microphonePermission();
     if (generation !== this.generation || !this.canStart() || !this.engine) return;
     this.set({ permission });
-    if (permission === "granted") this.start("hands-free");
+    // On a phone, audio cannot be unlocked after a reload without a touch: ask for it instead of failing in silence.
+    const activation = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
+    if (permission === "granted" && touchDevice() && activation && !activation.hasBeenActive) this.stop(permissionGesture, "toque necessário");
+    else if (permission === "granted") this.start("hands-free");
     else this.stop(permission === "denied" ? micDenied : permissionGesture, "permissão automática");
   }
 
@@ -335,7 +366,7 @@ export class VoiceInput {
     try {
       if (engine) {
         // Unlock Web Audio in the click, before waiting for the permission prompt.
-        const context = new AudioContext();
+        const context = new (audioContextClass() as AudioContextConstructor)();
         const ready = context.resume().then(() => context.state === "running", () => false);
         this.audio = { context, ready };
       }

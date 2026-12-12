@@ -12,7 +12,7 @@ import { ProviderPanel } from "./provider-panel";
 import { MemoryPanel } from "./memory-panel";
 import { ResearchPanel } from "./research-panel";
 import { browserVoice, finalReply, type VoiceController, type VoiceState } from "./voice-controller";
-import { browserVoiceInput, localMissesMessage, type InputState, type VoiceInput } from "./voice-input";
+import { browserVoiceInput, localMissesMessage, voiceEnvironment, type InputState, type VoiceEnvironment, type VoiceInput } from "./voice-input";
 import { api } from "./session";
 import { outputLevel } from "./audio-level";
 import { coreModes, type CoreDim, type CoreMode, type CoreTone } from "./particle-core";
@@ -149,6 +149,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const [microphoneSetup, setMicrophoneSetup] = useState(false);
   const [browserRecognition, setBrowserRecognition] = useState(false);
   const [preferBrowserEngine, setPreferBrowserEngine] = useState(false);
+  const [environment, setEnvironment] = useState<VoiceEnvironment>();
   const [pageReturn, setPageReturn] = useState(0);
   const [voicePause, setVoicePause] = useState(2);
   const [barOpen, setBarOpen] = useState(false);
@@ -208,6 +209,8 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const awakeLabel = awakeSeconds > 0 ? "Ouvindo · " + Math.floor(awakeSeconds / 60) + ":" + String(awakeSeconds % 60).padStart(2, "0") : "";
   const micIdle = !micBlocked && !playing && (!sessionId || !!current);
   const canListen = micReady && micIdle;
+  // A phone: the session starts from a touch, so the button says so.
+  const touchOnly = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
   const canRequestMic = !!inputState?.browserSupported && !captureIssue && inputState.status !== "checking";
 
   // ---------- the particle core (Part D): its state follows the real state of VOID ----------
@@ -291,7 +294,8 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     setHandsFree(preference !== "off");
     if (preference == null) voicePreference(handsFreeKey, "on");
     setMicrophoneSetup(voicePreference(microphoneSetupKey) === "granted");
-    const fallback = voicePreference(browserRecognitionKey) === "on";
+    // The browser engine is the default when the local pack is missing; only an explicit "off" turns it off.
+    const fallback = voicePreference(browserRecognitionKey) !== "off";
     setBrowserRecognition(fallback);
     controller.configureFallback(fallback);
     const browserEngine = voicePreference(recognitionEngineKey) === "browser";
@@ -577,6 +581,12 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   }
 
   const openPanel = (panel: PanelId) => applyLayout({ type: "open_panel", panel });
+  useEffect(() => {
+    if (panel !== "settings") return;
+    let current = true;
+    void voiceEnvironment().then((value) => { if (current) setEnvironment(value); });
+    return () => { current = false; };
+  }, [panel, inputState?.permission, inputState?.phase]);
   const [researchFocus, setResearchFocus] = useState<string | null>(null);
   const openNote = (id: string) => { setResearchFocus(id); openPanel("research"); };
   function chooseEngine(browser: boolean) {
@@ -620,8 +630,8 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       setBrowserRecognition(enabled);
       voicePreference(browserRecognitionKey, enabled ? "on" : "off");
       input.current?.configureFallback(enabled);
-    }}/> Usar o serviço do navegador quando o reconhecimento local falhar</label>
-      <p>Com essa opção, o navegador pode enviar o áudio, inclusive durante a espera pela palavra “VOID”, ao serviço de reconhecimento dele.</p>
+    }}/> Usar o serviço do navegador quando o reconhecimento local não estiver disponível</label>
+      <p>Ligado por padrão, porque celulares e muitos computadores não têm o pacote local pt-BR. Nesse modo o navegador envia o áudio, inclusive durante a espera pela palavra “VOID”, ao serviço de reconhecimento dele (Google no Chrome, Apple no Safari). Desligue para só usar o reconhecimento local.</p>
       <label>Motor de reconhecimento <select value={preferBrowserEngine ? "browser" : "local"} disabled={!inputState?.browserSupported || !!captureIssue}
     onChange={(event) => chooseEngine(event.target.value === "browser")}>
         <option value="local">Reconhecimento local pt-BR</option>
@@ -657,6 +667,15 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
         {inputState.failure && inputState.failure !== inputState.error && <div><dt>Falha</dt><dd>Último motivo de falha · {inputState.failure}</dd></div>}
         {system?.listening?.debug && <div><dt>Depuração</dt><dd>VOID_DEBUG_VOICE=1 · o console deste navegador mostra o texto reconhecido, as alternativas e a decisão do wake.</dd></div>}
       </dl>}
+      <dl className="listening-diagnostics" aria-label="Diagnóstico de voz do navegador">
+        <div><dt>Contexto seguro</dt><dd>Contexto seguro (HTTPS ou localhost) · {environment ? (environment.secure ? "sim" : "não") : "…"}</dd></div>
+        <div><dt>Permissão</dt><dd>Permissão do microfone · {environment ? ({ granted: "permitida", denied: "recusada", prompt: "aguarda confirmação", unknown: "desconhecida" })[environment.permission] : "…"}</dd></div>
+        <div><dt>Política</dt><dd>Política da página · microfone {environment?.policy.microphone ?? "…"}; fala no aparelho {environment?.policy.onDeviceSpeech ?? "…"}</dd></div>
+        <div><dt>Motor</dt><dd>Motor · {engineInUse === "local" ? "local" : engineInUse === "browser" ? "serviço do navegador" : "nenhum"}; pacote pt-BR {inputState?.status === "available" ? "instalado" : inputState?.status === "downloadable" ? "baixável" : inputState?.status === "downloading" ? "baixando" : inputState?.status === "checking" ? "verificando" : "indisponível"}</dd></div>
+        <div><dt>Último erro</dt><dd>Último erro · {inputState?.code ? inputState.code.split(" · ").pop() : inputState?.failure ? "sem código" : "nenhum"}</dd></div>
+        <div><dt>Navegador</dt><dd>Navegador · {environment ? environment.browser.name + " em " + environment.browser.platform : "…"}{environment?.browser.embedded ? " · EMBUTIDO em " + environment.browser.embedded : ""}</dd></div>
+      </dl>
+      {environment?.advice && <p role="status">{environment.advice}</p>}
     </fieldset>
     <fieldset>
       <legend>Voz de saída</legend>
@@ -768,6 +787,12 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
         <span className="voice-partial" aria-live="off">“{inputState.partial}”</span>}
       {voiceState?.skipped && voiceSkipNotice}
       {voiceSource}
+      {inputState?.engine === "browser" && <span className="voice-privacy" aria-live="off">
+        <button type="button" className="button" onClick={() => {
+          setBrowserRecognition(false); voicePreference(browserRecognitionKey, "off"); input.current?.configureFallback(false);
+        }}>Desligar</button>
+        {" "}O áudio é reconhecido pelo serviço do navegador.
+      </span>}
       {inputState?.suggestBrowser && <>
         <span role="status">{localMissesMessage}</span>
         <button type="button" className="button" onClick={() => chooseEngine(true)}>Usar o serviço do navegador</button>
@@ -775,7 +800,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       </>}
       {handsFree && !micMode && canRequestMic && (!microphoneSetup || (micReady && inputState?.error)) &&
         <button type="button" className="button" disabled={!micIdle} onClick={() => input.current?.start("hands-free")}>
-          {firstSetup ? "Permitir microfone" : "Retomar escuta"}
+          {touchOnly ? "Tocar para falar" : firstSetup ? "Permitir microfone" : "Retomar escuta"}
         </button>}
       {(voiceIssue || !micReady) && <button type="button" className="button" onClick={() => openPanel("settings")}>
         {voiceIssue || captureIssue ? "Detalhes de áudio" : "Configurar microfone"}
