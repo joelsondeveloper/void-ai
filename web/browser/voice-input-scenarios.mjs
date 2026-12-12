@@ -173,6 +173,7 @@ export function voiceInputTests(test, open, assert, command) {
 
   test("microphone · checks and installs the local pack before asking for microphone access", { timeout: 15_000 }, async (t) => {
     const page = await open(t, { width: 390, height: 844 }, (page) => page.addInitScript(() => {
+      localStorage.setItem("void:voice-browser-recognition", "off");
       window.pack = "downloadable";
       window.micRequests = 0;
       navigator.mediaDevices.getUserMedia = async () => {
@@ -291,7 +292,10 @@ export function voiceInputTests(test, open, assert, command) {
   });
 
   test("microphone · stale grants and errors, recognition abort and failure diagnostics", { timeout: 30_000 }, async (t) => {
-    const page = await open(t, { width: 390, height: 844 }, (page) => page.addInitScript(mockInput));
+    const page = await open(t, { width: 390, height: 844 }, async (page) => {
+      await page.addInitScript(() => localStorage.setItem("void:voice-browser-recognition", "off"));
+      await page.addInitScript(mockInput);
+    });
     const setup = page.getByRole("button", { name: "Permitir microfone" });
     const wake = page.getByText(/Escuta local · diga/);
     const settings = page.getByRole("button", { name: "Configurações", exact: true });
@@ -336,10 +340,11 @@ export function voiceInputTests(test, open, assert, command) {
     assert.equal(await page.evaluate(() => window.inputMock.live), 0);
   });
 
-  test("microphone · policy diagnosis and opt-in browser fallback", { timeout: 25_000 }, async (t) => {
+  test("microphone · policy diagnosis with the browser engine turned off", { timeout: 25_000 }, async (t) => {
     const page = await open(t, { width: 390, height: 844 }, async (page) => {
       await page.addInitScript(mockInput);
       await page.addInitScript(() => {
+        localStorage.setItem("void:voice-browser-recognition", "off");
         Object.defineProperty(document, "permissionsPolicy", { configurable: true, value: {
           features: () => ["on-device-speech-recognition"], allowsFeature: () => false,
         } });
@@ -373,8 +378,10 @@ export function voiceInputTests(test, open, assert, command) {
     assert.equal(await page.evaluate(() => window.inputMock.live), 0);
   });
 
-  test("microphone · local runtime failure falls back only after consent", { timeout: 25_000 }, async (t) => {
-    const page = await open(t, { width: 390, height: 844 }, (page) => page.addInitScript(mockInput));
+  test("microphone · local runtime failure falls back only when the browser engine was left on", { timeout: 25_000 }, async (t) => {
+    const page = await open(t, { width: 390, height: 844 }, (page) => page.addInitScript(() => {
+      localStorage.setItem("void:voice-browser-recognition", "off");
+    }).then(() => page.addInitScript(mockInput)));
     await page.evaluate(() => { window.inputMock.localFailure = "service-not-allowed"; });
     await page.getByRole("button", { name: "Permitir microfone" }).click();
     await page.getByText(/bloqueou o reconhecimento de fala local/).waitFor();
@@ -385,5 +392,41 @@ export function voiceInputTests(test, open, assert, command) {
     await page.getByRole("button", { name: "Retomar escuta" }).click();
     await page.getByText(/Serviço do navegador · diga/).waitFor();
     assert.equal(await page.evaluate(() => window.inputMock.starts), 3);
+  });
+
+  test("microphone · no local pack (a phone): the browser engine is the default, with a notice and an opt-out", { timeout: 40_000 }, async (t) => {
+    const page = await open(t, { width: 390, height: 844 }, async (page) => {
+      await page.addInitScript(() => sessionStorage.setItem("mic-test-pack", "unavailable"));
+      await page.addInitScript(mockInput);
+    });
+    await page.getByRole("button", { name: "Permitir microfone" }).click();
+    await page.getByText(/Serviço do navegador · diga/).waitFor();
+    assert.deepEqual(await page.evaluate(() => [window.inputMock.requests, window.inputMock.starts, window.inputMock.live]), [1, 1, 1]);
+    await page.getByText(/O áudio é reconhecido pelo serviço do navegador/).waitFor();
+    // The diagnostics screen says what the browser is, what the page allows and which engine runs.
+    await page.getByRole("button", { name: "Configurações", exact: true }).click();
+    const diagnostics = page.getByLabel("Diagnóstico de voz do navegador");
+    await diagnostics.getByText(/Contexto seguro.*sim/).waitFor();
+    await diagnostics.getByText(/Motor · serviço do navegador; pacote pt-BR indisponível/).waitFor();
+    await diagnostics.getByText(/Navegador · /).waitFor();
+    await diagnostics.getByText(/Política da página · microfone/).waitFor();
+    assert.equal(await page.getByRole("checkbox", { name: /Usar o serviço do navegador/ }).isChecked(), true);
+    await page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true }).click();
+    // Opting out stops the browser engine and is remembered.
+    await page.getByText(/Serviço do navegador · diga/).waitFor({ timeout: 4_000 }).catch(async () => {
+      throw new Error("mic did not resume: " + await page.locator(".voice-indicator").innerText());
+    });
+    await page.getByRole("button", { name: "Desligar", exact: true }).click();
+    await page.getByText(/O áudio é reconhecido pelo serviço do navegador/).waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => localStorage.getItem("void:voice-browser-recognition")), "off");
+    assert.equal(await page.evaluate(() => window.inputMock.live), 0);
+  });
+
+  test("microphone · a local runtime failure falls back to the browser engine by default", { timeout: 25_000 }, async (t) => {
+    const page = await open(t, { width: 390, height: 844 }, (page) => page.addInitScript(mockInput));
+    await page.evaluate(() => { window.inputMock.localFailure = "service-not-allowed"; });
+    await page.getByRole("button", { name: "Permitir microfone" }).click();
+    await page.getByText(/Serviço do navegador · diga/).waitFor();
+    assert.equal(await page.evaluate(() => window.inputMock.live), 1);
   });
 }
