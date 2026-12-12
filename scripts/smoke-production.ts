@@ -113,7 +113,8 @@ async function step(name: string, run: () => Promise<string>) {
 }
 
 const password = await secret("VOID_SMOKE_PASSWORD", "Senha do VOID: ");
-const cronSecret = await secret("CRON_SECRET", "CRON_SECRET: ");
+// The host trims this variable; a pasted value may carry a space or a line break the screen never shows.
+const cronSecret = (await secret("CRON_SECRET", "CRON_SECRET: ")).trim();
 console.log(`Smoke de ${base}${preview ? " (preview)" : ""}`);
 
 await step("health", async () => {
@@ -201,11 +202,13 @@ try {
       expect(response.status === 503, "um preview não deveria sintetizar voz: HTTP " + response.status);
       return "desligada no preview";
     }
-    if (response.status === 429) {
-      const code = (await response.json().catch(() => null) as { error?: { code?: string } } | null)?.error?.code;
-      if (code === "voice_quota") throw new Warning("a ElevenLabs está sem créditos (voice_quota): a rota respondeu como deveria");
+    let code = "";
+    if (!response.ok) code = (await response.json().catch(() => null) as { error?: { code?: string } } | null)?.error?.code ?? "";
+    // A limit on the voice (the provider's credits or rate, or the daily cap here) is the route doing its job.
+    if (response.status === 429 && ["voice_quota", "voice_rate_limit", "voice_usage_limit"].includes(code)) {
+      throw new Warning(`a voz está limitada (${code}): a rota respondeu como deveria`);
     }
-    expect(response.ok && response.headers.get("content-type") === "audio/mpeg", "HTTP " + response.status);
+    expect(response.ok && response.headers.get("content-type") === "audio/mpeg", `HTTP ${response.status} ${code}`.trim());
     const bytes = (await response.arrayBuffer()).byteLength;
     expect(bytes > 0, "áudio vazio");
     return `${Math.round(bytes / 1024)} KB de áudio`;
@@ -225,7 +228,7 @@ try {
   await step("cron", async () => {
     expect((await send("/api/cron/purge")).status === 401, "sem segredo deveria responder 401");
     const response = await send("/api/cron/purge", "GET", undefined, { authorization: "Bearer " + cronSecret });
-    expect(response.ok, "com o segredo: HTTP " + response.status);
+    expect(response.ok, `com o segredo (${cronSecret.length} caracteres): HTTP ${response.status}`);
     return "401 sem segredo, 200 com ele";
   });
 } finally {
