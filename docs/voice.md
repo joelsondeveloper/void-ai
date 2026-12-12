@@ -4,6 +4,15 @@ O que mudou na voz v2, como funciona e o que dá para configurar. A auditoria qu
 
 ## Escuta (`web/app/voice-input.ts`, `src/web/voice-listening.ts`)
 
+### Motor de reconhecimento e celular (Fase 0, hotfix)
+
+- **Causa do microfone travado:** o serviço do navegador era opt-in. Sem o pacote local pt-BR (todo celular, e Chrome de computador sem o pacote), `engine` ficava `null` e o microfone nunca abria. Agora o **serviço do navegador é o padrão** quando o local não está disponível (`configureFallback` começa ligado; só `void:voice-browser-recognition=off` o desliga). Aviso discreto "O áudio é reconhecido pelo serviço do navegador" com botão **Desligar**; a mesma opção está em Configurações → Microfone.
+- **Toque inicial:** `getUserMedia`, `AudioContext.resume()` e o primeiro `play()` acontecem dentro do toque. No celular o botão é **Tocar para falar**; depois de recarregar a página, um celular que já concedeu o microfone **não** abre sozinho (o áudio não destrava sem toque): pede o toque. `webkitAudioContext` serve iPhones antigos.
+- **Consulta do pacote** que nunca responde: depois de 4 s vira "indisponível" e o motor do navegador assume.
+- **Diagnóstico de voz** (Configurações → Microfone): contexto seguro, permissão do microfone, Permissions-Policy efetiva (microfone e `on-device-speech-recognition`), motor e estado do pacote, último erro (nome e código), navegador detectado e, se for um navegador embutido (WhatsApp, Instagram, Facebook, TikTok…), a instrução de abrir no Chrome/Safari (`src/web/voice-diagnostics.ts`).
+- **Cabeçalhos:** `Permissions-Policy: microphone=(self), on-device-speech-recognition=(self), …`; a CSP não precisa mudar (o reconhecimento do navegador não passa pelo `connect-src`).
+- **A verificar em aparelho real:** em alguns Android e no iPhone o reconhecimento e o `getUserMedia` disputam o microfone; se o círculo não reagir ao volume, o fim da fala segue pelo texto parcial.
+
 ### Palavra de ativação
 
 - **Modo** (`VOID_WAKE_MODE`, padrão `anywhere`):
