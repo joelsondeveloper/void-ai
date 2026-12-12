@@ -469,4 +469,79 @@ export function voiceInputTests(test, open, assert, command) {
     assert.equal(await page.evaluate(() => window.inputMock.live), 0);
     assert.equal(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth), true, "fits a phone");
   });
+
+  test("microphone · touch profile: tap, talk, hear the reply, talk again, and touch to interrupt", { timeout: 60_000 }, async (t) => {
+    const sent = [];
+    const page = await open(t, { width: 390, height: 844 }, async (page) => {
+      page.on("request", (request) => {
+        if (request.method() === "POST" && request.url().endsWith("/messages") && request.postDataJSON().source === "voice") sent.push(request.postDataJSON().message);
+      });
+      await page.addInitScript(() => sessionStorage.setItem("mic-test-pack", "unavailable"));
+      await page.addInitScript(mockInput);
+      await page.addInitScript(() => {
+        const match = window.matchMedia.bind(window);
+        window.matchMedia = (query) => query === "(pointer: coarse)" ? Object.assign(new EventTarget(), { matches: true, media: query }) : match(query);
+        const engine = new EventTarget();
+        engine.getVoices = () => [{ name: "Daniel", lang: "pt-BR", voiceURI: "daniel", localService: true }];
+        engine.speak = (utterance) => { window.inputMock.spoken.push(utterance); utterance.onstart?.(); };
+        engine.cancel = () => {};
+        Object.defineProperty(window, "speechSynthesis", { configurable: true, value: engine });
+        window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+      });
+    });
+    const starts = () => page.evaluate(() => window.inputMock.starts);
+    const turn = (count) => page.waitForFunction((count) => window.inputMock.starts === count && !!window.inputMock.recognition, count);
+    const talk = (text) => page.evaluate((text) => {
+      const { recognition } = window.inputMock;
+      const result = (isFinal, confidence) => recognition.onresult({ resultIndex: 0, results: [{ isFinal, length: 1, 0: { transcript: text, confidence } }] });
+      result(false, 1);
+      result(true, 0.82);
+      recognition.onend();
+    }, text);
+    const speaking = page.locator('.focus-shell[data-core-mode="speak"]');
+
+    // A phone opens in Focus, and the button is right there.
+    await page.reload();
+    await page.locator(".focus-shell").waitFor();
+    await page.getByRole("button", { name: "Tocar para falar" }).click();
+    await turn(1);
+    assert.equal(await page.evaluate(() => window.inputMock.recognition.continuous), false);
+    await page.getByRole("button", { name: "Encerrar escuta" }).waitFor();
+    await page.evaluate(() => window.inputMock.interim("void olá"));
+    await page.locator(".focus-caption").getByText("void olá").waitFor();
+    await talk("Void olá pelo celular");
+    await speaking.waitFor();
+    assert.deepEqual(sent, ["olá pelo celular"]);
+    await page.getByText("toque na tela para interromper", { exact: true }).waitFor();
+    assert.equal(await starts(), 1, "half-duplex: nothing listens while VOID speaks");
+
+    // A touch on a control or a drag is not an interruption; a touch on the screen is.
+    await page.mouse.move(60, 300); await page.mouse.down(); await page.mouse.move(60, 400); await page.mouse.up();
+    assert.equal(await speaking.count(), 1);
+    await page.mouse.click(60, 300);
+    await speaking.waitFor({ state: "detached" });
+    await turn(2);
+    // The next sentence needs no touch on the button.
+    await talk("pode continuar");
+    await speaking.waitFor();
+    assert.deepEqual(sent, ["olá pelo celular", "pode continuar"]);
+    await page.mouse.click(60, 300);
+
+    for (const count of [3, 4, 5]) {
+      await turn(count);
+      await page.evaluate(() => { const { recognition } = window.inputMock; recognition.onerror({ error: "no-speech" }); recognition.onend(); });
+    }
+    await page.getByText(/Não ouvi nada nas últimas 3 tentativas/).first().waitFor();
+    await page.waitForTimeout(800);
+    assert.equal(await starts(), 5);
+    const again = page.getByRole("button", { name: "Tocar para tentar de novo" });
+    await again.click();
+    await turn(6);
+    await page.getByRole("button", { name: "Encerrar escuta" }).click();
+    await page.getByRole("button", { name: "Tocar para falar" }).waitFor();
+    await page.locator('.focus-shell[data-core-mode="sleep"]').waitFor();
+    assert.equal(await page.evaluate(() => window.inputMock.requests), 0, "VOID never opens the microphone next to the recognizer");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    if (process.env.TOUCH_SHOT) await page.screenshot({ path: process.env.TOUCH_SHOT });
+  });
 }
