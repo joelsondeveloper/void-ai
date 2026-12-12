@@ -91,7 +91,10 @@ async function ask(session: string, message: string): Promise<Answer> {
 interface Memories { records: { id: string; kind: string; text: string; sessionId?: string }[] }
 const memories = () => must<Memories>("/api/memory");
 
-const results: { name: string; ok: boolean; detail: string }[] = [];
+/** Something worth knowing that is not a failure (a provider out of credits, say). */
+class Warning extends Error {}
+
+const results: { name: string; ok: boolean; detail: string; warning?: boolean }[] = [];
 async function step(name: string, run: () => Promise<string>) {
   try {
     const detail = await run();
@@ -99,13 +102,19 @@ async function step(name: string, run: () => Promise<string>) {
     console.log(`ok     ${name}${detail ? " · " + detail : ""}`);
   } catch (error) {
     const detail = error instanceof Error ? error.message : "erro desconhecido";
+    if (error instanceof Warning) {
+      results.push({ name, ok: true, detail, warning: true });
+      console.log(`AVISO  ${name} · ${detail}`);
+      return;
+    }
     results.push({ name, ok: false, detail });
     console.log(`FALHA  ${name} · ${detail}`);
   }
 }
 
 const password = await secret("VOID_SMOKE_PASSWORD", "Senha do VOID: ");
-const cronSecret = await secret("CRON_SECRET", "CRON_SECRET: ");
+// The host trims this variable; a pasted value may carry a space or a line break the screen never shows.
+const cronSecret = (await secret("CRON_SECRET", "CRON_SECRET: ")).trim();
 console.log(`Smoke de ${base}${preview ? " (preview)" : ""}`);
 
 await step("health", async () => {
@@ -133,9 +142,15 @@ if (!cookie) process.exit(1);
 const codeword = "zimbro-" + randomBytes(3).toString("hex");
 const researches = new Set<string>();
 let before = new Set<string>();
+let sessionsBefore = new Set<string>();
+let researchBefore = new Set<string>();
+const listSessions = async () => (await must<{ id: string }[]>("/api/sessions")).map(({ id }) => id);
+const listResearch = async () => (await must<{ notes: { id: string }[] }>("/api/research")).notes.map(({ id }) => id);
 
 try {
   before = new Set((await memories()).records.map(({ id }) => id));
+  sessionsBefore = new Set(await listSessions());
+  researchBefore = new Set(await listResearch());
   const main = await newSession();
 
   await step("turno de texto", async () => {
@@ -187,7 +202,13 @@ try {
       expect(response.status === 503, "um preview não deveria sintetizar voz: HTTP " + response.status);
       return "desligada no preview";
     }
-    expect(response.ok && response.headers.get("content-type") === "audio/mpeg", "HTTP " + response.status);
+    let code = "";
+    if (!response.ok) code = (await response.json().catch(() => null) as { error?: { code?: string } } | null)?.error?.code ?? "";
+    // A limit on the voice (the provider's credits or rate, or the daily cap here) is the route doing its job.
+    if (response.status === 429 && ["voice_quota", "voice_rate_limit", "voice_usage_limit"].includes(code)) {
+      throw new Warning(`a voz está limitada (${code}): a rota respondeu como deveria`);
+    }
+    expect(response.ok && response.headers.get("content-type") === "audio/mpeg", `HTTP ${response.status} ${code}`.trim());
     const bytes = (await response.arrayBuffer()).byteLength;
     expect(bytes > 0, "áudio vazio");
     return `${Math.round(bytes / 1024)} KB de áudio`;
@@ -207,23 +228,36 @@ try {
   await step("cron", async () => {
     expect((await send("/api/cron/purge")).status === 401, "sem segredo deveria responder 401");
     const response = await send("/api/cron/purge", "GET", undefined, { authorization: "Bearer " + cronSecret });
-    expect(response.ok, "com o segredo: HTTP " + response.status);
+    expect(response.ok, `com o segredo (${cronSecret.length} caracteres): HTTP ${response.status}`);
     return "401 sem segredo, 200 com ele";
   });
 } finally {
   await step("limpeza", async () => {
     // Only what this run made: records of its sessions, or carrying its codeword.
-    const made = (await memories()).records.filter(({ id, text, sessionId }) =>
+    const mine = async () => (await memories()).records.filter(({ id, text, sessionId }) =>
       !before.has(id) && (text.includes(codeword) || (sessionId !== undefined && sessions.includes(sessionId))));
-    for (const { id } of made) await must("/api/memory/" + id, "DELETE");
+    let deleted = 0;
+    for (const { id } of await mine()) { await must("/api/memory/" + id, "DELETE"); deleted++; }
     for (const id of researches) await must("/api/research/" + id, "DELETE");
     for (const id of sessions) await must("/api/sessions/" + id, "DELETE", { confirm: "apagar-sessao" });
+    // The memory capture of a turn runs after its answer: wait for a late record, then sweep again.
+    await wait(10_000);
+    for (const { id } of await mine()) { await must("/api/memory/" + id, "DELETE"); deleted++; }
+    // Proof: what exists now is what existed before the run.
+    const extra = {
+      memórias: (await memories()).records.filter(({ id }) => !before.has(id)).length,
+      sessões: (await listSessions()).filter((id) => !sessionsBefore.has(id)).length,
+      pesquisas: (await listResearch()).filter((id) => !researchBefore.has(id)).length,
+    };
+    expect(!extra.memórias && !extra.sessões && !extra.pesquisas,
+      `sobrou: ${extra.memórias} memória(s), ${extra.sessões} sessão(ões), ${extra.pesquisas} pesquisa(s)`);
     await must("/api/auth/logout", "POST", {});
     expect((await send("/api/sessions")).status === 401, "o cookie ainda vale depois de sair");
-    return `${sessions.length} sessões, ${made.length} memória(s) e ${researches.size} pesquisa(s) apagadas; saiu`;
+    return `${sessions.length} sessões, ${deleted} memória(s) e ${researches.size} pesquisa(s) apagadas; banco conferido (sobra 0 de cada); saiu`;
   });
 }
 
 const failed = results.filter(({ ok }) => !ok).length;
-console.log(failed ? `${failed} passo(s) com falha.` : "Tudo certo.");
+const warned = results.filter(({ warning }) => warning).length;
+console.log(failed ? `${failed} passo(s) com falha.` : warned ? `Tudo certo, com ${warned} aviso(s).` : "Tudo certo.");
 process.exitCode = failed ? 1 : 0;

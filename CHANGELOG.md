@@ -1,6 +1,15 @@
 # Changelog
 
-## Não lançado (rumo à 0.3.0)
+## 0.3.0 — Primeira versão em produção (2026-12-11)
+
+O VOID passa a rodar na Vercel (plano Hobby) com Postgres da Neon, sem perder nada do modo local (SQLite). Visão geral em [docs/deploy.md](docs/deploy.md).
+
+- **Em produção.** Smoke automatizado contra o endereço real (`npm run smoke:production`): health, login, turno de texto, pesquisa com fontes, memória gravar, lembrar e esquecer, workspace, voz, painel Uso e cron. Apaga no fim tudo o que criou e confere, pela API, que sobrou zero de cada. Voz limitada (créditos, taxa ou teto diário) conta como aviso.
+- **Voz: o microfone abre sem o pacote local pt-BR (hotfix).** Celulares e Chrome sem o pacote deixavam o reconhecimento sem motor e o microfone nunca abria; agora o reconhecimento do navegador assume (com aviso e opção de desligar), a consulta ao pacote tem tempo limite e, no celular, a fala começa por um toque. Configurações ganha um bloco de diagnóstico da voz, e a `Permissions-Policy` libera `on-device-speech-recognition` para a própria origem. Detalhes em [docs/voice.md](docs/voice.md).
+- **Limitações conhecidas da 0.3.0.**
+  - **Voz (fica para a reformulação da voz, não esta versão):** no celular, a fala aparece na tela mas não é enviada, e a palavra de ativação "void" não aciona. Login, texto e interface funcionam no celular. A síntese da ElevenLabs depende de créditos: sem eles a rota responde `voice_quota` e o VOID usa a voz do sistema.
+  - Com o modelo pago, "esqueça isso" às vezes não apaga a memória (falhou em 1 de 3 rodadas de produção); no local e com modelo free passa.
+  - O `pg` avisa que `sslmode` será mais estrito nas próximas versões: o comportamento atual já é o estrito.
 
 - **Pronto para a Vercel com Neon.** `vercel.json` (região `gru1`, cron diário), migrações no build antes de a versão nova servir pedidos, preview sem modelos pagos nem ElevenLabs e impedido de usar o banco de produção, `npm run smoke:production`, e um job de CI que constrói com o construtor da Vercel. Nova rota `DELETE /api/sessions/:id`. Guia em [docs/deploy.md](docs/deploy.md).
 - **Login.** Um único usuário, senha guardada só como hash `scrypt` (`npm run auth:hash`), sessão de 30 dias em cookie assinado, botão Sair, espera crescente para senhas erradas, todas as rotas protegidas e cabeçalhos de segurança com `Content-Security-Policy` por nonce. Obrigatório na hospedagem; no local fica desligado salvo `VOID_AUTH=on`. Detalhes em [docs/auth.md](docs/auth.md).
