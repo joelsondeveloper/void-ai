@@ -1,6 +1,8 @@
 import { detectBrowser, embeddedAdvice, describePolicy, type BrowserInfo, type PolicyReport } from "../../src/web/voice-diagnostics.ts";
 import { formatData, type TraceData, type TraceType } from "../../src/web/voice-trace.ts";
 import { maxMuteTurns, SyntheticLevel, withoutWakeWord } from "../../src/web/voice-turns.ts";
+import { audioContextClass, audioEngine } from "./audio-engine.ts";
+import { MicSession, requestMicrophone } from "./mic-session.ts";
 import { RecognizerTurn, type TurnOutcome } from "./recognizer-turn.ts";
 import { voiceTrace } from "./voice-recorder.ts";
 import {
@@ -103,11 +105,6 @@ type PolicyDocument = Document & {
   permissionsPolicy?: { allowsFeature(feature: string): boolean; features?(): string[] };
   featurePolicy?: { allowsFeature(feature: string): boolean; features?(): string[] };
 };
-type AudioContextConstructor = new () => AudioContext;
-export function audioContextClass(): AudioContextConstructor | undefined {
-  const scope = globalThis as { AudioContext?: AudioContextConstructor; webkitAudioContext?: AudioContextConstructor };
-  return scope.AudioContext ?? scope.webkitAudioContext;
-}
 /** A phone or tablet: the first sound must start from a tap, because nothing can be unlocked without one. */
 export function touchDevice() {
   return !!window.matchMedia?.("(pointer: coarse)").matches;
@@ -148,10 +145,7 @@ export interface BargeVoice {
 const silentVoice: BargeVoice = { duck() {}, stop() {}, speaking: () => [] };
 
 type Capture = {
-  stream: MediaStream;
-  source: MediaStreamAudioSourceNode;
-  meter: AnalyserNode;
-  samples: Float32Array<ArrayBuffer>;
+  mic: MicSession;
   gate: NoiseGate;
   openedAt: number;
   recognition?: Recognition;
@@ -430,9 +424,7 @@ export class VoiceInput {
     try {
       if (engine) {
         // Unlock Web Audio in the click, before waiting for the permission prompt.
-        const context = new (audioContextClass() as AudioContextConstructor)();
-        const ready = context.resume().then(() => context.state === "running", () => false);
-        this.audio = { context, ready };
+        this.audio = audioEngine.unlock();
       }
       this.set({ mode, phase: "starting", engine, error: "", code: "", partial: "" });
       void this.open();
@@ -638,7 +630,6 @@ export class VoiceInput {
     if (this.state.mode) this.trace("sessao.fim", { codigo: code || undefined, erro: error || undefined });
     clearTimeout(this.resumeTimer);
     this.release();
-    void this.audio?.context.close().catch(() => {});
     this.audio = undefined;
     this.previous = undefined;
     this.turns = false;
@@ -676,10 +667,9 @@ export class VoiceInput {
     clearTimeout(capture.readyTimer);
     clearTimeout(capture.endTimer);
     clearTimeout(capture.restartTimer);
-    capture.stream.getTracks().forEach((track) => track.stop());
+    capture.mic.close();
     this.trace("mic.fechado", { abertoMs: Math.round(performance.now() - capture.openedAt) });
     this.detach(capture);
-    capture.source.disconnect();
   }
 
   private detach(capture: Capture, ended = false) {
@@ -708,7 +698,7 @@ export class VoiceInput {
     const requestedAt = performance.now();
     this.trace("mic.pedido");
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      stream = await requestMicrophone();
     } catch (error) {
       this.trace("mic.erro", { codigo: error instanceof Error ? error.name : "desconhecido" });
       if (generation !== this.generation || !this.canOpen()) return;
@@ -737,29 +727,28 @@ export class VoiceInput {
       return;
     }
     try {
-      const meter = audio.context.createAnalyser();
-      meter.fftSize = 1024;
-      const source = audio.context.createMediaStreamSource(stream);
-      source.connect(meter);
-      const capture: Capture = { stream, source, meter, samples: new Float32Array(meter.fftSize), gate: new NoiseGate(),
+      const mic = new MicSession(stream, audio.context, {
+        muted: () => this.trace("mic.mudo"),
+        unmuted: () => this.trace("mic.voltou"),
+        ended: () => {
+          this.trace("mic.encerrado");
+          if (this.capture?.mic === mic) this.stop("O microfone foi interrompido. Verifique o dispositivo e tente novamente.", "captura · faixa encerrada");
+        },
+      });
+      const capture: Capture = { mic, gate: new NoiseGate(),
         openedAt: performance.now(), text: [], partial: "", startedAt: 0, lastSound: 0, soundFrames: 0, peak: 0, heardSound: false,
         transcribed: false, closing: false, shortEnds: 0, retries: 0, monitoring: false, monitorStart: 0, bargeFrames: 0 };
       this.capture = capture;
-      for (const track of stream.getTracks()) {
-        track.addEventListener("mute", () => this.trace("mic.mudo"));
-        track.addEventListener("unmute", () => this.trace("mic.voltou"));
-        track.addEventListener("ended", () => {
-          this.trace("mic.encerrado");
-          if (this.capture === capture) this.stop("O microfone foi interrompido. Verifique o dispositivo e tente novamente.", "captura · faixa encerrada");
-        });
-      }
       capture.readyTimer = setTimeout(() => {
-        if (this.capture === capture) this.stop("O navegador não ativou o áudio automaticamente. Clique para retomar.", "Web Audio · tempo limite");
+        if (this.capture !== capture) return;
+        audioEngine.discard(audio.context);
+        this.stop("O navegador não ativou o áudio automaticamente. Clique para retomar.", "Web Audio · tempo limite");
       }, 4_000);
       const ready = await audio.ready;
       if (this.capture !== capture) return;
       clearTimeout(capture.readyTimer);
       if (!ready || audio.context.state !== "running") {
+        audioEngine.discard(audio.context);
         this.stop("O navegador não conseguiu preparar o áudio. Clique para retomar.", "Web Audio · contexto suspenso");
         return;
       }
@@ -845,7 +834,7 @@ export class VoiceInput {
     if (this.capture !== capture || capture.closing || (capture.monitoring && !capture.barge) || !this.speech) return;
     const local = this.state.engine === "local";
     try {
-      const track = capture.stream.getAudioTracks()[0];
+      const track = capture.mic.track;
       if (!track || track.readyState !== "live") throw new Error("audio-track");
       const recognition = new this.speech();
       capture.recognition = recognition;
@@ -1035,10 +1024,7 @@ export class VoiceInput {
 
   private sample(capture: Capture) {
     if (capture.closing) return;
-    capture.meter.getFloatTimeDomainData(capture.samples);
-    let sum = 0;
-    for (const value of capture.samples) sum += value * value;
-    const rms = Math.sqrt(sum / capture.samples.length);
+    const rms = capture.mic.level();
     const now = performance.now();
     this.micLevel = { rms, at: now };
     capture.peak = Math.max(capture.peak, rms);

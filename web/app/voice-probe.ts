@@ -1,6 +1,7 @@
 import { detectBrowser } from "../../src/web/voice-diagnostics.ts";
 import type { VoiceCapabilities } from "../../src/web/voice-profile.ts";
-import { audioContextClass, policyBlocks, touchDevice, type InputState } from "./voice-input.ts";
+import { audioContextClass } from "./audio-engine.ts";
+import { policyBlocks, touchDevice, type InputState } from "./voice-input.ts";
 
 /** Reads what this browser offers, without asking for anything: no permission prompt, no microphone, no network. */
 export function probeVoice(state: Pick<InputState, "status" | "permission" | "browserSupported">,

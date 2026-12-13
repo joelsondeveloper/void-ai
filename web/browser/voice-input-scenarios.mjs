@@ -1,5 +1,5 @@
 export function mockInput() {
-  const mock = { level: 0, pending: "", alternatives: [], finalDelay: 0, live: 0, spoken: [], recognition: null, requests: 0, starts: 0,
+  const mock = { contexts: 0, level: 0, pending: "", alternatives: [], finalDelay: 0, live: 0, spoken: [], recognition: null, requests: 0, starts: 0,
     permission: sessionStorage.getItem("mic-test-permission") ?? "prompt",
     pack: sessionStorage.getItem("mic-test-pack") ?? "available", deferred: false, audioError: sessionStorage.getItem("mic-test-audio-error") === "on",
     captureError: "", localFailure: "", constraints: [], phrases: null };
@@ -23,6 +23,7 @@ export function mockInput() {
   };
   window.AudioContext = class {
     state = "running";
+    constructor() { mock.contexts++; }
     resume() { return mock.audioError ? Promise.reject(new DOMException("", "NotAllowedError")) : Promise.resolve(); }
     close() { return Promise.resolve(); }
     createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
@@ -421,6 +422,7 @@ export function voiceInputTests(test, open, assert, command) {
     });
     await page.getByRole("button", { name: "Desligar", exact: true }).click();
     await page.getByText(/O áudio é reconhecido pelo serviço do navegador/).waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => window.inputMock.contexts), 1, "one AudioContext for the page, also after reopening the microphone");
     assert.equal(await page.evaluate(() => localStorage.getItem("void:voice-browser-recognition")), "off");
     assert.equal(await page.evaluate(() => window.inputMock.live), 0);
   });
