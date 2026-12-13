@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { audioEngine } from "./audio-engine";
 import { chime, coreModes, ParticleEngine, type CoreDim, type CoreMode, type CoreTone } from "./particle-core";
 
 export interface VoidCoreProps {
@@ -27,7 +28,6 @@ export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, coun
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef({ mode, tone, dim, docked, level, sound, count });
   latest.current = { mode, tone, dim, docked, level, sound, count };
-  const audio = useRef<AudioContext | null>(null);
 
   useEffect(() => {
     const element = canvas.current;
@@ -35,15 +35,16 @@ export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, coun
     const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     // Sounds need a gesture first: the context is created on the first click or key and reused.
     const unlock = () => {
-      try { audio.current ??= new AudioContext(); if (audio.current.state === "suspended") void audio.current.resume().catch(() => {}); }
+      try { audioEngine.unlock(); }
       catch { /* No Web Audio: silent. */ }
     };
     window.addEventListener("pointerdown", unlock, true);
     window.addEventListener("keydown", unlock, true);
     const engine = new ParticleEngine(element, () => latest.current, { reduced, onMode: (from, to) => {
-      if (!latest.current.sound || !audio.current || audio.current.state !== "running") return;
-      if (from === "sleep" && to !== "sleep") chime(audio.current, true);
-      else if (from !== "sleep" && to === "sleep") chime(audio.current, false);
+      const audio = latest.current.sound ? audioEngine.running : undefined;
+      if (!audio) return;
+      if (from === "sleep" && to !== "sleep") chime(audio, true);
+      else if (from !== "sleep" && to === "sleep") chime(audio, false);
     } });
     engine.start();
     // For the browser scenarios and the performance check: the frame rate and whether the loop runs.

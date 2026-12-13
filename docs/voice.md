@@ -38,6 +38,12 @@ Vale quando o ponteiro principal é o dedo (`(pointer: coarse)`) **e** o motor �
 - **Por capacidade, não por nome:** o user-agent só identifica navegadores embutidos (WhatsApp, Instagram…).
 - Os eventos do traço agora são tipados (`TraceType`, em `src/web/voice-trace.ts`).
 
+### Um só AudioContext (Fase 3)
+
+- `web/app/audio-engine.ts`: `audioEngine` guarda o **único** `AudioContext` da página, usado pelo microfone, pelo medidor da resposta (`audio-level.ts`) e pelos toques do núcleo. `unlock()` cria ou retoma dentro do toque. O contexto fica aberto entre conversas; se não quiser iniciar, é descartado e o próximo toque cria outro. `LevelMeter` é o RMS, um para a entrada e um para a saída.
+- `web/app/mic-session.ts`: `MicSession` é um microfone aberto (faixa, nível e eventos). Fechar a sessão para a faixa, e o indicador de microfone do navegador apaga.
+- Sem mudança de comportamento. O teste A/B do painel mantém o próprio contexto de propósito: ele repete o arranjo antigo.
+
 ### Palavra de ativação
 
 - **Modo** (`VOID_WAKE_MODE`, padrão `anywhere`):
