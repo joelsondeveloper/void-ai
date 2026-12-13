@@ -5,7 +5,12 @@
  */
 
 export type TraceData = Record<string, string | number | boolean | undefined>;
-export type TraceEvent = { id: number; at: number; type: string; data: TraceData };
+/** Every event there is: a new one is added here first. "teste." is the A/B test on the panel. */
+export type TraceType = "toque" | "toque.interrompeu" | "sessao.inicio" | "sessao.fim" | "turno.enviado" | "turno.fim" | "tts.audio"
+  | "bipe" | "perfil" | "voz" | `mic.${"pedido" | "aberto" | "erro" | "mudo" | "voltou" | "encerrado" | "fechado"}`
+  | `rec.${"inicio" | "onstart" | "audiostart" | "soundstart" | "speechstart" | "speechend" | "audioend" | "resultado" | "erro" | "fim" | "reinicio" | "abortado"}`
+  | `teste.${string}`;
+export type TraceEvent = { id: number; at: number; type: TraceType; data: TraceData };
 
 /** The recognizer's life, as counters: a phone that loses the microphone shows ends without results and no error. */
 export type TraceCounters = {
@@ -32,7 +37,7 @@ export class VoiceTrace {
 
   constructor(private readonly now: () => number = () => performance.now(), private readonly limit = 400) {}
 
-  add(type: string, data: TraceData = {}) {
+  add(type: TraceType, data: TraceData = {}) {
     if (!this.enabled) return;
     this.count(type, data);
     this.events = [...this.events.slice(1 - this.limit), { id: this.nextId++, at: this.now(), type, data }];
@@ -119,10 +124,12 @@ export function testVerdict(results: Partial<Record<VoiceTestKind, VoiceTestResu
 
 /** Everything the panel shows as plain text, to be copied and pasted by the person. */
 export function traceReport(input: { browser: string; counters: TraceCounters; events: readonly TraceEvent[];
-  tests: Partial<Record<VoiceTestKind, VoiceTestResult>> }): string {
+  tests: Partial<Record<VoiceTestKind, VoiceTestResult>>;
+  /** describeProfile(), when the microphone is known. */
+  profile?: string }): string {
   const start = input.events[0]?.at ?? 0;
   const tests = (["A", "B", "C"] as const).flatMap((kind) => input.tests[kind] ? [describeTest(input.tests[kind])] : []);
-  return ["VOID · diagnóstico de voz", input.browser, formatData(input.counters), "",
+  return ["VOID · diagnóstico de voz", input.browser, ...(input.profile ? [input.profile] : []), formatData(input.counters), "",
     ...tests, testVerdict(input.tests), "",
     ...input.events.map((event) => ((event.at - start) / 1000).toFixed(2) + "s " + event.type + " " + formatData(event.data))].join("\n").trim();
 }

@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { detectBrowser } from "../../src/web/voice-diagnostics.ts";
+import { describeProfile, type VoiceCapabilities } from "../../src/web/voice-profile.ts";
 import { describeTest, formatData, testVerdict, traceReport, voiceTests, type VoiceTestKind, type VoiceTestResult } from "../../src/web/voice-trace.ts";
 import { runVoiceTest } from "./voice-ab";
 import { voiceTrace } from "./voice-recorder";
@@ -11,7 +12,9 @@ export const voiceDebugRequested = () => typeof window !== "undefined" && new UR
 const kinds: VoiceTestKind[] = ["A", "B", "C"];
 
 /** The last voice events and the A/B test, on the page itself: a phone needs no cable to show them. */
-export function VoiceDebug({ onTest, idle }: { onTest: (running: boolean) => void; idle: boolean }) {
+export function VoiceDebug({ onTest, idle, able }: { onTest: (running: boolean) => void; idle: boolean; able: VoiceCapabilities | undefined }) {
+  const profile = able && describeProfile(able);
+  useEffect(() => { if (profile) voiceTrace.add("perfil", { texto: profile.split("\n")[0] }); }, [profile]);
   const events = useSyncExternalStore(voiceTrace.subscribe, voiceTrace.list, voiceTrace.list);
   const counters = useSyncExternalStore(voiceTrace.subscribe, voiceTrace.totals, voiceTrace.totals);
   const [open, setOpen] = useState(true);
@@ -35,7 +38,7 @@ export function VoiceDebug({ onTest, idle }: { onTest: (running: boolean) => voi
 
   async function copy() {
     const browser = detectBrowser(navigator.userAgent);
-    const report = traceReport({ browser: browser.name + " em " + browser.platform + " · " + navigator.userAgent, counters, events, tests });
+    const report = traceReport({ browser: browser.name + " em " + browser.platform + " · " + navigator.userAgent, counters, events, tests, ...(profile ? { profile } : {}) });
     try { await navigator.clipboard.writeText(report); setCopied("Copiado."); setManual(""); }
     catch { setCopied("Selecione e copie o texto abaixo."); setManual(report); }
   }
@@ -59,6 +62,7 @@ export function VoiceDebug({ onTest, idle }: { onTest: (running: boolean) => voi
           onClick={() => { voiceTrace.add("bipe", { ouvido: answer }); setCopied("Anotado: bipe " + answer + "."); }}>{answer === "sim" ? "Sim" : "Não"}</button>)}
       </div>
       <p role="status">{copied}</p>
+      {profile && <p className="voice-debug-profile">{profile}</p>}
       {manual && <textarea readOnly rows={4} value={manual} aria-label="Diagnóstico para copiar" onFocus={(event) => event.currentTarget.select()}/>}
       {kinds.map((kind) => tests[kind] && <p key={kind}>{describeTest(tests[kind])}</p>)}
       <p className="voice-debug-verdict">{testVerdict(tests)}</p>

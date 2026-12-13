@@ -65,7 +65,7 @@ test("VoiceInput writes the silent loop of Android to the trace: ends, restarts 
   RecognitionMock.current!.onerror?.({ error: "no-speech" });
   await until(() => RecognitionMock.starts === 2, "the restart");
   const types = voiceTrace.list().map((event) => event.type);
-  for (const type of ["sessao.inicio", "mic.pedido", "mic.aberto", "rec.inicio", "rec.onstart", "rec.erro", "rec.fim", "rec.reinicio"]) {
+  for (const type of ["sessao.inicio", "mic.pedido", "mic.aberto", "rec.inicio", "rec.onstart", "rec.erro", "rec.fim", "rec.reinicio"] as const) {
     assert.ok(types.includes(type), type);
   }
   const totals = voiceTrace.totals();

@@ -25,7 +25,7 @@ export async function runVoiceTest(kind: VoiceTestKind, trace: VoiceTrace, durat
     error: "", sound: false, speech: false, endedAfterMs: 0 };
   const scope = window as Window & { SpeechRecognition?: TestSpeech; webkitSpeechRecognition?: TestSpeech };
   const Speech = scope.SpeechRecognition ?? scope.webkitSpeechRecognition;
-  const note = (type: string, data = {}) => trace.add("teste." + type, { teste: kind, ...data });
+  const note = (type: string, data = {}) => trace.add(`teste.${type}`, { teste: kind, ...data });
   if (!Speech) { note("erro", { codigo: "sem-web-speech" }); return { ...result, error: "sem-web-speech" }; }
 
   let stream: MediaStream | undefined;

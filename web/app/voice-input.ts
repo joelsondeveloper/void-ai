@@ -1,5 +1,5 @@
 import { detectBrowser, embeddedAdvice, describePolicy, type BrowserInfo, type PolicyReport } from "../../src/web/voice-diagnostics.ts";
-import { formatData, type TraceData } from "../../src/web/voice-trace.ts";
+import { formatData, type TraceData, type TraceType } from "../../src/web/voice-trace.ts";
 import { maxMuteTurns, SyntheticLevel, withoutWakeWord } from "../../src/web/voice-turns.ts";
 import { RecognizerTurn, type TurnOutcome } from "./recognizer-turn.ts";
 import { voiceTrace } from "./voice-recorder.ts";
@@ -104,7 +104,7 @@ type PolicyDocument = Document & {
   featurePolicy?: { allowsFeature(feature: string): boolean; features?(): string[] };
 };
 type AudioContextConstructor = new () => AudioContext;
-function audioContextClass(): AudioContextConstructor | undefined {
+export function audioContextClass(): AudioContextConstructor | undefined {
   const scope = globalThis as { AudioContext?: AudioContextConstructor; webkitAudioContext?: AudioContextConstructor };
   return scope.AudioContext ?? scope.webkitAudioContext;
 }
@@ -124,7 +124,7 @@ export async function voiceEnvironment(): Promise<VoiceEnvironment> {
     policy: describePolicy(doc.permissionsPolicy ?? doc.featurePolicy), permission: await microphonePermission(),
   };
 }
-function policyBlocks(feature: string) {
+export function policyBlocks(feature: string) {
   const doc = document as PolicyDocument;
   const policy = doc.permissionsPolicy ?? doc.featurePolicy;
   return policy?.features?.().includes(feature) && !policy.allowsFeature(feature);
@@ -255,7 +255,7 @@ export class VoiceInput {
   }
 
   /** A step of the capture or the recognizer: kept for ?debug=voz, and on the console with VOID_DEBUG_VOICE=1. */
-  private trace(type: string, data: TraceData = {}) {
+  private trace(type: TraceType, data: TraceData = {}) {
     voiceTrace.add(type, data);
     if (this.listening.debug) console.debug("[voz]", type, formatData(data));
   }
