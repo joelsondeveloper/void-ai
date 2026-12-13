@@ -26,7 +26,17 @@ Vale quando o ponteiro principal é o dedo (`(pointer: coarse)`) **e** o motor �
 - **Janela encerrada ou despedida** desligam o microfone: no celular ninguém espera a palavra "void". Ao voltar de outro app em até 2 min, com a janela ainda aberta, a escuta continua sozinha.
 - **Bipe:** o Android pode tocar um som a cada `start()`. A página não consegue ouvi-lo nem desligá-lo; o painel `?debug=voz` pergunta "Tocou um bipe quando o microfone abriu?" e grava o evento `bipe`.
 - **Evento `toque`** no painel: todo pedido de início fica registrado, com `recusado=` quando o microfone não pôde abrir.
+- **Testado pelo usuário no Android em 12/12/2026:** tocar, falar, ouvir, falar de novo sem tocar e interromper com toque.
 - **Não testado em iPhone:** o perfil também vale lá.
+
+### Sonda e perfil do aparelho (Fase 2)
+
+`web/app/voice-probe.ts` lê o que o navegador oferece, sem pedir permissão, abrir o microfone nem usar a rede. `src/web/voice-profile.ts` (puro) transforma isso em um **perfil** e em uma **escada**: reconhecimento local → nuvem → serviço do navegador → segurar para falar → teclado. Cada degrau pulado diz o motivo. Nuvem (Fase 9) e segurar para falar (Fase 8) aparecem como "ainda não disponível".
+
+- **Onde ver:** Configurações → Microfone, e no painel `?debug=voz` (entra no "Copiar tudo").
+- **Só diagnóstico:** o microfone ainda escolhe o motor sozinho; a escada passa a mandar na Fase 6. Se o motor local falhar durante o uso, "Motor em uso" mostra o motor real, e a escada segue mostrando a escolha inicial.
+- **Por capacidade, não por nome:** o user-agent só identifica navegadores embutidos (WhatsApp, Instagram…).
+- Os eventos do traço agora são tipados (`TraceType`, em `src/web/voice-trace.ts`).
 
 ### Palavra de ativação
 

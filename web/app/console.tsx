@@ -12,6 +12,8 @@ import { ProviderPanel } from "./provider-panel";
 import { MemoryPanel } from "./memory-panel";
 import { ResearchPanel } from "./research-panel";
 import { browserVoice, finalReply, type VoiceController, type VoiceState } from "./voice-controller";
+import { probeVoice } from "./voice-probe";
+import { describeStep, voiceProfile } from "../../src/web/voice-profile";
 import { VoiceDebug, voiceDebugRequested } from "./voice-debug";
 import { voiceTrace } from "./voice-recorder";
 import { browserVoiceInput, localMissesMessage, touchDevice, voiceEnvironment, type InputState, type VoiceEnvironment, type VoiceInput } from "./voice-input";
@@ -203,6 +205,10 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     : inputState.status === "downloadable" || inputState.status === "downloading"
       ? "Pacote de voz pt-BR pendente" : "Reconhecimento local pt-BR indisponível";
   const firstSetup = !microphoneSetup && !inputState?.error;
+  // Read only where it is shown: Settings and the ?debug=voz panel.
+  const capabilities = inputState && (voiceDebug || panel === "settings")
+    ? probeVoice(inputState, { cloud: false, browserAllowed: browserRecognition, browserPreferred: preferBrowserEngine }) : undefined;
+  const profile = capabilities && voiceProfile(capabilities);
   const micStatus = touchTalk && micPhase === "off" && !inputState?.error && micReady ? "Microfone desligado · toque para falar"
     : touchTalk && micMode && playing ? "Toque na tela para interromper"
     : micPhase === "off" ? inputState?.error || captureIssue || (!micReady ? packLabel
@@ -712,6 +718,10 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
         <div><dt>Último erro</dt><dd>Último erro · {inputState?.code ? inputState.code.split(" · ").pop() : inputState?.failure ? "sem código" : "nenhum"}</dd></div>
         <div><dt>Navegador</dt><dd>Navegador · {environment ? environment.browser.name + " em " + environment.browser.platform : "…"}{environment?.browser.embedded ? " · EMBUTIDO em " + environment.browser.embedded : ""}</dd></div>
       </dl>
+      {profile && <>
+        <p>Perfil deste aparelho · {profile.name}. {profile.interaction}; para interromper: {profile.bargeIn}.</p>
+        <ol aria-label="Formas de reconhecer a fala, em ordem">{profile.steps.map((step) => <li key={step.kind}>{describeStep(step, profile.active)}</li>)}</ol>
+      </>}
       {environment?.advice && <p role="status">{environment.advice}</p>}
     </fieldset>
     <fieldset>
@@ -868,7 +878,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       src={`/api/sessions/${sessionId}/components/${component.id}/${component.version}`}/>}
   </FloatingWindow>;
 
-  const core = <>{voiceDebug && <VoiceDebug idle={!playing} onTest={(running) => {
+  const core = <>{voiceDebug && <VoiceDebug able={capabilities} idle={!playing} onTest={(running) => {
     // The test needs the microphone for itself: VOID's own capture goes off and does not come back by itself.
     voiceTesting.current = running;
     if (running) input.current?.stop();

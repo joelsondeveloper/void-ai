@@ -410,6 +410,9 @@ export function voiceInputTests(test, open, assert, command) {
     await diagnostics.getByText(/Motor · serviço do navegador; pacote pt-BR indisponível/).waitFor();
     await diagnostics.getByText(/Navegador · /).waitFor();
     await diagnostics.getByText(/Política da página · microfone/).waitFor();
+    const ladder = page.getByRole("list", { name: "Formas de reconhecer a fala, em ordem" });
+    await ladder.getByText(/reconhecimento local · pulado: não há pacote pt-BR/).waitFor();
+    await ladder.getByText("serviço do navegador · escolhido").waitFor();
     assert.equal(await page.getByRole("checkbox", { name: /Usar o serviço do navegador/ }).isChecked(), true);
     await page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true }).click();
     // Opting out stops the browser engine and is remembered.
@@ -447,6 +450,7 @@ export function voiceInputTests(test, open, assert, command) {
     await panel.getByRole("button", { name: "Abrir" }).click();
     await panel.getByText("rec.onstart", { exact: true }).waitFor();
     await panel.getByText(/getUserMedia=1 starts=1/).waitFor();
+    await panel.getByText(/Perfil: Computador · mãos livres[\s\S]*3\. serviço do navegador · escolhido/).waitFor();
     await page.evaluate(() => window.inputMock.recognition.onerror({ error: "no-speech" }));
     await panel.getByText(/mute=1/).waitFor();
 

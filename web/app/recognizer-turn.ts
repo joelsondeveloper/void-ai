@@ -1,5 +1,5 @@
 import { finalText, type FinalResult, type SpeechSign } from "../../src/web/voice-turns.ts";
-import type { TraceData } from "../../src/web/voice-trace.ts";
+import type { TraceData, TraceType } from "../../src/web/voice-trace.ts";
 
 type TurnResult = { isFinal: boolean; 0: { transcript: string; confidence?: number } };
 /** The part of the browser's recognizer a turn uses. */
@@ -20,7 +20,7 @@ export type TurnEvents = {
   started(): void;
   partial(text: string): void;
   sign(sign: SpeechSign): void;
-  trace(type: string, data?: TraceData): void;
+  trace(type: TraceType, data?: TraceData): void;
   /** Once, and never after abort(). */
   ended(outcome: TurnOutcome): void;
 };

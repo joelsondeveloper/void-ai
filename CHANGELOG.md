@@ -3,6 +3,7 @@
 ## Não lançado
 
 - **Voz no celular: modo turno.** O microfone é só do reconhecedor do navegador (aberto junto com a captura do VOID, ele ficava mudo). O toque já acorda o VOID, cada frase é uma sessão do reconhecedor, a conversa segue sem novo toque durante a janela acordada e um toque na tela interrompe a fala. O computador não muda. Detalhes em [docs/voice.md](docs/voice.md).
+- **Voz: perfil do aparelho.** Configurações → Microfone mostra as formas de reconhecer a fala em ordem e por que cada uma foi pulada.
 
 ## 0.3.0 — Primeira versão em produção (2026-12-11)
 
