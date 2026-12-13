@@ -7,7 +7,7 @@
 export type TraceData = Record<string, string | number | boolean | undefined>;
 /** Every event there is: a new one is added here first. "teste." is the A/B test on the panel. */
 export type TraceType = "toque" | "toque.interrompeu" | "sessao.inicio" | "sessao.fim" | "turno.enviado" | "turno.fim" | "tts.audio"
-  | "bipe" | "perfil" | "voz" | `mic.${"pedido" | "aberto" | "erro" | "mudo" | "voltou" | "encerrado" | "fechado"}`
+  | "bipe" | "perfil" | "voz" | "dicas" | "wake.recusado" | `mic.${"pedido" | "aberto" | "erro" | "mudo" | "voltou" | "encerrado" | "fechado"}`
   | `rec.${"inicio" | "onstart" | "audiostart" | "soundstart" | "speechstart" | "speechend" | "audioend" | "resultado" | "erro" | "fim" | "reinicio" | "abortado"}`
   | `teste.${string}`;
 export type TraceEvent = { id: number; at: number; type: TraceType; data: TraceData };

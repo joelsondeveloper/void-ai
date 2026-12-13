@@ -83,7 +83,8 @@ export function voiceListeningTests(test, open, assert) {
     assert.ok(logs.some((line) => line.includes("projeto void") && /wake aceito no meio da frase/.test(line)), "debug log says where the wake was");
     // Contextual biasing where the browser offers it, with a moderate boost.
     const phrases = await page.evaluate(() => window.inputMock.phrases);
-    assert.ok(phrases?.some(([phrase, boost]) => phrase === "Void" && boost > 1 && boost <= 5), "vocabulary hints sent");
+    assert.ok(phrases?.some(([phrase, boost]) => phrase === "Void" && boost === 6), "the wake word goes with its own boost");
+    assert.ok(phrases?.some(([phrase, boost]) => phrase === "workspace" && boost === 3), "the other names keep the moderate boost");
     // VOID_DEBUG_VOICE=1: the raw text, the alternatives and the wake decision, in the console only.
     assert.ok(logs.some((line) => line.includes("boy qual é a boa") && line.includes("void qual é a boa") && /wake aceito/.test(line)),
       "debug log shows the alternatives and the accepted wake");

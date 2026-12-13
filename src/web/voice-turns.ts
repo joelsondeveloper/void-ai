@@ -2,7 +2,7 @@
  * The touch profile's rules: a phone has one microphone, and the browser's recognizer wants it for itself. One
  * recognizer session is one turn. Pure helpers, so they can be tested without a browser.
  */
-import { matchWake, weakWakeWords } from "./voice-listening.ts";
+import { commonWakeWords, matchWake } from "./voice-listening.ts";
 
 /** This many recognizer sessions in a row without a result stop the microphone with a reason, never a silent loop. */
 export const maxMuteTurns = 3;
@@ -35,8 +35,8 @@ export function finalText(results: readonly FinalResult[]): string {
  * Portuguese ("boi", "voi") stay, because nothing needed waking here. Empty when only the name was said.
  */
 export function withoutWakeWord(text: string, wakeWords: readonly string[]): string {
-  const weak = new Set(weakWakeWords.map((word) => words(word).join(" ")));
-  const match = matchWake(text, wakeWords.filter((word) => !weak.has(words(word).join(" "))), "start");
+  const common = new Set(commonWakeWords.map((word) => words(word).join(" ")));
+  const match = matchWake(text, wakeWords.filter((word) => !common.has(words(word).join(" "))), "start");
   return match ? match.command : text;
 }
 

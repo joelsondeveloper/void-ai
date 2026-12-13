@@ -1,9 +1,14 @@
 # Changelog
 
-## Não lançado
+## 0.3.1 — Voz no celular (2026-12-13)
 
-- **Voz no celular: modo turno.** O microfone é só do reconhecedor do navegador (aberto junto com a captura do VOID, ele ficava mudo). O toque já acorda o VOID, cada frase é uma sessão do reconhecedor, a conversa segue sem novo toque durante a janela acordada e um toque na tela interrompe a fala. O computador não muda. Detalhes em [docs/voice.md](docs/voice.md).
-- **Voz: perfil do aparelho.** Configurações → Microfone mostra as formas de reconhecer a fala em ordem e por que cada uma foi pulada.
+Reformulação da escuta, fases 0 a 3 do roteiro em [docs/research/voice-any-device.md](docs/research/voice-any-device.md). Aprovada em aparelho real: PC (partículas, interrupção por voz, dormir e acordar) e Android (modo turno pelo toque). Estado e próximas fases em [docs/voice.md](docs/voice.md).
+
+- **Voz no celular: modo turno.** No Android, o reconhecedor do navegador ficava mudo quando o VOID abria o microfone junto (confirmado pelo teste A/B). Agora o microfone é só dele: o toque já acorda o VOID, cada frase é uma sessão, a conversa segue sem novo toque durante a janela acordada, três sessões sem texto mostram aviso com "Tocar para tentar de novo", e um toque na tela interrompe a fala. O computador não muda.
+- **Painel de diagnóstico.** `?debug=voz` mostra os eventos do microfone e do reconhecedor, roda o teste A/B no próprio aparelho, pergunta sobre o bipe, mostra o perfil do aparelho e copia tudo em texto. Só existe com o parâmetro, fica na memória da página e nada é enviado. Configurações → Microfone mostra as formas de reconhecer a fala em ordem e por que cada uma foi pulada.
+- **Áudio compartilhado.** Um só `AudioContext` por página para o microfone, o medidor da resposta e os sons do núcleo, desbloqueado pelo toque; a captura saiu do `VoiceInput` para `MicSession`.
+- **Palavra "void" no PC.** Onde o Chrome aceita dicas de frases, "Void" vai com reforço próprio (6 de 10); o painel mostra se foram aplicadas. As grafias faladas (vóide, voide, vói) acordam só no começo da frase; "vou" e "vô" nunca. O painel lista o que foi ouvido e recusado como wake.
+- Mudança: "voide" e "vóide" no meio de uma frase deixam de acordar o VOID (só "void" acorda no meio).
 
 ## 0.3.0 — Primeira versão em produção (2026-12-11)
 
