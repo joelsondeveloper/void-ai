@@ -6,7 +6,7 @@ import { MicSession, requestMicrophone } from "./mic-session.ts";
 import { RecognizerTurn, type TurnOutcome } from "./recognizer-turn.ts";
 import { voiceTrace } from "./voice-recorder.ts";
 import {
-  applyCorrections, bargeVerdict, defaultListening, finalWaitMs, matchWake, NoiseGate, pauseFor, utteranceShape, vocabulary, vocabularyBoost,
+  applyCorrections, bargeVerdict, defaultListening, finalWaitMs, matchWake, NoiseGate, pauseFor, utteranceShape, biasPhrases, wakeBoost,
   type ListeningConfig,
 } from "../../src/web/voice-listening.ts";
 
@@ -194,6 +194,8 @@ export class VoiceInput {
   private browserFallback = true;
   private preferBrowser = false;
   private phrasesUnsupported = false;
+  /** Whether the last recognizer got the phrase hints, for ?debug=voz. */
+  private hints = "";
   private generation = 0;
   private disposed = false;
   /** The end of the awake window (performance.now() time), 0 asleep. Only wake() and sleep() change it. */
@@ -845,9 +847,15 @@ export class VoiceInput {
       recognition.interimResults = true;
       recognition.maxAlternatives = 3;
       const Phrase = (globalThis as { SpeechRecognitionPhrase?: PhraseConstructor }).SpeechRecognitionPhrase;
-      if (typeof Phrase === "function" && !this.phrasesUnsupported) {
-        try { recognition.phrases = vocabulary.map((phrase) => new Phrase(phrase, vocabularyBoost)); }
-        catch { this.phrasesUnsupported = true; }
+      // Contextual biasing (Chrome 142 and later): only where the browser has it; never required.
+      let hints = typeof Phrase !== "function" ? "sem suporte" : this.phrasesUnsupported ? "recusadas pelo reconhecedor" : "aplicadas";
+      if (hints === "aplicadas") {
+        try { recognition.phrases = biasPhrases().map(({ phrase, boost }) => new Phrase!(phrase, boost)); }
+        catch { this.phrasesUnsupported = true; hints = "recusadas pelo reconhecedor"; }
+      }
+      if (hints !== this.hints) {
+        this.hints = hints;
+        this.trace("dicas", { estado: hints, void: hints === "aplicadas" ? wakeBoost : undefined });
       }
       const seen = new Set<number>();
       const openedAt = performance.now();
@@ -904,6 +912,7 @@ export class VoiceInput {
           this.debug("final:", JSON.stringify(alternatives[0]), alternatives.length > 1 ? "alternativas: " + JSON.stringify(alternatives.slice(1)) : "",
             this.awakeUntil ? "(acordado)" : woke ? "wake aceito" + (woke.position === "inside" ? " no meio da frase (envia a frase inteira)" : "")
               : "wake recusado (modo " + (this.listening.wakeMode ?? "anywhere") + ")");
+          if (!this.awakeUntil && !capture.barge && !woke) this.trace("wake.recusado", { texto: [prefix, text].filter(Boolean).join(" "), modo: this.listening.wakeMode ?? "anywhere" });
         }
         const open = partial.join(" ");
         if (open && open !== capture.partial) {

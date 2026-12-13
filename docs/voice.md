@@ -2,6 +2,54 @@
 
 O que mudou na voz v2, como funciona e o que dá para configurar. A auditoria que motivou as mudanças está em `docs/voice-audit.md`; o roteiro para testar com microfone está em `docs/manual-test-voice.md`.
 
+## Estado da reformulação da voz (pausada em 13/12/2026)
+
+A missão seguiu o roteiro de `docs/research/voice-any-device.md` ("Migração em doze passos"). As fases 0 a 3 estão em produção e foram aprovadas em aparelho real: no PC (partículas, interrupção por voz, dormir e acordar) e no Android (modo turno pelo toque). As fases seguintes ficam para depois.
+
+| Fase | PR | O que entregou |
+|---|---|---|
+| 0 · Instrumentar | #21, #23 | Motor do navegador como padrão sem o pacote local; diagnóstico em Configurações; painel `?debug=voz` com o traço do microfone e o teste A/B |
+| 1 · Modo turno no celular | #24 | Um `start()` por frase, sem `getUserMedia` junto; o toque acorda; só finais com confiança; 3 sessões mudas = aviso; half-duplex e toque para interromper |
+| 2 · Sonda | #25 | Perfil do aparelho e escada de motores com o motivo de cada degrau pulado; eventos do traço tipados |
+| 3 · Áudio compartilhado | #26 | Um só `AudioContext` por página; `MicSession` e `LevelMeter` fora do `VoiceInput` |
+| Wake word no PC | este | "Void" com reforço próprio nas dicas de frases; variantes faladas só no começo; recusas no painel |
+
+### Resultado do teste A/B no Android (12/12/2026)
+
+Android 10, Chrome 158, frase "void, que horas são":
+
+- **A (só o reconhecedor):** ouviu, final com confiança 0,82.
+- **B (com o `getUserMedia` do VOID aberto junto):** nada. Sem `soundstart`, sem erro, enquanto a captura paralela media pico de 0,493. **Disputa de microfone confirmada.**
+- **C (uma frase por sessão):** ouviu; final 0,12 s depois do `speechend`; a sessão encerrou sozinha em 4,4 s.
+- Parciais sempre com confiança 1. A linha de contadores ficou zerada porque um toque recusado não deixava registro (corrigido na Fase 1 com o evento `toque`).
+
+### O que falta (roteiro)
+
+| Fase | Entrega |
+|---|---|
+| 4 · TurnManager | Máquina de estados pura com relógio injetado (janela, pausa, dedupe, `sleepPending`, barge); os testes lentos passam a usar relógio falso |
+| 5 · Interface SpeechToText | `WebSpeechProvider` (local e navegador) atrás de uma interface; erros tipados |
+| 6 · Escada de fallback | A escada da Fase 2 passa a escolher o motor, no lugar do getter `engine` |
+| 7 · Microfone aberto entre turnos | Manter a faixa durante o processamento, atrás de flag; um `getUserMedia` por sessão |
+| 8 · Segurar para falar | Botão, pressão longa no toque e barra de espaço |
+| 9 · Nuvem | Deepgram Flux com token efêmero (`/api/voice/stt-token`), AudioWorklet PCM 16 kHz, `VOID_STT_PROVIDER=deepgram`. **Parada:** confirmar documentação e custo, e você cria `DEEPGRAM_API_KEY` na Vercel |
+| 10 · Saída no contexto compartilhado | TTS em PCM agendado, `GainNode` para o duck, sequência `audioSession` no iPhone |
+| 11 · Perfis como padrão | O perfil da sonda decide a interação; fim da lógica de motor duplicada no `console.tsx` |
+| **Nova · Wake word no celular** | Ver abaixo |
+| 12 · Opcionais | APK Capacitor, tray Electron. Só anotado |
+
+#### Fase nova: wake word no celular
+
+Objetivo: dizer "void" com a tela ligada, sem tocar. Um detector **local**, no navegador, usa o microfone do VOID só para ouvir "void". Ao detectar, **solta o microfone antes** de iniciar o reconhecimento (o mesmo cuidado do modo turno: nunca dois donos), e devolve-o quando o turno acaba. **Opt-in**, só com a tela ligada e a aba visível; nenhum áudio sai do aparelho.
+
+Candidatos a avaliar (nada escolhido):
+
+- **openWakeWord:** o código é Apache 2.0, mas os modelos prontos são CC BY-NC-SA 4.0 (não comercial). O README diz que só suporta inglês, que não tem port para JavaScript ("not currently on the roadmap") e que treinar uma palavra nova exige gerar milhares de exemplos sintéticos por TTS, sem voz pt-BR no fluxo deles. Rodaria com `onnxruntime-web` só depois de portar o pré-processamento. Tamanho dos modelos não confirmado.
+- **Vosk no navegador (`vosk-browser`, WASM):** reconhecimento offline com gramática restrita (só "void" e "desconhecido"); existe modelo pequeno pt-BR. Licença e tamanho (estimado em dezenas de MB) a confirmar.
+- **Modelo próprio pequeno** (palavra-chave com TensorFlow.js ou ONNX), treinado com gravações da sua voz e exemplos sintéticos.
+
+Critérios: licença que permita o uso, download aceitável no celular, consumo de bateria com a tela ligada, falsos positivos em frases comuns ("vou lá", "o lava") e latência até soltar o microfone.
+
 ## Escuta (`web/app/voice-input.ts`, `src/web/voice-listening.ts`)
 
 ### Motor de reconhecimento e celular (Fase 0, hotfix)
@@ -50,7 +98,9 @@ Vale quando o ponteiro principal é o dedo (`(pointer: coarse)`) **e** o motor �
   - **No começo** (os dois modos): o wake é a primeira palavra do que foi dito, ou a primeira depois de um **cumprimento no início** ("ei", "oi", "olá", "fala", "e aí", "ok", "hey", "alô", "opa"). O wake (e o cumprimento) sai e **o resto é o comando**: "ei vóide, abre o uso" envia "abre o uso"; "void" sozinho só acorda.
   - **No meio** (só `anywhere`): uma forma **forte** em qualquer posição acorda e **a frase inteira é enviada, com "void"**: "você poderia me ajudar num projeto void" vai exatamente assim.
   - `VOID_WAKE_MODE=start` volta à regra antiga: no meio da frase nunca acorda.
-- **Formas fortes** (acordam em qualquer posição no modo `anywhere`): `void, voide, vóide`. **Formas fracas** (palavras reais ou confusões comuns, só no começo ou depois de cumprimento, nos dois modos): `voy, voyd, boid, boide, boi, voi`. "o boi do pasto" nunca acorda; "boi, que horas são" acorda.
+- **Forma forte** (acorda em qualquer posição no modo `anywhere`): só `void`. **Formas fracas** (só no começo ou depois de cumprimento, nos dois modos): as grafias faladas `voide, vóide, vói` e as confusões `voy, voyd, boid, boide, boi`. "vou" e "vô" nunca acordam. Testes de falso positivo: "vou lá", "o lava", "vou lavar a louça", "voltei", "vou", "me explica o vóide".
+- **Dicas de frases:** onde o Chrome oferece `SpeechRecognition.phrases` ([MDN](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition/phrases); escala de 0 a 10, padrão 1), "Void" vai com reforço **6** e os outros nomes com 3. Sem suporte, nada muda. O painel `?debug=voz` mostra "Dica de frases" (aplicadas, sem suporte ou recusadas) e as últimas frases ouvidas sem "void" (evento `wake.recusado`, com o texto).
+- Antes desta versão, `voide` e `vóide` acordavam também no meio da frase. "o boi do pasto" nunca acorda; "boi, que horas são" acorda.
 - Sempre palavra inteira, sem diferenciar acento e maiúsculas: "avoid", "avoid isso", "devoide", "voidance" nunca acordam.
 - Vale para resultado parcial (mostra "Escutando" mais cedo) e final (decide o envio), em qualquer das alternativas do reconhecedor. Dentro da janela acordada (inatividade), nada disso é exigido de novo.
 - **Custo do modo `anywhere`:** no modo mãos livres, citar "void" numa conversa perto do microfone ("o void do TypeScript é estranho", "esse projeto void") **passa a enviar a frase** ao Void. Quem fala muito de `void` em código ou tem conversas ao fundo deve usar `VOID_WAKE_MODE=start`.

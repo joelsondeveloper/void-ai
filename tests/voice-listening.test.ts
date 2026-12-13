@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   applyCorrections, bargeVerdict, defaultWakeWords, finalWaitMs, listeningConfiguration, matchWake, NoiseGate, parseCorrections,
-  parseWakeMode, parseWakeWords, pauseFor, utteranceShape, vocabulary,
+  parseWakeMode, parseWakeWords, pauseFor, utteranceShape, vocabulary, biasPhrases, vocabularyBoost, wakeBoost,
 } from "../src/web/voice-listening.js";
 
 test("the wake word is accepted in its pt-BR variants, alone, with greetings, and the rest stays the command", () => {
@@ -38,7 +38,7 @@ test("the wake word is refused inside other words, and weak forms are refused in
 test("anywhere (the default): a strong form in the middle of a sentence wakes and the whole sentence is sent", () => {
   const inside = [
     "você poderia me ajudar num projeto void", "projeto void", "me ajuda void", "o void do TypeScript é estranho",
-    "eu falei void ontem", "retorna void", "a função void", "me explica o Vóide, por favor", "isso é do voide",
+    "eu falei void ontem", "retorna void", "a função void",
   ];
   for (const text of inside) {
     const match = matchWake(text);
@@ -189,4 +189,22 @@ test("VOID_BARGE_CONFIRM_MS: how long a duck waits for words, 1.5 s by default, 
   assert.equal(listeningConfiguration({}).bargeConfirmMs, 1_500);
   assert.equal(listeningConfiguration({ VOID_BARGE_CONFIRM_MS: "2500" }).bargeConfirmMs, 2_500);
   for (const raw of ["0", "100", "99999", "abc", "1.5"]) assert.equal(listeningConfiguration({ VOID_BARGE_CONFIRM_MS: raw }).bargeConfirmMs, 1_500, raw);
+});
+
+test("the spelled-out forms of void wake only at the start; everyday words never wake", () => {
+  for (const [text, command] of [["vóide, abre o uso", "abre o uso"], ["voide que horas são", "que horas são"], ["vói, tudo bem?", "tudo bem?"], ["ei vóide", ""]] as const) {
+    assert.equal(matchWake(text)?.command, command, text);
+  }
+  for (const text of ["vou lá", "o lava", "vou lavar a louça", "voltei", "vou", "vô", "vô, tudo bem?", "a voz",
+    "me explica o vóide", "isso é do voide", "e vói"]) {
+    assert.equal(matchWake(text), null, text);
+    assert.equal(matchWake(text, defaultWakeWords, "start"), null, text);
+  }
+});
+
+test("the phrase hints give the wake word a stronger boost, within the spec's range", () => {
+  const hints = biasPhrases();
+  assert.deepEqual(hints.find(({ phrase }) => phrase === "Void"), { phrase: "Void", boost: wakeBoost });
+  assert.ok(wakeBoost > vocabularyBoost && wakeBoost <= 10);
+  assert.ok(hints.filter(({ phrase }) => phrase !== "Void").every(({ boost }) => boost === vocabularyBoost));
 });

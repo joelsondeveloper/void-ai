@@ -455,6 +455,12 @@ export function voiceInputTests(test, open, assert, command) {
     await panel.getByText(/Perfil: Computador · mãos livres[\s\S]*3\. serviço do navegador · escolhido/).waitFor();
     await page.evaluate(() => window.inputMock.recognition.onerror({ error: "no-speech" }));
     await panel.getByText(/mute=1/).waitFor();
+    // The hints and the refused wake words are on the panel, with what was heard.
+    const hinted = await page.evaluate(() => typeof window.SpeechRecognitionPhrase === "function");
+    await panel.getByText(hinted ? /Dica de frases .* aplicadas, reforço 6/ : /Dica de frases .* sem suporte/).waitFor();
+    await page.waitForFunction(() => window.inputMock.recognition?.onresult);
+    await page.evaluate(() => window.inputMock.recognition.onresult({ resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: "o lava", confidence: 0.8 } }] }));
+    await panel.getByText("“o lava”").waitFor();
 
     // Test A: VOID lets the microphone go, and the recognizer runs alone.
     await panel.getByRole("button", { name: "Teste A" }).click();

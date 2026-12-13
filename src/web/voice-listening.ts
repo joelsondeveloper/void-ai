@@ -9,10 +9,13 @@ import { panelRegistry } from "./ui-contracts.ts";
 /** What pt-BR recognizers commonly hear for "Void". VOID_WAKE_WORDS replaces this list. */
 export const defaultWakeWords: readonly string[] = Object.freeze(["void", "voide", "vóide", "voy", "voyd", "boid", "boide", "boi", "voi"]);
 /**
- * Weak forms: real words or likely mishearings ("boi", "voi"…). They wake only at the start (or after a greeting),
- * in either mode. Every other wake word is strong: in the "anywhere" mode it wakes at any position.
+ * Weak forms: how "void" sounds spelled in Portuguese ("voide", "vóide", "vói") and likely mishearings ("boi"…). They
+ * wake only at the start (or after a greeting), in either mode. Only "void" itself, and any word VOID_WAKE_WORDS adds,
+ * is strong: in the "anywhere" mode it wakes at any position. "vou" and "vô" are never wake words: they are too common.
  */
-export const weakWakeWords: readonly string[] = Object.freeze(["voy", "voyd", "boid", "boide", "boi", "voi"]);
+export const weakWakeWords: readonly string[] = Object.freeze(["voide", "vóide", "voy", "voyd", "boid", "boide", "boi", "voi"]);
+/** Wake words that are also everyday words: on a phone, where the touch already woke VOID, they are not taken off. */
+export const commonWakeWords: readonly string[] = Object.freeze(["boi", "voi"]);
 /** VOID_WAKE_MODE: "anywhere" (default) also wakes on a strong form in the middle of a sentence; "start" never does. */
 export type WakeMode = "anywhere" | "start";
 export const parseWakeMode = (raw: string | undefined): WakeMode => raw?.trim().toLowerCase() === "start" ? "start" : "anywhere";
@@ -93,6 +96,15 @@ export const vocabulary: readonly string[] = Object.freeze([
 ]);
 /** A moderate boost on the spec's 0 to 10 scale (1 is neutral): hints, not overrides. */
 export const vocabularyBoost = 3;
+/**
+ * The wake word gets more: the local pack heard "void" as "o lava" or "vou lavar". Not the maximum, so that "vou"
+ * stays "vou" (and "vou" never wakes anyway).
+ */
+export const wakeBoost = 6;
+/** The phrases for SpeechRecognition.phrases: each name once, the wake word with its own boost. */
+export function biasPhrases(): { phrase: string; boost: number }[] {
+  return vocabulary.map((phrase) => ({ phrase, boost: phrase === "Void" ? wakeBoost : vocabularyBoost }));
+}
 
 /**
  * Post-recognition corrections, applied to the text that is sent and never to common words alone.
