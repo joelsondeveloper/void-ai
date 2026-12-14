@@ -12,7 +12,11 @@ export const voiceDebugRequested = () => typeof window !== "undefined" && new UR
 const kinds: VoiceTestKind[] = ["A", "B", "C"];
 
 /** The last voice events and the A/B test, on the page itself: a phone needs no cable to show them. */
-export function VoiceDebug({ onTest, idle, able }: { onTest: (running: boolean) => void; idle: boolean; able: VoiceCapabilities | undefined }) {
+export function VoiceDebug({ onTest, idle, able, state }: {
+  onTest: (running: boolean) => void; idle: boolean; able: VoiceCapabilities | undefined;
+  /** The voice state machine's current state (src/web/voice-state.ts). */
+  state: string;
+}) {
   const profile = able && describeProfile(able);
   useEffect(() => { if (profile) voiceTrace.add("perfil", { texto: profile.split("\n")[0] }); }, [profile]);
   const events = useSyncExternalStore(voiceTrace.subscribe, voiceTrace.list, voiceTrace.list);
@@ -25,6 +29,7 @@ export function VoiceDebug({ onTest, idle, able }: { onTest: (running: boolean) 
   const start = events[0]?.at ?? 0;
   const hints = events.filter(({ type }) => type === "dicas").at(-1);
   const refusals = events.filter(({ type }) => type === "wake.recusado").slice(-5).reverse();
+  const transitions = events.filter(({ type }) => type === "estado").slice(-8).reverse();
 
   async function test(kind: VoiceTestKind) {
     setRunning(kind);
@@ -68,6 +73,9 @@ export function VoiceDebug({ onTest, idle, able }: { onTest: (running: boolean) 
       {manual && <textarea readOnly rows={4} value={manual} aria-label="Diagnóstico para copiar" onFocus={(event) => event.currentTarget.select()}/>}
       {kinds.map((kind) => tests[kind] && <p key={kind}>{describeTest(tests[kind])}</p>)}
       <p className="voice-debug-verdict">{testVerdict(tests)}</p>
+      <p className="voice-debug-state">Estado da voz · <b>{state.toUpperCase()}</b></p>
+      {transitions.length > 0 && <div><p>Transições:</p><ol className="voice-debug-transitions">{transitions.map((event) =>
+        <li key={event.id}>{((event.at - start) / 1000).toFixed(2)}s {String(event.data.de)} → {String(event.data.para)} · {String(event.data.motivo)}</li>)}</ol></div>}
       <p>Dica de frases (“void” com reforço) · {hints ? String(hints.data.estado) + (hints.data.void ? ", reforço " + hints.data.void : "") : "ainda não iniciou"}</p>
       {refusals.length > 0 && <div><p>Ouvido sem “void” (recusado):</p><ul>{refusals.map((event) => <li key={event.id}>“{String(event.data.texto)}”</li>)}</ul></div>}
       <p className="voice-debug-counters">{formatData(counters)}</p>

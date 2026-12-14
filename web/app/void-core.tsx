@@ -43,8 +43,10 @@ export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, coun
     const engine = new ParticleEngine(element, () => latest.current, { reduced, onMode: (from, to) => {
       const audio = latest.current.sound ? audioEngine.running : undefined;
       if (!audio) return;
-      if (from === "sleep" && to !== "sleep") chime(audio, true);
-      else if (from !== "sleep" && to === "sleep") chime(audio, false);
+      // Resting is asleep or off: waking from either chimes up, going back to either chimes down.
+      const resting = (mode: CoreMode) => mode === "sleep" || mode === "off";
+      if (resting(from) && !resting(to)) chime(audio, true);
+      else if (!resting(from) && resting(to)) chime(audio, false);
     } });
     engine.start();
     // For the browser scenarios and the performance check: the frame rate and whether the loop runs.

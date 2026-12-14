@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.2 — Estados da voz (2026-12-13)
+
+Correção da voz (a reformulação continua pausada). A tela tinha dois visuais para três situações: com o microfone aberto esperando "void", o núcleo mostrava o anel de escuta e a frase sem "void" era descartada sem aviso. Tabela completa em [docs/voice.md](docs/voice.md#máquina-de-estados-da-voz-srcwebvoice-statets-032).
+
+- **Máquina de estados da voz.** Um módulo puro (`src/web/voice-state.ts`) decide entre DESLIGADO, DORMINDO, ACORDADO, PENSANDO e FALANDO; as partículas e o texto de status vêm só dele. Testes de todas as transições com relógio falso.
+- **Três visuais.** Desligado é um núcleo pequeno e apagado, diferente do sono; dormindo é a poeira, com reação sutil ao volume; o anel só aparece acordado. Abrir a barra de texto não acende mais o anel.
+- **Nunca um descarte silencioso.** Dormindo, uma frase sem "void" mostra "Dormindo — diga “void” ou clique no microfone".
+- **O clique no microfone acorda.** De desligado ou dormindo, o clique leva a ACORDADO (no Focus do computador há agora um botão); "Desligar microfone" é a única saída para DESLIGADO. O fim da janela ou "pode dormir" volta a DORMINDO com o microfone aberto. No celular, o fim da janela é DESLIGADO com "Toque para falar".
+- **Ao abrir o site:** DORMINDO se a escuta abre sozinha (permissão já concedida, computador); senão DESLIGADO.
+- Mudança: uma mensagem digitada não acorda o VOID; depois da resposta ele volta ao estado em que estava.
+- `?debug=voz` mostra o estado atual e cada transição com o motivo.
+
 ## 0.3.1 — Voz no celular (2026-12-13)
 
 Reformulação da escuta, fases 0 a 3 do roteiro em [docs/research/voice-any-device.md](docs/research/voice-any-device.md). Aprovada em aparelho real: PC (partículas, interrupção por voz, dormir e acordar) e Android (modo turno pelo toque). Estado e próximas fases em [docs/voice.md](docs/voice.md).

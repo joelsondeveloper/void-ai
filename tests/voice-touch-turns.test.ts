@@ -90,11 +90,19 @@ test("touch: the tap opens the awake window and the turn, with no capture next t
 test("desktop: the same recognizer keeps the open capture and the wake word", async (t) => {
   const { input, calls, state } = setup(t, { touch: false });
   await ready(state);
-  input.start("hands-free");
+  // Opened by itself (permission already granted): dormindo, listening for "void".
+  input.start("hands-free", "automatico");
   await until(() => state().phase === "wake", "the wake phase");
   assert.deepEqual(calls, { contexts: 1, userMedia: 1 });
   assert.equal(Phone.current!.continuous, true);
-  assert.equal(state().awakeMs, 0, "a click does not wake VOID");
+  assert.equal(state().awakeMs, 0, "opening by itself does not wake VOID");
+  assert.equal(state().voice, "dormindo");
+  // A click on the microphone while asleep wakes VOID, on the same open capture.
+  input.wakeByClick();
+  assert.equal(state().voice, "acordado");
+  assert.equal(state().phase, "listening");
+  assert.ok(state().awakeMs > 0);
+  assert.deepEqual(calls, { contexts: 1, userMedia: 1 });
 });
 
 test("touch: partials are shown and never sent; only a final with confidence is the message", async (t) => {
@@ -161,6 +169,9 @@ test("touch: the window that ends turns the microphone off, but never in the mid
   await until(() => state().phase === "off", "the end of the window");
   assert.equal(state().error, "");
   assert.equal(Phone.current, null);
+  // No dormindo on a phone: desligado, with the way back.
+  assert.equal(state().voice, "desligado");
+  assert.equal(state().notice, "Toque para falar");
 });
 
 test("touch: only an awake conversation goes on by itself after a pause", async (t) => {

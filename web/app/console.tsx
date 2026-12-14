@@ -162,7 +162,8 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const [barDraft, setBarDraft] = useState("");
   const [coreDim, setCoreDim] = useState<CoreDim>("2d");
   const [coreSound, setCoreSound] = useState(true);
-  const [awakeUntil, setAwakeUntil] = useState(0);
+  /** A reply that just arrived stays on the screen for a while (the caption only: the core follows the voice state). */
+  const [replyUntil, setReplyUntil] = useState(0);
   const bar = useRef<HTMLInputElement>(null);
   const [voiceIdle, setVoiceIdle] = useState(5);
   const pendingUi = useRef<{ sessionId: string; turnId: string } | null>(null);
@@ -209,12 +210,18 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const capabilities = inputState && (voiceDebug || panel === "settings")
     ? probeVoice(inputState, { cloud: false, browserAllowed: browserRecognition, browserPreferred: preferBrowserEngine }) : undefined;
   const profile = capabilities && voiceProfile(capabilities);
-  const micStatus = touchTalk && micPhase === "off" && !inputState?.error && micReady ? "Microfone desligado · toque para falar"
+  // The voice state machine (src/web/voice-state.ts): the status text and the core come from it, never from the microphone.
+  const voiceNow = inputState?.voice ?? "desligado";
+  const voiceNotice = inputState?.notice ?? "";
+  const micStatus = voiceNow === "desligado" ? inputState?.error || captureIssue || (!micReady ? packLabel
+    : touchTalk ? "Microfone desligado · toque para falar"
+      : handsFree && firstSetup ? "Mãos livres · permita o microfone para começar" : micLabels.off)
     : touchTalk && micMode && playing ? "Toque na tela para interromper"
-    : micPhase === "off" ? inputState?.error || captureIssue || (!micReady ? packLabel
-    : handsFree && firstSetup ? "Mãos livres · permita o microfone para começar" : micLabels.off)
-    : micPhase === "wake" && inputState?.engine === "browser" ? "Serviço do navegador · diga “VOID”" : micLabels[micPhase];
-  const engineStatus = micPhase !== "wake" && inputState?.engine === "browser" ? "Serviço do navegador" : "";
+      : voiceNow === "dormindo" ? (micPhase === "starting" ? micLabels.starting
+        : inputState?.engine === "browser" ? "Serviço do navegador · diga “VOID”" : micLabels.wake)
+        : voiceNow === "acordado" ? (micPhase === "starting" || micPhase === "transcribing" ? micLabels[micPhase] : micLabels.listening)
+          : micMode ? micLabels[micPhase === "barge" ? "barge" : "paused"] : micLabels.off;
+  const engineStatus = voiceNow !== "dormindo" && inputState?.engine === "browser" ? "Serviço do navegador" : "";
   const engineInUse = inputState?.engine ?? (preferBrowserEngine && inputState?.browserSupported ? "browser"
     : localReady ? "local" : browserRecognition && inputState?.browserSupported ? "browser" : null);
   const audioStatus = speaking ? "Falando" : playing ? "Preparando áudio"
@@ -232,15 +239,15 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const latestReply = latestTurn && current ? finalReply(current, latestTurn) : undefined;
   const activeDraft = current?.active?.draft ?? "";
   const researching = /pesquis|research|fontes|lendo /i.test(activeDraft);
-  const micAwake = micPhase === "listening" || micPhase === "transcribing" || micPhase === "barge" || awakeSeconds > 0;
   const [clock, setClock] = useState(0);
+  // Only the voice state decides (a lost connection aside): dust asleep, the ring only once acordado.
   const coreMode: CoreMode = waiting || (!system && !booting && !!error) ? "error"
-    : speaking ? "speak"
-      : activeTurnId || optimisticTurn ? (researching ? "research" : "think")
-        // On a phone "Ouvindo" means the microphone is on; only the reply lingers on the screen.
-        : micAwake || barOpen || (!touchTalk && awakeUntil > clock) ? "listen" : "sleep";
+    : voiceNow === "falando" ? "speak"
+      : voiceNow === "pensando" ? (researching ? "research" : "think")
+        : voiceNow === "acordado" ? "listen" : voiceNow === "dormindo" ? "sleep" : "off";
   const coreTone: CoreTone = latestTurn?.tone ?? "neutro";
-  const coreLevel = useEffectEvent(() => coreMode === "listen" ? input.current?.level() ?? 0 : coreMode === "speak" ? outputLevel() : 0);
+  const coreLevel = useEffectEvent(() => coreMode === "listen" || coreMode === "sleep" ? input.current?.level() ?? 0
+    : coreMode === "speak" ? outputLevel() : 0);
   useEffect(() => {
     setCoreDim(voicePreference(coreDimKey) === "3d" ? "3d" : "2d");
     setCoreSound(voicePreference(coreSoundKey) !== "off");
@@ -249,7 +256,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   useEffect(() => {
     if (activeTurnId || speaking || !latestReply) return;
     const until = Date.now() + awakeAfterReplyMs;
-    setAwakeUntil(until);
+    setReplyUntil(until);
     setClock(Date.now());
     const timer = setTimeout(() => setClock(Date.now()), awakeAfterReplyMs + 50);
     return () => clearTimeout(timer);
@@ -258,7 +265,8 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     : coreMode === "think" || coreMode === "research" ? (activeDraft.trim() ? activeDraft.slice(-240) : coreModes[coreMode].caption)
       : coreMode === "speak" ? (latestReply ?? activeDraft).slice(-280)
         : coreMode === "listen" ? (inputState?.partial ? "“" + inputState.partial + "”" : latestReply ? latestReply.slice(-280) : coreModes.listen.caption)
-          : touchTalk ? (latestReply && awakeUntil > clock ? latestReply.slice(-280) : "Toque para falar.") : coreModes.sleep.caption;
+          : latestReply && replyUntil > clock ? latestReply.slice(-280)
+            : coreMode === "sleep" ? coreModes.sleep.caption : touchTalk ? "Toque para falar." : coreModes.off.caption;
   const openBar = (initial: string) => { setBarDraft(initial); setBarOpen(true); };
   const closeBar = () => { setBarOpen(false); setBarDraft(""); };
   // Typing with the tab in focus, or the space bar, opens the text bar under the core (Focus only).
@@ -284,8 +292,14 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   useEffect(() => { if (barOpen) bar.current?.focus(); }, [barOpen]);
   useEffect(() => { if (mode !== "focus") closeBar(); }, [mode]);
 
-  const toggleTalk = () => { if (micMode) input.current?.stop(); else input.current?.start("hands-free"); };
-  const talkLabel = micMode ? "Encerrar escuta" : inputState?.error ? "Tocar para tentar de novo" : "Tocar para falar";
+  // The microphone button follows the machine: off → acordado, dormindo → acordado, anything else → off.
+  const toggleTalk = () => {
+    if (voiceNow === "dormindo") input.current?.wakeByClick();
+    else if (micMode) input.current?.stop();
+    else input.current?.start(touchTalk || handsFree ? "hands-free" : "manual");
+  };
+  const talkLabel = touchTalk ? (micMode ? "Encerrar escuta" : inputState?.error ? "Tocar para tentar de novo" : "Tocar para falar")
+    : !micMode || voiceNow === "dormindo" ? "Clique para falar" : "Desligar microfone";
   const talkDisabled = !micMode && !canListen;
   // A phone does not listen while VOID speaks: a touch on the screen (not on a control, not a scroll) stops the voice.
   const canTouchInterrupt = useEffectEvent(() => touchOnly && playing);
@@ -362,6 +376,9 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   }, []);
 
   useEffect(() => { input.current?.setProcessing(micBlocked); }, [micBlocked]);
+  // The machine's pensando: VOID working on a turn, typed or spoken.
+  const working = !!(activeTurnId || optimisticTurn);
+  useEffect(() => { input.current?.setWorking(working); }, [working]);
 
   useEffect(() => { if (settingsOpen) input.current?.stopActive(); }, [settingsOpen]);
   useEffect(() => { resumeHandsFree(); }, [handsFree, microphoneSetup, canListen, settingsOpen, sessionId, pageReturn]);
@@ -818,11 +835,11 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
         }}/>
       <div className="composer-actions">
         {touchTalk ? <button type="button" className="button" disabled={talkDisabled} onClick={toggleTalk}>{talkLabel}</button>
-          : <button type="button" className="button" disabled={micMode === "hands-free" ||
-          (!micMode && !canListen)}
-          onClick={() => micMode === "manual" ? input.current?.stop() : input.current?.start("manual")}>
-          {micMode === "manual" ? "Cancelar gravação" : "Clique para falar"}
+          : <button type="button" className="button" disabled={!micMode && !canListen}
+          onClick={() => voiceNow === "dormindo" ? input.current?.wakeByClick() : micMode ? input.current?.stop() : input.current?.start("manual")}>
+          {micMode === "manual" ? "Cancelar gravação" : micMode && voiceNow !== "dormindo" ? "Desligar microfone" : "Clique para falar"}
         </button>}
+        {!touchTalk && voiceNow === "dormindo" && <button type="button" className="button" onClick={() => input.current?.stop()}>Desligar microfone</button>}
         {(activeTurnId || playing || audioBlocked) && <button type="button" className="button" disabled={busy && !playing && !audioBlocked}
           onClick={() => void stop(activeTurnId)}>Parar</button>}
         <button className="send" aria-label="Enviar mensagem" disabled={!draft.trim() || textBlocked}><Icon name="arrow" size={21}/></button>
@@ -831,6 +848,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     <div className="voice-indicator">
       <span role="status">{[micStatus, engineStatus, audioStatus].filter(Boolean).join(" · ")}</span>
       {awakeLabel && <span className="voice-awake" aria-live="off">{awakeLabel}</span>}
+      {voiceNotice && voiceNotice !== micStatus && <span className="voice-notice" role="status">{voiceNotice}</span>}
       {inputState?.partial && (micPhase === "listening" || micPhase === "wake" || micPhase === "transcribing") &&
         <span className="voice-partial" aria-live="off">“{inputState.partial}”</span>}
       {voiceState?.skipped && voiceSkipNotice}
@@ -878,7 +896,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       src={`/api/sessions/${sessionId}/components/${component.id}/${component.version}`}/>}
   </FloatingWindow>;
 
-  const core = <>{voiceDebug && <VoiceDebug able={capabilities} idle={!playing} onTest={(running) => {
+  const core = <>{voiceDebug && <VoiceDebug able={capabilities} idle={!playing} state={voiceNow} onTest={(running) => {
     // The test needs the microphone for itself: VOID's own capture goes off and does not come back by itself.
     voiceTesting.current = running;
     if (running) input.current?.stop();
@@ -913,7 +931,16 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
           {inputState?.error && <span className="focus-hint" role="status">{inputState.error}</span>}
           {micMode && playing ? <span className="focus-hint">toque na tela para interromper</span>
             : <button type="button" className="focus-talk" disabled={talkDisabled} onClick={toggleTalk}>{talkLabel}</button>}
-        </> : coreMode === "sleep" && !barOpen && <span className="focus-hint">fale “VOID” · ou aperte espaço para escrever</span>}
+        </> : !barOpen && !commandOpen && <>
+          {voiceNotice && <span className="focus-hint focus-notice" role="status">{voiceNotice}</span>}
+          {coreMode === "sleep" && !voiceNotice && <span className="focus-hint">fale “VOID” · ou aperte espaço para escrever</span>}
+          {coreMode === "off" && <span className="focus-hint">{inputState?.error || "microfone desligado · ou aperte espaço para escrever"}</span>}
+          {(voiceNow === "desligado" || voiceNow === "dormindo" || voiceNow === "acordado") && (micMode || canListen) &&
+            <span className="focus-talk-row">
+              <button type="button" className="focus-talk" onClick={toggleTalk}>{talkLabel}</button>
+              {voiceNow === "dormindo" && <button type="button" className="focus-tool" onClick={() => input.current?.stop()}>Desligar microfone</button>}
+            </span>}
+        </>}
       </div>
       {barOpen && <form className="focus-bar" onSubmit={(event) => {
         event.preventDefault();

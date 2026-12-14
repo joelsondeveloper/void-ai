@@ -4,11 +4,12 @@
  * microphone analyser while listening, the reply's audio while speaking) instead of a sine simulation; the core can
  * dock in a corner (Workspace); the animation pauses while the tab is hidden; the pixel ratio is capped.
  */
-export type CoreMode = "sleep" | "listen" | "think" | "research" | "speak" | "error";
+export type CoreMode = "off" | "sleep" | "listen" | "think" | "research" | "speak" | "error";
 export type CoreTone = "neutro" | "calmo" | "animado" | "serio";
 export type CoreDim = "2d" | "3d";
 
 export const coreModes: Record<CoreMode, { label: string; caption: string }> = {
+  off: { label: "Microfone desligado", caption: "Clique no microfone para falar." },
   sleep: { label: "Dormindo", caption: "Diga “VOID” para acordar." },
   listen: { label: "Ouvindo", caption: "Pode falar. Estou ouvindo." },
   think: { label: "Pensando", caption: "Pensando…" },
@@ -21,7 +22,10 @@ type Params = { R: number; spread: number; spin: number; bright: number; breathe
   ripple: number; jitter: number; size: number; dust: number; pull: number };
 
 export const coreParams: Record<CoreMode, Params> = {
-  sleep: { R: 0.30, spread: 0.05, spin: 0.03, bright: 0.30, breathe: 0.035, audio: 0, swirl: 0, burst: 0, ripple: 0, jitter: 0, size: 1.2, dust: 1, pull: 0 },
+  // Microphone off: a small, dim, nearly still core, neither the sleeping dust nor the listening ring.
+  off: { R: 0.16, spread: 0.03, spin: 0.008, bright: 0.13, breathe: 0.006, audio: 0, swirl: 0, burst: 0, ripple: 0, jitter: 0, size: 1.0, dust: 0, pull: 0 },
+  // Asleep, the microphone is open: the dust answers the volume, but only faintly (audio 0.25 of the listening ring).
+  sleep: { R: 0.30, spread: 0.05, spin: 0.03, bright: 0.30, breathe: 0.035, audio: 0.25, swirl: 0, burst: 0, ripple: 0, jitter: 0, size: 1.2, dust: 1, pull: 0 },
   listen: { R: 0.31, spread: 0.025, spin: 0.10, bright: 0.95, breathe: 0.008, audio: 1, swirl: 0, burst: 0, ripple: 0, jitter: 0, size: 1.6, dust: 0, pull: 1 },
   think: { R: 0.27, spread: 0.06, spin: 0.85, bright: 0.85, breathe: 0, audio: 0, swirl: 1, burst: 0, ripple: 0, jitter: 0, size: 1.5, dust: 0, pull: 0 },
   research: { R: 0.27, spread: 0.03, spin: 0.22, bright: 0.82, breathe: 0, audio: 0, swirl: 0, burst: 1, ripple: 0, jitter: 0, size: 1.4, dust: 0, pull: 0 },
@@ -176,7 +180,7 @@ export class ParticleEngine {
     if (input.mode !== this.mode) {
       const from = this.mode;
       this.mode = input.mode;
-      if (input.mode !== "sleep") this.kick = 1;
+      if (input.mode !== "sleep" && input.mode !== "off") this.kick = 1;
       // A sound that fails (no Web Audio, a partial implementation) never stops the animation.
       try { this.options.onMode?.(from, input.mode); } catch { /* Silent. */ }
     }
@@ -198,8 +202,8 @@ export class ParticleEngine {
     const ta = this.ta;
 
     // The real level, only where the prototype simulated one: listening and speaking.
-    const heard = this.mode === "listen" || this.mode === "speak" ? Math.max(0, Math.min(1, input.level())) : 0;
-    const raw = this.mode === "speak" ? speechLevel(heard) : heard;
+    const heard = this.mode === "listen" || this.mode === "speak" || this.mode === "sleep" ? Math.max(0, Math.min(1, input.level())) : 0;
+    const raw = this.mode === "speak" ? speechLevel(heard) : this.mode === "sleep" ? heard * 0.3 : heard;
     this.level += (raw * tc.amp - this.level) * (1 - Math.exp(-dt * 14));
     const lev = this.level;
 
