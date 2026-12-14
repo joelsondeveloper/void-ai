@@ -52,7 +52,7 @@ export function particleTests(test, open, assert, captures) {
     { sessionId: "one", turns, active, notices: [], executions: [], ...extra });
   const turn = (id, request, response, extra = {}) => ({ id, request, response, failure: null, executionId: null, model: null, ...extra });
 
-  test("particle core · every state follows the real state: sleeping, thinking, researching, speaking (real voice level), listening, no connection", { timeout: 45_000 }, async (t) => {
+  test("particle core · every state follows the voice state: off, thinking, researching, speaking (real voice level), back off, no connection", { timeout: 45_000 }, async (t) => {
     let turnId = "";
     const page = await open(t, { width: 1280, height: 800 }, async (page) => {
       await sessions(page);
@@ -64,12 +64,13 @@ export function particleTests(test, open, assert, captures) {
     });
     page.setDefaultTimeout(8_000);
     await push(page, []);
-    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "sleep");
-    await page.getByText("fale “VOID” · ou aperte espaço para escrever").waitFor();
-    assert.equal(await page.locator(".focus-shell [role=status]").first().textContent(), "Dormindo");
+    // No microphone permission yet: the voice state is desligado, a dim core that is not the sleeping dust.
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "off");
+    await page.getByText("microfone desligado · ou aperte espaço para escrever").waitFor();
+    assert.equal(await page.locator(".focus-shell [role=status]").first().textContent(), "Microfone desligado");
     // No history, notices or chips in Focus.
     assert.equal(await page.locator(".focus-shell .turn, .focus-shell .notice, .focus-shell .sources-chip").count(), 0);
-    await capture(page, "sleep");
+    await capture(page, "off");
 
     // Sent from the text bar, as a user would: the voice now expects this reply.
     await page.keyboard.type("quanto é 15% de 80?");
@@ -93,10 +94,10 @@ export function particleTests(test, open, assert, captures) {
     await capture(page, "speak");
     assert.deepEqual(await page.evaluate(() => window.speechMock.spoken), ["12."]);
 
-    // Done speaking: the core stays awake (listening) with the answer on screen.
+    // Done speaking: typed with the microphone off, so back to desligado (never the ring), the answer still on screen.
     await page.evaluate(() => window.endSpeech());
-    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "listen");
-    await capture(page, "listen");
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "off");
+    await page.locator(".focus-caption").getByText("12.", { exact: true }).waitFor();
 
     // The event stream drops: no connection.
     await page.evaluate(() => window.breakStream());
@@ -141,7 +142,7 @@ export function particleTests(test, open, assert, captures) {
     assert.ok(orb && orb.x > 1100 && orb.y > 650, "docked in the bottom-right corner: " + JSON.stringify(orb));
     // The Workspace keeps the conversation as before, and the orb keeps showing the state.
     await page.getByText("Presente. Diga.", { exact: true }).waitFor();
-    assert.match(await page.getByRole("button", { name: /^VOID · .+\. Voltar ao modo foco$/ }).getAttribute("aria-label"), /Ouvindo|Dormindo/);
+    assert.match(await page.getByRole("button", { name: /^VOID · .+\. Voltar ao modo foco$/ }).getAttribute("aria-label"), /Ouvindo|Dormindo|Microfone desligado/);
     await capture(page, "workspace");
     await page.getByRole("button", { name: /Voltar ao modo foco/ }).click();
     await page.locator(".focus-shell").waitFor();
@@ -164,7 +165,7 @@ export function particleTests(test, open, assert, captures) {
     await page.keyboard.press("Space");
     await bar.waitFor();
     assert.equal(await bar.evaluate((element) => element === document.activeElement), true, "the bar takes the focus");
-    assert.equal(await core(page).getAttribute("data-mode"), "listen", "the core wakes while the bar is open");
+    assert.equal(await core(page).getAttribute("data-mode"), "off", "the bar is not the voice: the core keeps the voice state");
     await capture(page, "text-bar");
     await page.keyboard.press("Escape");
     await bar.waitFor({ state: "detached" });

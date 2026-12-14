@@ -5,6 +5,7 @@ import { audioContextClass, audioEngine } from "./audio-engine.ts";
 import { MicSession, requestMicrophone } from "./mic-session.ts";
 import { RecognizerTurn, type TurnOutcome } from "./recognizer-turn.ts";
 import { voiceTrace } from "./voice-recorder.ts";
+import { awakeLeft, noticeText, VoiceMachine, type VoiceEvent, type VoiceState } from "../../src/web/voice-state.ts";
 import {
   applyCorrections, bargeVerdict, defaultListening, finalWaitMs, matchWake, NoiseGate, pauseFor, utteranceShape, biasPhrases, wakeBoost,
   type ListeningConfig,
@@ -100,6 +101,10 @@ export type InputState = {
    * speaks the window is held, and this is the whole window.
    */
   awakeMs: number;
+  /** The voice state machine (src/web/voice-state.ts): the only source of the core's animation and the status text. */
+  voice: VoiceState;
+  /** A discreet notice from the machine ("Dormindo — diga “void”…", "Toque para falar"), or empty. */
+  notice: string;
 };
 type PolicyDocument = Document & {
   permissionsPolicy?: { allowsFeature(feature: string): boolean; features?(): string[] };
@@ -184,7 +189,7 @@ export class VoiceInput {
   private state: InputState = {
     status: "checking", packError: "", phase: "off", mode: null, engine: null, browserSupported: false,
     captureIssue: "", permission: "unknown", error: "", code: "", partial: "", heard: "", failure: "", suggestBrowser: false,
-    awakeMs: 0,
+    awakeMs: 0, voice: "desligado", notice: "",
   };
   private settings: InputSettings = { pauseMs: 2_000, idleMs: 300_000 };
   private listening: ListeningConfig = defaultListening();
@@ -198,13 +203,13 @@ export class VoiceInput {
   private hints = "";
   private generation = 0;
   private disposed = false;
-  /** The end of the awake window (performance.now() time), 0 asleep. Only wake() and sleep() change it. */
-  private awakeUntil = 0;
+  /** The voice state machine owns the awake window; this class feeds it events and follows it. */
+  private readonly machine = new VoiceMachine((step) => this.trace("estado", { de: step.from, para: step.to, motivo: step.why }));
+  /** The end of the awake window (performance.now() time), 0 asleep. */
+  private get awakeUntil() { return this.machine.snapshot.awakeUntil; }
   private awakeTimer: ReturnType<typeof setInterval> | undefined;
   /** The microphone was paused (stopActive) while awake: when, and whether the tab was hidden. */
   private suspended: { at: number; hidden: boolean } | undefined;
-  /** ui.voiceSleep arrived: end the awake window once the turn is over and the farewell has been spoken. */
-  private sleepPending = false;
   private processing = false;
   private playback = false;
   private audible = false;
@@ -299,22 +304,35 @@ export class VoiceInput {
 
   /** Opens or renews the awake window until `until`: everything said is sent, without the wake word. */
   private wake(until: number, reason: string) {
-    this.awakeUntil = until;
     this.suspended = undefined;
     this.debug("acordado: sim, " + clock(until - performance.now()) + " (" + reason + ")");
+    this.dispatch({ type: "acordar", by: reason, until });
+  }
+
+  /**
+   * Every change of the voice state goes through here: the machine decides, this follows. Leaving acordado for
+   * dormindo (or desligado on a phone) stops sending, and on a phone closes the microphone.
+   */
+  private dispatch(event: VoiceEvent) {
+    const wasAwake = this.machine.snapshot.awakeUntil > 0;
+    const step = this.machine.dispatch(event);
+    const notice = step.next.notice ? noticeText[step.next.notice] : "";
+    if (step.to !== this.state.voice || notice !== this.state.notice) this.set({ voice: step.to, notice });
+    if (wasAwake && !step.next.awakeUntil && event.type !== "desligar" && event.type !== "pausar") {
+      this.debug("acordado: não (" + step.why + ")");
+      this.suspended = undefined;
+      // On a phone nothing listens for the name: asleep is the microphone off, and the next touch wakes VOID.
+      if (this.turns) this.halt("", step.why);
+      if (this.state.mode === "hands-free" && this.state.phase === "listening") this.set({ phase: "wake" });
+    }
     this.syncAwake();
+    return step;
   }
 
   /** Ends the awake window: VOID waits for its name again. */
   private sleep(reason: string) {
-    if (this.awakeUntil) this.debug("acordado: não (" + reason + ")");
-    this.awakeUntil = 0;
     this.suspended = undefined;
-    this.sleepPending = false;
-    // On a phone nothing listens for the name: asleep is the microphone off, and the next touch wakes VOID.
-    if (this.turns) this.halt("", reason);
-    if (this.state.mode === "hands-free" && this.state.phase === "listening") this.set({ phase: "wake" });
-    this.syncAwake();
+    this.dispatch({ type: "dormir", by: reason });
   }
 
   /**
@@ -323,18 +341,24 @@ export class VoiceInput {
    */
   sleepAfterReply() {
     if (!this.awakeUntil) return;
-    this.sleepPending = true;
-    this.settleSleep();
+    this.dispatch({ type: "dormir", by: "pode dormir" });
   }
 
-  private settleSleep() {
-    if (this.sleepPending && !this.processing && !this.playback) this.sleep("ui.voiceSleep");
+  /**
+   * VOID is working on a turn (typed or spoken): the machine's pensando. Separate from setProcessing, which only
+   * keeps the microphone closed while anything is busy (booting, reconnecting).
+   */
+  setWorking(working: boolean) {
+    if (working === this.machine.snapshot.processing) return;
+    this.dispatch({ type: "processando", on: working, at: performance.now(), idleMs: this.windowMs });
   }
+
+  /** The awake window for the mode: a click-to-talk (manual) waits 12 seconds for the first word. */
+  private get windowMs() { return this.state.mode === "manual" ? 12_000 : this.settings.idleMs; }
 
   /** The countdown the interface shows, to the second. Held (the whole window) while VOID works or speaks. */
   private syncAwake() {
-    const held = this.processing || this.playback;
-    const left = !this.awakeUntil ? 0 : held ? this.settings.idleMs : Math.max(0, this.awakeUntil - performance.now());
+    const left = awakeLeft(this.machine.snapshot, performance.now(), this.settings.idleMs);
     const awakeMs = Math.ceil(left / 1000) * 1000;
     if (awakeMs !== this.state.awakeMs) this.set({ awakeMs });
     if (this.awakeUntil && !this.awakeTimer && !this.disposed) this.awakeTimer = setInterval(() => {
@@ -395,7 +419,7 @@ export class VoiceInput {
     if (this.touchTurns) {
       // Only an awake conversation goes on by itself (back from Settings or another app). Asleep, it takes a touch.
       this.forgetLongPause();
-      if (this.awakeUntil > performance.now()) this.startTurns("hands-free");
+      if (this.awakeUntil > performance.now()) this.startTurns("hands-free", "automatico");
       else this.sleep("expirou");
       return;
     }
@@ -406,22 +430,26 @@ export class VoiceInput {
     // On a phone, audio cannot be unlocked after a reload without a touch: ask for it instead of failing in silence.
     const activation = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
     if (permission === "granted" && touchDevice() && activation && !activation.hasBeenActive) this.stop(permissionGesture, "toque necessário");
-    else if (permission === "granted") this.start("hands-free");
+    else if (permission === "granted") this.start("hands-free", "automatico");
     else this.stop(permission === "denied" ? micDenied : permissionGesture, "permissão automática");
   }
 
-  start(mode: NonNullable<InputState["mode"]>) {
+  /**
+   * Opens the microphone. `by`: a click (→ acordado: the click is the wake word) or by itself with the permission
+   * already granted (→ dormindo, listening for "void"; on a phone nothing opens by itself unless the window is open).
+   */
+  start(mode: NonNullable<InputState["mode"]>, by: "clique" | "automatico" = "clique") {
     const engine = this.engine;
-    this.trace("toque", { modo: mode, motor: engine ?? "nenhum", recusado: this.refusal() || undefined });
+    if (by === "clique") this.trace("toque", { modo: mode, motor: engine ?? "nenhum", recusado: this.refusal() || undefined });
     if (!this.canStart()) return;
     if (!engine && mode === "manual") return;
     this.forgetLongPause();
     if (this.touchTurns) {
-      // The touch is the wake word.
-      this.wake(performance.now() + this.settings.idleMs, "toque");
-      this.startTurns(mode);
+      this.startTurns(mode, by);
       return;
     }
+    this.set({ mode });
+    this.dispatch({ type: "ligar", by, at: performance.now(), idleMs: this.windowMs, touch: false });
     this.trace("sessao.inicio", { modo: mode, motor: engine ?? "nenhum", acordado: !!this.awakeUntil });
     try {
       if (engine) {
@@ -445,8 +473,19 @@ export class VoiceInput {
 
   // ---------- the touch profile: one recognizer session per turn ----------
 
-  private startTurns(mode: NonNullable<InputState["mode"]>) {
+  /** The microphone button while the microphone is already open and asleep: the click wakes VOID. */
+  wakeByClick() {
+    this.trace("toque", { modo: this.state.mode ?? "nenhum", acordar: true });
+    if (!this.state.mode || this.awakeUntil) return;
+    this.wake(performance.now() + this.windowMs, "clique no microfone");
+    if (this.state.phase === "wake") this.set({ phase: "listening" });
+  }
+
+  private startTurns(mode: NonNullable<InputState["mode"]>, by: "clique" | "automatico") {
     this.suspended = undefined;
+    this.set({ mode });
+    this.dispatch({ type: "ligar", by, at: performance.now(), idleMs: this.windowMs, touch: true });
+    if (!this.awakeUntil) { this.set({ mode: null }); return; }
     this.trace("sessao.inicio", { modo: mode, motor: "navegador", perfil: "toque", acordado: !!this.awakeUntil });
     this.turns = true;
     this.muteTurns = 0;
@@ -502,9 +541,9 @@ export class VoiceInput {
     if (key && !(this.previous?.text === key && now - this.previous.at < 2_000)) {
       this.previous = { text: key, at: now };
       const manual = this.state.mode === "manual";
+      this.dispatch({ type: "frase", wake: true, at: now, idleMs: this.windowMs });
       if (manual) this.stop();
       else {
-        this.wake(now + this.settings.idleMs, "mensagem enviada");
         this.set({ phase: "transcribing" });
         this.nextTurn(refusedTurnMs);
       }
@@ -526,13 +565,13 @@ export class VoiceInput {
 
   /** The awake window ran out between sentences: the microphone goes off until the next touch. */
   private expireTurns() {
-    if (this.turns && this.awakeUntil && !this.processing && !this.playback && !this.turn?.speaking && performance.now() >= this.awakeUntil) this.sleep("expirou");
+    if (this.turns && this.awakeUntil) this.dispatch({ type: "tick", at: performance.now(), talking: !!this.turn?.speaking });
   }
 
   /** Touch profile, before the voice is stopped by a touch: the person goes on talking, even over a farewell. */
   interrupt() {
     this.trace("toque.interrompeu");
-    if (this.turns) this.sleepPending = false;
+    if (this.turns && this.awakeUntil) this.wake(performance.now() + this.settings.idleMs, "barge-in");
   }
 
   // ---------- the rest is shared or belongs to the open capture ----------
@@ -540,10 +579,6 @@ export class VoiceInput {
   setProcessing(processing: boolean) {
     if (processing === this.processing) return;
     this.processing = processing;
-    if (!processing && this.awakeUntil && this.state.mode === "hands-free" && !this.sleepPending) {
-      this.wake(performance.now() + this.settings.idleMs, "fim do processamento");
-    } else this.syncAwake();
-    this.settleSleep();
     this.reconcile();
   }
 
@@ -556,12 +591,11 @@ export class VoiceInput {
       this.sentAt = 0;
     }
     this.audible = playback && audible;
+    if (playback !== this.machine.snapshot.playback) {
+      this.dispatch({ type: "falando", on: playback, at: performance.now(), idleMs: this.settings.idleMs });
+    }
     if (playback === this.playback) return;
     this.playback = playback;
-    if (!playback && this.awakeUntil && this.state.mode === "hands-free" && !this.sleepPending) {
-      this.wake(performance.now() + this.settings.idleMs, "fim da fala do VOID");
-    } else this.syncAwake();
-    this.settleSleep();
     this.reconcile(playback ? 0 : 350);
   }
 
@@ -624,18 +658,21 @@ export class VoiceInput {
   /** Turns the microphone off and ends the awake window: the user's choice, or an error it cannot recover from. */
   stop(error = "", code = "") {
     this.halt(error, code);
-    this.sleep(error ? "erro · " + (code || error) : "microfone desligado");
+    this.suspended = undefined;
+    this.dispatch({ type: "desligar", by: error ? "erro · " + (code || error) : "microfone desligado" });
   }
 
   /** Turns the microphone off without ending the awake window. */
   private halt(error = "", code = "") {
-    if (this.state.mode) this.trace("sessao.fim", { codigo: code || undefined, erro: error || undefined });
+    const open = !!this.state.mode;
+    if (open) this.trace("sessao.fim", { codigo: code || undefined, erro: error || undefined });
     clearTimeout(this.resumeTimer);
     this.release();
     this.audio = undefined;
     this.previous = undefined;
     this.turns = false;
     this.set({ phase: "off", mode: null, engine: null, error, code, partial: "" });
+    if (open) this.dispatch({ type: "pausar" });
   }
 
   /** When the last spoken message was sent, for the time to the first sound. */
@@ -754,7 +791,6 @@ export class VoiceInput {
         this.stop("O navegador não conseguiu preparar o áudio. Clique para retomar.", "Web Audio · contexto suspenso");
         return;
       }
-      if (this.state.mode === "manual") this.wake(performance.now() + 12_000, "clique para falar");
       capture.openedAt = performance.now();
       capture.timer = setInterval(() => this.sample(capture), frameMs);
       if (this.playback) this.monitor(capture);
@@ -809,8 +845,8 @@ export class VoiceInput {
     this.playback = this.audible = false;
     clearTimeout(this.resumeTimer);
     // Talking over a reply is talking to VOID: no wake word needed for what follows, even over a farewell.
-    this.sleepPending = false;
     this.wake(now + this.settings.idleMs, "barge-in");
+    this.dispatch({ type: "falando", on: false, at: now, idleMs: this.settings.idleMs });
     capture.startedAt ||= now;
     capture.lastSound = now;
     capture.heardSound = true;
@@ -1005,7 +1041,7 @@ export class VoiceInput {
       const awake = this.awakeUntil;
       this.halt("", code);
       if (!mode || !awake) { this.stop(message, code); return; }
-      this.startTurns(mode);
+      this.startTurns(mode, "automatico");
       return;
     }
     if (local && this.browserFallback) {
@@ -1061,9 +1097,8 @@ export class VoiceInput {
       this.endUtterance(capture);
     } else if (!capture.startedAt && this.awakeUntil && now >= this.awakeUntil) {
       if (this.state.mode === "hands-free") {
-        this.sleep("expirou");
-        capture.text = [];
-        this.set({ phase: "wake" });
+        this.dispatch({ type: "tick", at: now });
+        if (!this.awakeUntil) { capture.text = []; this.set({ phase: "wake" }); }
       } else this.stop("Nenhuma fala detectada. Clique para falar e tente novamente.");
     }
   }
@@ -1100,7 +1135,7 @@ export class VoiceInput {
     this.noteMisses(capture, !!key || capture.transcribed);
     if (this.awakeUntil && key && !duplicate) {
       this.previous = { text: key, at: now };
-      this.wake(now + this.settings.idleMs, "mensagem enviada");
+      this.dispatch({ type: "frase", wake: true, at: now, idleMs: this.windowMs });
       if (this.state.mode === "manual") this.stop();
       this.set({ partial: "" });
       this.sentAt = now;
@@ -1110,6 +1145,9 @@ export class VoiceInput {
     } else if (this.state.mode === "manual") {
       this.stop("Nenhuma fala reconhecida. Clique para falar e tente novamente.");
       return;
+    } else if (key && !this.awakeUntil && !capture.barge) {
+      // Asleep and no "void": nothing is sent, and the person is told so. Never a silent drop.
+      this.dispatch({ type: "frase", wake: false, at: now, idleMs: this.windowMs });
     }
     this.reset(capture);
     if (this.state.partial) this.set({ partial: "" });

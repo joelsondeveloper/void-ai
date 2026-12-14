@@ -6,13 +6,24 @@ import { RecognitionMock, sleep, until, voiceInputHarness } from "./support/voic
 // After "void", VOID stays awake for the whole idle window (5 minutes by default) and sends everything said, without
 // the wake word again. Only an explicit stop, a long hidden tab or an unrecoverable error ends it early.
 
+/** VOID works on a turn: the console closes the microphone (setProcessing) and the machine thinks (setWorking). */
+function work(h: ReturnType<typeof voiceInputHarness>, on: boolean) {
+  h.input.setProcessing(on);
+  h.input.setWorking(on);
+}
+
 async function awake(h: ReturnType<typeof voiceInputHarness>) {
   await setImmediate();
   await h.input.startAutomatically();
   await until(() => h.state().phase === "wake", "the wake phase");
+  assert.equal(h.state().voice, "dormindo");
   assert.equal(await h.say("abre o uso"), false, "asleep: nothing is sent without the wake word");
+  assert.equal(h.state().voice, "dormindo");
+  assert.equal(h.state().notice, "Dormindo — diga “void” ou clique no microfone", "never a silent drop");
   await h.say("void");
   assert.equal(h.state().phase, "listening");
+  assert.equal(h.state().voice, "acordado");
+  assert.equal(h.state().notice, "");
 }
 
 test("awake across recognizer restarts, a refused start, the switch to the browser engine and a network drop", async (t) => {
@@ -42,20 +53,20 @@ test("awake across recognizer restarts, a refused start, the switch to the brows
   assert.equal(await h.say("quarta mensagem"), true, "still awake after a network error");
   assert.deepEqual(h.sent, ["primeira mensagem", "segunda mensagem", "terceira mensagem", "quarta mensagem"]);
   assert.ok(debug.some((line) => /\[voz\] acordado: sim, 5:00 \(wake\)/.test(line)), debug.join("\n"));
-  assert.ok(debug.some((line) => /acordado: sim, 5:00 \(mensagem enviada\)/.test(line)), "each message renews the window");
+  assert.ok(debug.some((line) => /estado de=acordado para=acordado motivo="frase acordado"/.test(line)), "each message renews the window");
   assert.ok(!debug.some((line) => /acordado: não/.test(line)), "never asleep: " + debug.filter((line) => /acordado/.test(line)).join(" | "));
 });
 
 test("processing, VOID's voice and a barge-in that restores keep the window; it is held, not counted, meanwhile", async (t) => {
   const h = voiceInputHarness(t);
   await awake(h);
-  h.input.setProcessing(true);
+  work(h, true);
   // Longer than a second, so a countdown that kept running would show 4:58 or less.
   await sleep(2_100);
   assert.equal(h.state().phase, "paused");
   assert.equal(h.state().awakeMs, 300_000, "held while VOID works");
   h.input.setPlayback(true, true);
-  h.input.setProcessing(false);
+  work(h, false);
   await until(() => h.state().phase === "barge", "the microphone reopened over the voice");
   assert.equal(h.state().awakeMs, 300_000, "held while VOID speaks");
   h.setLevel(0.1);
@@ -106,7 +117,7 @@ test("when the window ends VOID says so, goes back to waiting for its name, and 
   assert.equal(h.state().phase, "listening", "a message renews the window");
   await until(() => h.state().phase === "wake", "the end of the window", 3_000);
   assert.equal(h.state().awakeMs, 0);
-  assert.ok(debug.some((line) => /acordado: não \(expirou\)/.test(line)), debug.join("\n"));
+  assert.ok(debug.some((line) => /acordado: não \(fim da janela\)/.test(line)), debug.join("\n"));
   assert.equal(await h.say("fora da janela"), false);
   assert.deepEqual(h.sent, ["dentro da janela"]);
 });
@@ -117,26 +128,26 @@ test("ui.voiceSleep: after the farewell is spoken VOID goes back to its name, wi
   const debug: string[] = [];
   const h = voiceInputHarness(t, { debug });
   await awake(h);
-  h.input.setProcessing(true);
+  work(h, true);
   h.input.sleepAfterReply();
   assert.ok(h.state().awakeMs > 0, "still awake while the turn ends");
   h.input.setPlayback(true, true);
-  h.input.setProcessing(false);
+  work(h, false);
   await until(() => h.state().phase === "barge", "the farewell playing");
   assert.ok(h.state().awakeMs > 0, "still awake during the farewell");
   h.input.setPlayback(false);
   await until(() => h.state().phase === "wake" && RecognitionMock.current !== null, "waiting for the name again");
   assert.equal(h.state().mode, "hands-free", "the microphone stays on");
   assert.equal(h.state().awakeMs, 0);
-  assert.ok(debug.some((line) => /acordado: não \(ui\.voiceSleep\)/.test(line)), debug.join("\n"));
+  assert.ok(debug.some((line) => /acordado: não \(pode dormir\)/.test(line)), debug.join("\n"));
   assert.equal(await h.say("ainda está aí?"), false, "nothing is sent without the wake word");
   await h.say("void");
   assert.equal(await h.say("voltei"), true, "the wake word still works");
 
   // With the voice off there is no playback: listening ends when the turn ends.
-  h.input.setProcessing(true);
+  work(h, true);
   h.input.sleepAfterReply();
-  h.input.setProcessing(false);
+  work(h, false);
   await until(() => h.state().phase === "wake", "asleep without a voice");
   assert.deepEqual(h.sent, ["voltei"]);
 });

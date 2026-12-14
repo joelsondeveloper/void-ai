@@ -312,6 +312,8 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
 .focus-talk { pointer-events: auto; min-height: 48px; padding: 0 22px; border: 1px solid #ffffff70; border-radius: 999px; background: #0a0a0ad1; color: #fff; font-size: 16px; }
 .focus-talk:disabled { opacity: .45; }
 .focus-talk:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.focus-talk-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center; pointer-events: auto; }
+.focus-notice { color: #d6d6d6; }
 .focus-bar { position: absolute; left: 50%; top: min(calc(40dvh + 34vmin + 76px), calc(100dvh - 72px)); transform: translateX(-50%);
   width: min(640px, calc(100% - 32px));
   display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 20px; border-radius: 999px; border: 1px solid #ffffff4d;

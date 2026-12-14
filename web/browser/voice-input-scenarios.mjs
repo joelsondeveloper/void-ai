@@ -117,11 +117,8 @@ export function voiceInputTests(test, open, assert, command) {
     await finishAudio();
     assert.deepEqual(sent.map(({ message, source }) => [message, source]), [["Olá pelo microfone", "voice"]]);
 
+    // A click on the microphone is the wake word: acordado at once (docs/voice.md, máquina de estados).
     await mic.getByRole("button", { name: "Permitir microfone" }).click();
-    await mic.getByText(/diga “VOID”/).waitFor();
-    await talk("isso é conversa de fundo");
-    assert.equal(sent.length, 1);
-    await talk("VOID");
     await mic.getByText("Escutando · fale agora").waitFor();
     // Awake: the countdown of the window, at least 5 minutes even with a shorter value saved.
     await mic.locator(".voice-awake").getByText("Ouvindo · 5:00").waitFor();
@@ -141,6 +138,10 @@ export function voiceInputTests(test, open, assert, command) {
     await page.clock.fastForward(241_000);
     await mic.getByText(/diga “VOID”/).waitFor();
     assert.equal(await mic.locator(".voice-awake").count(), 0, "asleep: no countdown");
+    // Asleep, a phrase without the name is not sent, and VOID says why.
+    await talk("isso é conversa de fundo");
+    await mic.getByText("Dormindo — diga “void” ou clique no microfone").waitFor();
+    assert.equal(sent.length, 2);
     await talk("VOID, diga olá");
     await mic.getByText("diga olá", { exact: true }).waitFor();
     const requestsBeforeResume = await page.evaluate(() => window.inputMock.requests);
@@ -153,7 +154,7 @@ export function voiceInputTests(test, open, assert, command) {
     await page.getByRole("dialog", { name: "Configurações" }).getByText(/Clique para retomar a escuta/).waitFor();
     await page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true }).click();
     await mic.getByRole("button", { name: "Retomar escuta" }).click();
-    await mic.getByText(/diga “VOID”/).waitFor();
+    await mic.getByText("Escutando · fale agora").waitFor();
     await page.evaluate(() => {
       Object.defineProperty(document, "hidden", { configurable: true, value: true });
       document.dispatchEvent(new Event("visibilitychange"));
@@ -164,12 +165,70 @@ export function voiceInputTests(test, open, assert, command) {
       Object.defineProperty(document, "hidden", { configurable: true, value: false });
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await mic.getByText(/Escuta local · diga/).waitFor();
+    // A short hide keeps the window: back awake on the same conversation.
+    await mic.getByText("Escutando · fale agora").waitFor();
     assert.equal(await live(), 1);
     await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
     await mic.getByText("Microfone desligado", { exact: true }).waitFor();
     assert.equal(await live(), 0);
     assert.deepEqual(sent.map(({ message }) => message), ["Olá pelo microfone", "Pode continuar", "diga olá"]);
+  });
+
+  test("voice state · opens asleep (dust), a phrase without “void” shows the notice, a click wakes into the ring", { timeout: 30_000 }, async (t) => {
+    const sent = [];
+    const page = await open(t, { width: 1280, height: 800 }, async (page) => {
+      page.on("request", (request) => {
+        if (request.method() === "POST" && request.url().endsWith("/messages") && request.postDataJSON().source === "voice") sent.push(request.postDataJSON().message);
+      });
+      // The permission was granted on an earlier visit: the microphone opens by itself, so VOID starts asleep.
+      await page.addInitScript(() => {
+        sessionStorage.setItem("mic-test-permission", "granted");
+        localStorage.setItem("void:voice-hands-free-mic", "granted");
+        localStorage.setItem("void:voice-pause", "0.5");
+        // A system voice that says each sentence at once.
+        const engine = new EventTarget();
+        engine.getVoices = () => [{ name: "Daniel", lang: "pt-BR", voiceURI: "daniel", localService: true }];
+        engine.speak = (utterance) => { utterance.onstart?.(); setTimeout(() => utterance.onend?.(), 50); };
+        engine.cancel = () => {};
+        Object.defineProperty(window, "speechSynthesis", { configurable: true, value: engine });
+        window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+      });
+      await page.addInitScript(mockInput);
+    });
+    const core = page.locator(".void-core");
+    const voice = page.locator(".voice-indicator");
+    const talk = async (text) => {
+      await page.evaluate((text) => Object.assign(window.inputMock, { pending: text, level: 0.1 }), text);
+      await page.waitForTimeout(200);
+      await page.evaluate(() => { window.inputMock.level = 0; });
+    };
+
+    page.setDefaultTimeout(8_000);
+    await page.waitForFunction(() => window.inputMock.live === 1 && !!window.inputMock.recognition);
+    assert.equal(await core.getAttribute("data-mode"), "sleep", "the microphone open is not the ring: asleep is dust");
+    await voice.getByText("Escuta local · diga “VOID”").waitFor();
+
+    await talk("o lava");
+    await voice.getByText("Dormindo — diga “void” ou clique no microfone").waitFor();
+    assert.equal(await core.getAttribute("data-mode"), "sleep", "still asleep");
+    assert.deepEqual(sent, [], "nothing is sent without “void”");
+
+    const before = await page.evaluate(() => window.inputMock.requests);
+    await page.getByRole("region", { name: "Conversa" }).getByRole("button", { name: "Clique para falar" }).click();
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "listen");
+    await voice.getByText("Escutando · fale agora").waitFor();
+    assert.equal(await voice.getByText("Dormindo — diga “void” ou clique no microfone").count(), 0, "the notice goes away awake");
+    assert.equal(await page.evaluate(() => window.inputMock.requests), before, "the same open microphone: the click only wakes");
+
+    await talk("que horas são");
+    for (let i = 0; i < 100 && !sent.length; i++) await page.waitForTimeout(50);
+    assert.deepEqual(sent, ["que horas são"], "awake, sent without “void”");
+    // The reply is thought and spoken, and VOID comes back awake (the ring), not asleep.
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "listen" && !document.querySelector('.singularity[data-voice="speaking"]'));
+    // Only the user turns the microphone off: desligado is its own dim core.
+    await page.getByRole("region", { name: "Conversa" }).getByRole("button", { name: "Desligar microfone" }).first().click();
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "off");
+    assert.equal(await page.evaluate(() => window.inputMock.live), 0);
   });
 
   test("microphone · checks and installs the local pack before asking for microphone access", { timeout: 15_000 }, async (t) => {
@@ -217,7 +276,9 @@ export function voiceInputTests(test, open, assert, command) {
     const settings = page.getByRole("dialog", { name: "Configurações" });
     const openSettings = () => command(page, "abra configurações");
     const voice = page.locator(".voice-indicator");
+    // Opened by itself (granted earlier): dormindo. Opened by a click: acordado.
     const wake = voice.getByText(/Escuta local · diga/);
+    const awake = voice.getByText("Escutando · fale agora");
     const live = () => page.evaluate(() => window.inputMock.live);
     const requests = () => page.evaluate(() => window.inputMock.requests);
 
@@ -242,7 +303,7 @@ export function voiceInputTests(test, open, assert, command) {
     assert.equal(await page.evaluate(() => localStorage.getItem("void:voice-hands-free-mic")), null);
     await page.evaluate(() => { window.inputMock.captureError = ""; });
     await resume.click();
-    await wake.waitFor();
+    await awake.waitFor();
     assert.equal(await live(), 1);
     assert.equal(await page.evaluate(() => localStorage.getItem("void:voice-hands-free-mic")), "granted");
     assert.equal(await setup.count() + await resume.count(), 0);
@@ -265,14 +326,14 @@ export function voiceInputTests(test, open, assert, command) {
     assert.equal(await live(), 0);
     await page.evaluate(() => { sessionStorage.removeItem("mic-test-audio-error"); window.inputMock.audioError = false; });
     await resume.click();
-    await wake.waitFor();
+    await awake.waitFor();
     await page.evaluate(() => sessionStorage.setItem("mic-test-permission", "prompt"));
     await page.reload();
     await page.getByRole("button", { name: "Abrir comando de texto e voz" }).click();
     await resume.waitFor();
     assert.equal(await requests(), 0);
     await resume.click();
-    await wake.waitFor();
+    await awake.waitFor();
     await page.evaluate(() => sessionStorage.setItem("mic-test-permission", "denied"));
     await page.reload();
     await page.getByRole("button", { name: "Abrir comando de texto e voz" }).click();
@@ -298,7 +359,8 @@ export function voiceInputTests(test, open, assert, command) {
       await page.addInitScript(mockInput);
     });
     const setup = page.getByRole("button", { name: "Permitir microfone" });
-    const wake = page.getByText(/Escuta local · diga/);
+    // A click on the microphone wakes VOID: acordado.
+    const wake = page.getByText("Escutando · fale agora");
     const settings = page.getByRole("button", { name: "Configurações", exact: true });
     const focus = page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true });
     await page.evaluate(() => { window.inputMock.deferred = true; });
@@ -391,7 +453,7 @@ export function voiceInputTests(test, open, assert, command) {
     await page.getByRole("checkbox", { name: /Usar o serviço do navegador/ }).check();
     await page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true }).click();
     await page.getByRole("button", { name: "Retomar escuta" }).click();
-    await page.getByText(/Serviço do navegador · diga/).waitFor();
+    await page.getByText(/Escutando · fale agora · Serviço do navegador/).waitFor();
     assert.equal(await page.evaluate(() => window.inputMock.starts), 3);
   });
 
@@ -401,7 +463,7 @@ export function voiceInputTests(test, open, assert, command) {
       await page.addInitScript(mockInput);
     });
     await page.getByRole("button", { name: "Permitir microfone" }).click();
-    await page.getByText(/Serviço do navegador · diga/).waitFor();
+    await page.getByText(/Escutando · fale agora · Serviço do navegador/).waitFor();
     assert.deepEqual(await page.evaluate(() => [window.inputMock.requests, window.inputMock.starts, window.inputMock.live]), [1, 1, 1]);
     await page.getByText(/O áudio é reconhecido pelo serviço do navegador/).waitFor();
     // The diagnostics screen says what the browser is, what the page allows and which engine runs.
@@ -417,7 +479,8 @@ export function voiceInputTests(test, open, assert, command) {
     assert.equal(await page.getByRole("checkbox", { name: /Usar o serviço do navegador/ }).isChecked(), true);
     await page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true }).click();
     // Opting out stops the browser engine and is remembered.
-    await page.getByText(/Serviço do navegador · diga/).waitFor({ timeout: 4_000 }).catch(async () => {
+    // Settings paused the microphone for a moment: the awake window survives it.
+    await page.getByText(/Escutando · fale agora · Serviço do navegador/).waitFor({ timeout: 4_000 }).catch(async () => {
       throw new Error("mic did not resume: " + await page.locator(".voice-indicator").innerText());
     });
     await page.getByRole("button", { name: "Desligar", exact: true }).click();
@@ -431,13 +494,18 @@ export function voiceInputTests(test, open, assert, command) {
     const page = await open(t, { width: 390, height: 844 }, (page) => page.addInitScript(mockInput));
     await page.evaluate(() => { window.inputMock.localFailure = "service-not-allowed"; });
     await page.getByRole("button", { name: "Permitir microfone" }).click();
-    await page.getByText(/Serviço do navegador · diga/).waitFor();
+    await page.getByText(/Escutando · fale agora · Serviço do navegador/).waitFor();
     assert.equal(await page.evaluate(() => window.inputMock.live), 1);
   });
 
   test("microphone · ?debug=voz shows the events and runs the A/B test on the page, without VOID's own capture", { timeout: 60_000 }, async (t) => {
     const page = await open(t, { width: 390, height: 844 }, async (page) => {
-      await page.addInitScript(() => sessionStorage.setItem("mic-test-pack", "unavailable"));
+      // Granted on an earlier visit: the microphone opens by itself and VOID is dormindo, listening for its name.
+      await page.addInitScript(() => {
+        sessionStorage.setItem("mic-test-pack", "unavailable");
+        sessionStorage.setItem("mic-test-permission", "granted");
+        localStorage.setItem("void:voice-hands-free-mic", "granted");
+      });
       await page.addInitScript(mockInput);
     });
     const panel = page.getByRole("region", { name: "Depuração de voz" });
@@ -447,9 +515,11 @@ export function voiceInputTests(test, open, assert, command) {
     await panel.getByRole("button", { name: "Recolher" }).click();
     // A phone opens in Focus: the microphone button is in the command overlay.
     await page.getByRole("button", { name: "Abrir comando de texto e voz" }).click();
-    await page.getByRole("button", { name: "Permitir microfone" }).click();
     await page.locator(".voice-indicator").getByText(/Serviço do navegador · diga/).waitFor();
     await panel.getByRole("button", { name: "Abrir" }).click();
+    // The machine's state and its transitions, with the reason.
+    await panel.getByText("Estado da voz · DORMINDO").waitFor();
+    await panel.getByText(/desligado → dormindo · escuta aberta sozinha/).first().waitFor();
     await panel.getByText("rec.onstart", { exact: true }).waitFor();
     await panel.getByText(/getUserMedia=1 starts=1/).waitFor();
     await panel.getByText(/Perfil: Computador · mãos livres[\s\S]*3\. serviço do navegador · escolhido/).waitFor();
@@ -551,7 +621,8 @@ export function voiceInputTests(test, open, assert, command) {
     await turn(6);
     await page.getByRole("button", { name: "Encerrar escuta" }).click();
     await page.getByRole("button", { name: "Tocar para falar" }).waitFor();
-    await page.locator('.focus-shell[data-core-mode="sleep"]').waitFor();
+    // No dormindo on a phone: the microphone off is desligado, a dim core, not the sleeping dust.
+    await page.locator('.focus-shell[data-core-mode="off"]').waitFor();
     assert.equal(await page.evaluate(() => window.inputMock.requests), 0, "VOID never opens the microphone next to the recognizer");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     if (process.env.TOUCH_SHOT) await page.screenshot({ path: process.env.TOUCH_SHOT });

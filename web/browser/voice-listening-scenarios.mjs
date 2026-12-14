@@ -2,7 +2,11 @@ import { mockInput } from "./voice-input-scenarios.mjs";
 
 // Listening behavior with simulated audio: the level the analyser reads, what the recognizer delivers and when.
 // Messages and replies use the real MOCK server; only browser audio APIs are replaced.
-async function listeningPage(t, open, { system, phrases = false } = {}) {
+/**
+ * `asleep`: the permission was granted on an earlier visit, so the microphone opens by itself and VOID starts dormindo,
+ * listening for its name (a click on the microphone would wake it: docs/voice.md, máquina de estados).
+ */
+async function listeningPage(t, open, { system, phrases = false, asleep = false } = {}) {
   const sent = [];
   const logs = [];
   const page = await open(t, { width: 390, height: 844 }, async (page) => {
@@ -17,6 +21,12 @@ async function listeningPage(t, open, { system, phrases = false } = {}) {
         const response = await route.fetch();
         const json = await response.json();
         await route.fulfill({ response, json: { ...json, listening: { ...json.listening, ...system } } });
+      });
+    }
+    if (asleep) {
+      await page.addInitScript(() => {
+        sessionStorage.setItem("mic-test-permission", "granted");
+        localStorage.setItem("void:voice-hands-free-mic", "granted");
       });
     }
     await page.addInitScript(mockInput);
@@ -58,8 +68,7 @@ async function listeningPage(t, open, { system, phrases = false } = {}) {
 
 export function voiceListeningTests(test, open, assert) {
   test("listening · wake anywhere in the sentence, variants, greetings and alternatives; weak forms and other words stay silent", { timeout: 60_000 }, async (t) => {
-    const { page, mic, sent, logs, talk, finishAudio } = await listeningPage(t, open, { system: { debug: true }, phrases: true });
-    await mic.getByRole("button", { name: "Permitir microfone" }).click();
+    const { page, mic, sent, logs, talk, finishAudio } = await listeningPage(t, open, { system: { debug: true }, phrases: true, asleep: true });
     await mic.getByText(/diga “VOID”/).waitFor();
     for (const text of ["a gente quer avoid isso", "devoide", "o boi do pasto"]) await talk(text);
     assert.deepEqual(sent, [], "avoid, devoide and a weak form in the middle never wake");
@@ -96,8 +105,7 @@ export function voiceListeningTests(test, open, assert) {
   });
 
   test("listening · VOID_WAKE_MODE=start: a mention in the middle stays silent, the start still wakes", { timeout: 30_000 }, async (t) => {
-    const { mic, sent, talk } = await listeningPage(t, open, { system: { wakeMode: "start" } });
-    await mic.getByRole("button", { name: "Permitir microfone" }).click();
+    const { mic, sent, talk } = await listeningPage(t, open, { system: { wakeMode: "start" }, asleep: true });
     await mic.getByText(/diga “VOID”/).waitFor();
     for (const text of ["o void do TypeScript é estranho", "você poderia me ajudar num projeto void"]) await talk(text);
     assert.deepEqual(sent, []);
@@ -148,12 +156,11 @@ export function voiceListeningTests(test, open, assert) {
   // Barge-in in three states. Sound over the voice only lowers it (duck); words that would be sent and are not VOID's own
   // voice stop it (commit) and become the next message; anything else gives the volume back after 1.5 s (restore).
   test("listening · barge-in: noise and VOID's own echo only duck the voice; real words stop it and are sent", { timeout: 40_000 }, async (t) => {
-    const { page, mic, sent, live, talk, logs } = await listeningPage(t, open, { system: { debug: true } });
+    const { page, mic, sent, live, talk, logs } = await listeningPage(t, open, { system: { debug: true }, asleep: true });
     const speaking = page.locator('.singularity[data-voice="speaking"]');
     const loud = async (ms) => { await page.evaluate(() => { window.inputMock.level = 0.1; }); await page.clock.runFor(ms); };
     const quiet = async (ms) => { await page.evaluate(() => { window.inputMock.level = 0; }); await page.clock.runFor(ms); };
     const logged = (pattern) => logs.filter((line) => pattern.test(line)).length;
-    await mic.getByRole("button", { name: "Permitir microfone" }).click();
     await mic.getByText(/diga “VOID”/).waitFor();
     await talk("void, me conta uma história");
     await page.locator('.singularity[data-voice="speaking"]').waitFor();
@@ -202,8 +209,7 @@ export function voiceListeningTests(test, open, assert) {
   });
 
   test("listening · repeated empty local results suggest the browser engine without switching alone", { timeout: 30_000 }, async (t) => {
-    const { page, mic, talk } = await listeningPage(t, open);
-    await mic.getByRole("button", { name: "Permitir microfone" }).click();
+    const { page, mic, talk } = await listeningPage(t, open, { asleep: true });
     await mic.getByText(/diga “VOID”/).waitFor();
     await talk("void");
     await mic.getByText("Escutando · fale agora").waitFor();

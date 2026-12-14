@@ -12,7 +12,8 @@ A missão seguiu o roteiro de `docs/research/voice-any-device.md` ("Migração e
 | 1 · Modo turno no celular | #24 | Um `start()` por frase, sem `getUserMedia` junto; o toque acorda; só finais com confiança; 3 sessões mudas = aviso; half-duplex e toque para interromper |
 | 2 · Sonda | #25 | Perfil do aparelho e escada de motores com o motivo de cada degrau pulado; eventos do traço tipados |
 | 3 · Áudio compartilhado | #26 | Um só `AudioContext` por página; `MicSession` e `LevelMeter` fora do `VoiceInput` |
-| Wake word no PC | este | "Void" com reforço próprio nas dicas de frases; variantes faladas só no começo; recusas no painel |
+| Wake word no PC | #27 | "Void" com reforço próprio nas dicas de frases; variantes faladas só no começo; recusas no painel |
+| Máquina de estados | este (0.3.2) | Desligado, dormindo e acordado separados; as partículas e o status vêm só do estado; frase sem "void" dormindo mostra um aviso |
 
 ### Resultado do teste A/B no Android (12/12/2026)
 
@@ -49,6 +50,44 @@ Candidatos a avaliar (nada escolhido):
 - **Modelo próprio pequeno** (palavra-chave com TensorFlow.js ou ONNX), treinado com gravações da sua voz e exemplos sintéticos.
 
 Critérios: licença que permita o uso, download aceitável no celular, consumo de bateria com a tela ligada, falsos positivos em frases comuns ("vou lá", "o lava") e latência até soltar o microfone.
+
+## Máquina de estados da voz (`src/web/voice-state.ts`, 0.3.2)
+
+Antes a tela tinha dois visuais para três situações e os misturava: com o microfone aberto esperando "void", o núcleo mostrava o anel de escuta, as partículas reagiam e a frase sem "void" era descartada sem aviso. Agora um módulo puro (sem DOM, o tempo vem em cada evento, testado com relógio falso em `tests/voice-state.test.ts`) decide o estado. A animação das partículas e o texto de status vêm **só** dele, nunca de "microfone aberto". O `VoiceInput` alimenta a máquina com eventos e segue o que ela decide.
+
+| Estado | Microfone | Visual | Status |
+|---|---|---|---|
+| **DESLIGADO** | fechado | núcleo pequeno, apagado e quase parado (`off`), diferente do sono | "Microfone desligado" (celular: "Toque para falar") |
+| **DORMINDO** | aberto, procurando "void" (só no computador) | poeira (`sleep`), com reação bem sutil ao volume | "Escuta local · diga “VOID”" |
+| **ACORDADO** | aberto, tudo é enviado | anel (`listen`) | "Escutando · fale agora" e "Ouvindo · m:ss" |
+| **PENSANDO** | fechado | `think` / `research` | "Pensando…" |
+| **FALANDO** | fechado ou vigiando o barge-in | `speak` | "Falando" |
+
+| De | Evento | Para | Observação |
+|---|---|---|---|
+| DESLIGADO | clique no microfone | ACORDADO | o clique vale como a palavra de ativação; janela de 5 min |
+| DESLIGADO | escuta abre sozinha (permissão já concedida, computador) | DORMINDO | é como o site abre quando a permissão já foi dada |
+| DESLIGADO | mensagem digitada | PENSANDO | no fim, volta a DESLIGADO |
+| DORMINDO | frase com "void" | ACORDADO | a frase é enviada, sem a palavra |
+| DORMINDO | clique no microfone | ACORDADO | o mesmo microfone aberto; nada é reaberto |
+| DORMINDO | frase sem "void" | DORMINDO | nada é enviado e aparece o aviso "Dormindo — diga “void” ou clique no microfone"; nunca um descarte silencioso |
+| DORMINDO | mensagem digitada | PENSANDO | no fim, volta a DORMINDO: digitar não manda o som da sala |
+| ACORDADO | frase | ACORDADO → PENSANDO | enviada sem precisar de "void" (um "void" no começo sai); a janela renova |
+| PENSANDO / FALANDO | fim da resposta | ACORDADO | janela renovada; enquanto pensa ou fala, a contagem fica parada |
+| ACORDADO | fim da janela (fora do meio de uma frase) | DORMINDO | o microfone continua aberto procurando "void" |
+| qualquer | "pode dormir" (`ui_voiceSleep`) | DORMINDO | depois da despedida falada; falar por cima dela cancela |
+| qualquer | usuário desliga o microfone, ou erro irrecuperável | DESLIGADO | só o usuário desliga o microfone |
+| qualquer | aba oculta ou Configurações abertas | DESLIGADO (pausa) | a janela sobrevive a uma pausa de até 2 min; ao voltar, retoma ACORDADO ou DORMINDO |
+
+**Celular** (perfil toque, sem escuta contínua): não existe DORMINDO escutando. O toque leva direto a ACORDADO; o fim da janela ou "pode dormir" vai para DESLIGADO com "Toque para falar".
+
+**Ao abrir o site:** se a escuta abre sozinha (computador, mãos livres, permissão do microfone já concedida numa visita anterior), começa em **DORMINDO**. Em qualquer outro caso (primeira visita, permissão a pedir ou negada, celular), começa em **DESLIGADO**.
+
+**Botão do microfone:** DESLIGADO → "Clique para falar" (ACORDADO); DORMINDO → "Clique para falar" (ACORDADO) e "Desligar microfone"; ACORDADO → "Desligar microfone". No Focus do computador o botão fica sob a legenda; no Workspace, na barra de mensagem.
+
+**Sons:** sair de DORMINDO ou DESLIGADO toca o som de acordar; voltar a um deles, o de dormir.
+
+**`?debug=voz`** mostra o estado atual ("Estado da voz · DORMINDO") e as últimas transições com o motivo (evento `estado`: `de`, `para`, `motivo`).
 
 ## Escuta (`web/app/voice-input.ts`, `src/web/voice-listening.ts`)
 
@@ -139,10 +178,10 @@ Vale quando o ponteiro principal é o dedo (`(pointer: coarse)`) **e** o motor �
 ### Janela acordada
 
 - Depois de "Void", o Void fica acordado por **Inatividade** (Configurações, 5 a 30 min, padrão 5; um valor salvo menor volta a 5) e envia tudo o que for dito sem pedir a palavra de novo. Cada mensagem enviada renova a janela; enquanto o Void processa ou fala, ela fica parada.
-- O indicador mostra **Ouvindo · m:ss**. Ao fim, volta a "diga VOID" e nada é enviado sem a palavra.
+- O indicador mostra **Ouvindo · m:ss**. Ao fim, volta a DORMINDO ("diga VOID") e nada é enviado sem a palavra; uma frase sem ela mostra o aviso de que o Void está dormindo.
 - A janela não cai por reinício do reconhecedor, por falhas recuperáveis (início recusado, conexão do serviço do navegador, fins rápidos repetidos, início lento: até 3 novas tentativas, cada uma um pouco depois), por troca de motor local ↔ navegador, por reabrir o microfone, por barge-in nem por uma sessão nova criada por voz. Uma pausa do microfone (aba oculta, Configurações abertas) mantém a janela se durar até **2 minutos**.
 - Encerram antes: o modelo chamar `ui_voiceSleep` (abaixo), desligar o microfone ou o modo mãos livres, a aba oculta por mais de 2 minutos e um erro irrecuperável (permissão negada, microfone perdido).
-- `VOID_DEBUG_VOICE=1` mostra cada mudança: `[voz] acordado: sim, 5:00 (wake | mensagem enviada | fim do processamento | …)` e `acordado: não (expirou | ui.voiceSleep | aba oculta por muito tempo | microfone desligado | erro · …)`.
+- `VOID_DEBUG_VOICE=1` mostra cada mudança: `[voz] acordado: sim, 5:00 (wake | clique no microfone | barge-in | …)`, `acordado: não (fim da janela | pode dormir | aba oculta por muito tempo | …)` e cada transição da máquina (`[voz] estado de=dormindo para=acordado motivo=…`).
 
 ### Encerrar a escuta pelo sentido
 

@@ -50,7 +50,8 @@ test("no local pt-BR pack (a phone): the browser engine opens the microphone by 
   input.start("hands-free");
   await setImmediate(); await setImmediate();
   assert.equal(state.engine, "browser");
-  assert.equal(state.phase, "wake");
+  assert.equal(state.phase, "listening", "the tap is the wake word: acordado");
+  assert.equal(state.voice, "acordado");
   assert.equal(state.error, "");
   assert.equal(PhoneRecognition.started, 1);
   assert.equal(calls.userMedia, 1);
