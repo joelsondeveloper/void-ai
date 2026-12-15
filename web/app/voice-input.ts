@@ -416,8 +416,21 @@ export class VoiceInput {
     return this.state.status === "available" ? "local" : this.browserFallback ? "browser" : null;
   }
 
+  /**
+   * The user turned the microphone off (a "Desligar microfone" or "Encerrar escuta" control). Nothing reopens it by
+   * itself until a click does: not the end of a reply, not the page coming back, not Settings closing (0.3.5).
+   */
+  turnOff() {
+    this.offByUser = true;
+    this.trace("toque", { modo: this.state.mode ?? "nenhum", desligar: true });
+    this.stop();
+  }
+
+  /** Set by turnOff(), cleared by a click that opens the microphone. Blocks startAutomatically(). */
+  private offByUser = false;
+
   async startAutomatically() {
-    if (!this.canStart() || !this.engine) return;
+    if (this.offByUser || !this.canStart() || !this.engine) return;
     if (this.touchTurns) {
       // Only an awake conversation goes on by itself (back from Settings or another app). Asleep, it takes a touch.
       this.forgetLongPause();
@@ -427,7 +440,7 @@ export class VoiceInput {
     }
     const generation = this.generation;
     const permission = await microphonePermission();
-    if (generation !== this.generation || !this.canStart() || !this.engine) return;
+    if (generation !== this.generation || this.offByUser || !this.canStart() || !this.engine) return;
     this.set({ permission });
     // On a phone, audio cannot be unlocked after a reload without a touch: ask for it instead of failing in silence.
     const activation = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
@@ -442,7 +455,10 @@ export class VoiceInput {
    */
   start(mode: NonNullable<InputState["mode"]>, by: "clique" | "automatico" = "clique") {
     const engine = this.engine;
-    if (by === "clique") this.trace("toque", { modo: mode, motor: engine ?? "nenhum", recusado: this.refusal() || undefined });
+    if (by === "clique") {
+      this.trace("toque", { modo: mode, motor: engine ?? "nenhum", recusado: this.refusal() || undefined });
+      this.offByUser = false;
+    } else if (this.offByUser) return;
     if (!this.canStart()) return;
     if (!engine && mode === "manual") return;
     this.forgetLongPause();
