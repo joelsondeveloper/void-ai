@@ -309,7 +309,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   // The microphone button follows the machine: off → acordado, dormindo → acordado, anything else → off.
   const toggleTalk = () => {
     if (voiceNow === "dormindo") input.current?.wakeByClick();
-    else if (micMode) input.current?.stop();
+    else if (micMode) input.current?.turnOff();
     else input.current?.start(touchTalk || handsFree ? "hands-free" : "manual");
   };
   const talkLabel = touchTalk ? (micMode ? "Encerrar escuta" : inputState?.error ? "Tocar para tentar de novo" : "Tocar para falar")
@@ -915,10 +915,10 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       <div className="composer-actions">
         {touchTalk ? <button type="button" className="button" disabled={talkDisabled} onClick={toggleTalk}>{talkLabel}</button>
           : <button type="button" className="button" disabled={!micMode && !canListen}
-          onClick={() => voiceNow === "dormindo" ? input.current?.wakeByClick() : micMode ? input.current?.stop() : input.current?.start("manual")}>
+          onClick={() => voiceNow === "dormindo" ? input.current?.wakeByClick() : micMode ? input.current?.turnOff() : input.current?.start("manual")}>
           {micMode === "manual" ? "Cancelar gravação" : micMode && voiceNow !== "dormindo" ? "Desligar microfone" : "Clique para falar"}
         </button>}
-        {!touchTalk && voiceNow === "dormindo" && <button type="button" className="button" onClick={() => input.current?.stop()}>Desligar microfone</button>}
+        {!touchTalk && voiceNow === "dormindo" && <button type="button" className="button" onClick={() => input.current?.turnOff()}>Desligar microfone</button>}
         {(activeTurnId || playing || audioBlocked) && <button type="button" className="button" disabled={busy && !playing && !audioBlocked}
           onClick={() => void stop(activeTurnId)}>Parar</button>}
         <button className="send" aria-label="Enviar mensagem" disabled={!draft.trim() || textBlocked}><Icon name="arrow" size={21}/></button>
@@ -1027,7 +1027,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
           <span className="focus-state"><span className="focus-dot" aria-hidden="true"/>{coreModes[coreMode].label}</span>
           <div className="focus-tools">
             {(micMode || canListen) && <button type="button" className="focus-tool" onClick={toggleTalk}>{talkLabel}</button>}
-            {voiceNow === "dormindo" && <button type="button" className="focus-tool" onClick={() => input.current?.stop()}>Desligar microfone</button>}
+            {voiceNow === "dormindo" && <button type="button" className="focus-tool" onClick={() => input.current?.turnOff()}>Desligar microfone</button>}
             <button type="button" className="focus-tool" onClick={() => openPanel("settings")}>Configurações</button>
             {canFullscreen && <button type="button" className="focus-tool" onClick={toggleFullscreen}>{fullscreen ? "Sair da tela cheia" : "Tela cheia"}</button>}
             <button type="button" className="focus-tool" onClick={() => setClean(false)}>Sair da tela limpa</button>
@@ -1081,7 +1081,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
           {(voiceNow === "desligado" || voiceNow === "dormindo" || voiceNow === "acordado") && (micMode || canListen) &&
             <span className="focus-talk-row">
               <button type="button" className="focus-talk" onClick={toggleTalk}>{talkLabel}</button>
-              {voiceNow === "dormindo" && <button type="button" className="focus-tool" onClick={() => input.current?.stop()}>Desligar microfone</button>}
+              {voiceNow === "dormindo" && <button type="button" className="focus-tool" onClick={() => input.current?.turnOff()}>Desligar microfone</button>}
             </span>}
         </>}
       </div>

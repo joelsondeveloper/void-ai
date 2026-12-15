@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.5 — O microfone desligado fica desligado (2026-12-15)
+
+- **Correção de privacidade: o microfone reabria sozinho depois de "Desligar microfone".** A retomada automática da escuta rodava sempre que suas condições mudavam (o áudio da resposta terminando, a página voltando ao primeiro plano, as Configurações fechando, a troca de sessão) e não sabia que o usuário tinha desligado o microfone. Se o clique vinha logo antes de a resposta terminar de tocar, ou se a página voltava depois, o microfone abria de novo, em "dormindo". Agora os controles de desligar ("Desligar microfone", "Encerrar escuta", "Cancelar gravação") marcam o desligamento como do usuário, e nada reabre o microfone até um novo clique. Abrir o site de novo continua retomando a escuta como antes.
+- Teste de navegador novo: depois de "Desligar microfone", a volta da página não reabre o microfone nem pede acesso de novo; um clique reabre. Ele falha na 0.3.4. O teste "voice state · opens asleep…", que falhava às vezes por esse mesmo motivo, ficou estável.
+
 ## 0.3.4 — Núcleo visível na tela limpa (2026-12-14)
 
 - **Correção: a tela limpa ficava toda preta.** A camada da tela limpa tinha fundo preto opaco por cima do canvas das partículas (que fica embaixo, em `z-index: 0`) e escondia o núcleo. Agora ela é transparente; o escuro vem do próprio canvas.
