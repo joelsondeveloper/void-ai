@@ -1,0 +1,157 @@
+"use client";
+
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { DecipherText } from "./decipher";
+import { combine, outline, textLines } from "./silhouette";
+import { cutOf, HudIcon, useSilhouette } from "./shared";
+import { HudButton } from "./controls";
+
+export interface Tab { id: string; label: string; content: ReactNode }
+
+/**
+ * Sections of a window (the 7 tabs of the Control Panel). WAI-ARIA tabs with manual activation: arrows move the focus,
+ * Enter or Space opens; Home and End jump. The tab list scrolls sideways on a phone.
+ */
+export function HudTabs({ label, tabs, value, onChange }: { label: string; tabs: readonly Tab[]; value: string; onChange: (id: string) => void }) {
+  const id = useId();
+  const ref = useRef<HTMLDivElement>(null);
+  useSilhouette(ref, (element) => {
+    const list = element.querySelector(".hud-tablist")!.getBoundingClientRect();
+    return combine({ segments: [{ x1: list.left, y1: list.bottom, x2: list.right, y2: list.bottom }], points: [] }, textLines(element.querySelector(".hud-tablist")!));
+  });
+  const move = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const count = tabs.length;
+    const to = event.key === "ArrowRight" ? (index + 1) % count : event.key === "ArrowLeft" ? (index - 1 + count) % count
+      : event.key === "Home" ? 0 : event.key === "End" ? count - 1 : -1;
+    if (to < 0) return;
+    event.preventDefault();
+    (event.currentTarget.parentElement?.children[to] as HTMLElement | undefined)?.focus();
+  };
+  const active = tabs.find((tab) => tab.id === value) ?? tabs[0]!;
+  return <div ref={ref} className="hud-tabs" data-hud="tabs">
+    <div className="hud-tablist" role="tablist" aria-label={label}>
+      {tabs.map((tab, index) => <button key={tab.id} id={`${id}-${tab.id}`} type="button" role="tab" className="hud-tab hud-label"
+        aria-selected={tab.id === active.id} aria-controls={`${id}-${tab.id}-panel`} tabIndex={tab.id === active.id ? 0 : -1}
+        onClick={() => onChange(tab.id)} onKeyDown={(event) => move(event, index)}>{tab.label}</button>)}
+    </div>
+    <div key={active.id} id={`${id}-${active.id}-panel`} className="hud-tabpanel" role="tabpanel" aria-labelledby={`${id}-${active.id}`} tabIndex={0}>
+      {active.content}
+    </div>
+  </div>;
+}
+
+/** Progressive disclosure ("Mostrar detalhes técnicos"): the native <details>, so it works without script and with any reader. */
+export function HudDisclosure({ summary, children, open }: { summary: string; children: ReactNode; open?: boolean }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useSilhouette(ref, (element) => {
+    const box = element.getBoundingClientRect();
+    return combine({ segments: [{ x1: box.left, y1: box.top, x2: box.right, y2: box.top }, { x1: box.left, y1: box.bottom, x2: box.right, y2: box.bottom }],
+      points: [] }, textLines(element));
+  });
+  return <details ref={ref} className="hud-disclosure" data-hud="disclosure" open={open}>
+    <summary className="hud-label"><HudIcon name="chevron"/>{summary}</summary>
+    <div className="hud-disclosure-body">{children}</div>
+  </details>;
+}
+
+/**
+ * Something the person should know now. falha is the inverted block that enters in steps with a short jolt (the only
+ * stepped motion of the kit); decisao asks for a choice; neutro informs. falha is role=alert (announced at once), the
+ * others role=status.
+ */
+export function HudAlert({ tone = "neutro", title, children, actions }: {
+  tone?: "neutro" | "decisao" | "falha"; title: string; children?: ReactNode; actions?: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useSilhouette(ref, (element) => combine(outline(element.getBoundingClientRect(), cutOf(element, "m")), textLines(element)));
+  return <div ref={ref} className="hud-alert" data-hud="alert" data-tone={tone} role={tone === "falha" ? "alert" : "status"}>
+    <HudIcon name={tone === "falha" ? "alert" : tone === "decisao" ? "dash" : "dot"} size={20}/>
+    <div className="hud-alert-body">
+      <p className="hud-alert-title">{title}</p>
+      {children && <div className="hud-alert-text">{children}</div>}
+    </div>
+    {actions && <div className="hud-alert-actions">{actions}</div>}
+  </div>;
+}
+
+type Dock = "esquerda" | "centro" | "direita";
+const focusable = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex='-1'])";
+
+/**
+ * A window over the screen (Control Panel, Memória). Modal: the focus is trapped inside and returns to where it was;
+ * Esc closes. It moves without dragging: the dock buttons put it on the left, center or right, and with the move handle
+ * focused the arrow keys nudge it (16 px; Shift 64 px). It can also be dragged by the handle. On a phone it is a
+ * full-screen sheet. The title deciphers once when it opens.
+ */
+export function HudWindow({ title, onClose, children, width = 560, initialDock = "direita" }: {
+  title: string; onClose: () => void; children: ReactNode; width?: number; initialDock?: Dock;
+}) {
+  const id = useId();
+  const ref = useRef<HTMLDivElement>(null);
+  const [dock, setDock] = useState<Dock>(initialDock);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [maximized, setMaximized] = useState(false);
+  const drag = useRef<{ x: number; y: number; from: { x: number; y: number } } | null>(null);
+  useSilhouette(ref, (element) => combine(outline(element.getBoundingClientRect()), textLines(element.querySelector(".hud-window-bar")!)));
+
+  useLayoutEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    ref.current?.focus();
+    return () => { before?.focus?.(); };
+  }, []);
+
+  const keys = useCallback((event: globalThis.KeyboardEvent) => {
+    const element = ref.current;
+    if (!element) return;
+    if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
+    if (event.key !== "Tab") return;
+    const items = [...element.querySelectorAll<HTMLElement>(focusable)].filter((item) => item.offsetParent !== null || item === document.activeElement);
+    if (!items.length) { event.preventDefault(); return; }
+    const first = items[0]!, last = items[items.length - 1]!;
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === element)) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  }, [onClose]);
+  useEffect(() => {
+    document.addEventListener("keydown", keys);
+    return () => document.removeEventListener("keydown", keys);
+  }, [keys]);
+
+  const place = (to: Dock) => { setDock(to); setOffset({ x: 0, y: 0 }); setMaximized(false); };
+  const nudge = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const size = event.shiftKey ? 64 : 16;
+    const delta = { ArrowLeft: [-size, 0], ArrowRight: [size, 0], ArrowUp: [0, -size], ArrowDown: [0, size] }[event.key];
+    if (!delta) return;
+    event.preventDefault();
+    setOffset((current) => ({ x: current.x + delta[0]!, y: current.y + delta[1]! }));
+  };
+  const down = (event: PointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0) return;
+    drag.current = { x: event.clientX, y: event.clientY, from: offset };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const moveTo = (event: PointerEvent<HTMLButtonElement>) => {
+    const start = drag.current;
+    if (start) setOffset({ x: start.from.x + event.clientX - start.x, y: start.from.y + event.clientY - start.y });
+  };
+
+  const left = dock === "esquerda" ? 24 : dock === "direita" ? `calc(100vw - ${width}px - 24px)` : `calc(50vw - ${width / 2}px)`;
+  const style = maximized ? { inset: 24, width: "auto", height: "auto" }
+    : { top: 72, left, width: `min(${width}px, calc(100vw - 48px))`, maxHeight: "calc(100dvh - 96px)", transform: `translate(${offset.x}px, ${offset.y}px)` };
+  return <div ref={ref} className="hud-window" data-hud="window" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} tabIndex={-1} style={style}>
+    <div className="hud-window-bar">
+      <h2 id={`${id}-title`} className="hud-window-title hud-label"><DecipherText text={title}/></h2>
+      <div className="hud-window-controls">
+        <HudButton variant="quiet" icon="move" label="Mover janela (setas)" className="hud-window-handle hud-window-dock"
+          onKeyDown={nudge} onPointerDown={down} onPointerMove={moveTo} onPointerUp={() => { drag.current = null; }}/>
+        <HudButton variant="quiet" icon="left" label="Encostar à esquerda" className="hud-window-dock" onClick={() => place("esquerda")}
+          aria-pressed={dock === "esquerda" && !maximized && !offset.x && !offset.y}/>
+        <HudButton variant="quiet" icon="right" label="Encostar à direita" className="hud-window-dock" onClick={() => place("direita")}
+          aria-pressed={dock === "direita" && !maximized && !offset.x && !offset.y}/>
+        <HudButton variant="quiet" icon={maximized ? "contract" : "expand"} label={maximized ? "Restaurar tamanho" : "Ampliar"}
+          className="hud-window-dock" onClick={() => setMaximized((value) => !value)}/>
+        <HudButton variant="quiet" icon="close" label="Fechar (Esc)" onClick={onClose}/>
+      </div>
+    </div>
+    <div className="hud-window-body">{children}</div>
+  </div>;
+}

@@ -62,7 +62,10 @@ export function outline(rect: DOMRectReadOnly, cut = 0): Silhouette {
   }), points: [] };
 }
 
-/** Each rendered line of text inside an element, as a horizontal stroke at the middle of the line box. */
+/**
+ * Each rendered line of text inside an element, as a horizontal stroke at the middle of the line box. For a primitive
+ * (an element with data-hud), only the text it owns: not the text of primitives nested in it.
+ */
 export function textLines(element: Element): Silhouette {
   const result = emptySilhouette();
   const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_TEXT);
@@ -70,7 +73,11 @@ export function textLines(element: Element): Silhouette {
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (!node.textContent?.trim()) continue;
     const parent = node.parentElement;
-    if (parent?.closest("[aria-hidden=true], .sr-only, .hud-sr")) continue;
+    // Visually hidden text has no shape; aria-hidden text is still drawn (the decipher glyphs).
+    if (parent?.closest(".sr-only, .hud-sr")) continue;
+    // Text inside a nested primitive belongs to that primitive's own silhouette.
+    const owner = parent?.closest("[data-hud]");
+    if (element.hasAttribute("data-hud") && owner && owner !== element) continue;
     range.selectNodeContents(node);
     for (const box of range.getClientRects()) {
       if (box.width < 1 || box.height < 1) continue;

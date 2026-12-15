@@ -19,7 +19,7 @@
 .hud-stack[data-gap="4"], .hud-grid[data-gap="4"] { gap: var(--v-s4); }
 .hud-stack[data-gap="5"], .hud-grid[data-gap="5"] { gap: var(--v-s5); }
 .hud-stack[data-gap="6"], .hud-grid[data-gap="6"] { gap: var(--v-s6); }
-.hud-stack[data-direction="row"] { grid-auto-flow: column; justify-content: start; align-items: center; }
+.hud-stack[data-direction="row"] { display: flex; flex-wrap: wrap; align-items: center; }
 @media (max-width: 640px) { .hud-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---------- running dash (in progress, streaming) ---------- */
