@@ -315,7 +315,9 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
 .focus-talk-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center; pointer-events: auto; }
 .focus-notice { color: #d6d6d6; }
 /* Tela limpa (docs/clean-screen.md): only the core. The whole core is the "Clique para falar" button. */
-.clean-shell { background: #000; }
+/* Transparent on purpose: the particle canvas (.void-core, z-index 0) is under this layer and must show through. The
+   dark comes from the canvas itself. A background here hid the core in 0.3.3. */
+.clean-shell { background: transparent; }
 .clean-core { position: absolute; left: 50%; top: 40dvh; width: 64vmin; height: 64vmin; transform: translate(-50%, -50%); border: 0;
   border-radius: 50%; background: transparent; cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
   -webkit-touch-callout: none; user-select: none; }

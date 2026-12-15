@@ -22,8 +22,9 @@ type Params = { R: number; spread: number; spin: number; bright: number; breathe
   ripple: number; jitter: number; size: number; dust: number; pull: number };
 
 export const coreParams: Record<CoreMode, Params> = {
-  // Microphone off: a small, dim, nearly still core, neither the sleeping dust nor the listening ring.
-  off: { R: 0.16, spread: 0.03, spin: 0.008, bright: 0.13, breathe: 0.006, audio: 0, swirl: 0, burst: 0, ripple: 0, jitter: 0, size: 1.0, dust: 0, pull: 0 },
+  // Microphone off: a small, quieter core turning slowly, neither the sleeping dust nor the listening ring. Discreet but
+  // clearly visible on the black screen (0.3.4: at 0.13 it read as "nothing" on the clean screen).
+  off: { R: 0.18, spread: 0.035, spin: 0.06, bright: 0.42, breathe: 0.02, audio: 0, swirl: 0, burst: 0, ripple: 0, jitter: 0, size: 1.2, dust: 0, pull: 0 },
   // Asleep, the microphone is open: the dust answers the volume, but only faintly (audio 0.25 of the listening ring).
   sleep: { R: 0.30, spread: 0.05, spin: 0.03, bright: 0.30, breathe: 0.035, audio: 0.25, swirl: 0, burst: 0, ripple: 0, jitter: 0, size: 1.2, dust: 1, pull: 0 },
   listen: { R: 0.31, spread: 0.025, spin: 0.10, bright: 0.95, breathe: 0.008, audio: 1, swirl: 0, burst: 0, ripple: 0, jitter: 0, size: 1.6, dust: 0, pull: 1 },

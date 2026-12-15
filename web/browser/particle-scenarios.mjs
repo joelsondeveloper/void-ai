@@ -2,7 +2,22 @@
 // Shares the mock server of singularity.test.mjs. Snapshots are pushed through a fake EventSource, as in
 // voice-scenarios.mjs, so every state is deterministic; the core itself is the real one.
 import { join } from "node:path";
+import sharp from "sharp";
 import { mockInput } from "./voice-input-scenarios.mjs";
+
+/**
+ * What the person actually sees around the core: a screenshot of the page (every layer on top of the canvas included),
+ * counted in lit pixels. A layer that paints over the canvas, a canvas of size 0 or a core too dark to see all give 0.
+ */
+async function litPixels(page) {
+  const { width, height } = page.viewportSize();
+  const side = Math.round(Math.min(width, height) * 0.8);
+  const clip = { x: Math.round((width - side) / 2), y: Math.max(0, Math.round(height * 0.4 - side / 2)), width: side, height: side };
+  const { data, info } = await sharp(await page.screenshot({ clip })).raw().toBuffer({ resolveWithObject: true });
+  let lit = 0;
+  for (let i = 0; i < data.length; i += info.channels) if (Math.max(data[i], data[i + 1], data[i + 2]) > 60) lit++;
+  return lit;
+}
 
 /** Fake EventSource and system voice, before the page loads. The voice speaks until `endSpeech()` and emits word boundaries. */
 function stubs() {
@@ -183,6 +198,67 @@ export function particleTests(test, open, assert, captures) {
     assert.equal(await page.evaluate(() => localStorage.getItem("void:clean-screen")), "off");
     await page.keyboard.press("Control+Period");
     await page.locator('.focus-shell[data-clean="true"]').waitFor();
+  });
+
+  test("clean screen · the core stays visible and animated in every state, after a reload and on a phone", { timeout: 90_000 }, async (t) => {
+    const page = await open(t, { width: 1280, height: 800 }, async (page) => {
+      await sessions(page);
+      // Before the first load only: the clean screen on, and the microphone permission still to be asked (desligado).
+      await page.addInitScript(() => {
+        if (sessionStorage.getItem("clean-core-test")) return;
+        sessionStorage.setItem("clean-core-test", "1");
+        localStorage.setItem("void:clean-screen", "on");
+      });
+      await page.addInitScript(stubs);
+      await page.addInitScript(mockInput);
+    });
+    const mode = (expected) => page.waitForFunction((expected) => document.querySelector(".void-core")?.dataset.mode === expected, expected);
+    // Visible: the canvas has a size and is shown, the screen around the core has lit pixels, and they move.
+    const visible = async (state) => {
+      await page.waitForTimeout(1_800);
+      const canvas = await page.locator(".void-core canvas").evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return { width: element.width, height: element.height, box: box.width * box.height, display: style.display, visibility: style.visibility,
+          running: element.parentElement?.dataset.running };
+      });
+      assert.ok(canvas.width > 0 && canvas.height > 0 && canvas.box > 0, state + ": the canvas has a size " + JSON.stringify(canvas));
+      assert.ok(canvas.display !== "none" && canvas.visibility === "visible", state + ": the canvas is shown " + JSON.stringify(canvas));
+      const first = await litPixels(page);
+      assert.ok(first > 300, state + ": the core is visible on the screen (" + first + " lit pixels)");
+      await page.waitForTimeout(700);
+      const shot = async () => page.screenshot({ clip: { x: 0, y: 0, width: page.viewportSize().width, height: page.viewportSize().height } });
+      const [a, b] = [await shot(), (await page.waitForTimeout(400), await shot())];
+      assert.ok(!a.equals(b), state + ": the core is animated");
+    };
+
+    await push(page, []);
+    await page.locator('.focus-shell[data-clean="true"]').waitFor();
+    await mode("off");
+    await visible("desligado");
+    // A click on the core opens the microphone: acordado (the ring).
+    await page.getByRole("button", { name: "Clique para falar" }).click();
+    await mode("listen");
+    await visible("acordado");
+    // A reload with the permission granted opens the microphone by itself: dormindo (the dust).
+    await page.reload();
+    await push(page, []);
+    await page.locator('.focus-shell[data-clean="true"]').waitFor();
+    await mode("sleep");
+    await visible("dormindo, depois de recarregar");
+    // The microphone off from the revealed controls: desligado again, still visible.
+    await page.keyboard.press("Escape");
+    await page.locator(".clean-controls").getByRole("button", { name: "Desligar microfone" }).click();
+    await mode("off");
+    await visible("desligado, depois de recarregar");
+
+    // A phone-sized screen.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await visible("desligado, celular");
+    await page.getByRole("button", { name: "Clique para falar" }).click();
+    await mode("listen");
+    await visible("acordado, celular");
+    await capture(page, "clean-phone");
   });
 
   test("particle core · the tone of the reply reaches the core; 2D is the default and 3D is a setting", { timeout: 30_000 }, async (t) => {

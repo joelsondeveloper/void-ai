@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.4 — Núcleo visível na tela limpa (2026-12-14)
+
+- **Correção: a tela limpa ficava toda preta.** A camada da tela limpa tinha fundo preto opaco por cima do canvas das partículas (que fica embaixo, em `z-index: 0`) e escondia o núcleo. Agora ela é transparente; o escuro vem do próprio canvas.
+- **Microfone desligado visível:** o núcleo desligado continua menor e mais discreto que os outros estados, mas agora claramente visível no fundo preto e girando devagar, em vez de quase apagado e parado.
+- **Teste de navegador por pixels:** com a tela limpa ligada, o canvas tem tamanho, está visível, tem pixels acesos ao redor do núcleo e se move, em desligado, acordado e dormindo, depois de recarregar e em tela de celular. Rodado contra a 0.3.3, ele falha com 0 pixel aceso.
+
 ## 0.3.3 — Tela limpa (2026-12-14)
 
 - **Tela limpa (só o núcleo).** Em Configurações → Aparência, desligada por padrão e salva por aparelho. No Focus fica só o núcleo de partículas, centralizado, no escuro: sem barra do topo, status, transcrição, botões nem avisos comuns. Atalho no computador: `Ctrl+.` (`⌘+.` no Mac). Detalhes em [docs/clean-screen.md](docs/clean-screen.md).

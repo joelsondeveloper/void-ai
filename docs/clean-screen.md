@@ -1,6 +1,6 @@
 # Tela limpa (0.3.3)
 
-Modo "estilo Stark": no Focus, só o núcleo de partículas fica na tela, centralizado, sobre fundo escuro. Não aparecem barra do topo, textos de status, transcrição, botões, avisos comuns nem o orb do workspace. O núcleo mostra o estado da voz como já mostrava (`docs/voice.md`, máquina de estados): apagado, poeira, anel, pensando e falando. A máquina de estados da voz não muda.
+Modo "estilo Stark": no Focus, só o núcleo de partículas fica na tela, centralizado, sobre fundo escuro. Não aparecem barra do topo, textos de status, transcrição, botões, avisos comuns nem o orb do workspace. O núcleo mostra o estado da voz como já mostrava (`docs/voice.md`, máquina de estados): apagado, poeira, anel, pensando e falando. A máquina de estados da voz não muda. O núcleo fica sempre visível, em todos os estados; desligado ele é menor e mais discreto, mas gira devagar. A camada da tela limpa é transparente sobre o canvas: um fundo nela esconde o núcleo (o erro da 0.3.3), e o teste de navegador por pixels pega isso.
 
 Regras puras e testadas em `src/web/clean-screen.ts` (`tests/clean-screen.test.ts`); a tela em `web/app/console.tsx`.
 
