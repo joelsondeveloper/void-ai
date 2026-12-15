@@ -21,6 +21,13 @@ import { api } from "./session";
 import { outputLevel } from "./audio-level";
 import { coreModes, type CoreDim, type CoreMode, type CoreTone } from "./particle-core";
 import { VoidCore } from "./void-core";
+import { actionAlert, alertMs, captionMs, captionText, cleanShortcutLabel, isCleanShortcut, longPressMs, readCleanScreen, revealEdge, revealMs,
+  showCaption, writeCleanScreen } from "../../src/web/clean-screen";
+
+/** The page's storage, or nothing where reading it throws (blocked storage): the preference reads as off there. */
+function pageStorage() {
+  try { return window.localStorage; } catch { return undefined; }
+}
 
 const coreDimKey = "void:core-dim";
 const coreSoundKey = "void:core-sound";
@@ -137,6 +144,13 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const [windowActivation, setWindowActivation] = useState(0);
   const [minimized, setMinimized] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  // Tela limpa (docs/clean-screen.md): only the core in Focus, controls revealed for a moment by the top edge, Esc or a long press.
+  const [cleanScreen, setCleanScreen] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  const revealTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [cleanAlert, setCleanAlert] = useState("");
+  const [cleanCaption, setCleanCaption] = useState("");
+  const [fullscreen, setFullscreen] = useState(false);
   const settingsOpen = panel === "settings" && !minimized;
   const [mobilePane, setMobilePane] = useState<"chat" | "details">("chat");
   const [showSessions, setShowSessions] = useState(false);
@@ -301,6 +315,59 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const talkLabel = touchTalk ? (micMode ? "Encerrar escuta" : inputState?.error ? "Tocar para tentar de novo" : "Tocar para falar")
     : !micMode || voiceNow === "dormindo" ? "Clique para falar" : "Desligar microfone";
   const talkDisabled = !micMode && !canListen;
+
+  // ---------- Tela limpa: only in Focus; the voice state machine is untouched ----------
+  const clean = cleanScreen && mode === "focus";
+  const setClean = (on: boolean) => { setCleanScreen(on); writeCleanScreen(pageStorage(), on); if (!on) setRevealed(false); };
+  const reveal = () => {
+    setRevealed(true);
+    clearTimeout(revealTimer.current);
+    revealTimer.current = setTimeout(() => setRevealed(false), revealMs);
+  };
+  useEffect(() => { setCleanScreen(readCleanScreen(pageStorage())); return () => clearTimeout(revealTimer.current); }, []);
+  const revealAtTop = useEffectEvent((event: MouseEvent) => { if (clean && event.clientY <= revealEdge) reveal(); });
+  useEffect(() => {
+    const move = (event: MouseEvent) => revealAtTop(event);
+    window.addEventListener("mousemove", move);
+    return () => window.removeEventListener("mousemove", move);
+  }, []);
+  useEffect(() => {
+    const changed = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", changed);
+    return () => document.removeEventListener("fullscreenchange", changed);
+  }, []);
+  const canFullscreen = typeof document !== "undefined" && !!document.fullscreenEnabled;
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {});
+    else void document.documentElement.requestFullscreen?.().catch(() => {});
+  };
+  // A tap on the core is "Clique para falar"; over a reply, it interrupts it.
+  const longPress = useRef<{ timer: ReturnType<typeof setTimeout>; fired: boolean } | null>(null);
+  const tapCore = () => {
+    if (longPress.current?.fired) return;
+    if (playing) { input.current?.interrupt(); voice.current?.stop(undefined, "touched"); }
+    else if (voiceNow === "dormindo") input.current?.wakeByClick();
+    else if (!micMode && canListen) input.current?.start(touchTalk || handsFree ? "hands-free" : "manual");
+  };
+  // Only errors the user has to act on get a line, and it fades; the rest is the particles.
+  const lastFailure = latestTurn?.failure ? { category: latestTurn.failure, text: failureText(latestTurn.failure, latestTurn.failureDetail) } : undefined;
+  const alertText = actionAlert({ micDenied: inputState?.permission === "denied" && !!inputState.error, micError: inputState?.error ?? "",
+    offline: waiting || (!system && !booting && !!error), failure: lastFailure });
+  useEffect(() => {
+    setCleanAlert(alertText);
+    if (!alertText) return;
+    const timer = setTimeout(() => setCleanAlert(""), alertMs);
+    return () => clearTimeout(timer);
+  }, [alertText]);
+  // The reply as a caption only when it is not heard: the voice off, or the reply skipped, blocked or failed.
+  const notHeard = !!voiceState && (voiceState.playback === "blocked" || (!!latestTurn && voiceState.skipped?.key === latestTurn.id) || !!voiceState.error);
+  const captionWanted = !!latestReply && !activeTurnId && showCaption({ voiceEnabled: !!voiceState?.enabled, notHeard });
+  useEffect(() => {
+    if (!captionWanted || !latestReply) { if (!captionWanted) setCleanCaption(""); return; }
+    setCleanCaption(captionText(latestReply));
+    const timer = setTimeout(() => setCleanCaption(""), captionMs);
+    return () => clearTimeout(timer);
+  }, [captionWanted, latestReply, latestTurn?.id]);
   // A phone does not listen while VOID speaks: a touch on the screen (not on a control, not a scroll) stops the voice.
   const canTouchInterrupt = useEffectEvent(() => touchOnly && playing);
   const touchInterrupts = useEffectEvent(() => {
@@ -503,7 +570,10 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   });
 
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (mode === "focus" && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    if (isCleanShortcut(event) && !event.defaultPrevented) {
+      event.preventDefault();
+      setClean(!cleanScreen);
+    } else if (mode === "focus" && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
       event.preventDefault();
       setCommandOpen(true);
       composer.current?.focus();
@@ -512,6 +582,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
         setCommandOpen(false);
         focusTrigger.current?.focus();
       } else if (panel) closePanel(panel);
+      else if (clean) reveal();
       else return;
       event.preventDefault();
     }
@@ -792,6 +863,14 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     </> : <span>Voz indisponível</span>}
     </fieldset>
     <fieldset>
+      <legend>Aparência</legend>
+      <label><input type="checkbox" checked={cleanScreen} onChange={(event) => setClean(event.target.checked)}/> Tela limpa (só o núcleo)</label>
+      <p>No Focus, só o núcleo de partículas fica na tela. Clique ou toque nele para falar; espaço abre a barra de texto. Os controles
+        aparecem por alguns segundos ao levar o mouse ao topo, com Esc ou com um toque longo no núcleo. Atalho: {cleanShortcutLabel}.
+        Vale só para este aparelho.</p>
+      {canFullscreen && <button type="button" className="button" onClick={toggleFullscreen}>{fullscreen ? "Sair da tela cheia" : "Tela cheia"}</button>}
+    </fieldset>
+    <fieldset>
       <legend>Núcleo</legend>
       <div role="radiogroup" aria-label="Visual do núcleo" className="core-dims">
         {(["2d", "3d"] as const).map((value) => <label key={value}><input type="radio" name="core-dim" checked={coreDim === value}
@@ -901,13 +980,77 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     voiceTesting.current = running;
     if (running) input.current?.stop();
   }}/>}<VoidCore key="void-core" mode={coreMode} tone={coreTone} dim={coreDim} docked={mode !== "focus"} level={coreLevel}
-    sound={coreSound} onUndock={() => applyLayout({ type: "switch_mode", mode: "focus" })}/></>;
+    sound={coreSound} tremor={clean ? inputState?.refusals ?? 0 : 0} onUndock={() => applyLayout({ type: "switch_mode", mode: "focus" })}/></>;
 
   if (mode === "focus") {
     const latest = chatTurns.at(-1);
     const reply = latest && current ? finalReply(current, latest) : null;
     // Minimal Focus: the core, the current sentence, a discreet hint while sleeping, and the text bar. History,
     // notices and chips live in the Workspace. Two discreet controls keep everything else one step away.
+    const textBar = barOpen && <form className="focus-bar" onSubmit={(event) => {
+      event.preventDefault();
+      const text = barDraft.trim();
+      if (!text) { closeBar(); return; }
+      closeBar();
+      void sendMessage(text, "text");
+    }} onBlur={(event) => {
+      // On the clean screen the bar goes away by itself when the focus leaves it.
+      if (clean && !event.currentTarget.contains(event.relatedTarget as Node | null)) closeBar();
+    }}>
+      <label htmlFor="focus-bar" className="sr-only">Escreva para o VOID</label>
+      <input ref={bar} id="focus-bar" value={barDraft} maxLength={16_000} autoComplete="off" placeholder="Escreva para o VOID…"
+        onChange={(event) => setBarDraft(event.target.value)}
+        onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeBar(); } }}/>
+      <button type="submit" className="focus-send" aria-label="Enviar" disabled={textBlocked}><Icon name="arrow" size={18}/></button>
+    </form>;
+    if (clean) {
+      // Tela limpa: the core, nothing else. The controls come back for a moment (top edge, Esc, long press).
+      return <>{core}<main className="focus-shell clean-shell" data-clean="true" data-core-mode={coreMode} data-revealed={revealed ? "true" : "false"}>
+        <span className="sr-only" aria-label="Estado do sistema">{system?.mode ?? "Inicializando"}</span>
+        <span className="sr-only" role="status">{coreModes[coreMode].label} · {micStatus}</span>
+        <button type="button" className="clean-core" aria-label={playing ? "Interromper a resposta" : "Clique para falar"}
+          onClick={tapCore}
+          onPointerDown={(event) => {
+            if (event.pointerType === "mouse") return;
+            clearTimeout(longPress.current?.timer);
+            const press = { fired: false, timer: setTimeout(() => { press.fired = true; reveal(); }, longPressMs) };
+            longPress.current = press;
+          }}
+          onPointerUp={() => { clearTimeout(longPress.current?.timer); setTimeout(() => { longPress.current = null; }, 0); }}
+          onPointerCancel={() => { clearTimeout(longPress.current?.timer); longPress.current = null; }}
+          onContextMenu={(event) => event.preventDefault()}
+          // The space bar keeps opening the text bar, even with the focus on the core.
+          onKeyDown={(event) => { if (event.key === " ") { event.preventDefault(); openBar(""); } }}
+          onKeyUp={(event) => { if (event.key === " ") event.preventDefault(); }}/>
+        {revealed && <header className="focus-top clean-controls" onPointerMove={reveal} onFocus={reveal}>
+          <span className="focus-brand" aria-hidden="true">VOID</span>
+          <span className="focus-state"><span className="focus-dot" aria-hidden="true"/>{coreModes[coreMode].label}</span>
+          <div className="focus-tools">
+            {(micMode || canListen) && <button type="button" className="focus-tool" onClick={toggleTalk}>{talkLabel}</button>}
+            {voiceNow === "dormindo" && <button type="button" className="focus-tool" onClick={() => input.current?.stop()}>Desligar microfone</button>}
+            <button type="button" className="focus-tool" onClick={() => openPanel("settings")}>Configurações</button>
+            {canFullscreen && <button type="button" className="focus-tool" onClick={toggleFullscreen}>{fullscreen ? "Sair da tela cheia" : "Tela cheia"}</button>}
+            <button type="button" className="focus-tool" onClick={() => setClean(false)}>Sair da tela limpa</button>
+            <button className="focus-tool focus-enter" type="button" onClick={() => applyLayout({ type: "switch_mode", mode: "workspace" })}>
+              <Icon name="workspace"/> <span className="focus-enter-label">Abrir workspace</span>
+            </button>
+            {onSignOut && <button className="focus-tool focus-exit" type="button" aria-label="Sair" title="Sair" onClick={signOut}><Icon name="exit"/></button>}
+          </div>
+        </header>}
+        {cleanAlert && <p className="clean-alert" role="alert">{cleanAlert}</p>}
+        {cleanCaption && !barOpen && <p className="clean-caption" aria-live="polite">{cleanCaption}</p>}
+        {textBar}
+        {commandOpen && <section className="command-overlay" aria-label="Comando de texto e voz">
+          <div className="command-heading">
+            <h1>Comando</h1>
+            <button className="icon-button" type="button" aria-label="Fechar comando" onClick={() => setCommandOpen(false)}><Icon name="close"/></button>
+          </div>
+          {feedback}
+          {commandForm}
+        </section>}
+        {windows}
+      </main></>;
+    }
     return <>{core}<main className="focus-shell" data-core-mode={coreMode}>
       <span className="sr-only" aria-label="Estado do sistema">{system?.mode ?? "Inicializando"}</span>
       <header className="focus-top">
@@ -942,19 +1085,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
             </span>}
         </>}
       </div>
-      {barOpen && <form className="focus-bar" onSubmit={(event) => {
-        event.preventDefault();
-        const text = barDraft.trim();
-        if (!text) { closeBar(); return; }
-        closeBar();
-        void sendMessage(text, "text");
-      }}>
-        <label htmlFor="focus-bar" className="sr-only">Escreva para o VOID</label>
-        <input ref={bar} id="focus-bar" value={barDraft} maxLength={16_000} autoComplete="off" placeholder="Escreva para o VOID…"
-          onChange={(event) => setBarDraft(event.target.value)}
-          onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeBar(); } }}/>
-        <button type="submit" className="focus-send" aria-label="Enviar" disabled={textBlocked}><Icon name="arrow" size={18}/></button>
-      </form>}
+      {textBar}
       {commandOpen && <section className="command-overlay" aria-label="Comando de texto e voz">
         <div className="command-heading">
           <h1>Comando</h1>

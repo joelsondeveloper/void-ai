@@ -314,6 +314,23 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
 .focus-talk:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 .focus-talk-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center; pointer-events: auto; }
 .focus-notice { color: #d6d6d6; }
+/* Tela limpa (docs/clean-screen.md): only the core. The whole core is the "Clique para falar" button. */
+.clean-shell { background: #000; }
+.clean-core { position: absolute; left: 50%; top: 40dvh; width: 64vmin; height: 64vmin; transform: translate(-50%, -50%); border: 0;
+  border-radius: 50%; background: transparent; cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+  -webkit-touch-callout: none; user-select: none; }
+.clean-core:focus { outline: none; }
+.clean-core:focus-visible { outline: 1px solid #ffffff40; outline-offset: 6px; }
+.clean-controls { flex-wrap: wrap; padding: 6px 10px; border-radius: 16px; background: #050505d9; animation: clean-in .18s ease-out; }
+.clean-controls .focus-state { margin-left: 0; }
+.clean-controls .focus-tools { margin-left: auto; flex-wrap: wrap; }
+@keyframes clean-in { from { opacity: 0; transform: translateY(-6px); } }
+.clean-alert, .clean-caption { position: absolute; left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 40px)); margin: 0;
+  text-align: center; pointer-events: none; animation: clean-fade var(--fade, 6s) ease-in forwards; }
+.clean-alert { bottom: 28px; font: 12px/1.5 var(--mono); letter-spacing: .04em; color: #c9c9c9; }
+.clean-caption { top: min(calc(40dvh + 34vmin + 8px), calc(100dvh - 140px)); font-size: 17px; line-height: 1.5; color: #e6e6e6; --fade: 8s; }
+@keyframes clean-fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .clean-controls, .clean-alert, .clean-caption { animation: none; } }
 .focus-bar { position: absolute; left: 50%; top: min(calc(40dvh + 34vmin + 76px), calc(100dvh - 72px)); transform: translateX(-50%);
   width: min(640px, calc(100% - 32px));
   display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 20px; border-radius: 999px; border: 1px solid #ffffff4d;

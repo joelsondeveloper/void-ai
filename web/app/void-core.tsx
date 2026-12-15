@@ -16,6 +16,8 @@ export interface VoidCoreProps {
   sound: boolean;
   /** The orb was clicked (Workspace): back to Focus. */
   onUndock: () => void;
+  /** Each increase makes the particles shiver once (the clean screen's feedback). */
+  tremor?: number;
   count?: number;
 }
 
@@ -23,8 +25,10 @@ export interface VoidCoreProps {
  * The particle core (docs/design/void-particles-prototype.html). One instance for the whole page, so the particles
  * carry over between Focus and Workspace: it grows to fill Focus and shrinks into a corner orb in Workspace.
  */
-export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, count = 1600 }: VoidCoreProps) {
+export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, tremor = 0, count = 1600 }: VoidCoreProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const engineRef = useRef<ParticleEngine | null>(null);
+  const shown = useRef(tremor);
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef({ mode, tone, dim, docked, level, sound, count });
   latest.current = { mode, tone, dim, docked, level, sound, count };
@@ -48,20 +52,28 @@ export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, coun
       if (resting(from) && !resting(to)) chime(audio, true);
       else if (!resting(from) && resting(to)) chime(audio, false);
     } });
+    engineRef.current = engine;
     engine.start();
     // For the browser scenarios and the performance check: the frame rate and whether the loop runs.
     const report = setInterval(() => {
       if (!host.current) return;
       host.current.dataset.fps = String(engine.fps);
       host.current.dataset.running = engine.running ? "true" : "false";
+      host.current.dataset.tremors = String(engine.tremors);
     }, 500);
     return () => {
       clearInterval(report);
       engine.stop();
+      engineRef.current = null;
       window.removeEventListener("pointerdown", unlock, true);
       window.removeEventListener("keydown", unlock, true);
     };
   }, []);
+
+  useEffect(() => {
+    if (tremor > shown.current) engineRef.current?.tremble();
+    shown.current = tremor;
+  }, [tremor]);
 
   return <div ref={host} className="void-core" data-mode={mode} data-tone={tone} data-dim={dim} data-docked={docked ? "true" : "false"}>
     <canvas ref={canvas} aria-hidden="true"/>

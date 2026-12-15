@@ -10,6 +10,7 @@
 | [serverless.md](serverless.md) | API em Route Handlers, estado no banco, limites e diferenças entre local e hospedado | atual |
 | [personality.md](personality.md) | camadas da personalidade | atual |
 | [voice.md](voice.md) | desenho, variáveis e limites da escuta e da fala | atual |
+| [clean-screen.md](clean-screen.md) | tela limpa: só o núcleo, gestos, atalho `Ctrl+.` e tela cheia | atual |
 | [research-agent.md](research-agent.md) | pesquisador, guarda de rede e fontes | atual |
 | [research-vault.md](research-vault.md) | cofre de pesquisas | atual |
 | [tool-calling-mode.md](tool-calling-mode.md) | modo de conversa com ferramentas e memória | atual |

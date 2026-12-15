@@ -2,6 +2,7 @@
 // Shares the mock server of singularity.test.mjs. Snapshots are pushed through a fake EventSource, as in
 // voice-scenarios.mjs, so every state is deterministic; the core itself is the real one.
 import { join } from "node:path";
+import { mockInput } from "./voice-input-scenarios.mjs";
 
 /** Fake EventSource and system voice, before the page loads. The voice speaks until `endSpeech()` and emits word boundaries. */
 function stubs() {
@@ -104,6 +105,84 @@ export function particleTests(test, open, assert, captures) {
     await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "error");
     await page.getByText("Perdi a conexão. Tentando de novo…").waitFor();
     await capture(page, "error");
+  });
+
+  test("clean screen · only the core; a tap wakes; Esc and the top edge reveal the controls for a moment; a caption only without voice; kept after a reload", { timeout: 60_000 }, async (t) => {
+    let turnId = "";
+    const page = await open(t, { width: 1280, height: 800 }, async (page) => {
+      await sessions(page);
+      await page.route("**/api/sessions/one/messages", async (route) => {
+        turnId = route.request().postDataJSON().id;
+        await route.fulfill({ status: 202, json: { id: turnId } });
+      });
+      // Set once, before the first load: the clean screen on, and the voice output off (so the reply is a caption).
+      await page.addInitScript(() => {
+        if (sessionStorage.getItem("clean-test")) return;
+        sessionStorage.setItem("clean-test", "1");
+        localStorage.setItem("void:clean-screen", "on");
+        localStorage.setItem("void:voice-enabled", "off");
+      });
+      await page.addInitScript(stubs);
+      await page.addInitScript(mockInput);
+    });
+    page.setDefaultTimeout(8_000);
+    await push(page, []);
+    const controls = page.locator(".clean-controls");
+    await page.locator('.focus-shell[data-clean="true"]').waitFor();
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "off");
+    // Only the core: one button (the core itself), no top bar, status, hints, caption or voice indicator.
+    const buttons = await page.locator("button:visible").evaluateAll((items) => items.map((item) => item.getAttribute("aria-label") ?? item.textContent));
+    assert.deepEqual(buttons, ["Clique para falar"]);
+    assert.equal(await page.locator(".focus-top, .focus-caption, .focus-hint, .focus-talk, .voice-indicator, .core-orb").count(), 0);
+    await capture(page, "clean");
+
+    // Esc reveals the controls; about 4 seconds later they hide again.
+    await page.keyboard.press("Escape");
+    await controls.getByRole("button", { name: "Configurações" }).waitFor();
+    await controls.getByRole("button", { name: "Sair da tela limpa" }).waitFor();
+    await controls.waitFor({ state: "detached", timeout: 7_000 });
+    // So does the mouse at the top edge.
+    await page.mouse.move(640, 500);
+    await page.mouse.move(640, 8);
+    await controls.waitFor();
+    await page.mouse.move(640, 700);
+    await controls.waitFor({ state: "detached", timeout: 7_000 });
+
+    // A click on the core is "Clique para falar": the microphone opens and VOID wakes (the ring).
+    await page.getByRole("button", { name: "Clique para falar" }).click();
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "listen");
+    assert.equal(await page.locator(".focus-top, .voice-indicator").count(), 0, "still no text while awake");
+
+    // The space bar opens the text bar even with the focus on the core; it goes away after sending.
+    await page.keyboard.press("Space");
+    const bar = page.getByRole("textbox", { name: "Escreva para o VOID" });
+    await bar.waitFor();
+    await page.keyboard.type("quanto é 15% de 80?");
+    await page.keyboard.press("Enter");
+    await bar.waitFor({ state: "detached" });
+    const ask = turn(turnId, "quanto é 15% de 80?", null);
+    await push(page, [ask], { turnId, draft: "" });
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "think");
+    // The voice output is off: the reply is a short caption under the core, and it fades by itself.
+    await push(page, [{ ...ask, response: "12.", tone: "neutro" }]);
+    const caption = page.locator(".clean-caption");
+    await caption.getByText("12.", { exact: true }).waitFor();
+    await caption.waitFor({ state: "detached", timeout: 11_000 });
+    // The bar also goes away when the focus leaves it.
+    await page.keyboard.press("Space");
+    await bar.waitFor();
+    await page.evaluate(() => document.activeElement?.blur());
+    await bar.waitFor({ state: "detached" });
+
+    // Saved for this device: still clean after a reload. Ctrl+. brings back exactly today's screen.
+    await page.reload();
+    await page.locator('.focus-shell[data-clean="true"]').waitFor();
+    await page.keyboard.press("Control+Period");
+    await page.locator(".focus-top").waitFor();
+    assert.equal(await page.locator("[data-clean]").count(), 0);
+    assert.equal(await page.evaluate(() => localStorage.getItem("void:clean-screen")), "off");
+    await page.keyboard.press("Control+Period");
+    await page.locator('.focus-shell[data-clean="true"]').waitFor();
   });
 
   test("particle core · the tone of the reply reaches the core; 2D is the default and 3D is a setting", { timeout: 30_000 }, async (t) => {
