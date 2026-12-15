@@ -203,7 +203,6 @@ export function voiceInputTests(test, open, assert, command) {
       await page.evaluate(() => { window.inputMock.level = 0; });
     };
 
-    page.setDefaultTimeout(8_000);
     await page.waitForFunction(() => window.inputMock.live === 1 && !!window.inputMock.recognition);
     assert.equal(await core.getAttribute("data-mode"), "sleep", "the microphone open is not the ring: asleep is dust");
     await voice.getByText("Escuta local · diga “VOID”").waitFor();

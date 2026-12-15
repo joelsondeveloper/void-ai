@@ -209,11 +209,13 @@ export function voiceListeningTests(test, open, assert) {
   });
 
   test("listening · repeated empty local results suggest the browser engine without switching alone", { timeout: 30_000 }, async (t) => {
-    const { page, mic, talk } = await listeningPage(t, open, { asleep: true });
-    await mic.getByText(/diga “VOID”/).waitFor();
-    await talk("void");
+    const { page, mic, talk } = await listeningPage(t, open);
+    // Opened by a click: acordado at once, on the local engine.
+    await mic.getByRole("button", { name: "Permitir microfone" }).click();
     await mic.getByText("Escutando · fale agora").waitFor();
     for (let i = 0; i < 3; i++) await talk("", { speakMs: 400 });
+    // The page clock is fake: let it run a moment so the suggestion is checked after it rendered.
+    await page.clock.runFor(100);
     await mic.getByText(/reconhecimento local não entendeu as últimas falas/).waitFor();
     assert.equal(await mic.getByText(/Serviço do navegador/).count(), 0, "still the local engine");
     await mic.getByRole("button", { name: "Usar o serviço do navegador" }).click();

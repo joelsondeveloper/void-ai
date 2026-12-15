@@ -80,6 +80,10 @@ export class ParticleEngine {
   private rot3 = 0;
   private level = 0;
   private kick = 0;
+  /** A short shiver of the particles (the clean screen's "asleep, say void"), 1 decaying to 0. */
+  private tremor = 0;
+  /** How many shivers were asked for, for the browser scenarios. */
+  tremors = 0;
   private waves: { t0: number; a: number; inward?: boolean }[] = [];
   private lastWave = 0;
   private mode: CoreMode;
@@ -111,6 +115,12 @@ export class ParticleEngine {
   private onVisibility = () => { if (document.hidden) this.pause(); else this.resume(); };
 
   private dpr() { return Math.min(this.input().docked ? 2 : 1.5, window.devicePixelRatio || 1); }
+
+  /** Shiver once: the particles shake for about half a second, then settle. */
+  tremble(): void {
+    this.tremor = 1;
+    this.tremors++;
+  }
 
   start(): void {
     window.addEventListener("pointermove", this.onMove);
@@ -194,6 +204,7 @@ export class ParticleEngine {
     const d3 = this.d3;
     this.cyFrac += ((input.docked ? 0.5 : 0.4) - this.cyFrac) * k;
     this.kick *= Math.exp(-dt * 3.2);
+    this.tremor = this.tremor > 0.01 ? this.tremor * Math.exp(-dt * 5) : 0;
 
     const tone = coreTones[input.tone];
     for (const key of ["rate", "amp", "spin"] as const) this.toneCur[key] += (tone[key] - this.toneCur[key]) * k;
@@ -306,6 +317,11 @@ export class ParticleEngine {
         mix = mix * mix * (3 - 2 * mix);
         tx = ox + (tx - ox) * mix;
         ty = oy + (ty - oy) * mix;
+      }
+      if (this.tremor) {
+        const amp = 7 * dpr * this.tremor;
+        tx += amp * Math.sin(t * 61 + p.tw * 7);
+        ty += amp * Math.cos(t * 53 + p.ph * 11);
       }
       if (m.s > 0.01) {
         const ddx = tx - m.x, ddy = ty - m.y;

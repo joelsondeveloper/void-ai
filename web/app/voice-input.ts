@@ -105,6 +105,8 @@ export type InputState = {
   voice: VoiceState;
   /** A discreet notice from the machine ("Dormindo — diga “void”…", "Toque para falar"), or empty. */
   notice: string;
+  /** Phrases heard asleep without "void", counted (the clean screen shivers the particles for each). */
+  refusals: number;
 };
 type PolicyDocument = Document & {
   permissionsPolicy?: { allowsFeature(feature: string): boolean; features?(): string[] };
@@ -189,7 +191,7 @@ export class VoiceInput {
   private state: InputState = {
     status: "checking", packError: "", phase: "off", mode: null, engine: null, browserSupported: false,
     captureIssue: "", permission: "unknown", error: "", code: "", partial: "", heard: "", failure: "", suggestBrowser: false,
-    awakeMs: 0, voice: "desligado", notice: "",
+    awakeMs: 0, voice: "desligado", notice: "", refusals: 0,
   };
   private settings: InputSettings = { pauseMs: 2_000, idleMs: 300_000 };
   private listening: ListeningConfig = defaultListening();
@@ -1148,6 +1150,7 @@ export class VoiceInput {
     } else if (key && !this.awakeUntil && !capture.barge) {
       // Asleep and no "void": nothing is sent, and the person is told so. Never a silent drop.
       this.dispatch({ type: "frase", wake: false, at: now, idleMs: this.windowMs });
+      this.set({ refusals: this.state.refusals + 1 });
     }
     this.reset(capture);
     if (this.state.partial) this.set({ partial: "" });
