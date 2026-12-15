@@ -1,0 +1,83 @@
+/*
+ * VOID design tokens (0.4): the only place in the app where colors, fonts, sizes, durations and layers are written as
+ * literals. Mirrored in src/web/design-tokens.ts (the generated interfaces use it), and a unit test keeps the two
+ * identical. The language is in docs/design/linguagem-visual.md.
+ *
+ * 100% monochrome (addendum A of docs/research/stark-ui.md): every color is a gray (R = G = B) or a transparency of
+ * white or black. State is told by luminance, brackets, dashes, inversion and motion, never by hue.
+ */
+:root {
+  color-scheme: dark;
+  /* color */
+  --v-bg: #000;
+  --v-panel: rgb(6 6 6 / .92);
+  --v-fill-1: rgb(255 255 255 / .04);
+  --v-fill-2: rgb(255 255 255 / .08);
+  --v-fg: #fff;
+  --v-fg-2: #d6d6d6;
+  --v-fg-3: #a6a6a6;
+  --v-fg-4: #8a8a8a;
+  --v-line-deco: rgb(255 255 255 / .18);
+  --v-line: rgb(255 255 255 / .28);
+  --v-line-ui: rgb(255 255 255 / .44);
+  --v-line-strong: rgb(255 255 255 / .7);
+  --v-invert-bg: #fff;
+  --v-invert-fg: #000;
+  --v-focus: #fff;
+  /* geometry */
+  --v-hair: 1px;
+  --v-focus-w: 2px;
+  --v-focus-off: 3px;
+  --v-cut-s: 6px;
+  --v-cut-m: 12px;
+  --v-bracket: 10px;
+  --v-pill: 999px;
+  --v-dash: 4px 4px;
+  --v-s1: 4px;
+  --v-s2: 8px;
+  --v-s3: 12px;
+  --v-s4: 16px;
+  --v-s5: 24px;
+  --v-s6: 32px;
+  --v-s7: 48px;
+  --v-target: 44px;
+  /* type */
+  --v-font-ui: var(--font-space-grotesk), system-ui, sans-serif;
+  --v-font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+  --v-t-label: 12px;
+  --v-t-sm: 14px;
+  --v-t-md: 16px;
+  --v-t-lg: 20px;
+  --v-t-xl: 28px;
+  --v-track-label: .12em;
+  --v-track-brand: .32em;
+  /* glow (static, never animated) */
+  --v-glow: 0 0 4px rgb(255 255 255 / .35);
+  /* motion */
+  --v-ease: cubic-bezier(.2, .8, .2, 1);
+  --v-ease-step: steps(4, jump-end);
+  --v-d1: 120ms;
+  --v-d2: 180ms;
+  --v-d3: 280ms;
+  --v-d4: 500ms;
+  --v-d5: 700ms;
+  --v-stagger: 40ms;
+  /* layers */
+  --v-z-canvas: 0;
+  --v-z-shell: 1;
+  --v-z-orb: 15;
+  --v-z-window: 20;
+  --v-z-window-active: 30;
+  --v-z-command: 40;
+  --v-z-alert: 50;
+  --v-z-debug: 60;
+}
+
+/* Less motion asked by the system: no durations, no cascades. */
+@media (prefers-reduced-motion: reduce) {
+  :root { --v-d1: 0ms; --v-d2: 0ms; --v-d3: 0ms; --v-d4: 0ms; --v-d5: 0ms; --v-stagger: 0ms; }
+}
+
+/* The Efeitos setting (Completo / Reduzido / Parado) writes data-effects on <html>; Completo is the default. */
+:root[data-effects="reduced"] { --v-glow: none; --v-stagger: 0ms; }
+:root[data-effects="still"] { --v-glow: none; --v-stagger: 0ms; --v-d1: 0ms; --v-d2: 0ms; --v-d3: 0ms; --v-d4: 0ms; --v-d5: 0ms; }

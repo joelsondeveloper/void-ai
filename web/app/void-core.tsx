@@ -2,7 +2,17 @@
 
 import { useEffect, useRef } from "react";
 import { audioEngine } from "./audio-engine";
-import { chime, coreModes, ParticleEngine, type CoreDim, type CoreMode, type CoreTone } from "./particle-core";
+import { chime, coreModes, ParticleEngine, seededRandom, type CoreDim, type CoreMode, type CoreTone } from "./particle-core";
+
+/**
+ * The screenshot hook (tests only): a browser test that defines `window.__VOID_CORE_TEST__ = { seed }` before the page
+ * loads gets a core drawn from a seeded generator, with its clock stopped. Nothing moves until the test calls
+ * `window.__voidCore.step(frames)`, which draws that many frames of 1/60 s: the same seed and steps give the same pixels.
+ */
+interface CoreTestHook { seed: number }
+declare global {
+  interface Window { __VOID_CORE_TEST__?: CoreTestHook; __voidCore?: { step: (frames?: number) => void } }
+}
 
 export interface VoidCoreProps {
   mode: CoreMode;
@@ -44,7 +54,8 @@ export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, trem
     };
     window.addEventListener("pointerdown", unlock, true);
     window.addEventListener("keydown", unlock, true);
-    const engine = new ParticleEngine(element, () => latest.current, { reduced, onMode: (from, to) => {
+    const hook = window.__VOID_CORE_TEST__;
+    const engine = new ParticleEngine(element, () => latest.current, { reduced, ...(hook ? { random: seededRandom(hook.seed) } : {}), onMode: (from, to) => {
       const audio = latest.current.sound ? audioEngine.running : undefined;
       if (!audio) return;
       // Resting is asleep or off: waking from either chimes up, going back to either chimes down.
@@ -53,7 +64,10 @@ export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, trem
       else if (!resting(from) && resting(to)) chime(audio, false);
     } });
     engineRef.current = engine;
-    engine.start();
+    if (hook) {
+      let now = 0;
+      window.__voidCore = { step: (frames = 1) => { for (let i = 0; i < frames; i++) engine.frame(now += 1000 / 60); } };
+    } else engine.start();
     // For the browser scenarios and the performance check: the frame rate and whether the loop runs.
     const report = setInterval(() => {
       if (!host.current) return;
@@ -65,6 +79,7 @@ export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, trem
       clearInterval(report);
       engine.stop();
       engineRef.current = null;
+      if (hook) delete window.__voidCore;
       window.removeEventListener("pointerdown", unlock, true);
       window.removeEventListener("keydown", unlock, true);
     };

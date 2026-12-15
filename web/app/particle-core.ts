@@ -93,9 +93,12 @@ export class ParticleEngine {
   private fpsAt = 0;
   /** Frames per second over the last second, for the performance check. */
   fps = 0;
+  /** Math.random, or a seeded generator for the screenshot tests (seededRandom). */
+  private readonly random: () => number;
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly input: () => CoreInput,
-    private readonly options: { reduced: boolean; onMode?: (from: CoreMode, to: CoreMode) => void }) {
+    private readonly options: { reduced: boolean; onMode?: (from: CoreMode, to: CoreMode) => void; random?: () => number }) {
+    this.random = options.random ?? Math.random;
     const first = input();
     this.mode = first.mode;
     this.cur = { ...coreParams[first.mode] };
@@ -155,9 +158,9 @@ export class ParticleEngine {
   private seed(n: number) {
     const ps: Particle[] = [];
     for (let i = 0; i < n; i++) {
-      const g = (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
-      ps.push({ a: Math.random() * Math.PI * 2, u: g, layer: i % 3, ph: Math.random(), el: Math.asin(Math.random() * 2 - 1),
-        dx: Math.random(), dy: Math.random(), dv: 0.5 + Math.random(), star: Math.random() < 0.03, x: Number.NaN, y: Number.NaN, tw: Math.random() * 20 });
+      const g = (this.random() + this.random() + this.random() - 1.5) / 1.5;
+      ps.push({ a: this.random() * Math.PI * 2, u: g, layer: i % 3, ph: this.random(), el: Math.asin(this.random() * 2 - 1),
+        dx: this.random(), dy: this.random(), dv: 0.5 + this.random(), star: this.random() < 0.03, x: Number.NaN, y: Number.NaN, tw: this.random() * 20 });
     }
     this.ps = ps;
   }
@@ -291,8 +294,8 @@ export class ParticleEngine {
         glow = 1 - cur.burst * 0.45 * out;
       }
       if (cur.jitter > 0.001) {
-        r += base * cur.jitter * 0.1 * (Math.random() - 0.5) * 2;
-        ang += cur.jitter * 0.06 * (Math.random() - 0.5);
+        r += base * cur.jitter * 0.1 * (this.random() - 0.5) * 2;
+        ang += cur.jitter * 0.06 * (this.random() - 0.5);
       }
       const elev = p.el * d3;
       const ce = Math.cos(elev), se = Math.sin(elev);
@@ -340,7 +343,7 @@ export class ParticleEngine {
       let alpha = cur.bright * (0.35 + 0.65 * p.ph) * (0.72 + 0.28 * Math.sin(t * 2 + p.tw)) * glow;
       if (d3 > 0.001) alpha *= 1 - d3 * 0.7 * (1 - depth);
       if (dust > 0.002) alpha *= 1 - dust * 0.35;
-      if (cur.jitter > 0.001) alpha *= 1 - cur.jitter * 0.45 * Math.random();
+      if (cur.jitter > 0.001) alpha *= 1 - cur.jitter * 0.45 * this.random();
       if (p.star) alpha = Math.min(1, alpha * 1.6 + 0.15 * (0.5 + 0.5 * Math.sin(t * 3 + p.tw)));
       alpha *= 0.82;
       if (alpha <= 0.01) continue;
@@ -351,6 +354,21 @@ export class ParticleEngine {
     }
     ctx.globalCompositeOperation = "source-over";
   }
+}
+
+/**
+ * A seeded generator (mulberry32) for the screenshot tests: with the same seed and the same frame times, the core draws
+ * the same pixels. Never used outside the test hook of void-core.tsx.
+ */
+export function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let x = state;
+    x = Math.imul(x ^ (x >>> 15), x | 1);
+    x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 /** The short wake and sleep sounds of the prototype (Web Audio, no files): two notes up, two notes down. */

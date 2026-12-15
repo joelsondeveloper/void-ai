@@ -11,6 +11,7 @@ import { voiceTests } from "./voice-scenarios.mjs";
 import { voiceInputTests } from "./voice-input-scenarios.mjs";
 import { voiceListeningTests } from "./voice-listening-scenarios.mjs";
 import { particleTests } from "./particle-scenarios.mjs";
+import { foundationTests } from "./foundation-scenarios.mjs";
 
 let server, generatedServer, generatedBase, liveServer, browser, directory, base;
 const captures = process.env.VOID_WEB_SCREENSHOTS;
@@ -301,6 +302,7 @@ test("tablet and mobile · switch views, navigate sessions, and preserve a parti
 voiceTests(test, openWorkspace, assert, enterWorkspace);
 voiceInputTests(test, openWorkspace, assert, command);
 particleTests(test, open, assert, captures);
+foundationTests(test, open, assert, captures);
 voiceListeningTests(test, openWorkspace, assert);
 
 test("Focus · core only, real windows, drag, resize, maximize, minimize, and Workspace by command", { timeout: 50_000 }, async (t) => {

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 — Fundação da interface Stark (2026-12-15)
+
+Primeira fase da unificação da interface na linguagem da tela limpa ([docs/research/stark-ui.md](docs/research/stark-ui.md); regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md)). Quase nada muda na tela ainda: esta versão põe a base no lugar.
+
+- **Tokens de design.** `web/app/tokens.css` passa a ser o único lugar com cores, fontes, tamanhos, durações e camadas escritos à mão, espelhado em `src/web/design-tokens.ts` (para o iframe de componentes e o catálogo do renderer). Paleta 100% monocromática: só preto, branco e cinzas.
+- **Fontes do protótipo, finalmente carregadas.** Space Grotesk e JetBrains Mono, auto-hospedadas (subset latin, licença SIL OFL) via `next/font/local`, sob a política `font-src 'self'`. Até a 0.3.4 nenhuma fonte carregava e o Foco caía na fonte do sistema.
+- **Foco branco de 2 px em todo o app.** O anel do núcleo na tela limpa era quase invisível (cerca de 2:1).
+- **Testes:** os dois arquivos de tokens não podem divergir; toda cor de token é cinza; contraste de textos (≥ 4,5:1), bordas de controle e foco (≥ 3:1) sobre o campo, o painel e uma linha selecionada; **ratchet** de cores literais fora dos tokens (128, das quais 93 não cinzas; só pode cair); fontes carregando no navegador; foco branco.
+- **Núcleo determinístico para screenshots.** Um gancho só de teste (`window.__VOID_CORE_TEST__`) desenha o núcleo com semente fixa e relógio parado: a mesma semente dá os mesmos pixels.
+
 ## 0.3.4 — Núcleo visível na tela limpa (2026-12-14)
 
 - **Correção: a tela limpa ficava toda preta.** A camada da tela limpa tinha fundo preto opaco por cima do canvas das partículas (que fica embaixo, em `z-index: 0`) e escondia o núcleo. Agora ela é transparente; o escuro vem do próprio canvas.
