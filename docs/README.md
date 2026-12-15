@@ -21,6 +21,8 @@
 | [ui-runtime.md](ui-runtime.md) | comandos de interface, componentes e janelas | parcialmente desatualizado: anterior ao núcleo de partículas |
 | [manual-test-voice.md](manual-test-voice.md) | roteiro com microfone | atual |
 | [manual-test-research.md](manual-test-research.md) | roteiro do pesquisador ([página de teste](manual/research-injection.html)) | atual |
+| [design/linguagem-visual.md](design/linguagem-visual.md) | linguagem visual (tokens, cor, tipo, movimento, cláusulas pétreas) | atual |
+| [research/stark-ui.md](research/stark-ui.md) | pesquisa da interface "Stark" (o adendo vale acima do corpo) | referência |
 | [design/](design/) | protótipo aprovado das partículas e prints da 0.2 | referência |
 | [manual-test-v0.1.md](manual-test-v0.1.md) | roteiro da 0.1 | histórico |
 | [manual-test-v2.md](manual-test-v2.md) | roteiro da v2 | histórico |

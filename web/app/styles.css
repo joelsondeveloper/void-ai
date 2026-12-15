@@ -3,15 +3,15 @@
   --void: #080a0e; --surface: #111722; --border: #263444;
   --energy: #a8e9ff; --text: #e9f3fa; --muted: #9aabbc; --quiet: #7f94a7;
   --idle: #86bed5; --working: #a8e9ff; --approval: #edc985; --complete: #9bdfc2; --failed: #ffa5a3;
-  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  --font: Inter, "Segoe UI", system-ui, sans-serif;
+  --mono: var(--v-font-mono);
+  --font: var(--v-font-ui);
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--void); color: var(--text); font-family: var(--font); }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .48; }
-:focus-visible { outline: 2px solid var(--energy); outline-offset: 3px; }
+:focus-visible { outline: var(--v-focus-w) solid var(--v-focus); outline-offset: var(--v-focus-off); }
 h1, h2, h3, p { margin: 0; }
 .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .shell { display: grid; grid-template-columns: 238px minmax(0, 1fr); height: 100dvh; min-height: 0; overflow: hidden; }
@@ -280,7 +280,7 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
   box-shadow: 0 0 0 1px #ffffff2e, 0 8px 30px #0008;
 }
 .core-orb { position: absolute; inset: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
-.core-orb:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.core-orb:focus-visible { outline: var(--v-focus-w) solid var(--v-focus); outline-offset: var(--v-focus-off); }
 @media (max-width: 650px) {
   .void-core[data-docked=true] { top: calc(100dvh - 84px); left: calc(100vw - 84px); width: 68px; height: 68px; }
 }
@@ -288,7 +288,7 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
 
 .focus-shell {
   isolation: isolate; position: relative; z-index: 1; height: 100dvh; overflow: hidden; background: transparent;
-  font-family: "Space Grotesk", Inter, system-ui, sans-serif; color: #fff;
+  font-family: var(--v-font-ui); color: var(--v-fg);
 }
 .focus-top {
   position: absolute; top: 24px; left: 28px; right: 20px; display: flex; align-items: center; gap: 16px;
@@ -301,7 +301,7 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
 .focus-tool { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; min-width: 44px; justify-content: center; padding: 0 10px;
   border: 1px solid transparent; border-radius: 999px; background: none; color: #a6a6a6; font: 12px/1.4 var(--mono); letter-spacing: .04em; }
 .focus-tool:hover, .focus-tool:focus-visible { color: #fff; border-color: #ffffff70; }
-.focus-tool:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.focus-tool:focus-visible { outline: var(--v-focus-w) solid var(--v-focus); outline-offset: var(--v-focus-off); }
 /* Under the core: its center is at 40% of the height and its radius 31% of the smaller side (particle-core.ts). */
 .focus-caption-wrap { position: absolute; left: 50%; top: min(calc(40dvh + 34vmin + 8px), calc(100dvh - 172px)); transform: translateX(-50%);
   width: min(720px, calc(100% - 48px));
@@ -311,7 +311,7 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
 .voice-debug-profile { white-space: pre-line; overflow-wrap: anywhere; }
 .focus-talk { pointer-events: auto; min-height: 48px; padding: 0 22px; border: 1px solid #ffffff70; border-radius: 999px; background: #0a0a0ad1; color: #fff; font-size: 16px; }
 .focus-talk:disabled { opacity: .45; }
-.focus-talk:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.focus-talk:focus-visible { outline: var(--v-focus-w) solid var(--v-focus); outline-offset: var(--v-focus-off); }
 .focus-talk-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center; pointer-events: auto; }
 .focus-notice { color: #d6d6d6; }
 /* Tela limpa (docs/clean-screen.md): only the core. The whole core is the "Clique para falar" button. */
@@ -322,7 +322,7 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
   border-radius: 50%; background: transparent; cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
   -webkit-touch-callout: none; user-select: none; }
 .clean-core:focus { outline: none; }
-.clean-core:focus-visible { outline: 1px solid #ffffff40; outline-offset: 6px; }
+.clean-core:focus-visible { outline: var(--v-focus-w) solid var(--v-focus); outline-offset: 6px; }
 .clean-controls { flex-wrap: wrap; padding: 6px 10px; border-radius: 16px; background: #050505d9; animation: clean-in .18s ease-out; }
 .clean-controls .focus-state { margin-left: 0; }
 .clean-controls .focus-tools { margin-left: auto; flex-wrap: wrap; }
@@ -342,7 +342,7 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
 .focus-bar input:focus { outline: none; }
 .focus-bar:focus-within { border-color: #ffffffb3; }
 .focus-send { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border: 0; border-radius: 50%; background: #fff; color: #000; }
-.focus-send:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.focus-send:focus-visible { outline: var(--v-focus-w) solid var(--v-focus); outline-offset: var(--v-focus-off); }
 /* On a phone the way out takes the room of the label beside it; the button keeps its name. */
 @media (max-width: 520px) {
   .focus-tools:has(.focus-exit) .focus-enter-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

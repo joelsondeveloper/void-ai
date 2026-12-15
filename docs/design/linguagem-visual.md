@@ -1,0 +1,98 @@
+# Linguagem visual do VOID (0.4)
+
+A linguagem é a da **tela limpa**, generalizada para o app inteiro: campo preto puro, núcleo de partículas brancas, rótulos mono em caixa-alta com tracking largo, linhas finas, pílulas e fades curtos. A pesquisa que a fundamenta está em [docs/research/stark-ui.md](../research/stark-ui.md); o **adendo** daquele relatório vale acima do corpo (paleta 100% monocromática, materialização por partículas, modo apresentação só no futuro).
+
+Este documento é a regra. O código que a aplica:
+
+| Peça | Onde |
+|---|---|
+| Tokens (a única fonte de literais de cor, fonte, tamanho, duração e camada) | [`web/app/tokens.css`](../../web/app/tokens.css) |
+| Espelho dos tokens em dados (iframe de componentes, catálogo do renderer) | [`src/web/design-tokens.ts`](../../src/web/design-tokens.ts) |
+| Fontes auto-hospedadas | [`web/app/fonts/`](../../web/app/fonts/) via `next/font/local` em [`layout.tsx`](../../web/app/layout.tsx) |
+| Testes de espelho, monocromia e contraste; ratchet de cores | [`tests/design-tokens.test.ts`](../../tests/design-tokens.test.ts), [`tests/color-ratchet.json`](../../tests/color-ratchet.json) |
+| Gancho determinístico do núcleo (screenshots) | [`web/app/void-core.tsx`](../../web/app/void-core.tsx), [`web/browser/foundation-scenarios.mjs`](../../web/browser/foundation-scenarios.mjs) |
+
+## Cor: só preto, branco e cinzas
+
+Nenhum matiz. Toda cor do app é um cinza (R = G = B) ou uma transparência de branco ou preto. O teste de tokens reprova qualquer token que não seja cinza, e a auditoria de cores dos evals (fase 4) também.
+
+| Token | Valor | Contraste sobre `#000` | Uso |
+|---|---|---|---|
+| `--v-bg` | `#000` | — | O campo. Sempre preto puro. |
+| `--v-panel` | `rgb(6 6 6 / .92)` | — | Fundo de painéis **só onde há painel**. Nunca `backdrop-filter` sobre o canvas. |
+| `--v-fill-1` / `--v-fill-2` | branco 4% / 8% | — | Hover / selecionado. |
+| `--v-fg` | `#fff` | 21:1 | Conteúdo, valores. |
+| `--v-fg-2` | `#d6d6d6` | 14,5:1 | Rótulos de estado. |
+| `--v-fg-3` | `#a6a6a6` | 8,6:1 | Secundário, descrições. |
+| `--v-fg-4` | `#8a8a8a` | 6,1:1 | Dicas. O tom mais escuro permitido para texto. |
+| `--v-line-deco` | branco 18% | 1,5:1 | Só decoração. Nunca a borda de um controle. |
+| `--v-line` | branco 28% | 2,3:1 | Divisórias entre blocos. |
+| `--v-line-ui` | branco 44% | 4,3:1 | Bordas de controles (inputs, botões, abas). ≥ 3:1. |
+| `--v-line-strong` | branco 70% | 10:1 | Bordas em destaque. |
+| `--v-invert-bg` / `--v-invert-fg` | `#fff` / `#000` | 21:1 | Bloco invertido: falha, ação destrutiva. |
+| `--v-focus` | `#fff`, 2 px | 21:1 | Anel de foco de tudo. |
+
+Os testes medem o contraste de cada texto (≥ 4,5:1) e de cada borda de controle e do foco (≥ 3:1) sobre o campo, sobre o painel e sobre uma linha selecionada.
+
+### Estado sem cor
+
+| Significado | Como aparece |
+|---|---|
+| Ativo / ao vivo / selecionado | Branco 100% + colchetes de canto; aba ativa sublinhada 2 px; toggle ligado preenchido em branco |
+| Em andamento / streaming | Linha branca com pulso de opacidade (0,5 → 1) ou tracejado que corre (`stroke-dashoffset`, `--v-dash`) |
+| Aguardando decisão | Colchetes + rótulo mono "DECISÃO" + linha tracejada |
+| Concluído | Branco + ícone de check |
+| Erro / alerta | **Bloco invertido** (fundo branco, texto preto), rótulo "FALHA", entrada em degraus (`--v-ease-step`), deslocamento curto de 2–3 px; no núcleo, a forma fraturada do estado `error`, sem tint |
+| Destrutivo | Botão invertido + confirmação com texto explícito |
+
+Imagens mostradas pelo VOID aparecem em cinza (pré-processadas ou `filter: grayscale(1)` estático). O núcleo é branco em todos os estados.
+
+## Tipo
+
+| Fonte | Papel |
+|---|---|
+| **Space Grotesk** 400/500/600 (`--v-font-ui`) | Texto corrido, conversa, legendas, descrições. Mínimo 14 px no computador, 16 px em campos no celular. |
+| **JetBrains Mono** 400/500 (`--v-font-mono`) | Rótulos em caixa-alta com `--v-track-label` (.12em), números com `tabular-nums`, a marca "VOID" com `--v-track-brand` (.32em). |
+
+**O menor texto do app é 12 px** (`--v-t-label`), e só para rótulos mono em caixa-alta. As fontes são o subset `latin` do Fontsource 5.3.1 (licença SIL OFL, em `web/app/fonts/OFL-*.txt`), servidas pelo próprio site: a política da página é `font-src 'self'`, e um teste de navegador confere que as duas carregam sob ela. Nada de terceira fonte "HUD".
+
+## Geometria
+
+- Estrutura por **linhas de 1 px** (`--v-hair`), não por superfícies coloridas.
+- Três raios: **pílula** (`--v-pill`) para ação primária e conversa; **corte** diagonal (`--v-cut-s`, `--v-cut-m`, via `clip-path`) para contêineres de dados; **zero** no resto. O painel ativo ganha colchetes de canto (`--v-bracket`).
+- `clip-path` recorta `outline`: o anel de foco mora num wrapper sem recorte.
+- Espaçamento só pela escala `--v-s1` … `--v-s7` (4 a 48 px). Alvo de toque ≥ 44 px (`--v-target`).
+
+## Brilho e movimento
+
+- Brilho estático, pequeno e raro: no máximo `--v-glow` (4 px) no elemento ativo, nunca em linhas de lista. Pulsar é animar a opacidade de uma camada pronta, nunca animar blur ou sombra.
+- Só se animam `transform`, `opacity` e `stroke-dashoffset`.
+- Curva da casa `--v-ease` (`cubic-bezier(.2,.8,.2,1)`); durações `--v-d1` … `--v-d5` (120, 180, 280, 500, 700 ms); cascata de `--v-stagger` (40 ms) limitada aos 8 primeiros itens.
+- `prefers-reduced-motion` zera durações e cascatas. A opção **Efeitos** (fase 5) grava `data-effects` no `<html>`: `reduced` tira brilho e cascata; `still` também zera as durações. Completo é o padrão (sem atributo).
+- Erro é o único momento em degraus (`--v-ease-step`), confinado ao alerta e ao estado `error` do núcleo.
+
+## Camadas
+
+`--v-z-canvas` 0 · `--v-z-shell` 1 · `--v-z-orb` 15 · `--v-z-window` 20 · `--v-z-window-active` 30 · `--v-z-command` 40 · `--v-z-alert` 50 · `--v-z-debug` 60. O orbe fica **abaixo** das janelas (entra em vigor na fase 3).
+
+## Densidade por superfície
+
+| Superfície | Elementos visíveis | Movimento simultâneo | Brilho |
+|---|---|---|---|
+| Tela limpa | Só o núcleo | Núcleo | Nenhum |
+| Foco | Núcleo + marca + estado + uma legenda | Núcleo + ≤ 1 transição | Nenhum |
+| Workspace | Conversa + Operações + sessões | ≤ 2 transições | 1 elemento ativo |
+| Configurações | Uma aba por vez | Só a troca de aba | Nenhum |
+| Avançado | Denso, sempre mono | Nenhum | Nenhum |
+
+Micro-texto só se vier de dado real. Número decorativo é proibido.
+
+## Cláusulas pétreas
+
+1. **O núcleo nunca é coberto por fundo opaco.** O teste de pixels acesos (`particle-scenarios.mjs`) reprova qualquer camada que apague o núcleo (a regressão da 0.3.3). Fundo só onde há painel; nada de `backdrop-filter` sobre o canvas.
+2. **O sandbox do renderer não enfraquece**: Worker, iframe de origem nula, CSP `default-src 'none'`, filtros e watchdog.
+3. **Cor literal fora dos tokens só cai.** O ratchet (`tests/color-ratchet.json`) guarda o teto. Ele conta todo hex, `rgb()`, `rgba()`, `hsl()` e `hsla()` em `web/app/` (menos `tokens.css` e as fontes) e na folha do iframe (`src/web/component-preview.ts`), e conta à parte os que não são cinza. O teste falha se o número subir e também se cair sem o teto ser baixado junto, para que cada ganho fique travado. Na 0.4.0: **128 literais, 93 não cinzas** (eram 134 antes da fundação).
+
+## Gancho determinístico do núcleo
+
+Para fotografar o núcleo sem variação, um teste define `window.__VOID_CORE_TEST__ = { seed }` antes de a página carregar. O núcleo passa a usar um gerador com semente (`seededRandom`, mulberry32) e fica com o relógio parado: nada se move até o teste chamar `window.__voidCore.step(n)`, que desenha `n` quadros de 1/60 s. Mesma semente e mesmos passos dão os mesmos pixels (testado). Sem o global, nada muda: o núcleo roda normalmente.
