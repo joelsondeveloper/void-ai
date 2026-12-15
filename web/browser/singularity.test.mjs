@@ -12,6 +12,7 @@ import { voiceInputTests } from "./voice-input-scenarios.mjs";
 import { voiceListeningTests } from "./voice-listening-scenarios.mjs";
 import { particleTests } from "./particle-scenarios.mjs";
 import { foundationTests } from "./foundation-scenarios.mjs";
+import { hudTests } from "./hud-scenarios.mjs";
 
 let server, generatedServer, generatedBase, liveServer, browser, directory, base;
 const captures = process.env.VOID_WEB_SCREENSHOTS;
@@ -26,7 +27,7 @@ async function startServer(database, mode = "MOCK", maxCalls = 2) {
   if (mode === "LIVE") args.push("--live");
   const server = spawn(process.execPath, args, {
     env: { ...process.env, VOID_WEB_PORT: String(port), VOID_WEB_DB: database,
-      VOID_WEB_MAX_CALLS: String(maxCalls), NEXT_TELEMETRY_DISABLED: "1",
+      VOID_WEB_MAX_CALLS: String(maxCalls), NEXT_TELEMETRY_DISABLED: "1", VOID_HUD_GALLERY: "1",
       OPENROUTER_API_KEY: "", ELEVENLABS_API_KEY: "", VOID_ELEVENLABS_TTS: "0" },
     stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
   });
@@ -87,6 +88,21 @@ async function open(t, viewport, setup, url = base, mode = "MOCK") {
   return page;
 }
 
+
+/** The HUD kit gallery (/dev/hud) of the mock server, with the same rules: reduced motion and no browser errors. */
+async function openGallery(t, viewport, colorScheme = "dark") {
+  const context = await browser.newContext({ viewport, reducedMotion: "reduce", colorScheme });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const failures = [];
+  page.on("pageerror", (error) => failures.push(error.message));
+  page.on("console", (message) => { if (message.type() === "error") failures.push(message.text()); });
+  t.after(() => assert.deepEqual(failures, [], "browser errors"));
+  await page.goto(base + "/dev/hud");
+  await page.locator("#gallery-main").waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  return page;
+}
 
 async function command(page, text) {
   if (await page.locator(".focus-shell").count() && !(await page.locator(".command-overlay").count())) {
@@ -303,6 +319,7 @@ voiceTests(test, openWorkspace, assert, enterWorkspace);
 voiceInputTests(test, openWorkspace, assert, command);
 particleTests(test, open, assert, captures);
 foundationTests(test, open, assert, captures);
+hudTests(test, openGallery, assert, captures);
 voiceListeningTests(test, openWorkspace, assert);
 
 test("Focus · core only, real windows, drag, resize, maximize, minimize, and Workspace by command", { timeout: 50_000 }, async (t) => {

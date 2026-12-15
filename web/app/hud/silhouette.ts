@@ -99,6 +99,27 @@ export function arc(cx: number, cy: number, radius: number, from = 0, to = Math.
   return { segments: [], points };
 }
 
+/** Only what shows inside `rect` (a scrolled list or table): segments are cut to it, points outside it dropped. */
+export function clip(silhouette: Silhouette, rect: DOMRectReadOnly): Silhouette {
+  const inside = (point: Point) => point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom;
+  const segments: Segment[] = [];
+  for (const segment of silhouette.segments) {
+    // Liang-Barsky: the part of the segment inside the rectangle, if any.
+    const dx = segment.x2 - segment.x1, dy = segment.y2 - segment.y1;
+    let t0 = 0, t1 = 1;
+    const edges: [number, number][] = [[-dx, segment.x1 - rect.left], [dx, rect.right - segment.x1], [-dy, segment.y1 - rect.top], [dy, rect.bottom - segment.y1]];
+    let visible = true;
+    for (const [p, q] of edges) {
+      if (p === 0) { if (q < 0) { visible = false; break; } continue; }
+      const t = q / p;
+      if (p < 0) t0 = Math.max(t0, t); else t1 = Math.min(t1, t);
+      if (t0 > t1) { visible = false; break; }
+    }
+    if (visible) segments.push({ x1: segment.x1 + dx * t0, y1: segment.y1 + dy * t0, x2: segment.x1 + dx * t1, y2: segment.y1 + dy * t1 });
+  }
+  return { segments, points: silhouette.points.filter(inside) };
+}
+
 /** Several silhouettes as one. */
 export function combine(...parts: Silhouette[]): Silhouette {
   const result = emptySilhouette();

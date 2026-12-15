@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type ReactNode } from "react";
-import { arc, combine, emptySilhouette, outline, textLines, type Silhouette } from "./silhouette";
+import { arc, clip, combine, emptySilhouette, outline, textLines, type Silhouette } from "./silhouette";
 import { cx, HudIcon, useSilhouette } from "./shared";
 
 /** A number with its label (usage, cost, latency). Tabular mono digits. */
@@ -128,7 +128,7 @@ export function HudTable<Row>({ caption, columns, rows, rowKey }: {
       const box = row.getBoundingClientRect();
       result.segments.push({ x1: box.left, y1: box.bottom, x2: box.right, y2: box.bottom });
     }
-    return result;
+    return clip(result, element.getBoundingClientRect());
   });
   return <div ref={ref} className="hud-table-wrap" data-hud="table" tabIndex={0} role="region" aria-label={caption}>
     <table className="hud-table">
@@ -157,7 +157,7 @@ export function HudList({ label, items, virtual, rowHeight = 64, viewport = 320,
       const box = item.getBoundingClientRect();
       result.segments.push({ x1: box.left, y1: box.bottom, x2: box.right, y2: box.bottom });
     }
-    return result;
+    return clip(result, element.getBoundingClientRect());
   });
   if (!items.length) return <p className="hud-text hud-muted" data-hud="list">{empty}</p>;
   const first = virtual ? Math.max(0, Math.floor(scroll / rowHeight) - 3) : 0;
