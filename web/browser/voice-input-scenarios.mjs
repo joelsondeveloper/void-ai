@@ -230,6 +230,37 @@ export function voiceInputTests(test, open, assert, command) {
     assert.equal(await page.evaluate(() => window.inputMock.live), 0);
   });
 
+  test("microphone · turned off by the user stays off: coming back to the page or the end of a reply never reopens it", { timeout: 30_000 }, async (t) => {
+    // 0.3.5: an effect resumed the microphone whenever its conditions changed (the reply's audio ending, the page coming
+    // back), even right after "Desligar microfone". The microphone must stay closed until the user opens it again.
+    const page = await open(t, { width: 1280, height: 800 }, async (page) => {
+      await page.addInitScript(() => {
+        sessionStorage.setItem("mic-test-permission", "granted");
+        localStorage.setItem("void:voice-hands-free-mic", "granted");
+      });
+      await page.addInitScript(mockInput);
+    });
+    const conversation = page.getByRole("region", { name: "Conversa" });
+    const mode = () => page.locator(".void-core").getAttribute("data-mode");
+    await page.waitForFunction(() => window.inputMock.live === 1 && !!window.inputMock.recognition);
+    assert.equal(await mode(), "sleep", "opens asleep by itself");
+
+    await conversation.getByRole("button", { name: "Desligar microfone" }).first().click();
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "off" && window.inputMock.live === 0);
+    const requests = await page.evaluate(() => window.inputMock.requests);
+
+    // Coming back to the page (pageshow) re-runs the resume: it must not reopen a microphone the user closed.
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow")));
+    await page.waitForTimeout(1_000);
+    assert.equal(await page.evaluate(() => window.inputMock.live), 0, "still closed after the page comes back");
+    assert.equal(await page.evaluate(() => window.inputMock.requests), requests, "no new microphone request");
+    assert.equal(await mode(), "off");
+
+    // A click opens it again (awake), and then a page return keeps it open as before.
+    await conversation.getByRole("button", { name: "Clique para falar" }).first().click();
+    await page.waitForFunction(() => window.inputMock.live === 1 && document.querySelector(".void-core")?.dataset.mode === "listen");
+  });
+
   test("microphone · checks and installs the local pack before asking for microphone access", { timeout: 15_000 }, async (t) => {
     const page = await open(t, { width: 390, height: 844 }, (page) => page.addInitScript(() => {
       localStorage.setItem("void:voice-browser-recognition", "off");
