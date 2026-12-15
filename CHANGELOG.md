@@ -6,6 +6,7 @@
 - **Sem botões:** clicar ou tocar no núcleo é "Clique para falar" (e interrompe a resposta enquanto o VOID fala); espaço abre a barra de texto, que some depois de enviar ou ao perder o foco; o mouse no topo, `Esc` ou um toque longo revelam os controles por cerca de 4 s.
 - **Retorno pelas partículas:** "Dormindo — diga void" vira um tremor curto da poeira. Só erros que pedem ação (microfone negado, sem conexão, limite do provedor) aparecem numa linha discreta que some sozinha. Com a voz de saída desligada ou falhando, a resposta aparece como legenda curta sob o núcleo e some sozinha.
 - **Tela cheia** nas Configurações e nos controles revelados.
+- `docs/deploy.md`: preview que falha com "Resource provisioning failed" em cerca de 1 s é o limite de branches da Neon; apague os branches `preview/` antigos.
 - Teste de navegador da sugestão do motor do navegador estabilizado (abre o microfone por clique, como antes da 0.3.2).
 
 ## 0.3.2 — Estados da voz (2026-12-13)

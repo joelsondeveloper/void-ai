@@ -88,6 +88,7 @@ Para medir o banco "frio", deixe o site parado por mais de 5 minutos antes: o ro
 | A Neon suspende o banco parado | o primeiro pedido depois de um tempo parado demora mais |
 | Cota de computação e armazenamento da Neon | estourada, o banco para até o mês virar: acompanhe no painel da Neon |
 | Cotas de função e tráfego da Vercel | estouradas, o projeto é pausado; uso pessoal fica bem abaixo |
+| Neon grátis: limite de branches (a integração cria um branch `preview/…` por deploy de preview) | atingido, o preview falha com "Resource provisioning failed" em cerca de 1 s; apague os branches `preview/` antigos no console da Neon |
 | Hobby é para uso pessoal, não comercial | |
 
 ## Se algo cair
@@ -97,6 +98,7 @@ Para medir o banco "frio", deixe o site parado por mais de 5 minutos antes: o ro
 | Tela de login diz "Login sem configuração" | falta `VOID_AUTH_PASSWORD_HASH` ou `VOID_SESSION_SECRET`; cadastre e refaça o deploy |
 | "Não consegui falar com o servidor" | `https://SEU-PROJETO.vercel.app/api/health`; depois *Logs* na Vercel |
 | `/api/health` responde 503 | o banco: painel da Neon (suspenso, cota, indisponível) |
+| Preview falha em cerca de 1 s com "Resource provisioning failed", sem log de build | limite de branches da Neon (plano grátis, um branch por deploy de preview): apague os branches `preview/` antigos no console da Neon e refaça o deploy (visto em 14/12/2026, PR 29) |
 | Build falha em "Este banco é o de…" | preview e produção com o mesmo banco: veja *Como um deploy acontece* |
 | Respostas só com modelos free | painel **Uso**: cota de sessão ou semana esgotada, ou saldo da chave no OpenRouter |
 | Voz muda para a do sistema | cota diária de voz, saldo da ElevenLabs ou variáveis de voz |
