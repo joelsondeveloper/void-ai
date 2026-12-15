@@ -247,3 +247,49 @@ Os riscos são concretos. O maior é estético: escorregar para o "círculos e t
 A descoberta mais útil da pesquisa é que o VOID já resolveu o problema difícil e só não percebeu. O núcleo de partículas faz o que a Animal Logic fez com o JARVIS: uma entidade cujo movimento é dirigido pela voz. A tela limpa aplica o princípio que Rauch aplicou em 2008: cortar tudo que não tem função. A palavra "Stark" já está no `docs/clean-screen.md`. O que falta é coragem para tratar o workspace navy, o anel SVG e a paleta do iframe como dívida e não como identidade. A outra metade do trabalho é transformar a estética em **restrição executável**: tokens únicos, primitivas compartilhadas, catálogo para o agente e testes que reprovam cor fora da paleta. Para um assistente que gera a própria interface, um design system que vive só em documento não segura nada. Ele precisa estar no código, no prompt e no CI.
 
 Há também uma inversão de prioridade que vale guardar. O "momento Ultron" é a única hora em que o VOID deve parecer outro. Erro com vermelho, estilhaço e degrau só funciona porque o resto é branco, contínuo e calmo. Cada pixel de cor gasto fora de uma falha enfraquece o alerta que um dia vai importar. A disciplina monocromática, então, é o que mantém o alerta funcionando.
+
+---
+
+## Adendo (15/12/2026): decisões do Joelson que substituem partes acima
+
+Este adendo vale **acima** de qualquer trecho anterior do relatório que o contradiga.
+
+### A. Paleta 100% monocromática
+
+Preto e branco, sem cor nenhuma. Saem o acento gelo (`#78CDFF`) e o vermelho Ultron (`#FF4D4D`, `#FF7373`). Estado passa a ser comunicado por **luminância, forma, linha e movimento**, nunca por matiz:
+
+| Significado | Antes | Agora (monocromo) |
+|---|---|---|
+| Ativo / ao vivo / selecionado | acento gelo | branco 100% + colchetes de canto; aba ativa sublinhada 2 px; toggle ligado preenchido em branco |
+| Em andamento / streaming | linha gelo | linha branca com pulso de opacidade (0,5 → 1) ou tracejado que "corre" (`stroke-dashoffset`) |
+| Aguardando decisão | gelo com colchetes | colchetes + rótulo mono "DECISÃO" + linha tracejada |
+| Concluído | verde → branco | branco + ícone de check |
+| Erro / alerta (momento Ultron) | vermelho | **bloco invertido** (fundo branco, texto preto), rótulo "FALHA", entrada em degraus (`steps(4)`), deslocamento curto de 2–3 px; no núcleo, a forma fraturada do estado `error` sem tint |
+| Destrutivo | botão vermelho | botão invertido + confirmação com texto explícito |
+
+Tokens: remover `--v-accent*`, `--v-alert*` e `--v-alert-core`; adicionar `--v-invert-bg: #fff`, `--v-invert-fg: #000`, `--v-dash: 4px 4px`. A auditoria de cores dos evals e o "ratchet" passam a aceitar **somente cinzas** (R = G = B) e transparências de branco/preto. Imagens mostradas pelo VOID são exibidas em escala de cinza (pré-processadas ou com `filter: grayscale(1)` estático, nunca animado). O núcleo continua branco em todos os estados.
+
+### B. Materialização por partículas
+
+Tudo que o renderer mostrar **surge das partículas**: partículas saem do núcleo, voam até a área do elemento e se juntam no desenho dele; quando a forma fecha, o elemento real (DOM) aparece por baixo com fade de opacidade e as partículas se dissolvem de volta ao núcleo. Ao fechar, o caminho inverso (o elemento se desfaz em partículas que voltam ao núcleo).
+
+Desenho técnico recomendado:
+- **Um só sistema de partículas**, o do núcleo (`particle-core.ts`), com uma API nova do tipo `materialize(alvo)` / `dematerialize(alvo)`. As partículas são **emprestadas** do núcleo (ex.: até ~40% delas), não criadas a mais, para o custo por frame não crescer.
+- **Silhueta sem rasterizar o DOM**: cada primitiva HUD expõe sua silhueta como pontos/segmentos calculados do próprio layout (contorno da moldura, linhas de texto como traços horizontais, barras do gráfico, anel do medidor). Nada de html2canvas ou captura de tela da página.
+- **Imagens**: desenhar a imagem num canvas fora da tela, converter para cinza e amostrar pontos por luminância com pontilhado (dithering); as partículas formam a imagem, depois a imagem real em cinza aparece por fade.
+- **Coreografia**: voo com a curva da casa (`cubic-bezier(.2,.8,.2,1)`), 400–700 ms, cascata por elemento (≤8), a forma "assenta" antes do conteúdo aparecer. Texto real só aparece quando a silhueta fecha.
+- **Acessibilidade e desempenho**: o conteúdo real está no DOM desde o início (com `aria-busy` durante a animação); as partículas são decorativas. Com Efeitos "Reduzido", só um fade curto; com "Parado" ou `prefers-reduced-motion`, aparece direto. Contagem de partículas da animação cai junto com a contagem adaptativa do núcleo. No Android, medir no aparelho.
+- **Testes**: semente fixa e relógio congelado para fotografar o meio da materialização; teste de que o DOM final fica visível e legível; teste de que o núcleo continua aceso; medição de fps durante a animação.
+- **Iframe do nível aberto**: a materialização acontece no canvas do host, sobre a área do iframe; o iframe só fica visível (opacidade) quando a silhueta (o retângulo da janela) fecha. Nada atravessa o sandbox.
+
+### C. Renderer fase 2 (futuro, NÃO implementar agora): modo apresentação
+
+Visão: o VOID responde falando e, **sincronizado com a fala**, a tela vai mostrando cenas: imagens do que ele está explicando, diagramas, números, legendas. Cada trecho da fala tem a sua cena, que se materializa em partículas e se desfaz quando a próxima entra.
+
+Esboço de arquitetura para quando chegar a hora:
+- **Roteiro em batidas**: um agente "apresentador" transforma a resposta em uma sequência de batidas `{ fala, cena, legenda, duração }`, em streaming, onde `cena` é um `DisplaySchema` v2 (diagrama, stat, gráfico, lista) ou uma imagem.
+- **Sincronia com a voz**: usar o alinhamento por caractere/palavra que o TTS devolve (a ElevenLabs tem endpoints com timestamps; confirmar na documentação atual) para disparar cada cena na palavra certa e gerar a legenda palavra a palavra. Sem alinhamento, estimar pelo tempo de fala.
+- **Imagens**: preferir cenas montadas com as primitivas (diagramas, esquemas, números), que são grátis, instantâneas e sempre na estética. Imagens externas só de fontes com licença clara e nunca fotos de pessoas reais/figuras públicas; imagem gerada por modelo só como opção paga e com cota. Tudo em cinza, materializado por partículas.
+- **Latência**: a primeira cena precisa aparecer junto com o primeiro som (meta ~1,5 s); o apresentador planeja em paralelo ao TTS e pré-carrega a próxima cena.
+- **Interrupção**: barge-in pausa a linha do tempo; "volta", "repete" e "pula" viram comandos de voz.
+- **Pré-requisitos**: renderer v2 (catálogo), materialização (B), estado combinado do núcleo e alinhamento do TTS. Por isso fica depois das seis fases.
