@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { arc, clip, combine, emptySilhouette, outline, textLines, type Silhouette } from "./silhouette";
 import { cx, HudIcon, useSilhouette } from "./shared";
 
@@ -142,15 +142,23 @@ export function HudTable<Row>({ caption, columns, rows, rowKey }: {
 
 export interface ListItem { id: string; title: ReactNode; meta?: ReactNode; actions?: ReactNode }
 
+const focusable = "button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]";
+
 /**
  * Items with actions (memories, searches, files). Long lists render only the rows in view (`virtual` with a fixed row
  * height), so 500 memories stay light; the full count is still announced.
+ *
+ * The keyboard enters the list with one Tab (roving focus): ↑/↓ change the row, ←/→ the action within the row, Home/End
+ * jump to the first and last item (a virtual list scrolls there first). Tab leaves the list; coming back lands on the
+ * last row used.
  */
 export function HudList({ label, items, virtual, rowHeight = 64, viewport = 320, empty = "Nada aqui ainda." }: {
   label: string; items: readonly ListItem[]; virtual?: boolean; rowHeight?: number; viewport?: number; empty?: string;
 }) {
   const ref = useRef<HTMLUListElement>(null);
   const [scroll, setScroll] = useState(0);
+  const [active, setActive] = useState({ row: 0, column: 0 });
+  const pending = useRef(false);
   useSilhouette(ref, (element) => {
     const result = textLines(element);
     for (const item of element.querySelectorAll(".hud-list-item")) {
@@ -159,10 +167,63 @@ export function HudList({ label, items, virtual, rowHeight = 64, viewport = 320,
     }
     return clip(result, element.getBoundingClientRect());
   });
+  const row = Math.min(active.row, Math.max(0, items.length - 1));
+  // One tab stop: the active control of the active row (or the first row in view, when the active one is scrolled away).
+  useLayoutEffect(() => {
+    const list = ref.current;
+    if (!list) return;
+    const rows = [...list.querySelectorAll<HTMLElement>(":scope > .hud-list-item")];
+    const target = rows.find((element) => Number(element.dataset.index) === row) ?? rows[0];
+    for (const element of rows) {
+      const controls = [...element.querySelectorAll<HTMLElement>(focusable)];
+      controls.forEach((control, index) => {
+        const on = element === target && index === Math.min(active.column, controls.length - 1);
+        control.tabIndex = on ? 0 : -1;
+        if (on && pending.current) { pending.current = false; control.focus({ preventScroll: !virtual }); }
+      });
+    }
+  });
   if (!items.length) return <p className="hud-text hud-muted" data-hud="list">{empty}</p>;
   const first = virtual ? Math.max(0, Math.floor(scroll / rowHeight) - 3) : 0;
   const last = virtual ? Math.min(items.length, Math.ceil((scroll + viewport) / rowHeight) + 3) : items.length;
-  const row = (item: ListItem, index: number) => <li key={item.id} className="hud-list-item" aria-setsize={items.length} aria-posinset={index + 1}
+  const go = (next: number, column = active.column) => {
+    const target = Math.max(0, Math.min(items.length - 1, next));
+    pending.current = true;
+    const list = ref.current;
+    if (virtual && list) {
+      const top = target * rowHeight;
+      if (top < list.scrollTop) list.scrollTop = top;
+      else if (top + rowHeight > list.scrollTop + viewport) list.scrollTop = top + rowHeight - viewport;
+      setScroll(list.scrollTop);
+    } else {
+      list?.querySelector<HTMLElement>(`:scope > [data-index="${target}"]`)?.scrollIntoView({ block: "nearest" });
+    }
+    setActive({ row: target, column });
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+    const current = (event.target as HTMLElement).closest<HTMLElement>(".hud-list-item");
+    if (!current || event.altKey || event.ctrlKey || event.metaKey) return;
+    const index = Number(current.dataset.index);
+    const controls = [...current.querySelectorAll<HTMLElement>(focusable)];
+    const column = Math.max(0, controls.indexOf(event.target as HTMLElement));
+    const keys: Record<string, () => void> = {
+      ArrowDown: () => go(index + 1, column), ArrowUp: () => go(index - 1, column),
+      Home: () => go(0, column), End: () => go(items.length - 1, column),
+      ArrowRight: () => go(index, Math.min(controls.length - 1, column + 1)), ArrowLeft: () => go(index, Math.max(0, column - 1)),
+    };
+    const action = keys[event.key];
+    if (!action || (event.target as HTMLElement).matches("input, select, textarea")) return;
+    event.preventDefault();
+    action();
+  };
+  const onFocus = (event: { target: EventTarget }) => {
+    const current = (event.target as HTMLElement).closest<HTMLElement>(".hud-list-item");
+    if (!current) return;
+    const controls = [...current.querySelectorAll<HTMLElement>(focusable)];
+    const next = { row: Number(current.dataset.index), column: Math.max(0, controls.indexOf(event.target as HTMLElement)) };
+    if (next.row !== active.row || next.column !== active.column) setActive(next);
+  };
+  const render = (item: ListItem, index: number) => <li key={item.id} className="hud-list-item" data-index={index} aria-setsize={items.length} aria-posinset={index + 1}
     style={virtual ? { position: "absolute", top: index * rowHeight, left: 0, right: 0, height: rowHeight } : undefined}>
     <div className="hud-list-main">
       <span className="hud-list-title">{item.title}</span>
@@ -171,9 +232,10 @@ export function HudList({ label, items, virtual, rowHeight = 64, viewport = 320,
     {item.actions && <div className="hud-list-actions">{item.actions}</div>}
   </li>;
   return <ul ref={ref} className="hud-list" data-hud="list" data-virtual={virtual || undefined} aria-label={`${label}: ${items.length}`}
-    style={virtual ? { height: viewport } : undefined} onScroll={virtual ? (event) => setScroll(event.currentTarget.scrollTop) : undefined}>
+    style={virtual ? { height: viewport } : undefined} onScroll={virtual ? (event) => setScroll(event.currentTarget.scrollTop) : undefined}
+    onKeyDown={onKeyDown} onFocus={onFocus}>
     {virtual && <li aria-hidden="true" style={{ height: items.length * rowHeight, listStyle: "none" }}/>}
-    {items.slice(first, last).map((item, offset) => row(item, first + offset))}
+    {items.slice(first, last).map((item, offset) => render(item, first + offset))}
   </ul>;
 }
 

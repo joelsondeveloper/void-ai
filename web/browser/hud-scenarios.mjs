@@ -68,7 +68,10 @@ export function hudTests(test, openGallery, assert, captures) {
         if (!element || element === document.body) return null;
         const style = getComputedStyle(element);
         const ring = element.closest(".hud-alert[data-tone=falha]") ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)";
-        return { name: (element.getAttribute("aria-label") ?? element.textContent ?? "").trim().slice(0, 30), tag: element.tagName,
+        // A field's name is its <label>, not its text content (an input has none, a select has every option).
+        const label = element.getAttribute("aria-label") ?? element.labels?.[0]?.textContent
+          ?? (element.getAttribute("aria-labelledby") && document.getElementById(element.getAttribute("aria-labelledby"))?.textContent) ?? element.textContent ?? "";
+        return { name: label.trim().slice(0, 30), tag: element.tagName,
           ring: style.outlineStyle === "solid" && style.outlineWidth === "2px" && style.outlineColor === ring };
       });
       if (!focus) break;
@@ -79,6 +82,21 @@ export function hudTests(test, openGallery, assert, captures) {
       assert.ok(names.some((name) => name.startsWith(expected) || name.includes(expected)) || names.includes(expected), `Tab reaches ${expected}: ${names.join(", ")}`);
     }
     assert.deepEqual(seen.filter((focus) => !focus.ring).map((focus) => focus.name), [], "every focused control shows the 2 px ring");
+    assert.equal(names.filter((name) => name.startsWith("Esquecer:")).length, 1, "the list of 240 memories is one tab stop (roving focus)");
+
+    const list = page.getByRole("list", { name: /^Memórias/ });
+    const focused = () => page.evaluate(() => document.activeElement.getAttribute("aria-label"));
+    await list.getByRole("button").first().focus();
+    assert.equal(await focused(), "Esquecer: Prefere respostas curtas pela manhã");
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await focused(), "Esquecer: Projeto VOID: interface em preto e branco", "↓ moves to the next row");
+    await page.keyboard.press("End");
+    assert.match(await focused(), /\(240\)$/, "End reaches the last of 240, scrolling the virtual list");
+    await page.keyboard.press("ArrowUp");
+    assert.match(await focused(), /\(239\)$/, "↑ moves back");
+    await page.keyboard.press("Home");
+    assert.equal(await focused(), "Esquecer: Prefere respostas curtas pela manhã", "Home returns to the first");
+    assert.equal(await list.locator("[tabindex='0']").count(), 1, "exactly one control of the list is in the tab order");
 
     const voz = page.getByRole("tab", { name: "Voz" });
     await voz.focus();
@@ -152,6 +170,12 @@ export function hudTests(test, openGallery, assert, captures) {
         await page.getByRole("dialog").waitFor();
         assert.ok(await maxChroma(await page.screenshot()) <= 2, "the window is gray too");
         if (captures) await page.screenshot({ path: join(captures, "void-hud-window-desktop.png") });
+        await page.keyboard.press("Escape");
+        await page.getByRole("dialog").waitFor({ state: "detached" });
+        await page.getByRole("switch", { name: /^Silhuetas/ }).click();
+        await page.locator(".gallery-overlay").waitFor();
+        assert.ok(await maxChroma(await page.screenshot()) <= 2, "the silhouette overlay is gray too");
+        if (captures) await page.screenshot({ path: join(captures, "void-hud-silhouettes-desktop.png") });
       }
     }
   });

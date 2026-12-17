@@ -43,10 +43,33 @@ export function collectSilhouette(root: Element): Silhouette {
     if (!describe) continue;
     const box = element.getBoundingClientRect();
     if (!box.width || !box.height) continue;
-    merge(result, describe());
+    const view = visibleArea(element, root);
+    if (view === null) continue;
+    merge(result, view ? clip(describe(), view) : describe());
   }
   if (!result.segments.length && !result.points.length) merge(result, textLines(root));
   return result;
+}
+
+/**
+ * The part of the viewport where an element can show, cut by every scrolling or clipping ancestor up to `root`
+ * (a row of a scrolled list, a cell of a scrolled table). `undefined` when nothing clips it, `null` when it is scrolled
+ * out of sight.
+ */
+function visibleArea(element: Element, root: Element): DOMRect | null | undefined {
+  let area: DOMRect | undefined;
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(parent);
+    if (overflowX !== "visible" || overflowY !== "visible") {
+      const box = parent.getBoundingClientRect();
+      const left = Math.max(area?.left ?? -Infinity, box.left), top = Math.max(area?.top ?? -Infinity, box.top);
+      const right = Math.min(area?.right ?? Infinity, box.right), bottom = Math.min(area?.bottom ?? Infinity, box.bottom);
+      if (right <= left || bottom <= top) return null;
+      area = new DOMRect(left, top, right - left, bottom - top);
+    }
+    if (parent === root) break;
+  }
+  return area;
 }
 
 /** The outline of a rectangle; `cut` cuts the top-left and bottom-right corners diagonally, as HudFrame draws them. */
@@ -75,6 +98,8 @@ export function textLines(element: Element): Silhouette {
     const parent = node.parentElement;
     // Visually hidden text has no shape; aria-hidden text is still drawn (the decipher glyphs).
     if (parent?.closest(".sr-only, .hud-sr")) continue;
+    // Text that does not render (the body of a closed <details>, visibility: hidden) still answers getClientRects.
+    if (parent?.checkVisibility && !parent.checkVisibility({ contentVisibilityAuto: true, visibilityProperty: true })) continue;
     // Text inside a nested primitive belongs to that primitive's own silhouette.
     const owner = parent?.closest("[data-hud]");
     if (element.hasAttribute("data-hud") && owner && owner !== element) continue;
