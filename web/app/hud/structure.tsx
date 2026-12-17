@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { DecipherText } from "./decipher";
-import { combine, outline, textLines } from "./silhouette";
+import { combine, outline, contents } from "./silhouette";
 import { cutOf, HudIcon, useSilhouette } from "./shared";
 import { HudButton } from "./controls";
 
@@ -17,7 +17,7 @@ export function HudTabs({ label, tabs, value, onChange }: { label: string; tabs:
   const ref = useRef<HTMLDivElement>(null);
   useSilhouette(ref, (element) => {
     const list = element.querySelector(".hud-tablist")!.getBoundingClientRect();
-    return combine({ segments: [{ x1: list.left, y1: list.bottom, x2: list.right, y2: list.bottom }], points: [] }, textLines(element.querySelector(".hud-tablist")!));
+    return combine({ segments: [{ x1: list.left, y1: list.bottom, x2: list.right, y2: list.bottom }], points: [] }, contents(element.querySelector(".hud-tablist")!));
   });
   const move = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const count = tabs.length;
@@ -46,7 +46,7 @@ export function HudDisclosure({ summary, children, open }: { summary: string; ch
   useSilhouette(ref, (element) => {
     const box = element.getBoundingClientRect();
     return combine({ segments: [{ x1: box.left, y1: box.top, x2: box.right, y2: box.top }, { x1: box.left, y1: box.bottom, x2: box.right, y2: box.bottom }],
-      points: [] }, textLines(element));
+      points: [] }, contents(element));
   });
   return <details ref={ref} className="hud-disclosure" data-hud="disclosure" open={open}>
     <summary className="hud-label"><HudIcon name="chevron"/>{summary}</summary>
@@ -63,7 +63,7 @@ export function HudAlert({ tone = "neutro", title, children, actions }: {
   tone?: "neutro" | "decisao" | "falha"; title: string; children?: ReactNode; actions?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useSilhouette(ref, (element) => combine(outline(element.getBoundingClientRect(), cutOf(element, "m")), textLines(element)));
+  useSilhouette(ref, (element) => combine(outline(element.getBoundingClientRect(), cutOf(element, "m")), contents(element)));
   return <div ref={ref} className="hud-alert" data-hud="alert" data-tone={tone} role={tone === "falha" ? "alert" : "status"}>
     <HudIcon name={tone === "falha" ? "alert" : tone === "decisao" ? "dash" : "dot"} size={20}/>
     <div className="hud-alert-body">
@@ -92,7 +92,7 @@ export function HudWindow({ title, onClose, children, width = 560, initialDock =
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [maximized, setMaximized] = useState(false);
   const drag = useRef<{ x: number; y: number; from: { x: number; y: number } } | null>(null);
-  useSilhouette(ref, (element) => combine(outline(element.getBoundingClientRect()), textLines(element.querySelector(".hud-window-bar")!)));
+  useSilhouette(ref, (element) => combine(outline(element.getBoundingClientRect()), contents(element.querySelector(".hud-window-bar")!)));
 
   useLayoutEffect(() => {
     const before = document.activeElement as HTMLElement | null;

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useSilhouette } from "./shared";
+import { textLines } from "./silhouette";
 
 const glyphs = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/<>[]=+-";
 
@@ -20,7 +21,8 @@ export function motionOff(): boolean {
 export function DecipherText({ text, duration = 480, className }: { text: string; duration?: number; className?: string }) {
   const [shown, setShown] = useState(text);
   const ref = useRef<HTMLSpanElement>(null);
-  useSilhouette(ref);
+  // An inline title: only its line of text is drawn, not a box around it.
+  useSilhouette(ref, (element) => textLines(element));
   useEffect(() => {
     if (motionOff()) { setShown(text); return; }
     const total = Math.max(300, Math.min(600, duration));

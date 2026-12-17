@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type RefObject } from "react";
-import { combine, outline, registerSilhouette, textLines, type Silhouette } from "./silhouette";
+import { combine, contents, outline, registerSilhouette, type Silhouette } from "./silhouette";
 
 /**
  * Registers the silhouette of a primitive's root element for as long as it is mounted. By default: the outline of its
@@ -14,7 +14,7 @@ export function useSilhouette<T extends Element>(ref: RefObject<T | null>, descr
     const element = ref.current;
     if (!element) return;
     return registerSilhouette(element, () => latest.current?.(element)
-      ?? combine(outline(element.getBoundingClientRect(), cut), textLines(element)));
+      ?? combine(outline(element.getBoundingClientRect(), cut), contents(element)));
   }, [ref, cut]);
 }
 

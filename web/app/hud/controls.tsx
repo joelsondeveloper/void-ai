@@ -1,7 +1,7 @@
 "use client";
 
 import { forwardRef, useId, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
-import { combine, outline, textLines } from "./silhouette";
+import { arc, combine, contents, emptySilhouette, outline, partOutline, type Silhouette } from "./silhouette";
 import { cx, HudIcon, type IconName, useSilhouette } from "./shared";
 
 /**
@@ -14,7 +14,8 @@ export const HudButton = forwardRef<HTMLButtonElement, {
   label?: string; children?: ReactNode;
 } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">>(function HudButton({ variant = "primary", icon, busy, label, children, className, type = "button", ...rest }, forwarded) {
   const own = useRef<HTMLButtonElement | null>(null);
-  useSilhouette(own);
+  // A quiet button has no border: only its text and icon are drawn.
+  useSilhouette(own, variant === "quiet" ? (element) => contents(element) : undefined);
   const iconOnly = !children && !!icon;
   return <button ref={(node) => { own.current = node; if (typeof forwarded === "function") forwarded(node); else if (forwarded) forwarded.current = node; }}
     type={type} className={cx("hud-button", className)} data-hud="button" data-variant={variant} data-icon-only={iconOnly}
@@ -30,7 +31,7 @@ export function HudSegmented<T extends string>({ label, options, value, onChange
   label: string; options: readonly { value: T; label: string }[]; value: T; onChange: (value: T) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useSilhouette(ref, (element) => combine(outline(element.getBoundingClientRect()), textLines(element)));
+  useSilhouette(ref, (element) => combine(outline(element.getBoundingClientRect()), contents(element)));
   const move = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
     const to = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1 : step ? (index + step + options.length) % options.length : -1;
@@ -52,7 +53,7 @@ export function HudSwitch({ label, description, checked, onChange, disabled }: {
 }) {
   const id = useId();
   const ref = useRef<HTMLDivElement>(null);
-  useSilhouette(ref);
+  useSilhouette(ref, (element) => combine(partOutline(element, ".hud-switch-track"), contents(element)));
   return <div ref={ref} className="hud-switch" data-hud="switch">
     <div className="hud-switch-text">
       <span id={id + "-name"} className="hud-switch-name">{label}</span>
@@ -72,7 +73,17 @@ export function HudSlider({ label, value, min, max, step = 1, format = String, o
 }) {
   const id = useId();
   const ref = useRef<HTMLDivElement>(null);
-  useSilhouette(ref);
+  // The row itself is invisible: the labels and the line of the track (with the knob's position) are drawn.
+  useSilhouette(ref, (element) => {
+    const result = contents(element);
+    const input = element.querySelector("input")?.getBoundingClientRect();
+    if (input) {
+      const y = input.top + input.height / 2, at = input.left + input.width * (value - min) / ((max - min) || 1);
+      result.segments.push({ x1: input.left, y1: y, x2: input.right, y2: y });
+      result.points.push(...arc(at, y, 6, 0, Math.PI * 2, 12).points);
+    }
+    return result;
+  });
   const text = format(value);
   return <div ref={ref} className="hud-slider" data-hud="slider">
     <div className="hud-slider-head">
@@ -84,13 +95,31 @@ export function HudSlider({ label, value, min, max, step = 1, format = String, o
   </div>;
 }
 
+/**
+ * The text shown inside a select or an input (the chosen option, the typed value, a password's dots): it has no text
+ * node of its own, so the line is measured from the control's font (text metrics, no pixels read).
+ */
+function controlText(element: Element, selector: string): Silhouette {
+  const control = element.querySelector<HTMLSelectElement | HTMLInputElement>(selector);
+  if (!control) return emptySilhouette();
+  const text = control instanceof HTMLSelectElement ? control.selectedOptions[0]?.textContent ?? ""
+    : control.type === "password" ? "\u2022".repeat(control.value.length) : control.value || control.placeholder;
+  const context = text && document.createElement("canvas").getContext("2d");
+  if (!context) return emptySilhouette();
+  const box = control.getBoundingClientRect(), style = getComputedStyle(control);
+  context.font = style.font;
+  const left = box.left + Number.parseFloat(style.paddingLeft), y = box.top + box.height / 2;
+  const right = Math.min(box.right - Number.parseFloat(style.paddingRight), left + context.measureText(text).width);
+  return right > left ? { segments: [{ x1: left, y1: y, x2: right, y2: y }], points: [] } : emptySilhouette();
+}
+
 /** A closed choice: the native select, styled; 16 px on a phone (no zoom on focus). */
 export function HudSelect<T extends string>({ label, hint, options, value, onChange }: {
   label: string; hint?: string; options: readonly { value: T; label: string }[]; value: T; onChange: (value: T) => void;
 }) {
   const id = useId();
   const ref = useRef<HTMLDivElement>(null);
-  useSilhouette(ref);
+  useSilhouette(ref, (element) => combine(partOutline(element, ".hud-select"), contents(element), controlText(element, "select")));
   return <div ref={ref} className="hud-field" data-hud="select">
     <label htmlFor={id} className="hud-field-name">{label}</label>
     <div className="hud-select">
@@ -109,7 +138,7 @@ export function HudField({ label, hint, error, className, ...input }: {
 } & Omit<InputHTMLAttributes<HTMLInputElement>, "id">) {
   const id = useId();
   const ref = useRef<HTMLDivElement>(null);
-  useSilhouette(ref);
+  useSilhouette(ref, (element) => combine(partOutline(element, ".hud-input"), contents(element), controlText(element, "input")));
   const described = [hint && id + "-hint", error && id + "-error"].filter(Boolean).join(" ") || undefined;
   return <div ref={ref} className={cx("hud-field", className)} data-hud="field">
     <label htmlFor={id} className="hud-field-name">{label}</label>

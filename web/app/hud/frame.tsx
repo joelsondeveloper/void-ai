@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, type CSSProperties, type ElementType, type ReactNode } from "react";
-import { combine, outline, textLines } from "./silhouette";
+import { combine, outline, contents } from "./silhouette";
 import { cutOf, cx, useSilhouette } from "./shared";
 
 export type Gap = 1 | 2 | 3 | 4 | 5 | 6;
@@ -12,14 +12,14 @@ export function HudStack({ gap = 4, direction = "column", as: Tag = "div", class
   gap?: Gap; direction?: "column" | "row"; as?: ElementType; className?: string; children: ReactNode;
 }) {
   const ref = useRef<HTMLElement>(null);
-  useSilhouette(ref, (element) => textLines(element));
+  useSilhouette(ref, (element) => contents(element));
   return <Tag ref={ref} className={cx("hud-stack", className)} data-hud="stack" data-gap={gap} data-direction={direction}>{children}</Tag>;
 }
 
 /** Columns, 1 to 4; one column on a phone. */
 export function HudGrid({ columns = 2, gap = 4, className, children }: { columns?: 1 | 2 | 3 | 4; gap?: Gap; className?: string; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
-  useSilhouette(ref, (element) => textLines(element));
+  useSilhouette(ref, (element) => contents(element));
   return <div ref={ref} className={cx("hud-grid", className)} data-hud="grid" data-gap={gap}
     style={{ "--hud-cols": columns } as CSSProperties}>{children}</div>;
 }
@@ -34,7 +34,7 @@ export function HudFrame({ title, tone = "neutro", cut = "m", surface = "panel",
   as?: ElementType; className?: string; children: ReactNode; labelledBy?: string;
 }) {
   const ref = useRef<HTMLElement>(null);
-  useSilhouette(ref, (element) => combine(outline(element.getBoundingClientRect(), cutOf(element, cut)), textLines(element)));
+  useSilhouette(ref, (element) => combine(outline(element.getBoundingClientRect(), cutOf(element, cut)), contents(element)));
   return <Tag ref={ref} className={cx("hud-frame", className)} data-hud="frame" data-tone={tone} data-cut={cut} data-surface={surface}
     data-pad={pad} aria-labelledby={labelledBy}>
     {(tone === "ativo" || tone === "decisao") && <span className="hud-brackets" aria-hidden="true"/>}

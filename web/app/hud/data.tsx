@@ -1,13 +1,13 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { arc, clip, combine, emptySilhouette, outline, textLines, type Silhouette } from "./silhouette";
+import { arc, clip, combine, emptySilhouette, outline, contents, type Silhouette } from "./silhouette";
 import { cx, HudIcon, useSilhouette } from "./shared";
 
 /** A number with its label (usage, cost, latency). Tabular mono digits. */
 export function HudStat({ label, value, unit, detail, size = "m" }: { label: string; value: ReactNode; unit?: string; detail?: string; size?: "s" | "m" }) {
   const ref = useRef<HTMLDivElement>(null);
-  useSilhouette(ref, (element) => textLines(element));
+  useSilhouette(ref, (element) => contents(element));
   return <div ref={ref} className="hud-stat" data-hud="stat" data-size={size}>
     <span className="hud-stat-label hud-label">{label}</span>
     <span className="hud-stat-value">{value}{unit && <span className="hud-stat-unit">{unit}</span>}</span>
@@ -29,11 +29,11 @@ export function HudMeter({ label, value, max = 1, text, shape = "bar" }: {
     const ring = element.querySelector(".hud-ring");
     if (ring) {
       const box = ring.getBoundingClientRect();
-      return combine(arc(box.left + box.width / 2, box.top + box.height / 2, box.width / 2 - 2, 0, Math.PI * 2 * ratio), textLines(element));
+      return combine(arc(box.left + box.width / 2, box.top + box.height / 2, box.width / 2 - 2, 0, Math.PI * 2 * ratio), contents(element));
     }
     const track = element.querySelector(".hud-meter-track")!.getBoundingClientRect();
     const filled = new DOMRect(track.left, track.top, track.width * ratio, track.height);
-    return combine(outline(track), outline(filled), textLines(element));
+    return combine(outline(track), outline(filled), contents(element));
   });
   const radius = 52, length = 2 * Math.PI * radius;
   return <div ref={ref} className="hud-meter" data-hud="meter" data-full={ratio >= 1} role="meter" aria-label={label}
@@ -91,7 +91,7 @@ export function HudChart({ title, summary, data, kind = "bar", highlight, format
         result.segments.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y });
       }
     });
-    return combine(result, textLines(element.querySelector("figcaption")!));
+    return combine(result, contents(element.querySelector("figcaption")!));
   });
   const line = data.map((point, index) => `${index ? "L" : "M"}${x(index)} ${y(point.value)}`).join("");
   return <figure ref={ref} className="hud-chart" data-hud="chart">
@@ -123,7 +123,7 @@ export function HudTable<Row>({ caption, columns, rows, rowKey }: {
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useSilhouette(ref, (element) => {
-    const result = textLines(element);
+    const result = contents(element);
     for (const row of element.querySelectorAll("tr")) {
       const box = row.getBoundingClientRect();
       result.segments.push({ x1: box.left, y1: box.bottom, x2: box.right, y2: box.bottom });
@@ -160,7 +160,7 @@ export function HudList({ label, items, virtual, rowHeight = 64, viewport = 320,
   const [active, setActive] = useState({ row: 0, column: 0 });
   const pending = useRef(false);
   useSilhouette(ref, (element) => {
-    const result = textLines(element);
+    const result = contents(element);
     for (const item of element.querySelectorAll(".hud-list-item")) {
       const box = item.getBoundingClientRect();
       result.segments.push({ x1: box.left, y1: box.bottom, x2: box.right, y2: box.bottom });
@@ -248,7 +248,7 @@ const stepWords: Record<StepState, string> = { pendente: "pendente", ativo: "em 
 export function HudTimeline({ label, steps }: { label: string; steps: readonly TimelineStep[] }) {
   const ref = useRef<HTMLOListElement>(null);
   useSilhouette(ref, (element) => {
-    const result = textLines(element);
+    const result = contents(element);
     for (const marker of element.querySelectorAll(".hud-timeline-marker")) {
       const box = marker.getBoundingClientRect();
       result.points.push({ x: box.left + box.width / 2, y: box.top + box.height / 2 });
@@ -271,7 +271,7 @@ export function HudTimeline({ label, steps }: { label: string; steps: readonly T
 /** A small state tag. ativo pulses; aguardando is dashed; falha is inverted. The word always says the state. */
 export function HudChip({ tone = "neutro", children }: { tone?: "neutro" | "ativo" | "concluido" | "aguardando" | "falha"; children: ReactNode }) {
   const ref = useRef<HTMLSpanElement>(null);
-  useSilhouette(ref, (element) => combine(outline(element.getBoundingClientRect()), textLines(element)));
+  useSilhouette(ref, (element) => combine(outline(element.getBoundingClientRect()), contents(element)));
   return <span ref={ref} className={cx("hud-chip", "hud-label")} data-hud="chip" data-tone={tone}>
     {tone === "ativo" && <span className="hud-chip-pulse" aria-hidden="true"/>}
     {tone === "concluido" && <HudIcon name="check" size={12}/>}

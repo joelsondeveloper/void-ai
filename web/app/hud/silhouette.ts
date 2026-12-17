@@ -113,6 +113,35 @@ export function textLines(element: Element): Silhouette {
   return result;
 }
 
+/**
+ * The line icons inside an element (svg.hud-icon), as points along their own paths, mapped to the viewport with the
+ * SVG's screen matrix. Geometry, not pixels. Icons of nested primitives belong to those primitives.
+ */
+export function iconStrokes(element: Element, perIcon = 16): Silhouette {
+  const result = emptySilhouette();
+  for (const path of element.querySelectorAll<SVGPathElement>("svg.hud-icon path")) {
+    const owner = path.parentElement?.closest("[data-hud]");
+    if (element.hasAttribute("data-hud") && owner && owner !== element) continue;
+    const matrix = path.getScreenCTM?.();
+    const length = path.getTotalLength?.();
+    if (!matrix || !length || !path.getBoundingClientRect().width) continue;
+    for (let i = 0; i <= perIcon; i++) {
+      const at = path.getPointAtLength(length * i / perIcon);
+      result.points.push({ x: matrix.a * at.x + matrix.c * at.y + matrix.e, y: matrix.b * at.x + matrix.d * at.y + matrix.f });
+    }
+  }
+  return result;
+}
+
+/** What a primitive draws inside its outline: its lines of text and its icons. */
+export const contents = (element: Element): Silhouette => combine(textLines(element), iconStrokes(element));
+
+/** The outline of a child part (the track of a switch, the box of an input), or nothing when it is absent. */
+export function partOutline(element: Element, selector: string, cut = 0): Silhouette {
+  const part = element.querySelector(selector);
+  return part ? outline(part.getBoundingClientRect(), cut) : emptySilhouette();
+}
+
 /** Points along an arc (a ring meter), from `from` to `to` in radians, clockwise from 12 o'clock. */
 export function arc(cx: number, cy: number, radius: number, from = 0, to = Math.PI * 2, steps = 48): Silhouette {
   const points: Point[] = [];
