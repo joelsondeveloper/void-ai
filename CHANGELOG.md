@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.1 — Kit HUD (2026-12-17)
+
+Fase 1 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md)): as peças com que as próximas fases vão montar as telas. Nada muda ainda nas telas que você usa.
+
+- **20 primitivas HUD** em `web/app/hud/`, só com tokens e em preto, branco e cinzas: estrutura (pilha, grade, moldura com cortes, janela, abas, detalhes, alerta), controles (botão, segmentado, chave, controle deslizante, seleção, campo), dados (número, medidor, gráfico, tabela, lista, linha do tempo, etiqueta) e o título que decifra. Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#kit-hud-041).
+- **Teclado de ponta a ponta.** Anel branco de 2 px em tudo; abas e segmentados com setas e Home/End; a janela prende o foco, fecha com Esc e se move sem arrastar; uma lista de 240 memórias é um só Tab, percorrida com as setas.
+- **Silhuetas para a materialização por partículas.** Cada primitiva descreve o próprio desenho a partir do layout, sem copiar a tela. Texto escondido e linhas fora da área de rolagem não contam.
+- **Galeria só de desenvolvimento** em `/dev/hud` (nunca em produção, sempre atrás do login), com a sobreposição das silhuetas.
+- **Testes de navegador do kit:** axe sem violações sérias ou críticas, alvos de 44 px, texto ≥ 12 px, sem rolagem lateral em 390 px, teclado, silhuetas das 20 primitivas, só cinzas pixel a pixel e nada se movendo com movimento reduzido. Dependência nova só de desenvolvimento: `axe-core`.
+
 ## 0.4.0 — Fundação da interface Stark (2026-12-15)
 
 Primeira fase da unificação da interface na linguagem da tela limpa ([docs/research/stark-ui.md](docs/research/stark-ui.md); regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md)). Quase nada muda na tela ainda: esta versão põe a base no lugar.

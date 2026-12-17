@@ -87,6 +87,22 @@ Imagens mostradas pelo VOID aparecem em cinza (pré-processadas ou `filter: gray
 
 Micro-texto só se vier de dado real. Número decorativo é proibido.
 
+## Kit HUD (0.4.1)
+
+As 20 primitivas vivem em [`web/app/hud/`](../../web/app/hud/) e só usam tokens: `hud.css` não tem nenhum literal de cor. Elas são o vocabulário da interface humana e, a partir da fase 4, do renderer.
+
+| Grupo | Primitivas |
+|---|---|
+| Estrutura | `HudStack`, `HudGrid`, `HudFrame`, `HudWindow`, `HudTabs`, `HudDisclosure`, `HudAlert` |
+| Controles | `HudButton`, `HudSegmented`, `HudSwitch`, `HudSlider`, `HudSelect`, `HudField` |
+| Dados | `HudStat`, `HudMeter`, `HudChart`, `HudTable`, `HudList`, `HudTimeline`, `HudChip` |
+| Texto | `DecipherText` |
+
+- **Teclado.** Tudo é alcançável por Tab, com o anel branco de 2 px (num wrapper sem `clip-path`). Abas e controles segmentados seguem o padrão ARIA, com setas e Home/End. A `HudWindow` prende o foco, fecha com Esc devolvendo o foco a quem abriu e se move sem arrastar (setas, Shift + seta, botões de encaixe). O `HudList` é **um só ponto de Tab**: ↑/↓ trocam de linha, ←/→ trocam de ação dentro da linha, Home/End vão ao primeiro e ao último item (a lista virtual rola até lá).
+- **Silhueta.** Cada primitiva registra a própria silhueta em segmentos e pontos lidos do layout (`silhouette.ts`): contorno com cortes, linhas de texto, barras, arco do medidor. Nada é rasterizado. Texto que não aparece (o corpo de um `<details>` fechado) não entra, e cada primitiva é recortada pelos contêineres com rolagem acima dela. A fase 5 amostra essas silhuetas para os alvos das partículas.
+- **Galeria** em `/dev/hud`: só em `next dev`, ou num build de produção com `VOID_HUD_GALLERY=1`, nunca no deploy de produção da Vercel, e sempre atrás do login. A chave "Silhuetas" desenha os pontos onde as partículas pousariam.
+- **Testes** (`web/browser/hud-scenarios.mjs`): axe sem violação séria ou crítica (computador, 390 px e janela aberta), alvos ≥ 44 px, nenhum texto < 12 px, sem rolagem lateral em 390 px, teclado de ponta a ponta, silhueta de todas as 20 dentro da própria caixa e reproduzível com semente, só cinzas nos pixels (galeria, janela e sobreposição de silhuetas) e nada se movendo com movimento reduzido ou Efeitos "Parado".
+
 ## Cláusulas pétreas
 
 1. **O núcleo nunca é coberto por fundo opaco.** O teste de pixels acesos (`particle-scenarios.mjs`) reprova qualquer camada que apague o núcleo (a regressão da 0.3.3). Fundo só onde há painel; nada de `backdrop-filter` sobre o canvas.
