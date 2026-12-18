@@ -27,15 +27,16 @@ export function cutOf(element: Element, size: "s" | "m" | "none"): number {
 /** Joins class names, skipping the empty ones. */
 export const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(" ");
 
-export type IconName = "check" | "close" | "dash" | "chevron" | "left" | "right" | "expand" | "contract" | "move" | "alert" | "dot";
+export type IconName = "check" | "close" | "dash" | "chevron" | "dockLeft" | "dockRight" | "expand" | "contract" | "move" | "alert" | "dot";
 
 const paths: Record<IconName, string> = {
   check: "M4 10.5 8 14.5 16 5.5",
   close: "M5 5 15 15M15 5 5 15",
   dash: "M4 10H16",
   chevron: "M6 8 10 12 14 8",
-  left: "M3 4H9V16H3Z",
-  right: "M11 4H17V16H11Z",
+  // A window frame with its docked half marked by a divider and an arrow pointing to that side: mirror images.
+  dockLeft: "M2.5 4H17.5V16H2.5ZM9 4V16M6.5 8 4.5 10 6.5 12M4.5 10H8",
+  dockRight: "M2.5 4H17.5V16H2.5ZM11 4V16M13.5 8 15.5 10 13.5 12M15.5 10H12",
   expand: "M3 7V3H7M13 3H17V7M17 13V17H13M7 17H3V13",
   contract: "M7 3V7H3M13 7H17M13 3V7M17 13H13V17M3 13H7V17",
   move: "M10 2V18M2 10H18M10 2 7.5 4.5M10 2 12.5 4.5M10 18 7.5 15.5M10 18 12.5 15.5M2 10 4.5 7.5M2 10 4.5 12.5M18 10 15.5 7.5M18 10 15.5 12.5",

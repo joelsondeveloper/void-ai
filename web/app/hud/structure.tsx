@@ -10,7 +10,8 @@ export interface Tab { id: string; label: string; content: ReactNode }
 
 /**
  * Sections of a window (the 7 tabs of the Control Panel). WAI-ARIA tabs with manual activation: arrows move the focus,
- * Enter or Space opens; Home and End jump. The tab list scrolls sideways on a phone.
+ * Enter or Space opens; Home and End jump. The tab list scrolls sideways on a phone, and an edge with tabs hidden past
+ * it fades out (data-more="start end"), so it is visible that there is more to that side.
  */
 export function HudTabs({ label, tabs, value, onChange }: { label: string; tabs: readonly Tab[]; value: string; onChange: (id: string) => void }) {
   const id = useId();
@@ -19,6 +20,21 @@ export function HudTabs({ label, tabs, value, onChange }: { label: string; tabs:
     const list = element.querySelector(".hud-tablist")!.getBoundingClientRect();
     return combine({ segments: [{ x1: list.left, y1: list.bottom, x2: list.right, y2: list.bottom }], points: [] }, contents(element.querySelector(".hud-tablist")!));
   });
+  const list = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState("");
+  useEffect(() => {
+    const element = list.current;
+    if (!element) return;
+    const measure = () => {
+      const start = element.scrollLeft > 1, end = element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
+      setMore([start && "start", end && "end"].filter(Boolean).join(" "));
+    };
+    measure();
+    element.addEventListener("scroll", measure, { passive: true });
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => { element.removeEventListener("scroll", measure); observer.disconnect(); };
+  }, []);
   const move = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const count = tabs.length;
     const to = event.key === "ArrowRight" ? (index + 1) % count : event.key === "ArrowLeft" ? (index - 1 + count) % count
@@ -29,7 +45,7 @@ export function HudTabs({ label, tabs, value, onChange }: { label: string; tabs:
   };
   const active = tabs.find((tab) => tab.id === value) ?? tabs[0]!;
   return <div ref={ref} className="hud-tabs" data-hud="tabs">
-    <div className="hud-tablist" role="tablist" aria-label={label}>
+    <div ref={list} className="hud-tablist" role="tablist" aria-label={label} data-more={more || undefined}>
       {tabs.map((tab, index) => <button key={tab.id} id={`${id}-${tab.id}`} type="button" role="tab" className="hud-tab hud-label"
         aria-selected={tab.id === active.id} aria-controls={`${id}-${tab.id}-panel`} tabIndex={tab.id === active.id ? 0 : -1}
         onClick={() => onChange(tab.id)} onKeyDown={(event) => move(event, index)}>{tab.label}</button>)}
@@ -143,9 +159,9 @@ export function HudWindow({ title, onClose, children, width = 560, initialDock =
       <div className="hud-window-controls">
         <HudButton variant="quiet" icon="move" label="Mover janela (setas)" className="hud-window-handle hud-window-dock"
           onKeyDown={nudge} onPointerDown={down} onPointerMove={moveTo} onPointerUp={() => { drag.current = null; }}/>
-        <HudButton variant="quiet" icon="left" label="Encostar à esquerda" className="hud-window-dock" onClick={() => place("esquerda")}
+        <HudButton variant="quiet" icon="dockLeft" label="Encostar à esquerda" className="hud-window-dock" onClick={() => place("esquerda")}
           aria-pressed={dock === "esquerda" && !maximized && !offset.x && !offset.y}/>
-        <HudButton variant="quiet" icon="right" label="Encostar à direita" className="hud-window-dock" onClick={() => place("direita")}
+        <HudButton variant="quiet" icon="dockRight" label="Encostar à direita" className="hud-window-dock" onClick={() => place("direita")}
           aria-pressed={dock === "direita" && !maximized && !offset.x && !offset.y}/>
         <HudButton variant="quiet" icon={maximized ? "contract" : "expand"} label={maximized ? "Restaurar tamanho" : "Ampliar"}
           className="hud-window-dock" onClick={() => setMaximized((value) => !value)}/>

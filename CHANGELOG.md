@@ -7,6 +7,9 @@ Fase 1 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md
 - **20 primitivas HUD** em `web/app/hud/`, só com tokens e em preto, branco e cinzas: estrutura (pilha, grade, moldura com cortes, janela, abas, detalhes, alerta), controles (botão, segmentado, chave, controle deslizante, seleção, campo), dados (número, medidor, gráfico, tabela, lista, linha do tempo, etiqueta) e o título que decifra. Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#kit-hud-041).
 - **Teclado de ponta a ponta.** Anel branco de 2 px em tudo; abas e segmentados com setas e Home/End; a janela prende o foco, fecha com Esc e se move sem arrastar; uma lista de 240 memórias é um só Tab, percorrida com as setas.
 - **Silhuetas para a materialização por partículas.** Cada primitiva descreve o próprio desenho a partir do layout, sem copiar a tela. Texto escondido e linhas fora da área de rolagem não contam.
+- **Hierarquia de botões.** Primária branca cheia; secundária em contorno; destrutiva em contorno com ícone de alerta, que abre uma confirmação cujo botão de confirmar é o único invertido.
+- **Janela que esconde o que está atrás.** Fundo próprio (`--v-sheet`, 98,5% opaco): texto branco atrás dela fica a ~1,03:1, ilegível. A barra tem ícones distintos para encostar à esquerda e à direita, e todo ícone tem nome e dica, também no foco do teclado.
+- **Gráficos e abas.** Rótulos de eixo na escala de rótulo (mono 12 px); no celular, a borda da lista de abas esmaece quando há abas escondidas para aquele lado.
 - **Galeria só de desenvolvimento** em `/dev/hud` (nunca em produção, sempre atrás do login), com a sobreposição das silhuetas.
 - **Testes de navegador do kit:** axe sem violações sérias ou críticas, alvos de 44 px, texto ≥ 12 px, sem rolagem lateral em 390 px, teclado, silhuetas das 20 primitivas, só cinzas pixel a pixel e nada se movendo com movimento reduzido. Dependência nova só de desenvolvimento: `axe-core`.
 

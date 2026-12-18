@@ -69,6 +69,7 @@ function Gallery() {
   const [key, setKey] = useState("sk-teste");
   const [tab, setTab] = useState("voz");
   const [windowOpen, setWindowOpen] = useState(false);
+  const [confirming, setConfirming] = useState(true);
   const [silhouettes, setSilhouettes] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -110,12 +111,22 @@ function Gallery() {
               <HudButton variant="quiet">Detalhes</HudButton>
             </HudStack>
             <HudStack direction="row" gap={2}>
-              <HudButton variant="destructive">Apagar memória</HudButton>
-              <HudButton variant="primary" busy={busy} onClick={() => { setBusy(true); setTimeout(() => setBusy(false), 1600); }}>
+              <HudButton variant="secondary" busy={busy} onClick={() => { setBusy(true); setTimeout(() => setBusy(false), 1600); }}>
                 {busy ? "Testando…" : "Testar voz"}</HudButton>
               <HudButton variant="quiet" icon="close" label="Fechar"/>
               <HudButton variant="primary" disabled>Indisponível</HudButton>
             </HudStack>
+            <HudStack direction="row" gap={2}>
+              <HudButton variant="destructive" aria-expanded={confirming} aria-controls="gallery-confirm"
+                onClick={() => setConfirming(!confirming)}>Apagar memória</HudButton>
+            </HudStack>
+            {confirming && <div id="gallery-confirm">
+              <HudAlert tone="decisao" title="Apagar “Café sem açúcar”?" actions={<>
+                <HudButton variant="confirm" onClick={() => setConfirming(false)}>Apagar de vez</HudButton>
+                <HudButton variant="secondary" onClick={() => setConfirming(false)}>Cancelar</HudButton></>}>
+                O VOID esquece isto para sempre. Não dá para desfazer.
+              </HudAlert>
+            </div>}
           </HudStack>
         </HudFrame>
 

@@ -5,11 +5,12 @@ import { arc, combine, contents, emptySilhouette, outline, partOutline, type Sil
 import { cx, HudIcon, type IconName, useSilhouette } from "./shared";
 
 /**
- * Actions. primary and secondary are pills (the clean screen's signature); quiet has no border; destructive is the
- * inverted pill and should ask for a confirmation with explicit text. Always at least 44 × 44 px.
+ * Actions, all pills (the clean screen's signature), at least 44 × 44 px. primary is filled white (inverted), one per
+ * area; secondary is the outline; quiet has no border; destructive is the outline with the alert icon and opens a
+ * confirmation with explicit text, whose confirm button (variant confirm) is the only inverted one there.
  */
 export const HudButton = forwardRef<HTMLButtonElement, {
-  variant?: "primary" | "secondary" | "quiet" | "destructive"; icon?: IconName; busy?: boolean;
+  variant?: "primary" | "secondary" | "quiet" | "destructive" | "confirm"; icon?: IconName; busy?: boolean;
   /** Icon-only: `label` is required and becomes the accessible name. */
   label?: string; children?: ReactNode;
 } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">>(function HudButton({ variant = "primary", icon, busy, label, children, className, type = "button", ...rest }, forwarded) {
@@ -17,10 +18,12 @@ export const HudButton = forwardRef<HTMLButtonElement, {
   // A quiet button has no border: only its text and icon are drawn.
   useSilhouette(own, variant === "quiet" ? (element) => contents(element) : undefined);
   const iconOnly = !children && !!icon;
+  // A destructive action always carries the alert icon, so it never reads as an ordinary outline button.
+  const shown = icon ?? (variant === "destructive" || variant === "confirm" ? "alert" : undefined);
   return <button ref={(node) => { own.current = node; if (typeof forwarded === "function") forwarded(node); else if (forwarded) forwarded.current = node; }}
     type={type} className={cx("hud-button", className)} data-hud="button" data-variant={variant} data-icon-only={iconOnly}
-    aria-label={iconOnly ? label : rest["aria-label"]} title={iconOnly ? label : rest.title} aria-busy={busy || undefined} {...rest}>
-    {icon && <HudIcon name={icon}/>}
+    aria-label={iconOnly ? label : rest["aria-label"]} data-tip={iconOnly ? label : undefined} aria-busy={busy || undefined} {...rest}>
+    {shown && <HudIcon name={shown}/>}
     {children}
     {busy && <span className="hud-run" aria-hidden="true"/>}
   </button>;

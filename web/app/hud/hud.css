@@ -25,7 +25,7 @@
 /* ---------- running dash (in progress, streaming) ---------- */
 .hud-run { position: relative; display: block; height: var(--v-hair); overflow: hidden; }
 .hud-run::before { content: ""; position: absolute; inset: 0 -8px 0 0;
-  background: repeating-linear-gradient(90deg, var(--v-fg) 0 4px, transparent 4px 8px);
+  background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 8px);
   animation: hud-run var(--v-d4) linear infinite; }
 @keyframes hud-run { to { transform: translateX(-8px); } }
 
@@ -65,19 +65,34 @@
   background: transparent; color: var(--v-fg); font: 500 var(--v-t-sm)/1.2 var(--v-font-ui); cursor: pointer; position: relative;
   -webkit-tap-highlight-color: transparent; }
 .hud-button:hover:not(:disabled) { background: var(--v-fill-1); border-color: var(--v-line-strong); }
-.hud-button[data-variant="primary"] { border-color: var(--v-line-strong); }
-.hud-button[data-variant="secondary"] { color: var(--v-fg-2); }
+/* Hierarchy: primary is the filled (inverted) pill, one per area; secondary is the outline; destructive is the outline
+   with the alert icon; confirm (the second step of a destructive action, inside its confirmation) is inverted too. */
+.hud-button:is([data-variant="primary"], [data-variant="confirm"]) { background: var(--v-invert-bg); border-color: var(--v-invert-bg);
+  color: var(--v-invert-fg); }
+.hud-button:is([data-variant="primary"], [data-variant="confirm"]):hover:not(:disabled) { background: var(--v-fg-2); border-color: var(--v-fg-2); }
+.hud-button[data-variant="destructive"] { border-color: var(--v-line-strong); }
 .hud-button[data-variant="quiet"] { border-color: transparent; color: var(--v-fg-2); }
 .hud-button[data-variant="quiet"]:hover:not(:disabled) { border-color: var(--v-line); color: var(--v-fg); }
-.hud-button[data-variant="destructive"] { background: var(--v-invert-bg); border-color: var(--v-invert-bg); color: var(--v-invert-fg); }
-.hud-button[data-variant="destructive"]:hover:not(:disabled) { background: var(--v-fg-2); border-color: var(--v-fg-2); }
 .hud-button[data-icon-only="true"] { padding: 0; width: var(--v-target); }
-.hud-button:disabled { cursor: default; opacity: .48; }
+.hud-button:disabled { cursor: default; background: transparent; border-color: var(--v-line); color: var(--v-fg-4); }
 .hud-button[aria-busy="true"] .hud-run { position: absolute; left: var(--v-s5); right: var(--v-s5); bottom: var(--v-s2); }
+
+/* An icon-only button names itself in a tip on hover and on keyboard focus (a native title shows on hover only).
+   Anchored to the button's right edge, so the buttons at the right of a bar or a row never push it off screen. */
+.hud-button[data-tip]::after { content: attr(data-tip); position: absolute; top: calc(100% + var(--v-s1)); right: 0;
+  z-index: var(--v-z-alert); padding: var(--v-s1) var(--v-s2); border: var(--v-hair) solid var(--v-line-ui); background: var(--v-sheet);
+  color: var(--v-fg); font: 500 var(--v-t-label)/1.4 var(--v-font-mono); letter-spacing: var(--v-track-label); text-transform: uppercase;
+  white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity var(--v-d2) var(--v-ease); }
+.hud-button[data-tip]:is(:hover, :focus-visible)::after { opacity: 1; }
 
 /* ---------- tabs ---------- */
 .hud-tabs { min-width: 0; }
 .hud-tablist { display: flex; gap: var(--v-s1); overflow-x: auto; scrollbar-width: none; border-bottom: var(--v-hair) solid var(--v-line); }
+/* Tabs hidden past an edge: that edge fades out (a static mask, nothing animates). */
+.hud-tablist[data-more] { --fade: 40px; scroll-padding-inline: var(--fade); }
+.hud-tablist[data-more="end"] { mask-image: linear-gradient(to right, var(--v-bg) calc(100% - var(--fade)), transparent); }
+.hud-tablist[data-more="start"] { mask-image: linear-gradient(to left, var(--v-bg) calc(100% - var(--fade)), transparent); }
+.hud-tablist[data-more="start end"] { mask-image: linear-gradient(to right, transparent, var(--v-bg) var(--fade), var(--v-bg) calc(100% - var(--fade)), transparent); }
 .hud-tab { position: relative; flex: 0 0 auto; min-height: var(--v-target); padding: 0 var(--v-s4); border: 0; background: none;
   color: var(--v-fg-3); cursor: pointer; }
 .hud-tab:hover { color: var(--v-fg-2); }
@@ -185,8 +200,9 @@
 .hud-chart .hud-chart-line { fill: none; stroke: var(--v-fg); stroke-width: 1.5; }
 .hud-chart .hud-chart-dot { fill: var(--v-bg); stroke: var(--v-fg); stroke-width: 1.5; }
 .hud-chart .hud-chart-dot[data-highlight="true"] { fill: var(--v-fg); }
-.hud-chart text { fill: var(--v-fg-3); font: 400 12px var(--v-font-mono); }
-.hud-chart text[data-highlight="true"] { fill: var(--v-fg); }
+.hud-chart-axis { display: grid; text-align: center; }
+.hud-chart-axis .hud-label { color: var(--v-fg-3); overflow: hidden; text-overflow: clip; }
+.hud-chart-axis .hud-label[data-highlight="true"] { color: var(--v-fg); }
 .hud-chart figcaption { color: var(--v-fg-3); }
 
 /* ---------- table ---------- */
@@ -258,12 +274,13 @@
 .hud-alert[data-tone="falha"] .hud-alert-text { color: var(--v-invert-fg); }
 .hud-alert[data-tone="falha"] .hud-button { border-color: var(--v-invert-fg); color: var(--v-invert-fg); }
 .hud-alert[data-tone="falha"] .hud-button:hover:not(:disabled) { background: var(--v-fg-2); }
+.hud-alert[data-tone="falha"] .hud-button:is([data-variant="primary"], [data-variant="confirm"]) { background: var(--v-invert-fg); color: var(--v-invert-bg); }
 .hud-alert[data-tone="decisao"]::before { background: var(--v-line-strong); }
 @keyframes hud-jolt { 0% { opacity: 0; transform: translateX(-3px); } 50% { opacity: 1; transform: translateX(2px); } 100% { transform: none; } }
 
 /* ---------- window ---------- */
 .hud-window { position: fixed; z-index: var(--v-z-window-active); display: flex; flex-direction: column; min-width: 0; max-width: 100vw;
-  max-height: 100dvh; background: var(--v-panel); border: var(--v-hair) solid var(--v-line-ui); color: var(--v-fg);
+  max-height: 100dvh; background: var(--v-sheet); border: var(--v-hair) solid var(--v-line-ui); color: var(--v-fg);
   animation: hud-rise var(--v-d3) var(--v-ease); }
 .hud-window:focus { outline: none; }
 .hud-window:focus-visible { outline: var(--v-focus-w) solid var(--v-focus); outline-offset: calc(var(--v-focus-w) * -1); }
@@ -291,3 +308,6 @@
 :root[data-effects="still"] .hud-run::before,
 :root[data-effects="still"] :is(.hud-chip-pulse, .hud-alert, .hud-window, .hud-tabpanel, .hud-disclosure-body) { animation: none; }
 :root[data-effects="still"] :is(.hud-switch-knob, .hud-meter-fill, .hud-ring-value) { transition: none; }
+
+/* In a list the tip opens to the left of its button, inside the scrolled area, instead of below the last row. */
+.hud-list .hud-button[data-tip]::after { top: 50%; right: calc(100% + var(--v-s1)); transform: translateY(-50%); }

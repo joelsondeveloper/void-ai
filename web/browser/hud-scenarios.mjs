@@ -194,4 +194,84 @@ export function hudTests(test, openGallery, assert, captures) {
     const title = await page.getByRole("dialog").locator(".hud-decipher").textContent();
     assert.equal(title, "Painel de controle", "Parado: the title appears deciphered at once");
   });
+
+  test("hud kit · the window hides what is behind it, buttons follow the hierarchy, the window bar names every icon, chart axes and tab edges", { timeout: 90_000 }, async (t) => {
+    const page = await openGallery(t, { width: 1280, height: 900 });
+
+    // 1. Behind an open window, white text is not legible: the window's own background, over white, against itself over black.
+    await page.getByRole("button", { name: "Abrir janela" }).click();
+    const dialog = page.getByRole("dialog", { name: "Painel de controle" });
+    await dialog.waitFor();
+    const behind = await dialog.evaluate((element) => {
+      const [r, g, b, a = 1] = getComputedStyle(element).backgroundColor.match(/[\d.]+/g).map(Number);
+      const lum = (channel) => { const c = channel / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+      const over = (base) => lum(r * a + base * (1 - a)) * 0.2126 + lum(g * a + base * (1 - a)) * 0.7152 + lum(b * a + base * (1 - a)) * 0.0722;
+      return { alpha: a, ratio: (over(255) + 0.05) / (over(0) + 0.05), gray: r === g && g === b };
+    });
+    assert.ok(behind.gray, "the window background is a gray");
+    assert.ok(behind.alpha >= 0.92, `the window is nearly opaque (alpha ${behind.alpha})`);
+    assert.ok(behind.ratio < 1.05, `white text behind the window shows at ${behind.ratio.toFixed(3)}:1, under 1.05:1`);
+
+    // 3. The window bar: every icon has a name and a tip that shows on keyboard focus; the two dock icons are different.
+    const bar = await dialog.locator(".hud-window-controls .hud-button").evaluateAll((buttons) => buttons.map((button) => ({
+      name: button.getAttribute("aria-label"), tip: button.dataset.tip, path: button.querySelector("path")?.getAttribute("d") })));
+    assert.equal(bar.length, 5);
+    for (const button of bar) assert.ok(button.name && button.tip === button.name, `${button.name}: aria-label and tip`);
+    const docks = bar.filter((button) => button.name.startsWith("Encostar"));
+    assert.equal(docks.length, 2);
+    assert.notEqual(docks[0].path, docks[1].path, "docking left and right have different icons");
+    const left = dialog.getByRole("button", { name: "Encostar à esquerda" });
+    await dialog.getByRole("button", { name: "Mover janela (setas)" }).focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Encostar à esquerda");
+    await page.waitForFunction(() => getComputedStyle(document.activeElement, "::after").opacity === "1");
+    assert.equal(await left.evaluate((button) => getComputedStyle(button, "::after").content), '"Encostar à esquerda"', "the tip shows on focus");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+
+    // 2. Button hierarchy: primary filled white, secondary outline, destructive outline with the alert icon, and the confirm
+    // button of the confirmation inverted.
+    const look = (name) => page.getByRole("button", { name, exact: true }).first().evaluate((button) => {
+      const style = getComputedStyle(button);
+      return { background: style.backgroundColor, color: style.color, border: style.borderTopColor, icon: !!button.querySelector(".hud-icon") };
+    });
+    const white = "rgb(255, 255, 255)", none = "rgba(0, 0, 0, 0)";
+    const primary = await look("Salvar"), secondary = await look("Cancelar"), destructive = await look("Apagar memória");
+    assert.equal(primary.background, white, "primary is filled white");
+    assert.equal(primary.color, "rgb(0, 0, 0)", "with black text");
+    assert.equal(secondary.background, none, "secondary is an outline");
+    assert.equal(destructive.background, none, "destructive is an outline");
+    assert.ok(destructive.icon, "destructive carries the alert icon");
+    assert.equal(await page.getByRole("button", { name: "Apagar memória" }).getAttribute("aria-expanded"), "true");
+    const confirm = await look("Apagar de vez");
+    assert.equal(confirm.background, white, "only the confirm step of a destructive action is inverted");
+    assert.ok(confirm.icon, "and it keeps the alert icon");
+
+    // 4. Chart axes on the 12 px mono label scale, the same weight as every label.
+    const axis = await page.locator(".hud-chart-axis .hud-label").evaluateAll((labels) => labels.map((label) => {
+      const style = getComputedStyle(label);
+      return `${style.fontSize} ${style.fontWeight} ${style.fontFamily.split(",")[0]}`;
+    }));
+    const reference = await page.locator(".hud-frame-title").first().evaluate((label) => {
+      const style = getComputedStyle(label);
+      return `${style.fontSize} ${style.fontWeight} ${style.fontFamily.split(",")[0]}`;
+    });
+    assert.ok(axis.length >= 14, "both charts have axis labels");
+    assert.deepEqual([...new Set(axis)], [reference], "axis labels match the other labels");
+    assert.match(reference, /^12px /);
+  });
+
+  test("hud kit · on a phone, a tab list with tabs hidden past an edge fades that edge", { timeout: 60_000 }, async (t) => {
+    const page = await openGallery(t, { width: 390, height: 844 });
+    const list = page.getByRole("tablist", { name: /./ }).first();
+    await list.evaluate((element) => { element.scrollLeft = 0; });
+    await page.waitForFunction(() => document.querySelector(".hud-tablist")?.dataset.more === "end");
+    assert.notEqual(await list.evaluate((element) => getComputedStyle(element).maskImage), "none", "the end edge fades");
+    await list.evaluate((element) => { element.scrollLeft = element.scrollWidth / 2 - element.clientWidth / 2; });
+    await page.waitForFunction(() => document.querySelector(".hud-tablist")?.dataset.more === "start end");
+    await list.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
+    await page.waitForFunction(() => document.querySelector(".hud-tablist")?.dataset.more === "start");
+    const wide = await openGallery(t, { width: 1280, height: 900 });
+    assert.equal(await wide.locator(".hud-tablist").first().getAttribute("data-more"), null, "nothing fades when every tab fits");
+  });
 }

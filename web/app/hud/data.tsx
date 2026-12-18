@@ -70,7 +70,7 @@ export function HudChart({ title, summary, data, kind = "bar", highlight, format
   title: string; summary: string; data: readonly ChartPoint[]; kind?: "bar" | "line"; highlight?: number; format?: (value: number) => string;
 }) {
   const ref = useRef<HTMLElement>(null);
-  const width = 320, height = 140, top = 12, bottom = 22;
+  const width = 320, height = 120, top = 12, bottom = 1;
   const max = Math.max(1, ...data.map((point) => point.value));
   const step = width / Math.max(1, data.length);
   const y = (value: number) => top + (height - top - bottom) * (1 - value / max);
@@ -91,7 +91,7 @@ export function HudChart({ title, summary, data, kind = "bar", highlight, format
         result.segments.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y });
       }
     });
-    return combine(result, contents(element.querySelector("figcaption")!));
+    return combine(result, contents(element.querySelector("figcaption")!), contents(element.querySelector(".hud-chart-axis")!));
   });
   const line = data.map((point, index) => `${index ? "L" : "M"}${x(index)} ${y(point.value)}`).join("");
   return <figure ref={ref} className="hud-chart" data-hud="chart">
@@ -104,9 +104,12 @@ export function HudChart({ title, summary, data, kind = "bar", highlight, format
         : <><path className="hud-chart-line" d={line}/>
           {data.map((point, index) => <circle key={point.label} className="hud-chart-dot" data-highlight={index === highlight}
             cx={x(index)} cy={y(point.value)} r={index === highlight ? 4 : 3}/>)}</>}
-      {data.map((point, index) => <text key={point.label} x={x(index)} y={height - 6} textAnchor="middle" data-highlight={index === highlight}>
-        {point.label}</text>)}
     </svg>
+    {/* The axis labels are HTML under the drawing, so they keep the 12 px label scale whatever the chart's width
+        (text inside the scaled SVG grew with it). The table below already reads them out. */}
+    <div className="hud-chart-axis" aria-hidden="true" style={{ gridTemplateColumns: `repeat(${Math.max(1, data.length)}, minmax(0, 1fr))` }}>
+      {data.map((point, index) => <span key={point.label} className="hud-label" data-highlight={index === highlight}>{point.label}</span>)}
+    </div>
     <table className="hud-sr">
       <caption>{title}</caption>
       <thead><tr><th scope="col">Item</th><th scope="col">Valor</th></tr></thead>

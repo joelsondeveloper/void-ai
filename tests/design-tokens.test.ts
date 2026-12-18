@@ -55,6 +55,15 @@ test("design tokens · contrast: text, controls and focus meet WCAG AA over the 
   for (const line of ["v-line-deco", "v-line"] as const) assert.ok(contrast(solid(line), black) < 3, line + " is decorative only");
 });
 
+test("design tokens · a window or sheet (--v-sheet) hides what is behind it: white text behind it is not legible", () => {
+  const behindWhite = solid("v-sheet", [255, 255, 255]);
+  const behindBlack = solid("v-sheet");
+  const ratio = contrast(behindWhite, behindBlack);
+  assert.ok(ratio < 1.05, `white text behind a window shows at ${ratio.toFixed(3)}:1; it must stay under 1.05:1`);
+  // And the window's own text keeps AA over it.
+  assert.ok(contrast(solid("v-fg-4", behindWhite), behindWhite) >= 4.5, "the faintest text still reads on the sheet");
+});
+
 test("design tokens · contrast math matches known WCAG values", () => {
   assert.equal(contrast([255, 255, 255], [0, 0, 0]).toFixed(1), "21.0");
   assert.equal(contrast(solid("v-fg-4"), black).toFixed(1), "6.1");
