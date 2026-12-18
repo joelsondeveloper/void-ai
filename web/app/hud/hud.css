@@ -1,0 +1,313 @@
+/*
+ * The HUD kit (0.4, phase 1). Only tokens from tokens.css: no literal color, font or duration here (the color ratchet
+ * counts this file). Only transform, opacity and stroke-dashoffset are animated. Rules: docs/design/linguagem-visual.md.
+ */
+
+.hud-sr { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.hud-icon { flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: square; stroke-linejoin: miter; }
+.hud-label { font: 500 var(--v-t-label)/1.4 var(--v-font-mono); letter-spacing: var(--v-track-label); text-transform: uppercase; }
+.hud-text { font: 400 var(--v-t-sm)/1.55 var(--v-font-ui); color: var(--v-fg-2); }
+.hud-muted { color: var(--v-fg-3); }
+.hud-num { font-family: var(--v-font-mono); font-variant-numeric: tabular-nums; }
+
+/* ---------- layout ---------- */
+.hud-stack { display: grid; align-content: start; min-width: 0; }
+.hud-grid { display: grid; grid-template-columns: repeat(var(--hud-cols, 1), minmax(0, 1fr)); min-width: 0; }
+.hud-stack[data-gap="1"], .hud-grid[data-gap="1"] { gap: var(--v-s1); }
+.hud-stack[data-gap="2"], .hud-grid[data-gap="2"] { gap: var(--v-s2); }
+.hud-stack[data-gap="3"], .hud-grid[data-gap="3"] { gap: var(--v-s3); }
+.hud-stack[data-gap="4"], .hud-grid[data-gap="4"] { gap: var(--v-s4); }
+.hud-stack[data-gap="5"], .hud-grid[data-gap="5"] { gap: var(--v-s5); }
+.hud-stack[data-gap="6"], .hud-grid[data-gap="6"] { gap: var(--v-s6); }
+.hud-stack[data-direction="row"] { display: flex; flex-wrap: wrap; align-items: center; }
+@media (max-width: 640px) { .hud-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- running dash (in progress, streaming) ---------- */
+.hud-run { position: relative; display: block; height: var(--v-hair); overflow: hidden; }
+.hud-run::before { content: ""; position: absolute; inset: 0 -8px 0 0;
+  background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 8px);
+  animation: hud-run var(--v-d4) linear infinite; }
+@keyframes hud-run { to { transform: translateX(-8px); } }
+
+/* ---------- brackets (active) ---------- */
+.hud-brackets { position: absolute; inset: -4px; pointer-events: none;
+  background:
+    linear-gradient(var(--v-fg), var(--v-fg)) top left / var(--v-bracket) var(--v-hair) no-repeat,
+    linear-gradient(var(--v-fg), var(--v-fg)) top left / var(--v-hair) var(--v-bracket) no-repeat,
+    linear-gradient(var(--v-fg), var(--v-fg)) top right / var(--v-bracket) var(--v-hair) no-repeat,
+    linear-gradient(var(--v-fg), var(--v-fg)) top right / var(--v-hair) var(--v-bracket) no-repeat,
+    linear-gradient(var(--v-fg), var(--v-fg)) bottom left / var(--v-bracket) var(--v-hair) no-repeat,
+    linear-gradient(var(--v-fg), var(--v-fg)) bottom left / var(--v-hair) var(--v-bracket) no-repeat,
+    linear-gradient(var(--v-fg), var(--v-fg)) bottom right / var(--v-bracket) var(--v-hair) no-repeat,
+    linear-gradient(var(--v-fg), var(--v-fg)) bottom right / var(--v-hair) var(--v-bracket) no-repeat; }
+
+/* ---------- frame: cut corners drawn by two clipped layers; the element itself is never clipped (focus ring) ---------- */
+.hud-frame { --cut: var(--v-cut-m); position: relative; isolation: isolate; min-width: 0; padding: var(--v-s4); color: var(--v-fg); }
+.hud-frame[data-cut="s"] { --cut: var(--v-cut-s); }
+.hud-frame[data-cut="none"] { --cut: 0px; }
+.hud-frame[data-pad="0"] { padding: 0; }
+.hud-frame[data-pad="s"] { padding: var(--v-s3); }
+.hud-frame[data-pad="l"] { padding: var(--v-s5); }
+.hud-frame::before, .hud-frame::after { content: ""; position: absolute; z-index: -1; pointer-events: none;
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut)); }
+.hud-frame::before { inset: 0; background: var(--v-line); }
+.hud-frame::after { inset: var(--v-hair); background: var(--v-panel); }
+.hud-frame[data-surface="line"]::after { background: var(--v-bg); }
+.hud-frame[data-tone="ativo"]::before { background: var(--v-line-strong); }
+.hud-frame[data-tone="decisao"]::before { background: var(--v-line-strong); }
+.hud-frame-dash { position: absolute; left: var(--cut); right: 0; top: calc(var(--v-hair) * 3); border-top: var(--v-hair) dashed var(--v-fg-2);
+  pointer-events: none; }
+.hud-frame-title { margin: 0 0 var(--v-s3); color: var(--v-fg-2); }
+
+/* ---------- button ---------- */
+.hud-button { display: inline-flex; align-items: center; justify-content: center; gap: var(--v-s2); min-height: var(--v-target);
+  min-width: var(--v-target); padding: 0 var(--v-s5); border: var(--v-hair) solid var(--v-line-ui); border-radius: var(--v-pill);
+  background: transparent; color: var(--v-fg); font: 500 var(--v-t-sm)/1.2 var(--v-font-ui); cursor: pointer; position: relative;
+  -webkit-tap-highlight-color: transparent; }
+.hud-button:hover:not(:disabled) { background: var(--v-fill-1); border-color: var(--v-line-strong); }
+/* Hierarchy: primary is the filled (inverted) pill, one per area; secondary is the outline; destructive is the outline
+   with the alert icon; confirm (the second step of a destructive action, inside its confirmation) is inverted too. */
+.hud-button:is([data-variant="primary"], [data-variant="confirm"]) { background: var(--v-invert-bg); border-color: var(--v-invert-bg);
+  color: var(--v-invert-fg); }
+.hud-button:is([data-variant="primary"], [data-variant="confirm"]):hover:not(:disabled) { background: var(--v-fg-2); border-color: var(--v-fg-2); }
+.hud-button[data-variant="destructive"] { border-color: var(--v-line-strong); }
+.hud-button[data-variant="quiet"] { border-color: transparent; color: var(--v-fg-2); }
+.hud-button[data-variant="quiet"]:hover:not(:disabled) { border-color: var(--v-line); color: var(--v-fg); }
+.hud-button[data-icon-only="true"] { padding: 0; width: var(--v-target); }
+.hud-button:disabled { cursor: default; background: transparent; border-color: var(--v-line); color: var(--v-fg-4); }
+.hud-button[aria-busy="true"] .hud-run { position: absolute; left: var(--v-s5); right: var(--v-s5); bottom: var(--v-s2); }
+
+/* An icon-only button names itself in a tip on hover and on keyboard focus (a native title shows on hover only).
+   Anchored to the button's right edge, so the buttons at the right of a bar or a row never push it off screen. */
+.hud-button[data-tip]::after { content: attr(data-tip); position: absolute; top: calc(100% + var(--v-s1)); right: 0;
+  z-index: var(--v-z-alert); padding: var(--v-s1) var(--v-s2); border: var(--v-hair) solid var(--v-line-ui); background: var(--v-sheet);
+  color: var(--v-fg); font: 500 var(--v-t-label)/1.4 var(--v-font-mono); letter-spacing: var(--v-track-label); text-transform: uppercase;
+  white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity var(--v-d2) var(--v-ease); }
+.hud-button[data-tip]:is(:hover, :focus-visible)::after { opacity: 1; }
+
+/* ---------- tabs ---------- */
+.hud-tabs { min-width: 0; }
+.hud-tablist { display: flex; gap: var(--v-s1); overflow-x: auto; scrollbar-width: none; border-bottom: var(--v-hair) solid var(--v-line); }
+/* Tabs hidden past an edge: that edge fades out (a static mask, nothing animates). */
+.hud-tablist[data-more] { --fade: 40px; scroll-padding-inline: var(--fade); }
+.hud-tablist[data-more="end"] { mask-image: linear-gradient(to right, var(--v-bg) calc(100% - var(--fade)), transparent); }
+.hud-tablist[data-more="start"] { mask-image: linear-gradient(to left, var(--v-bg) calc(100% - var(--fade)), transparent); }
+.hud-tablist[data-more="start end"] { mask-image: linear-gradient(to right, transparent, var(--v-bg) var(--fade), var(--v-bg) calc(100% - var(--fade)), transparent); }
+.hud-tab { position: relative; flex: 0 0 auto; min-height: var(--v-target); padding: 0 var(--v-s4); border: 0; background: none;
+  color: var(--v-fg-3); cursor: pointer; }
+.hud-tab:hover { color: var(--v-fg-2); }
+.hud-tab[aria-selected="true"] { color: var(--v-fg); }
+.hud-tab[aria-selected="true"]::after { content: ""; position: absolute; left: var(--v-s4); right: var(--v-s4); bottom: 0; height: var(--v-focus-w);
+  background: var(--v-fg); }
+.hud-tab:focus-visible { outline-offset: calc(var(--v-focus-w) * -1); }
+.hud-tabpanel { padding-top: var(--v-s5); animation: hud-fade var(--v-d2) var(--v-ease); }
+@keyframes hud-fade { from { opacity: 0; } }
+
+/* ---------- segmented ---------- */
+.hud-seg { display: inline-flex; justify-self: start; border: var(--v-hair) solid var(--v-line-ui); border-radius: var(--v-pill); padding: 0; max-width: 100%; }
+.hud-seg-option { min-height: var(--v-target); min-width: var(--v-target); padding: 0 var(--v-s4); border: 0; border-radius: var(--v-pill);
+  background: transparent; color: var(--v-fg-3); cursor: pointer; }
+.hud-seg-option:hover { color: var(--v-fg-2); }
+.hud-seg-option[aria-checked="true"] { background: var(--v-fill-2); color: var(--v-fg); box-shadow: inset 0 0 0 var(--v-hair) var(--v-line-strong); }
+
+/* ---------- switch ---------- */
+.hud-switch { display: flex; align-items: center; justify-content: space-between; gap: var(--v-s4); min-width: 0; }
+.hud-switch-text { display: grid; gap: var(--v-s1); min-width: 0; }
+.hud-switch-name { color: var(--v-fg); font: 500 var(--v-t-sm)/1.4 var(--v-font-ui); }
+.hud-switch-control { display: inline-flex; align-items: center; gap: var(--v-s3); min-height: var(--v-target); min-width: var(--v-target);
+  padding: 0 var(--v-s2); border: 0; background: none; color: var(--v-fg-2); cursor: pointer; flex: 0 0 auto; }
+.hud-switch-track { position: relative; width: 36px; height: 20px; border: var(--v-hair) solid var(--v-line-ui); border-radius: var(--v-pill); }
+.hud-switch-knob { position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: var(--v-pill); background: var(--v-fg-3);
+  transition: transform var(--v-d2) var(--v-ease); }
+.hud-switch-control[aria-checked="true"] .hud-switch-track { background: var(--v-fg); border-color: var(--v-fg); }
+.hud-switch-control[aria-checked="true"] .hud-switch-knob { background: var(--v-invert-fg); transform: translateX(16px); }
+.hud-switch-state { min-width: 9ch; text-align: left; }
+
+/* ---------- slider ---------- */
+.hud-slider { display: grid; gap: var(--v-s1); min-width: 0; }
+.hud-slider-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--v-s3); }
+.hud-slider-name { color: var(--v-fg); font: 500 var(--v-t-sm)/1.4 var(--v-font-ui); }
+.hud-slider output { color: var(--v-fg); font: 500 var(--v-t-sm)/1 var(--v-font-mono); font-variant-numeric: tabular-nums; }
+.hud-slider input { -webkit-appearance: none; appearance: none; width: 100%; height: var(--v-target); margin: 0; background: transparent; cursor: pointer; }
+.hud-slider input::-webkit-slider-runnable-track { height: 2px; background: var(--v-line-ui); }
+.hud-slider input::-moz-range-track { height: 2px; background: var(--v-line-ui); }
+.hud-slider input::-moz-range-progress { height: 2px; background: var(--v-fg); }
+.hud-slider input::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -8px; border: 0; border-radius: var(--v-pill);
+  background: var(--v-fg); }
+.hud-slider input::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: var(--v-pill); background: var(--v-fg); }
+.hud-slider input:focus-visible { outline-offset: 0; }
+
+/* ---------- select and field ---------- */
+.hud-field { display: grid; gap: var(--v-s2); min-width: 0; }
+.hud-field-name { color: var(--v-fg); font: 500 var(--v-t-sm)/1.4 var(--v-font-ui); }
+.hud-field-hint { margin: 0; color: var(--v-fg-3); font: 400 var(--v-t-sm)/1.5 var(--v-font-ui); }
+.hud-input, .hud-select select { width: 100%; min-height: var(--v-target); padding: 0 var(--v-s3); border: var(--v-hair) solid var(--v-line-ui);
+  border-radius: 0; background: transparent; color: var(--v-fg); font: 400 var(--v-t-sm)/1.4 var(--v-font-ui); }
+.hud-input::placeholder { color: var(--v-fg-4); }
+.hud-input:hover, .hud-select select:hover { border-color: var(--v-line-strong); }
+.hud-input[aria-invalid="true"] { border-color: var(--v-fg); border-width: var(--v-focus-w); }
+.hud-select { position: relative; }
+.hud-select select { -webkit-appearance: none; appearance: none; padding-right: var(--v-s7); cursor: pointer; }
+.hud-select select option { background: var(--v-bg); color: var(--v-fg); }
+.hud-select .hud-icon { position: absolute; right: var(--v-s3); top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--v-fg-2); }
+.hud-field-error { display: flex; align-items: baseline; gap: var(--v-s2); margin: 0; color: var(--v-fg); font: 400 var(--v-t-sm)/1.5 var(--v-font-ui); }
+.hud-tag { display: inline-flex; align-items: center; gap: var(--v-s1); padding: 0 var(--v-s2); min-height: 20px; }
+.hud-tag[data-invert="true"] { background: var(--v-invert-bg); color: var(--v-invert-fg); }
+@media (max-width: 640px) { .hud-input, .hud-select select { font-size: var(--v-t-md); } }
+
+/* ---------- disclosure ---------- */
+.hud-disclosure { min-width: 0; border-top: var(--v-hair) solid var(--v-line); border-bottom: var(--v-hair) solid var(--v-line); }
+.hud-disclosure > summary { display: flex; align-items: center; gap: var(--v-s2); min-height: var(--v-target); list-style: none; cursor: pointer;
+  color: var(--v-fg-2); }
+.hud-disclosure > summary::-webkit-details-marker { display: none; }
+.hud-disclosure > summary:hover { color: var(--v-fg); }
+.hud-disclosure > summary .hud-icon { transition: transform var(--v-d2) var(--v-ease); }
+.hud-disclosure[open] > summary .hud-icon { transform: rotate(180deg); }
+.hud-disclosure-body { padding: 0 0 var(--v-s4); animation: hud-fade var(--v-d2) var(--v-ease); }
+
+/* ---------- stat ---------- */
+.hud-stat { display: grid; gap: var(--v-s1); min-width: 0; }
+.hud-stat-label { color: var(--v-fg-3); }
+.hud-stat-value { display: flex; align-items: baseline; gap: var(--v-s2); color: var(--v-fg); font: 500 var(--v-t-xl)/1.1 var(--v-font-mono);
+  font-variant-numeric: tabular-nums; }
+.hud-stat[data-size="s"] .hud-stat-value { font-size: var(--v-t-lg); }
+.hud-stat-unit { color: var(--v-fg-3); font: 400 var(--v-t-sm)/1 var(--v-font-ui); }
+.hud-stat-detail { margin: 0; color: var(--v-fg-3); font: 400 var(--v-t-sm)/1.4 var(--v-font-ui); }
+
+/* ---------- meter ---------- */
+.hud-meter { display: grid; gap: var(--v-s2); min-width: 0; }
+.hud-meter-head { display: flex; justify-content: space-between; gap: var(--v-s3); align-items: baseline; }
+.hud-meter-name { color: var(--v-fg-2); }
+.hud-meter-text { color: var(--v-fg); font: 500 var(--v-t-sm)/1 var(--v-font-mono); font-variant-numeric: tabular-nums; }
+.hud-meter-track { position: relative; height: 6px; border: var(--v-hair) solid var(--v-line-ui); overflow: hidden; }
+.hud-meter-fill { position: absolute; inset: 0; background: var(--v-fg); transform-origin: left center; transition: transform var(--v-d4) var(--v-ease); }
+.hud-meter-ticks { position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 calc(25% - 1px), var(--v-bg) calc(25% - 1px) 25%); }
+.hud-meter[data-full="true"] .hud-meter-track { border-style: dashed; border-color: var(--v-fg); }
+.hud-ring { position: relative; display: grid; place-items: center; width: 112px; aspect-ratio: 1; }
+.hud-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.hud-ring circle { fill: none; stroke-width: 2; }
+.hud-ring .hud-ring-track { stroke: var(--v-line); }
+.hud-ring .hud-ring-value { stroke: var(--v-fg); transition: stroke-dashoffset var(--v-d4) var(--v-ease); }
+.hud-ring-text { color: var(--v-fg); font: 500 var(--v-t-lg)/1 var(--v-font-mono); font-variant-numeric: tabular-nums; }
+
+/* ---------- chart ---------- */
+.hud-chart { display: grid; gap: var(--v-s2); min-width: 0; margin: 0; }
+.hud-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.hud-chart .hud-chart-grid { stroke: var(--v-line-deco); stroke-width: 1; }
+.hud-chart .hud-chart-zero { stroke: var(--v-line-strong); stroke-width: 1; }
+.hud-chart .hud-chart-bar { fill: var(--v-fg-3); }
+.hud-chart .hud-chart-bar[data-highlight="true"] { fill: var(--v-fg); }
+.hud-chart .hud-chart-line { fill: none; stroke: var(--v-fg); stroke-width: 1.5; }
+.hud-chart .hud-chart-dot { fill: var(--v-bg); stroke: var(--v-fg); stroke-width: 1.5; }
+.hud-chart .hud-chart-dot[data-highlight="true"] { fill: var(--v-fg); }
+.hud-chart-axis { display: grid; text-align: center; }
+.hud-chart-axis .hud-label { color: var(--v-fg-3); overflow: hidden; text-overflow: clip; }
+.hud-chart-axis .hud-label[data-highlight="true"] { color: var(--v-fg); }
+.hud-chart figcaption { color: var(--v-fg-3); }
+
+/* ---------- table ---------- */
+.hud-table-wrap { min-width: 0; overflow-x: auto; }
+.hud-table { width: 100%; border-collapse: collapse; color: var(--v-fg-2); font: 400 var(--v-t-sm)/1.45 var(--v-font-ui); }
+.hud-table caption { text-align: left; padding-bottom: var(--v-s2); color: var(--v-fg-3); }
+.hud-table th { padding: var(--v-s2) var(--v-s3); border-bottom: var(--v-hair) solid var(--v-line); color: var(--v-fg-3); text-align: left;
+  font-weight: 500; }
+.hud-table td { padding: var(--v-s2) var(--v-s3); border-bottom: var(--v-hair) solid var(--v-line-deco); }
+.hud-table [data-align="end"] { text-align: right; font-family: var(--v-font-mono); font-variant-numeric: tabular-nums; }
+.hud-table tbody tr:hover { background: var(--v-fill-1); }
+
+/* ---------- list ---------- */
+.hud-list { margin: 0; padding: 0; list-style: none; min-width: 0; }
+.hud-list[data-virtual="true"] { overflow-y: auto; overscroll-behavior: contain; position: relative; }
+.hud-list-item { display: flex; align-items: center; gap: var(--v-s3); min-height: 56px; padding: var(--v-s2) 0;
+  border-bottom: var(--v-hair) solid var(--v-line-deco); }
+.hud-list-main { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.hud-list-title { color: var(--v-fg); font: 400 var(--v-t-sm)/1.4 var(--v-font-ui); overflow-wrap: anywhere; }
+.hud-list-meta { color: var(--v-fg-3); }
+.hud-list-actions { display: flex; gap: var(--v-s1); flex: 0 0 auto; }
+
+/* ---------- timeline ---------- */
+.hud-timeline { margin: 0; padding: 0; list-style: none; min-width: 0; }
+.hud-timeline-item { position: relative; display: grid; grid-template-columns: 7ch 20px minmax(0, 1fr); gap: var(--v-s3); padding-bottom: var(--v-s4); }
+.hud-timeline-item::before { content: ""; position: absolute; left: calc(7ch + var(--v-s3) + 9.5px); top: 22px; bottom: 2px;
+  border-left: var(--v-hair) solid var(--v-line-ui); }
+.hud-timeline-item:last-child::before { display: none; }
+.hud-timeline-time { color: var(--v-fg-3); font: 400 var(--v-t-label)/20px var(--v-font-mono); font-variant-numeric: tabular-nums; }
+.hud-timeline-marker { display: grid; place-items: center; width: 20px; height: 20px; color: var(--v-fg-3); position: relative; }
+.hud-timeline-marker::after { content: ""; width: 7px; height: 7px; border: var(--v-hair) solid currentColor; border-radius: var(--v-pill); }
+.hud-timeline-marker:has(.hud-icon)::after { display: none; }
+.hud-timeline-body { display: grid; gap: var(--v-s1); min-width: 0; color: var(--v-fg-2); font: 400 var(--v-t-sm)/1.45 var(--v-font-ui); }
+.hud-timeline-item[data-state="pendente"] .hud-timeline-body { color: var(--v-fg-4); }
+.hud-timeline-item[data-state="ativo"] .hud-timeline-body { color: var(--v-fg); }
+.hud-timeline-item[data-state="ativo"] .hud-timeline-marker { color: var(--v-fg); }
+.hud-timeline-item[data-state="ativo"] .hud-timeline-marker::after { background: var(--v-fg); }
+.hud-timeline-item[data-state="concluido"] .hud-timeline-marker { color: var(--v-fg-2); }
+.hud-timeline-item[data-state="decisao"] .hud-timeline-body { color: var(--v-fg); }
+.hud-timeline-item[data-state="decisao"] .hud-timeline-marker::after { border-style: dashed; width: 11px; height: 11px; border-radius: 0; }
+.hud-timeline-item[data-state="falha"] .hud-timeline-marker { color: var(--v-fg); }
+.hud-timeline-item[data-state="falha"] .hud-timeline-marker::after { border-radius: 0; background: var(--v-fg); }
+
+/* ---------- chip ---------- */
+.hud-chip { display: inline-flex; align-items: center; gap: var(--v-s1); min-height: 24px; padding: 0 var(--v-s2); border: var(--v-hair) solid var(--v-line);
+  border-radius: var(--v-pill); color: var(--v-fg-3); white-space: nowrap; }
+.hud-chip[data-tone="ativo"] { border-color: var(--v-fg); color: var(--v-fg); }
+.hud-chip[data-tone="concluido"] { border-color: var(--v-line-ui); color: var(--v-fg-2); }
+.hud-chip[data-tone="aguardando"] { border-style: dashed; border-color: var(--v-fg-2); color: var(--v-fg); }
+.hud-chip[data-tone="falha"] { border-color: var(--v-invert-bg); background: var(--v-invert-bg); color: var(--v-invert-fg); }
+.hud-chip-pulse { display: inline-block; width: 6px; height: 6px; border-radius: var(--v-pill); background: currentColor;
+  animation: hud-pulse var(--v-d5) var(--v-ease) infinite alternate; }
+@keyframes hud-pulse { from { opacity: .5; } to { opacity: 1; } }
+
+/* ---------- alert (the only stepped motion) ---------- */
+.hud-alert { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--v-s3); align-items: start; min-width: 0;
+  padding: var(--v-s4); color: var(--v-fg); isolation: isolate; }
+.hud-alert::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: var(--v-line-ui);
+  clip-path: polygon(0 0, calc(100% - var(--v-cut-m)) 0, 100% var(--v-cut-m), 100% 100%, var(--v-cut-s) 100%, 0 calc(100% - var(--v-cut-s))); }
+.hud-alert::after { content: ""; position: absolute; inset: var(--v-hair); z-index: -1; pointer-events: none; background: var(--v-panel);
+  clip-path: polygon(0 0, calc(100% - var(--v-cut-m)) 0, 100% var(--v-cut-m), 100% 100%, var(--v-cut-s) 100%, 0 calc(100% - var(--v-cut-s))); }
+.hud-alert-body { display: grid; gap: var(--v-s1); min-width: 0; }
+.hud-alert-title { margin: 0; font: 500 var(--v-t-sm)/1.4 var(--v-font-ui); }
+.hud-alert-text { margin: 0; font: 400 var(--v-t-sm)/1.5 var(--v-font-ui); color: var(--v-fg-2); }
+.hud-alert-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--v-s2); }
+/* Falha: the inverted block, entering in steps with a short sideways jolt. Focus rings inside turn black. */
+.hud-alert[data-tone="falha"] { --v-focus: var(--v-invert-fg); color: var(--v-invert-fg); animation: hud-jolt var(--v-d3) var(--v-ease-step) both; }
+.hud-alert[data-tone="falha"]::before, .hud-alert[data-tone="falha"]::after { background: var(--v-invert-bg); }
+.hud-alert[data-tone="falha"] .hud-alert-text { color: var(--v-invert-fg); }
+.hud-alert[data-tone="falha"] .hud-button { border-color: var(--v-invert-fg); color: var(--v-invert-fg); }
+.hud-alert[data-tone="falha"] .hud-button:hover:not(:disabled) { background: var(--v-fg-2); }
+.hud-alert[data-tone="falha"] .hud-button:is([data-variant="primary"], [data-variant="confirm"]) { background: var(--v-invert-fg); color: var(--v-invert-bg); }
+.hud-alert[data-tone="decisao"]::before { background: var(--v-line-strong); }
+@keyframes hud-jolt { 0% { opacity: 0; transform: translateX(-3px); } 50% { opacity: 1; transform: translateX(2px); } 100% { transform: none; } }
+
+/* ---------- window ---------- */
+.hud-window { position: fixed; z-index: var(--v-z-window-active); display: flex; flex-direction: column; min-width: 0; max-width: 100vw;
+  max-height: 100dvh; background: var(--v-sheet); border: var(--v-hair) solid var(--v-line-ui); color: var(--v-fg);
+  animation: hud-rise var(--v-d3) var(--v-ease); }
+.hud-window:focus { outline: none; }
+.hud-window:focus-visible { outline: var(--v-focus-w) solid var(--v-focus); outline-offset: calc(var(--v-focus-w) * -1); }
+.hud-window-bar { display: flex; align-items: center; gap: var(--v-s2); min-height: 48px; padding: 0 var(--v-s1) 0 var(--v-s4);
+  border-bottom: var(--v-hair) solid var(--v-line); }
+.hud-window-title { flex: 1; min-width: 0; margin: 0; color: var(--v-fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hud-window-controls { display: flex; gap: 2px; flex: 0 0 auto; }
+.hud-window-handle { touch-action: none; cursor: grab; }
+.hud-window-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--v-s5); }
+@keyframes hud-rise { from { opacity: 0; transform: translateY(8px); } }
+@media (max-width: 640px) {
+  .hud-window { inset: 0 !important; width: auto !important; height: auto !important; border: 0; }
+  .hud-window-dock { display: none; }
+  .hud-window-body { padding: var(--v-s4); }
+}
+
+/* ---------- decipher ---------- */
+.hud-decipher { font-family: var(--v-font-mono); white-space: pre; }
+
+/* ---------- less motion: the system asks, or Efeitos is Parado ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .hud-run::before, .hud-chip-pulse, .hud-alert, .hud-window, .hud-tabpanel, .hud-disclosure-body { animation: none; }
+  .hud-switch-knob, .hud-meter-fill, .hud-ring .hud-ring-value, .hud-disclosure > summary .hud-icon { transition: none; }
+}
+:root[data-effects="still"] .hud-run::before,
+:root[data-effects="still"] :is(.hud-chip-pulse, .hud-alert, .hud-window, .hud-tabpanel, .hud-disclosure-body) { animation: none; }
+:root[data-effects="still"] :is(.hud-switch-knob, .hud-meter-fill, .hud-ring-value) { transition: none; }
+
+/* In a list the tip opens to the left of its button, inside the scrolled area, instead of below the last row. */
+.hud-list .hud-button[data-tip]::after { top: 50%; right: calc(100% + var(--v-s1)); transform: translateY(-50%); }

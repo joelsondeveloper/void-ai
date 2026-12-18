@@ -7,6 +7,7 @@ export const designTokens = {
   // color
   "v-bg": "#000",
   "v-panel": "rgb(6 6 6 / .92)",
+  "v-sheet": "rgb(6 6 6 / .985)",
   "v-fill-1": "rgb(255 255 255 / .04)",
   "v-fill-2": "rgb(255 255 255 / .08)",
   "v-fg": "#fff",

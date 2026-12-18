@@ -20,6 +20,7 @@ Nenhum matiz. Toda cor do app é um cinza (R = G = B) ou uma transparência de b
 |---|---|---|---|
 | `--v-bg` | `#000` | — | O campo. Sempre preto puro. |
 | `--v-panel` | `rgb(6 6 6 / .92)` | — | Fundo de painéis **só onde há painel**. Nunca `backdrop-filter` sobre o canvas. |
+| `--v-sheet` | `rgb(6 6 6 / .985)` | — | Fundo de janelas e folhas: o que está atrás fica ilegível (texto branco atrás aparece a cerca de 1,03:1; o teste exige menos de 1,05:1). Sobre a tela limpa a janela é folha lateral, e o núcleo continua visível ao lado. |
 | `--v-fill-1` / `--v-fill-2` | branco 4% / 8% | — | Hover / selecionado. |
 | `--v-fg` | `#fff` | 21:1 | Conteúdo, valores. |
 | `--v-fg-2` | `#d6d6d6` | 14,5:1 | Rótulos de estado. |
@@ -43,7 +44,7 @@ Os testes medem o contraste de cada texto (≥ 4,5:1) e de cada borda de control
 | Aguardando decisão | Colchetes + rótulo mono "DECISÃO" + linha tracejada |
 | Concluído | Branco + ícone de check |
 | Erro / alerta | **Bloco invertido** (fundo branco, texto preto), rótulo "FALHA", entrada em degraus (`--v-ease-step`), deslocamento curto de 2–3 px; no núcleo, a forma fraturada do estado `error`, sem tint |
-| Destrutivo | Botão invertido + confirmação com texto explícito |
+| Destrutivo | Botão em contorno com ícone de alerta; abre uma confirmação com texto explícito, e só o botão de confirmar dela é invertido |
 
 Imagens mostradas pelo VOID aparecem em cinza (pré-processadas ou `filter: grayscale(1)` estático). O núcleo é branco em todos os estados.
 
@@ -86,6 +87,36 @@ Imagens mostradas pelo VOID aparecem em cinza (pré-processadas ou `filter: gray
 | Avançado | Denso, sempre mono | Nenhum | Nenhum |
 
 Micro-texto só se vier de dado real. Número decorativo é proibido.
+
+## Kit HUD (0.4.1)
+
+As 20 primitivas vivem em [`web/app/hud/`](../../web/app/hud/) e só usam tokens: `hud.css` não tem nenhum literal de cor. Elas são o vocabulário da interface humana e, a partir da fase 4, do renderer.
+
+| Grupo | Primitivas |
+|---|---|
+| Estrutura | `HudStack`, `HudGrid`, `HudFrame`, `HudWindow`, `HudTabs`, `HudDisclosure`, `HudAlert` |
+| Controles | `HudButton`, `HudSegmented`, `HudSwitch`, `HudSlider`, `HudSelect`, `HudField` |
+| Dados | `HudStat`, `HudMeter`, `HudChart`, `HudTable`, `HudList`, `HudTimeline`, `HudChip` |
+| Texto | `DecipherText` |
+
+- **Botões (hierarquia).**
+
+  | Variante | Aparência | Uso |
+  |---|---|---|
+  | `primary` | Pílula branca cheia (invertida), texto preto | A ação principal. No máximo uma por área. |
+  | `secondary` | Pílula em contorno | As outras ações. |
+  | `quiet` | Sem borda | Ações de pouca ênfase e botões só de ícone. |
+  | `destructive` | Contorno + ícone de alerta | Apagar, esquecer, desligar de vez. Nunca age direto: abre uma confirmação. |
+  | `confirm` | Invertida + ícone de alerta | Só o botão de confirmar dentro da confirmação de uma ação destrutiva. |
+
+  Desativado é contorno apagado (`--v-line`, texto `--v-fg-4`), nunca um branco esmaecido. Dentro do bloco invertido de falha, as cores se invertem junto. Botão só de ícone tem `aria-label` e uma dica com o mesmo texto, que aparece no hover e no foco do teclado.
+- **Janela.** Fundo `--v-sheet`: o que está atrás fica ilegível. A barra tem ícones distintos para mover, encostar à esquerda e encostar à direita (moldura com a metade marcada e seta para o lado), ampliar e fechar.
+- **Gráficos.** Os rótulos dos eixos ficam fora do desenho escalado, em HTML: mono 12 px, o mesmo peso de todo rótulo, qualquer que seja a largura do gráfico.
+- **Abas no celular.** Quando há abas escondidas para um lado, aquela borda da lista esmaece (máscara estática), e a aba focada rola para fora do esmaecido.
+- **Teclado.** Tudo é alcançável por Tab, com o anel branco de 2 px (num wrapper sem `clip-path`). Abas e controles segmentados seguem o padrão ARIA, com setas e Home/End. A `HudWindow` prende o foco, fecha com Esc devolvendo o foco a quem abriu e se move sem arrastar (setas, Shift + seta, botões de encaixe). O `HudList` é **um só ponto de Tab**: ↑/↓ trocam de linha, ←/→ trocam de ação dentro da linha, Home/End vão ao primeiro e ao último item (a lista virtual rola até lá).
+- **Silhueta.** Cada primitiva registra a própria silhueta em segmentos e pontos lidos do layout (`silhouette.ts`): contorno com cortes, linhas de texto, barras, arco do medidor. Nada é rasterizado. Texto que não aparece (o corpo de um `<details>` fechado) não entra, e cada primitiva é recortada pelos contêineres com rolagem acima dela. A fase 5 amostra essas silhuetas para os alvos das partículas.
+- **Galeria** em `/dev/hud`: só em `next dev`, ou num build de produção com `VOID_HUD_GALLERY=1`, nunca no deploy de produção da Vercel, e sempre atrás do login. A chave "Silhuetas" desenha os pontos onde as partículas pousariam.
+- **Testes** (`web/browser/hud-scenarios.mjs`): axe sem violação séria ou crítica (computador, 390 px e janela aberta), alvos ≥ 44 px, nenhum texto < 12 px, sem rolagem lateral em 390 px, teclado de ponta a ponta, silhueta de todas as 20 dentro da própria caixa e reproduzível com semente, só cinzas nos pixels (galeria, janela e sobreposição de silhuetas) e nada se movendo com movimento reduzido ou Efeitos "Parado".
 
 ## Cláusulas pétreas
 

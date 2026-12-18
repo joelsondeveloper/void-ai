@@ -1,6 +1,6 @@
 {
   "name": "void-ai",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "**One intelligence. Multiple minds.**",
   "scripts": {
     "test": "node --unhandled-rejections=strict --import tsx --test \"tests/**/*.test.ts\"",
@@ -53,6 +53,7 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "axe-core": "^4.14.1",
     "playwright-core": "^1.65.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
