@@ -165,7 +165,7 @@ export function createWebRuntime(options: {
     // strict-JSON coordinator. MOCK keeps the coordinator because its local provider only understands that format.
     ...(options.live && !process.env.VOID_CONVERSATION_MODE ? { conversationMode: "tools" as const } : {}),
     // The catalog reaches the model only when a PC is paired; plain commands are recognized either way.
-    desktop: { command: (turn) => desktop.command(turn), tools: async (turn) => await desktop.hasDevice() ? desktop.tools(turn) : [] },
+    desktop: { command: (turn) => desktop.command(turn), tools: async (turn) => await desktop.hasDevice() ? await desktop.tools(turn) : [] },
     ...defaults, routesForEffort: routes, componentCatalog: (sessionId) => components.catalog(sessionId), memory,
     // Failures the user never sees (a summary that did not come, a memory write refused) at least reach the server log.
     onCommunicationIssue: (kind) => { console.warn(`VOID web: falha interna (${kind}); a conversa seguiu sem essa parte.`); },

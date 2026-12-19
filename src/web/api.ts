@@ -9,7 +9,7 @@ import { withTurnDeadline } from "../governance/turnDeadline.js";
 import { failureCategories, isOutputLimit, type ExecutionFailure, type FailureCategory } from "../types/failure.js";
 import { efforts, isFailureDetail, type FailureDetail, type ActionName, type Effort, type Execution, type Extension, type Notice, type Snapshot } from "./contracts.js";
 import { clientAddress, createAuth, maxPasswordLength, type AuthSettings } from "./auth.js";
-import { capabilities as desktopCapabilities } from "../desktop/catalog.js";
+import { actionSpec, capabilities as desktopCapabilities } from "../desktop/catalog.js";
 import { previewDocument } from "./component-preview.js";
 import { nodeHandler } from "./node-handler.js";
 import type { WebRuntime } from "./runtime.js";
@@ -718,7 +718,7 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     const token = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
     const device = token ? await store.deviceByToken(token) : undefined;
     if (!device) throw new HttpError(401, "invalid_device", "Dispositivo não pareado ou revogado.");
-    const data = await body(request, 4096);
+    const data = await body(request, 16_384);
     const mode = data.mode === "push" || data.mode === "poll" ? data.mode : undefined;
     const linkPaused = typeof data.paused === "boolean" ? data.paused : undefined;
     if (!await store.touch(device.id, { mode, linkPaused })) {
@@ -742,10 +742,19 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     if (operation === "result") {
       const { actionId, ok, detail } = data;
       if (typeof actionId !== "string" || !uuid.test(actionId) || typeof ok !== "boolean" || typeof detail !== "string") invalid();
-      if (!await store.finish(device.id, actionId, ok, detail)) missing();
+      const done = await store.action(actionId);
+      if (!await store.finish(device.id, actionId, ok, detail, !!actionSpec(done?.name)?.privateResult)) missing();
       return json(200, { ok: true });
     }
-    if (operation === "hello") return json(200, { deviceId: device.id, name: device.name, paused: device.paused, push: push.configured });
+    if (operation === "hello") {
+      // A Link updated to a newer catalog declares what it can do now.
+      const declared = data.capabilities;
+      if (Array.isArray(declared) && declared.length <= desktopCapabilities.length &&
+          declared.every((item) => (desktopCapabilities as readonly unknown[]).includes(item))) {
+        await store.setCapabilities(device.id, [...new Set(declared as string[])]);
+      }
+      return json(200, { deviceId: device.id, name: device.name, paused: device.paused, push: push.configured });
+    }
     return missing();
   }
 

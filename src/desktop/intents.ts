@@ -1,76 +1,123 @@
 /**
- * Plain desktop commands the host recognizes by itself, before the model ("void, abre o bloco de notas", "pareia o
- * PC", "pausar Link"), the way src/web/ui-intents.ts does for the interface. Only a short message that is nothing but
- * the command matches: a question, a negation or a longer sentence goes to the model, which has the same actions as
- * tools. Interface commands ("abre o workspace") are matched first and never reach this.
+ * Plain desktop commands the host recognizes by itself, before the model ("void, abre o bloco de notas", "volume 30",
+ * "pareia o PC", "sim"), the way src/web/ui-intents.ts does for the interface. Only a short message that is nothing
+ * but the command matches: anything longer, a negation or a different sentence goes to the model, which has the same
+ * actions as tools. Interface commands ("abre o workspace", "fecha o painel") are matched first and never reach this.
  */
-export type DesktopCommand =
-  | { kind: "pair" }
-  | { kind: "pause" }
-  | { kind: "resume" }
-  | { kind: "action"; name: string; params: Record<string, unknown> };
+import { fold, knownFolders } from "./aliases.js";
+import type { SearchSite } from "./catalog.js";
 
-export const fold = (text: string) => text.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase();
+export { fold };
+
+export type DesktopCommand =
+  | { kind: "pair" } | { kind: "pause" } | { kind: "resume" }
+  /** "sim" / "não": only meaningful while a confirmation is pending. */
+  | { kind: "answer"; yes: boolean }
+  | { kind: "alias"; alias: string; target: string } | { kind: "unalias"; alias: string } | { kind: "aliases" }
+  | { kind: "action"; name: string; params: Record<string, unknown> };
 
 function clean(message: string): string {
   return fold(message).replace(/\s+/g, " ").trim()
     .replace(/^(?:ei\s+|ok\s+)?void[,!.]?\s+/, "").replace(/^(?:por favor|pfv|pf)[,]?\s+/, "")
-    .replace(/[,]?\s+(?:por favor|pfv|pf)(?=[\s.!]*$)/, "").replace(/[\s.!]+$/, "")
-    .replace(/\s+(?:ai|ae|agora|pra mim|para mim)$/, "").replace(/^me\s+(?=\S)/, "");
+    .replace(/[,]?\s+(?:por favor|pfv|pf)(?=[\s.!?]*$)/, "").replace(/[\s.!]+$/, "")
+    .replace(/\s+(?:ai|ae|agora|pra mim|para mim)(?=[?]?$)/, "").replace(/^me\s+(?=\S)/, "");
 }
 
 /** Sites people name by their brand ("abre o youtube"). Anything else with a dot is taken as an address. */
 export const knownSites: Readonly<Record<string, string>> = {
   google: "https://www.google.com/", youtube: "https://www.youtube.com/", github: "https://github.com/",
   gmail: "https://mail.google.com/", "google maps": "https://www.google.com/maps", maps: "https://www.google.com/maps",
-  "google drive": "https://drive.google.com/", whatsapp: "https://web.whatsapp.com/", "whatsapp web": "https://web.whatsapp.com/",
+  "google drive": "https://drive.google.com/", "whatsapp web": "https://web.whatsapp.com/",
   netflix: "https://www.netflix.com/", "chat gpt": "https://chatgpt.com/", chatgpt: "https://chatgpt.com/",
 };
 
-const pair = /^(?:parear|pareia|pareie|parea|conectar|conecta|conecte|vincular|vincula|vincule)\s+(?:o\s+|meu\s+|um\s+)?(?:pc|computador|notebook|void link|link)(?:\s+novo)?$/;
-const pause = /^(?:pausar|pausa|pause|desativar|desativa|desligar|desliga)\s+(?:o\s+)?(?:void\s+)?link$/;
-const resume = /^(?:retomar|retoma|retome|despausar|despausa|reativar|reativa|religar|religa|ativar|ativa)\s+(?:o\s+)?(?:void\s+)?link$/;
-const open = /^(?:abr[aei]r?|abrir|inici[ae]r?|execut[ae]r?|rod[ae]r?)\s+(?:(?:o|a|os|as|meu|minha)\s+)?(?:(site|pagina|app|aplicativo|programa)\s+(?:(?:do|da|de)\s+)?)?(.+?)(?:\s+(?:no|do)\s+(?:meu\s+)?(?:pc|computador|notebook))?$/;
+const action = (name: string, params: Record<string, unknown> = {}): DesktopCommand => ({ kind: "action", name, params });
+const pc = "(?:o\\s+|meu\\s+)?(?:pc|computador|notebook)";
+
+const fixed: readonly [RegExp, DesktopCommand][] = [
+  [/^(?:parear|pareia|pareie|parea|conectar|conecta|conecte|vincular|vincula|vincule)\s+(?:o\s+|meu\s+|um\s+)?(?:pc|computador|notebook|void link|link)(?:\s+novo)?$/, { kind: "pair" }],
+  [/^(?:pausar|pausa|pause|desativar|desativa|desligar|desliga)\s+(?:o\s+)?(?:void\s+)?link$/, { kind: "pause" }],
+  [/^(?:retomar|retoma|retome|despausar|despausa|reativar|reativa|religar|religa|ativar|ativa)\s+(?:o\s+)?(?:void\s+)?link$/, { kind: "resume" }],
+  [/^(?:sim|s|pode|pode sim|pode ir|confirmo|confirma|confirmado|isso|isso mesmo|ok|manda|manda ver|faz|faz isso|claro)$/, { kind: "answer", yes: true }],
+  [/^(?:nao|n|cancela|cancelar|deixa|deixa pra la|esquece|nao precisa|melhor nao|para)$/, { kind: "answer", yes: false }],
+  [/^(?:quais sao |mostra |lista )?(?:os |meus )?apelidos(?: do pc)?$/, { kind: "aliases" }],
+  [/^(?:minimiza|minimizar|minimize)\s+(?:tudo|todas as janelas)$|^mostra a area de trabalho$/, action("window.minimizeAll")],
+  [/^(?:encaixa|joga|manda|coloca|poe)\s+(?:a\s+)?janela\s+(?:na|pra|para a|a)\s+esquerda$/, action("window.snap", { side: "esquerda" })],
+  [/^(?:encaixa|joga|manda|coloca|poe)\s+(?:a\s+)?janela\s+(?:na|pra|para a|a)\s+direita$/, action("window.snap", { side: "direita" })],
+  [/^maximiza(?:r)?\s+(?:a\s+)?janela$/, action("window.snap", { side: "maximizar" })],
+  [/^(?:pausa|pause|play|despausa|toca|continua|retoma)(?:\s+(?:a\s+musica|o\s+video|o\s+som))?$/, action("media.playPause")],
+  [/^(?:proxima|pula|pular|passa)(?:\s+(?:a\s+)?(?:musica|faixa))?$|^proxima (?:musica|faixa)$/, action("media.next")],
+  [/^(?:musica|faixa) anterior$|^volta (?:a|uma) (?:musica|faixa)$/, action("media.previous")],
+  [/^(?:aumenta|sobe|aumentar|subir)\s+(?:o\s+)?(?:volume|som)$/, action("volume.up")],
+  [/^(?:abaixa|diminui|baixa|abaixar|diminuir)\s+(?:o\s+)?(?:volume|som)$/, action("volume.down")],
+  [/^(?:muta|mutar|silencia|tira o som|tira do mudo|desmuta|desmutar|mudo)$/, action("volume.mute")],
+  [new RegExp(`^(?:bloqueia|bloquear|trava|travar)\\s+(?:a\\s+tela|${pc})$`), action("system.lock")],
+  [new RegExp(`^(?:suspende|suspender|hiberna|hibernar|poe para dormir|bota pra dormir)\\s+${pc}$`), action("system.sleep")],
+  [new RegExp(`^(?:reinicia|reiniciar|reinicie)\\s+${pc}$`), action("system.restart")],
+  [new RegExp(`^(?:desliga|desligar|desligue)\\s+${pc}$`), action("system.shutdown")],
+  [/^(?:cancela|cancelar|aborta|abortar)\s+(?:o\s+|a\s+)?(?:desligamento|reinicio|suspensao|contagem)$/, action("system.cancel")],
+  [/^(?:(?:meus\s+)?ultimos\s+downloads|o que (?:eu\s+)?baixei(?: por ultimo)?\??)$/, action("downloads.recent")],
+  [new RegExp(`^(?:como (?:esta|ta) o ${pc.replace("(?:o\\s+|meu\\s+)?", "")}|status do ${pc.replace("(?:o\\s+|meu\\s+)?", "")}|quanto (?:de\\s+)?bateria(?: tem| ainda tem)?)\\??$`), action("system.status")],
+  [/^(?:quais|que) (?:apps|aplicativos|programas|janelas) (?:estao|tao|tem) abert[oa]s\??$|^o que (?:esta|ta) aberto(?: no pc)?\??$/, action("app.list")],
+  [/^(?:o que (?:eu\s+)?copiei|(?:le|ler|leia) a area de transferencia|o que tem na area de transferencia)\??$/, action("clipboard.read")],
+];
+
+const open = /^(?:abr[aei]r?|abrir|inici[ae]r?|execut[ae]r?|rod[ae]r?)\s+(?:(?:o|a|os|as|meu|minha|meus|minhas)\s+)?(?:(site|pagina|app|aplicativo|programa|pasta)\s+(?:(?:do|da|de|dos)\s+)?)?(.+?)(?:\s+(?:no|do)\s+(?:meu\s+)?(?:pc|computador|notebook))?$/;
+const search = /^(?:pesquisa|procura|busca|pesquisar|procurar|buscar)\s+(?:no|na|nas|em)\s+(google|youtube|maps|mapa|mapas|imagens)\s+(?:por\s+|sobre\s+)?(.+)$/;
+const searchAfter = /^(?:pesquisa|procura|busca|pesquisar|procurar|buscar)\s+(?:por\s+)?(.+?)\s+(?:no|na|nas)\s+(google|youtube|maps|mapa|imagens)$/;
+const volume = /^(?:(?:coloca|poe|deixa|bota|muda|ajusta)\s+)?(?:o\s+)?volume\s+(?:em|no|para|pra|a)?\s*(\d{1,3})\s*(?:%|por cento)?$/;
+const close = /^(?:fecha|fechar|feche|encerra|encerrar)\s+(?:o|a|os|as)\s+(.+?)(?:\s+(?:no|do)\s+(?:meu\s+)?(?:pc|computador))?$/;
+const type = /^(?:void[,!.]?\s+)?(?:digita|digite|digitar|escreve|escreva)\s+(?:ai\s+)?/i;
+// Only the explicit form: "chama o João de chato" is conversation, not an alias.
+const addAlias = /^(?:salva|cria|grava|salve|crie|anota)\s+(?:o\s+|um\s+)?apelido\s+(.+?)\s+(?:para|pro|pra)\s+(?:o\s+|a\s+)?(.+)$/;
+const removeAlias = /^(?:esquece|apaga|remove|esqueca|apague)\s+o\s+apelido\s+(.+)$/;
+const addFolder = /^(?:cadastra|cadastre|salva|salve|adiciona|adicione)\s+a\s+pasta\s+([a-z]:\\\S*|[a-z]:\/\S*)\s+como\s+(.+)$/;
+
+const siteOf = (word: string): SearchSite => word.startsWith("map") ? "maps" : word === "imagens" ? "imagens" : word as SearchSite;
 
 export const maxCommandWords = 8;
 
 export function desktopCommand(message: string): DesktopCommand | undefined {
-  if (message.length > 80 || message.includes("?")) return undefined;
+  if (message.length > 120) return undefined;
+  const raw = message.trim();
+  // Dictation keeps the user's own spelling: "digita Olá, Mundo!" types exactly that.
+  const typed = type.exec(raw.replace(/^(?:ei|ok)\s+/i, ""));
+  if (typed) {
+    const text = raw.replace(/^(?:ei|ok)\s+/i, "").slice(typed[0].length).trim();
+    return text ? action("keyboard.type", { text }) : undefined;
+  }
   const text = clean(message);
-  if (!text || text.split(" ").length > maxCommandWords) return undefined;
-  if (pair.test(text)) return { kind: "pair" };
-  if (pause.test(text)) return { kind: "pause" };
-  if (resume.test(text)) return { kind: "resume" };
+  if (!text || text.split(" ").length > maxCommandWords + 2) return undefined;
+  for (const [pattern, command] of fixed) if (pattern.test(text)) return command;
+  // Everything else is an order, never a question.
+  if (text.includes("?")) return undefined;
+  const folder = addFolder.exec(text);
+  if (folder) return action("folder.add", { path: folder[1]!.replace(/\//g, "\\"), name: folder[2]!.trim() });
+  const alias = addAlias.exec(text);
+  if (alias) {
+    const [name, target] = [alias[1]!, alias[2]!];
+    return name.split(" ").length <= 4 && target.split(" ").length <= 5 ? { kind: "alias", alias: name.trim(), target: target.trim() } : undefined;
+  }
+  const forget = removeAlias.exec(text);
+  if (forget) return { kind: "unalias", alias: forget[1]!.trim() };
+  if (text.split(" ").length > maxCommandWords) return undefined;
+  const level = volume.exec(text);
+  if (level) return Number(level[1]) <= 100 ? action("volume.set", { level: Number(level[1]) }) : undefined;
+  const found = search.exec(text);
+  if (found) return action("web.search", { where: siteOf(found[1]!), query: found[2]!.trim() });
+  const after = searchAfter.exec(text);
+  if (after) return action("web.search", { where: siteOf(after[2]!), query: after[1]!.trim() });
+  const closing = close.exec(text);
+  if (closing && closing[1]!.split(" ").length <= 4) return action("app.close", { name: closing[1]!.trim() });
   const match = open.exec(text);
   if (!match) return undefined;
   const [, noun, rawTarget = ""] = match;
   const target = rawTarget.trim();
-  if (!target || target.split(" ").length > 4 || /^(?:nao|isso|isto|aquilo|ele|ela)\b/.test(target)) return undefined;
+  if (!target || target.split(" ").length > 4 || /^(?:nao|isso|isto|aquilo|ele|ela)$/.test(target)) return undefined;
+  if (noun === "pasta" || (!noun && target in knownFolders)) return action("folder.open", { name: target });
   const site = knownSites[target];
-  if (site && noun !== "app" && noun !== "aplicativo" && noun !== "programa") return { kind: "action", name: "web.open", params: { url: site } };
-  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/\S*)?$/.test(target)) return { kind: "action", name: "web.open", params: { url: target } };
+  if (site && noun !== "app" && noun !== "aplicativo" && noun !== "programa") return action("web.open", { url: site });
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/\S*)?$/.test(target)) return action("web.open", { url: target });
   if (noun === "site" || noun === "pagina") return undefined;
-  // The original spelling of the name, as the user wrote it: the Link matches without accents anyway.
-  return { kind: "action", name: "app.open", params: { name: target } };
-}
-
-/**
- * Whether an action the model asked for is grounded in what the user said in this turn: one meaningful word of the
- * target (app name, a label of the host) appears in the user's own message. Text that came from a web page, a
- * research note or the memory can name anything; it does not get to open it (docs/research/desktop-agent.md, 5.3).
- */
-export function grounded(name: string, params: Record<string, unknown>, message: string): boolean {
-  const said = fold(message);
-  const words = new Set(said.split(/[^a-z0-9]+/).filter((word) => word.length >= 3));
-  const ignore = new Set(["www", "com", "net", "org", "app", "http", "https", "html", "br", "the"]);
-  const hits = (parts: string[]) => parts.some((part) => part.length >= 3 && !ignore.has(part) && words.has(part));
-  if (name === "web.open" && typeof params.url === "string") {
-    let host: string;
-    try { host = new URL(params.url).hostname; } catch { return false; }
-    if (said.includes(fold(host).replace(/^www\./, ""))) return true;
-    if (hits(fold(host).split(/[.-]/))) return true;
-    return Object.entries(knownSites).some(([brand, url]) => url === params.url && said.includes(brand));
-  }
-  if (name === "app.open" && typeof params.name === "string") return hits(fold(params.name).split(/[^a-z0-9]+/));
-  return false;
+  return action("app.open", { name: target });
 }

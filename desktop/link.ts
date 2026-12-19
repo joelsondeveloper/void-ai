@@ -88,7 +88,7 @@ async function run(dryRun: boolean) {
   const executor: Executor = dryRun ? new SimulatedExecutor() : new WindowsExecutor();
   const log = (line: string) => console.log(`[${new Date().toLocaleTimeString("pt-BR")}] ${line}`);
   const client = new LinkClient(saved.server, saved.token, { fetch, executor, log, ...(process.platform === "win32" ? { session: windowsSession } : {}) });
-  const hello = await client.call("hello") as { name?: string; paused?: boolean; push?: boolean };
+  const hello = await client.call("hello", { capabilities }) as { name?: string; paused?: boolean; push?: boolean };
   log(`Void Link de "${hello.name ?? saved.name}" conectado a ${saved.server} (${dryRun ? "simulado" : "executor Windows"}).` +
     `${hello.paused ? " Pausado no VOID: diga \"retomar Link\"." : ""} Teclas: p pausa/retoma, q sai.`);
   const stop = new AbortController();

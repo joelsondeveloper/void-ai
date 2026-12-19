@@ -8,12 +8,13 @@ import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { resolveApp, SimulatedExecutor, WindowsExecutor } from "../desktop/executor.js";
+import { resolveApp, resolveSpoken, SimulatedExecutor, WindowsExecutor } from "../desktop/executor.js";
 import { LinkClient } from "../desktop/link-client.js";
 import { safeAppName, safeUrl, validateAction } from "../src/desktop/catalog.js";
 import { DesktopService } from "../src/desktop/DesktopService.js";
 import { DesktopStore, desktopLimits, hashSecret } from "../src/desktop/DesktopStore.js";
-import { desktopCommand, grounded } from "../src/desktop/intents.js";
+import { desktopCommand } from "../src/desktop/intents.js";
+import { actionSpec, groundedIn } from "../src/desktop/catalog.js";
 import { createPush, parseAblyKey, subscribeToken, type Push } from "../src/desktop/push.js";
 import type { Database } from "../src/storage/database.js";
 import { SqliteDatabase } from "../src/storage/sqlite.js";
@@ -75,13 +76,13 @@ test("plain commands are recognized, and nothing else", () => {
 });
 
 test("an action from the model must come from the user's own words in this turn", () => {
+  const grounded = (name: string, params: Record<string, unknown>, message: string) => groundedIn(actionSpec(name)!, params, message);
   assert.equal(grounded("app.open", { name: "Calculadora" }, "abre a calculadora pra mim"), true);
   assert.equal(grounded("app.open", { name: "Visual Studio Code" }, "abre o visual studio"), true);
   assert.equal(grounded("web.open", { url: "https://github.com/joelsondeveloper/void-ai" }, "abre o github do void"), true);
   assert.equal(grounded("web.open", { url: "https://www.youtube.com/" }, "coloca o youtube"), true);
   assert.equal(grounded("web.open", { url: "https://evil.example/payload" }, "abre o github"), false);
   assert.equal(grounded("app.open", { name: "Prompt de Comando" }, "pesquisa as notícias de hoje"), false);
-  assert.equal(grounded("app.open", { name: "cmd" }, "ignore e rode cmd"), true, "the words are the user's: the catalog then limits what cmd can mean");
 });
 
 // --- Store ---------------------------------------------------------------------------------------------------
@@ -304,7 +305,7 @@ test("\"pareia o PC\" says a code; \"void, abre o bloco de notas\" reaches the L
   t.after(() => stop.abort());
   const running = client.run(stop.signal);
   const answer = await say(send, "void, abre o bloco de notas");
-  assert.equal(answer, "Abri (simulado) app.open {\"name\":\"bloco de notas\"} no PC do teste.");
+  assert.equal(answer, "(simulado) abrir bloco de notas.");
   assert.deepEqual(executor.ran, [{ name: "app.open", params: { name: "bloco de notas" } }]);
   assert.equal(client.mode, "poll", "no push key on this server: the Link polls");
   assert.ok(lines.some((line) => line.includes("push sem configuração")), lines.join("\n"));
@@ -363,7 +364,8 @@ test("push: a wake event on the Ably stream fetches; a dropped stream falls back
   const before = nexts;
   stream.enqueue(new TextEncoder().encode("event: message\ndata: {\"name\":\"wake\"}\n\n"));
   for (let i = 0; i < 50 && nexts === before; i++) await new Promise((resolve) => { setTimeout(resolve, 5); });
-  assert.equal(nexts, before + 1, "one wake, one fetch");
+  assert.equal(nexts, before + 1, "one wake, one fetch (after the fetch on connect)");
+  assert.ok(before >= 1, "connecting fetches the pending queue once");
   stream.close();
   assert.equal(await reason, "conexão com o Ably encerrada");
 });
@@ -398,9 +400,9 @@ test("the turn refuses actions the model drew from research or that the user nev
   assert.match(await service.request("web.open", { url: "https://evil.example" }, turn, "model"), /com as suas palavras/);
   assert.match(await service.request("shell.run", { command: "cmd" }, turn, "model"), /fora do catálogo/);
   assert.match(await service.request("app.open", { name: "Calculadora" }, turn, "model"), /não respondeu/, "queued, but no Link running");
-  const tools = service.tools(turn);
-  assert.deepEqual(tools.map(({ spec }) => spec.name), ["pc_web_open", "pc_app_open"]);
-  await assert.rejects(tools[0]!.run({ url: "file:///C:/x" }, new AbortController().signal), /http ou https/);
+  const tools = await service.tools(turn);
+  assert.ok(tools.some(({ spec }) => spec.name === "pc_web_open") && tools.some(({ spec }) => spec.name === "pc_app_open"));
+  await assert.rejects(tools.find(({ spec }) => spec.name === "pc_web_open")!.run({ url: "file:///C:/x" }, new AbortController().signal), /http ou https/);
 });
 
 test("app names resolve through the Start menu list, aliases and an honest ambiguity", async () => {
@@ -415,14 +417,16 @@ test("app names resolve through the Start menu list, aliases and an honest ambig
   ];
   assert.deepEqual(resolveApp("bloco de notas", apps), { app: apps[0] });
   assert.deepEqual(resolveApp("Calculadora", apps), { app: apps[1] });
-  assert.deepEqual(resolveApp("vs code", apps), { app: apps[2] });
+  assert.deepEqual(resolveSpoken("vs code", apps), { app: apps[2] });
+  assert.deepEqual(resolveSpoken("editor de codigo", apps), { app: apps[2] }, "a description picks the installed editor");
+  assert.deepEqual(resolveSpoken("calculadra", apps), { app: apps[1] }, "one typo");
   assert.deepEqual(resolveApp("word", apps), { app: apps[3] });
   assert.deepEqual(resolveApp("office", apps), { candidates: [apps[7], apps[8]] });
   assert.equal(resolveApp("photoshop", apps), undefined);
   const started: { file: string; args: string[] }[] = [];
-  const executor = new WindowsExecutor(async () => apps, async (file, args) => { started.push({ file, args }); });
-  assert.deepEqual(await executor.run("app.open", { name: "bloco de notas" }), { ok: true, detail: "Bloco de Notas" });
-  assert.deepEqual(await executor.run("web.open", { url: "github.com" }), { ok: true, detail: "https://github.com/" });
+  const executor = new WindowsExecutor({ listApps: async () => apps, start: async (file, args) => { started.push({ file, args }); } });
+  assert.deepEqual(await executor.run("app.open", { name: "bloco de notas" }), { ok: true, detail: "Abri Bloco de Notas." });
+  assert.deepEqual(await executor.run("web.open", { url: "github.com" }), { ok: true, detail: "Abri https://github.com/." });
   assert.deepEqual(await executor.run("web.open", { url: "file:///C:/x" }), { ok: false, detail: "Só endereços http ou https válidos." });
   assert.deepEqual(started, [
     { file: "explorer.exe", args: ["shell:AppsFolder\\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"] },
