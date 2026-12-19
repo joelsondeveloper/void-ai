@@ -84,7 +84,7 @@ export class DesktopStore {
         status TEXT NOT NULL, session_id TEXT, turn_id TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
         claimed_at INTEGER, finished_at INTEGER, result TEXT
       ) STRICT;
-      CREATE INDEX IF NOT EXISTS desktop_actions_queue ON desktop_actions (device_id, status, rowid);
+      CREATE INDEX IF NOT EXISTS desktop_actions_queue ON desktop_actions (device_id, status);
       CREATE TABLE IF NOT EXISTS desktop_routines (
         id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, aliases TEXT NOT NULL, steps TEXT NOT NULL,
         created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
