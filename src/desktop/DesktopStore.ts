@@ -1,0 +1,287 @@
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
+import type { Database, Row, StorageSource } from "../storage/database.js";
+import { openStore } from "../storage/sqlite.js";
+import type { Risk } from "./catalog.js";
+
+/**
+ * Devices, pairing codes, the action queue, routines and the log of the DesktopAgent, on SQLite (this computer) or
+ * Postgres (migrations/postgres/005_desktop.sql). Device tokens and pairing codes are kept only as SHA-256 digests.
+ */
+export const desktopLimits = {
+  /** A pairing code lives this long and is used once. */
+  pairingMs: 5 * 60_000,
+  /** Failed pairing attempts before every open code is thrown away. */
+  pairingFailures: 5,
+  /** An action not claimed by the Link in this time expires and never runs. */
+  queueMs: 30_000,
+  /** Actions one device may receive per minute. */
+  actionsPerMinute: 20,
+  /** Requests one Link may make per minute (3 s polling is 20). */
+  requestsPerMinute: 120,
+  /** Log and finished actions are kept this long. */
+  keepMs: 90 * 24 * 3_600_000,
+} as const;
+
+export type ActionStatus = "queued" | "claimed" | "done" | "failed" | "expired" | "refused";
+export type LinkMode = "push" | "poll";
+
+export interface Device {
+  id: string; name: string; platform: string; capabilities: string[]; channel: string; createdAt: number;
+  lastSeenAt: number | null; mode: LinkMode | null; paused: boolean; linkPaused: boolean;
+}
+
+export interface QueuedAction {
+  id: string; deviceId: string; name: string; params: Record<string, unknown>; risk: Risk; status: ActionStatus;
+  createdAt: number; expiresAt: number; result: { ok: boolean; detail: string } | null;
+}
+
+export interface LogEntry { at: number; deviceId: string | null; actionId: string | null; event: string; name: string | null; detail: string | null }
+
+export const tokenPrefix = "vdl_";
+export const hashSecret = (value: string) => createHash("sha256").update(value).digest("hex");
+const codeHash = (code: string) => hashSecret("void-pairing:" + code);
+
+function parseJson<T>(text: unknown, fallback: T): T {
+  try { return typeof text === "string" ? JSON.parse(text) as T : fallback; } catch { return fallback; }
+}
+
+function device(row: Row): Device {
+  return {
+    id: String(row.id), name: String(row.name), platform: String(row.platform),
+    capabilities: parseJson<string[]>(row.capabilities, []), channel: String(row.channel), createdAt: Number(row.created_at),
+    lastSeenAt: row.last_seen_at == null ? null : Number(row.last_seen_at),
+    mode: row.mode === "push" || row.mode === "poll" ? row.mode : null,
+    paused: Number(row.paused) === 1, linkPaused: Number(row.link_paused) === 1,
+  };
+}
+
+function action(row: Row): QueuedAction {
+  return {
+    id: String(row.id), deviceId: String(row.device_id), name: String(row.name),
+    params: parseJson<Record<string, unknown>>(row.params, {}), risk: row.risk === "confirma" ? "confirma" : "livre",
+    status: String(row.status) as ActionStatus, createdAt: Number(row.created_at), expiresAt: Number(row.expires_at),
+    result: parseJson<{ ok: boolean; detail: string } | null>(row.result, null),
+  };
+}
+
+export class DesktopStore {
+  private readonly db: Database;
+  private readonly closeDatabase: () => Promise<void>;
+
+  constructor(source: StorageSource, private readonly now: () => number = Date.now) {
+    const { db, close } = openStore(source, (raw) => raw.exec(`
+      CREATE TABLE IF NOT EXISTS desktop_devices (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, platform TEXT NOT NULL, capabilities TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE, channel TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, last_seen_at INTEGER,
+        mode TEXT, paused INTEGER NOT NULL DEFAULT 0, link_paused INTEGER NOT NULL DEFAULT 0, revoked_at INTEGER,
+        rate_window INTEGER NOT NULL DEFAULT 0, rate_count INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS desktop_pairing (
+        code_hash TEXT PRIMARY KEY, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, failures INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS desktop_actions (
+        id TEXT PRIMARY KEY, device_id TEXT NOT NULL, name TEXT NOT NULL, params TEXT NOT NULL, risk TEXT NOT NULL,
+        status TEXT NOT NULL, session_id TEXT, turn_id TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+        claimed_at INTEGER, finished_at INTEGER, result TEXT
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS desktop_actions_queue ON desktop_actions (device_id, status);
+      CREATE TABLE IF NOT EXISTS desktop_routines (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, aliases TEXT NOT NULL, steps TEXT NOT NULL,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS desktop_log (
+        at INTEGER NOT NULL, device_id TEXT, action_id TEXT, event TEXT NOT NULL, name TEXT, detail TEXT
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS desktop_log_at ON desktop_log (at);
+    `));
+    this.db = db;
+    this.closeDatabase = close;
+  }
+
+  close(): Promise<void> { return this.closeDatabase(); }
+
+  async log(event: string, entry: { deviceId?: string; actionId?: string; name?: string; detail?: string } = {}): Promise<void> {
+    await this.db.run("INSERT INTO desktop_log (at, device_id, action_id, event, name, detail) VALUES (?, ?, ?, ?, ?, ?)",
+      [this.now(), entry.deviceId ?? null, entry.actionId ?? null, event, entry.name ?? null, entry.detail?.slice(0, 300) ?? null]);
+  }
+
+  async recentLog(limit = 50): Promise<LogEntry[]> {
+    const rows = await this.db.all("SELECT * FROM desktop_log ORDER BY rowid DESC LIMIT ?", [Math.min(Math.max(1, limit), 200)]);
+    return rows.map((row) => ({ at: Number(row.at), deviceId: (row.device_id as string | null) ?? null,
+      actionId: (row.action_id as string | null) ?? null, event: String(row.event), name: (row.name as string | null) ?? null,
+      detail: (row.detail as string | null) ?? null }));
+  }
+
+  /** A new six-digit code. Older open codes are dropped: only the latest one pairs. */
+  async createPairingCode(): Promise<{ code: string; expiresAt: number }> {
+    const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+    const now = this.now();
+    const expiresAt = now + desktopLimits.pairingMs;
+    await this.db.transaction("desktop:pairing", async (tx) => {
+      await tx.run("DELETE FROM desktop_pairing");
+      await tx.run("INSERT INTO desktop_pairing (code_hash, created_at, expires_at) VALUES (?, ?, ?)", [codeHash(code), now, expiresAt]);
+    });
+    await this.log("pairing_code");
+    return { code, expiresAt };
+  }
+
+  /**
+   * Trades a valid code for a device and its token, once. A wrong code counts a failure against the open code; after
+   * a few, the code is gone and a new one has to be asked for in the VOID.
+   */
+  async pair(input: { code: string; name: string; platform: string; capabilities: string[] }):
+    Promise<{ device: Device; token: string } | { error: "invalid" }> {
+    const now = this.now();
+    const result = await this.db.transaction("desktop:pairing", async (tx) => {
+      await tx.run("DELETE FROM desktop_pairing WHERE expires_at <= ? OR failures >= ?", [now, desktopLimits.pairingFailures]);
+      const found = /^\d{6}$/.test(input.code)
+        ? await tx.get("SELECT code_hash FROM desktop_pairing WHERE code_hash = ?", [codeHash(input.code)]) : undefined;
+      if (!found) {
+        await tx.run("UPDATE desktop_pairing SET failures = failures + 1");
+        await tx.run("DELETE FROM desktop_pairing WHERE failures >= ?", [desktopLimits.pairingFailures]);
+        return undefined;
+      }
+      await tx.run("DELETE FROM desktop_pairing WHERE code_hash = ?", [found.code_hash as string]);
+      const id = randomUUID();
+      const token = tokenPrefix + randomBytes(32).toString("base64url");
+      const channel = "voidlink-" + randomBytes(16).toString("hex");
+      await tx.run(`INSERT INTO desktop_devices (id, name, platform, capabilities, token_hash, channel, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`, [id, input.name, input.platform, JSON.stringify(input.capabilities), hashSecret(token), channel, now]);
+      return { id, token };
+    });
+    if (!result) {
+      await this.log("pairing_refused");
+      return { error: "invalid" };
+    }
+    await this.log("paired", { deviceId: result.id, name: input.name });
+    return { device: (await this.device(result.id))!, token: result.token };
+  }
+
+  async device(id: string): Promise<Device | undefined> {
+    const row = await this.db.get("SELECT * FROM desktop_devices WHERE id = ? AND revoked_at IS NULL", [id]);
+    return row ? device(row) : undefined;
+  }
+
+  async deviceByToken(token: string): Promise<Device | undefined> {
+    if (!token.startsWith(tokenPrefix) || token.length > 100) return;
+    const row = await this.db.get("SELECT * FROM desktop_devices WHERE token_hash = ? AND revoked_at IS NULL", [hashSecret(token)]);
+    return row ? device(row) : undefined;
+  }
+
+  async devices(): Promise<Device[]> {
+    return (await this.db.all("SELECT * FROM desktop_devices WHERE revoked_at IS NULL ORDER BY rowid")).map(device);
+  }
+
+  async revoke(id: string): Promise<boolean> {
+    const { changes } = await this.db.run("UPDATE desktop_devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", [this.now(), id]);
+    if (changes) {
+      await this.db.run("UPDATE desktop_actions SET status = 'refused', finished_at = ? WHERE device_id = ? AND status = 'queued'", [this.now(), id]);
+      await this.log("revoked", { deviceId: id });
+    }
+    return changes > 0;
+  }
+
+  /** "pausar Link" by voice: every device refuses new actions until resumed. */
+  async setPaused(paused: boolean): Promise<number> {
+    const { changes } = await this.db.run("UPDATE desktop_devices SET paused = ? WHERE revoked_at IS NULL", [paused ? 1 : 0]);
+    if (paused) await this.db.run("UPDATE desktop_actions SET status = 'refused', finished_at = ? WHERE status = 'queued'", [this.now()]);
+    await this.log(paused ? "paused" : "resumed", { detail: "voz" });
+    return changes;
+  }
+
+  /**
+   * One request of the Link: counts it against the device's per-minute limit and records when it was last seen, in
+   * which mode and whether it is paused on the PC. False past the limit.
+   */
+  async touch(id: string, state: { mode?: LinkMode | undefined; linkPaused?: boolean | undefined } = {}): Promise<boolean> {
+    const now = this.now();
+    const window = Math.floor(now / 60_000);
+    return this.db.transaction("desktop:device:" + id, async (tx) => {
+      const row = await tx.get("SELECT rate_window, rate_count, mode, link_paused FROM desktop_devices WHERE id = ?", [id]);
+      if (!row) return false;
+      const count = Number(row.rate_window) === window ? Number(row.rate_count) + 1 : 1;
+      if (count > desktopLimits.requestsPerMinute) return false;
+      await tx.run("UPDATE desktop_devices SET rate_window = ?, rate_count = ?, last_seen_at = ?, mode = ?, link_paused = ? WHERE id = ?",
+        [window, count, now, state.mode ?? (row.mode as string | null) ?? null,
+          state.linkPaused === undefined ? Number(row.link_paused) : state.linkPaused ? 1 : 0, id]);
+      return true;
+    });
+  }
+
+  /** Queues a validated action. Refused when the device is paused or past its per-minute limit. */
+  async enqueue(input: { deviceId: string; name: string; params: Record<string, unknown>; risk: Risk; sessionId?: string; turnId?: string }):
+    Promise<QueuedAction | { refused: "paused" | "rate" | "unknown_device" }> {
+    const now = this.now();
+    const id = randomUUID();
+    const refused = await this.db.transaction("desktop:device:" + input.deviceId, async (tx) => {
+      const row = await tx.get("SELECT paused FROM desktop_devices WHERE id = ? AND revoked_at IS NULL", [input.deviceId]);
+      if (!row) return "unknown_device" as const;
+      if (Number(row.paused) === 1) return "paused" as const;
+      const recent = await tx.get("SELECT COUNT(*) AS n FROM desktop_actions WHERE device_id = ? AND created_at > ?",
+        [input.deviceId, now - 60_000]);
+      if (Number(recent?.n ?? 0) >= desktopLimits.actionsPerMinute) return "rate" as const;
+      await tx.run(`INSERT INTO desktop_actions (id, device_id, name, params, risk, status, session_id, turn_id, created_at, expires_at)
+        VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)`, [id, input.deviceId, input.name, JSON.stringify(input.params), input.risk,
+        input.sessionId ?? null, input.turnId ?? null, now, now + desktopLimits.queueMs]);
+      return undefined;
+    });
+    if (refused) {
+      await this.log("refused", { deviceId: input.deviceId, name: input.name, detail: refused });
+      return { refused };
+    }
+    await this.log("requested", { deviceId: input.deviceId, actionId: id, name: input.name });
+    return (await this.action(id))!;
+  }
+
+  async action(id: string): Promise<QueuedAction | undefined> {
+    const row = await this.db.get("SELECT * FROM desktop_actions WHERE id = ?", [id]);
+    return row ? action(row) : undefined;
+  }
+
+  /** Marks queued actions past their time as expired (they never run) and logs each. */
+  async expire(): Promise<number> {
+    const now = this.now();
+    const rows = await this.db.all("SELECT id, device_id, name FROM desktop_actions WHERE status = 'queued' AND expires_at <= ?", [now]);
+    for (const row of rows) {
+      const { changes } = await this.db.run("UPDATE desktop_actions SET status = 'expired', finished_at = ? WHERE id = ? AND status = 'queued'", [now, row.id as string]);
+      if (changes) await this.log("expired", { deviceId: String(row.device_id), actionId: String(row.id), name: String(row.name) });
+    }
+    return rows.length;
+  }
+
+  /** The device's oldest action still in time, now claimed so that no other request hands it out again. */
+  async claimNext(deviceId: string): Promise<QueuedAction | undefined> {
+    await this.expire();
+    const now = this.now();
+    const claimed = await this.db.transaction("desktop:device:" + deviceId, async (tx) => {
+      const row = await tx.get(`SELECT id FROM desktop_actions WHERE device_id = ? AND status = 'queued' AND expires_at > ?
+        ORDER BY rowid LIMIT 1`, [deviceId, now]);
+      if (!row) return undefined;
+      await tx.run("UPDATE desktop_actions SET status = 'claimed', claimed_at = ? WHERE id = ?", [now, row.id as string]);
+      return String(row.id);
+    });
+    return claimed ? this.action(claimed) : undefined;
+  }
+
+  /** The Link's report on a claimed action of its own. */
+  async finish(deviceId: string, actionId: string, ok: boolean, detail: string): Promise<boolean> {
+    const result = JSON.stringify({ ok, detail: detail.slice(0, 300) });
+    const { changes } = await this.db.run(`UPDATE desktop_actions SET status = ?, finished_at = ?, result = ?
+      WHERE id = ? AND device_id = ? AND status = 'claimed'`, [ok ? "done" : "failed", this.now(), result, actionId, deviceId]);
+    if (changes) {
+      const done = await this.action(actionId);
+      await this.log(ok ? "executed" : "failed", { deviceId, actionId, ...(done ? { name: done.name } : {}), detail });
+    }
+    return changes > 0;
+  }
+
+  /** Daily cleanup: expired codes and actions, old log lines. */
+  async sweep(): Promise<number> {
+    const now = this.now();
+    const expired = await this.expire();
+    const codes = await this.db.run("DELETE FROM desktop_pairing WHERE expires_at <= ?", [now]);
+    const actions = await this.db.run("DELETE FROM desktop_actions WHERE created_at <= ?", [now - desktopLimits.keepMs]);
+    const log = await this.db.run("DELETE FROM desktop_log WHERE at <= ?", [now - desktopLimits.keepMs]);
+    return expired + codes.changes + actions.changes + log.changes;
+  }
+}

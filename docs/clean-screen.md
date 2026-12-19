@@ -20,7 +20,7 @@ Regras puras e testadas em `src/web/clean-screen.ts` (`tests/clean-screen.test.t
 | Espaço (ou começar a digitar) | abre a barra de texto sob o núcleo; ela some depois de enviar ou ao perder o foco |
 | Mouse no topo da tela (48 px), `Esc` ou toque longo no núcleo (celular) | revela os controles por cerca de 4 s: estado, falar ou desligar o microfone, Configurações, Tela cheia, Sair da tela limpa, Abrir workspace e Sair |
 | `Ctrl+K` | o comando de texto e voz continua funcionando |
-| Configurações (nos controles revelados) | abre o Painel de controle como folha lateral; o núcleo vai para o meio do lado livre e continua aceso (0.4.2) |
+| Configurações (nos controles revelados) | abre o Painel de controle como folha lateral; o núcleo vai para o meio do lado livre e continua aceso (0.4.3) |
 
 ## Retorno só pelas partículas
 

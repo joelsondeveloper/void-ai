@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.4.2 — Painel de controle (2026-12-19)
+## 0.4.3 — Painel de controle (2026-12-19)
 
-Fase 2 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md)): Configurações, Uso, Memória e Pesquisas viram um só **Painel de controle**, com sete abas e em linguagem simples. Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#painel-de-controle-042).
+Fase 2 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md)): Configurações, Uso, Memória e Pesquisas viram um só **Painel de controle**, com sete abas e em linguagem simples. Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#painel-de-controle-043).
 
 - **Sete abas:** Voz, Aparência, Respostas, Uso, Memória, Pesquisas e Avançado. "Abre a memória", "abre o painel de uso" e os outros comandos abrem a aba certa, como antes.
 - **Linguagem simples.** "Esforço" virou "Profundidade das respostas", com uma linha explicando cada opção; "Pausa entre falas" virou "Silêncio que encerra a frase"; "Inatividade", "Dormir depois de"; "toque no anel", "toque no núcleo". Nenhum nome de variável de ambiente fora de Avançado, e um teste lê o texto de cada aba para garantir isso.
@@ -14,6 +14,17 @@ Fase 2 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md
 - **Apagar tudo** (Memória e Pesquisas) confirma no próprio painel, com "Apagar de vez" e "Cancelar", em vez da caixa do navegador.
 - **Uso, Memória e Pesquisas em preto e branco.** O estado da cota é palavra e peso: normal em cinza, perto do limite em branco, esgotado invertido.
 - **Correção:** a órbita do núcleo no Workspace ficava por cima das janelas abertas; agora fica embaixo.
+
+## 0.4.2 — Void Link: pareamento e primeiras ações no PC (2026-12-18)
+
+Etapa 1 do DesktopAgent ([docs/research/desktop-agent.md](docs/research/desktop-agent.md), [docs/desktop-link.md](docs/desktop-link.md)): o VOID passa a alcançar o seu PC com Windows.
+
+- **Void Link** (`npm run link`): programa no PC que faz a ponte, sempre por conexão de saída. Pareamento por código de 6 dígitos ("void, pareia o PC"), de uso único e válido por 5 min. O token do dispositivo fica guardado só como hash e pode ser revogado.
+- **Primeiras ações:** `web.open` (só http/https) e `app.open`, que resolve pelo Menu Iniciar (`Get-StartApps`) com alguns apelidos ("bloco de notas", "vs code"). Comandos diretos ("abre o bloco de notas", "abre o youtube", "pausar Link", "retomar Link") rodam sem modelo. Com um PC pareado, o modelo também recebe as ações como ferramentas.
+- **Transporte que cabe no plano grátis.** O Link escuta um sinal sem conteúdo pelo Ably, com token temporário (6 h) que só assina o próprio canal; a chave fica só no servidor (`ABLY_API_KEY`). A ação vem da API do VOID. Sem push, o Link consulta a cada 3 s, mais devagar com o PC ocioso e nada com o Windows bloqueado. A conta (SSE e long-poll estourariam a memória do Hobby em 400%) está em [docs/deploy.md](docs/deploy.md#void-link-conta-de-uso).
+- **Segurança desde já:** catálogo validado na API e no Link; execução sem shell; ação do modelo só quando o alvo está nas palavras do usuário e nenhum texto de pesquisa entrou no turno; fila que expira em 30 s; pausa por voz e no Link; limites por dispositivo; registro de tudo.
+- **Banco:** migração `005_desktop.sql` (dispositivos, códigos, fila, rotinas, registro). A limpeza diária também passa por aqui.
+- **Testes:** 21 novos (`tests/Desktop.test.ts`), com executor simulado; nada toca o sistema, o Ably ou um modelo pago.
 
 ## 0.4.1 — Kit HUD (2026-12-17)
 

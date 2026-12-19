@@ -1,4 +1,4 @@
-// Phase 2 of the Stark interface (0.4.2): the Control Panel. One window with seven tabs in plain words; the technical
+// Phase 2 of the Stark interface (0.4.3): the Control Panel. One window with seven tabs in plain words; the technical
 // names (environment variables, diagnostics) only in Avançado, folded. Modal: the focus stays inside and Esc gives it back
 // to the control that opened it. Over the Focus it is a side sheet, and the core moves to the free side and stays lit.
 // Shares the mock server of singularity.test.mjs.

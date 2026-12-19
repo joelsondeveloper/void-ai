@@ -118,7 +118,7 @@ As 20 primitivas vivem em [`web/app/hud/`](../../web/app/hud/) e só usam tokens
 - **Galeria** em `/dev/hud`: só em `next dev`, ou num build de produção com `VOID_HUD_GALLERY=1`, nunca no deploy de produção da Vercel, e sempre atrás do login. A chave "Silhuetas" desenha os pontos onde as partículas pousariam.
 - **Testes** (`web/browser/hud-scenarios.mjs`): axe sem violação séria ou crítica (computador, 390 px e janela aberta), alvos ≥ 44 px, nenhum texto < 12 px, sem rolagem lateral em 390 px, teclado de ponta a ponta, silhueta de todas as 20 dentro da própria caixa e reproduzível com semente, só cinzas nos pixels (galeria, janela e sobreposição de silhuetas) e nada se movendo com movimento reduzido ou Efeitos "Parado".
 
-## Painel de controle (0.4.2)
+## Painel de controle (0.4.3)
 
 Uma só `HudWindow`, "Painel de controle", no lugar das janelas soltas de Configurações, Uso, Memória e Pesquisas. Cada ID do `panelRegistry` abre uma aba, então "abre a memória" e os outros comandos de voz seguem funcionando.
 

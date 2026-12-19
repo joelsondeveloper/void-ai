@@ -37,6 +37,9 @@ import { ComponentRegistry } from "./ComponentRegistry.js";
 import { databaseFromEnv } from "../storage/index.js";
 import type { Database } from "../storage/database.js";
 import { previewPermission } from "./render-contracts.js";
+import { DesktopStore } from "../desktop/DesktopStore.js";
+import { DesktopService, type DesktopOptions } from "../desktop/DesktopService.js";
+import { createPush, type Push } from "../desktop/push.js";
 
 export { mockProviderId } from "./demo-provider.js";
 
@@ -52,6 +55,9 @@ export function createWebRuntime(options: {
   paid?: { config: PaidModelConfig; readKey?: () => Promise<KeyCredit>; now?: () => number } | null;
   /** false on a serverless host: expired research is then swept by the daily cron route, not by a timer. */
   periodicPurge?: boolean;
+  /** The Void Link's wake signal. Defaults to Ably with ABLY_API_KEY (tests pass a fake). */
+  push?: Push;
+  desktopOptions?: DesktopOptions;
 }) {
   const mode: SystemInfo["mode"] = options.live ? "LIVE" : "MOCK";
   const local = options.mock ?? demoProvider(options.mockDelay ?? 850);
@@ -151,10 +157,15 @@ export function createWebRuntime(options: {
   const governance = new ExecutionGovernance(agentRuntime, checkpoints, {
     trustedLocalProviders: options.live ? [] : [local.id],
   });
+  // The DesktopAgent: paired PCs, their action queue and the wake signal of the Void Link (src/desktop).
+  const desktopStore = new DesktopStore(storage);
+  const desktop = new DesktopService(desktopStore, options.push ?? createPush(process.env.ABLY_API_KEY), options.desktopOptions);
   const main = new MainAgent(router, registry, governance, conversations, {
     // The live server talks in free text with tool calling by default. VOID_CONVERSATION_MODE=decision restores the
     // strict-JSON coordinator. MOCK keeps the coordinator because its local provider only understands that format.
     ...(options.live && !process.env.VOID_CONVERSATION_MODE ? { conversationMode: "tools" as const } : {}),
+    // The catalog reaches the model only when a PC is paired; plain commands are recognized either way.
+    desktop: { command: (turn) => desktop.command(turn), tools: async (turn) => await desktop.hasDevice() ? desktop.tools(turn) : [] },
     ...defaults, routesForEffort: routes, componentCatalog: (sessionId) => components.catalog(sessionId), memory,
     // Failures the user never sees (a summary that did not come, a memory write refused) at least reach the server log.
     onCommunicationIssue: (kind) => { console.warn(`VOID web: falha interna (${kind}); a conversa seguiu sem essa parte.`); },
@@ -215,7 +226,7 @@ export function createWebRuntime(options: {
       await components.deleteSession(sessionId);
       await state.forgetSession(sessionId);
     },
-    main, ui, state, auth, conversations, memory, research, components, permissions, limits, live: !!options.live, available: !!provider,
+    main, ui, state, auth, desktop, conversations, memory, research, components, permissions, limits, live: !!options.live, available: !!provider,
     /** Which database answers: the local SQLite file or Postgres. */
     storage: typeof storage === "string" ? "sqlite" as const : storage.dialect,
     usage: async () => ({ mode: "observe" as const, windows: await usage?.snapshot() ?? [] }),
@@ -249,7 +260,7 @@ export function createWebRuntime(options: {
       if (purge) clearInterval(purge);
       await flush();
       await Promise.all([conversations.close(), memory.close(), research.close(), checkpoints.close(), usage?.close(),
-        providerUsage.close(), components.close(), paidBudget?.close(), state.close(), auth.close()]);
+        providerUsage.close(), components.close(), paidBudget?.close(), state.close(), auth.close(), desktopStore.close()]);
       await owned?.close();
     },
   };
