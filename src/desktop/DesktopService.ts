@@ -37,7 +37,7 @@ export class DesktopService {
   private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(readonly store: DesktopStore, readonly push: Push, options: DesktopOptions = {}) {
-    this.waitMs = options.waitMs ?? 8_000;
+    this.waitMs = options.waitMs ?? desktopLimits.privateMs;
     this.pollMs = options.pollMs ?? 250;
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => { setTimeout(resolve, ms); }));
   }
@@ -69,7 +69,7 @@ export class DesktopService {
     if (origin === "model") {
       if (turn.untrusted?.()) {
         await this.store.log("refused", { name: spec.name, detail: "conteúdo externo no turno" });
-        return "Não executo ações no PC a partir de conteúdo de pesquisa ou de páginas. Peça a ação diretamente.";
+        return "Não executo ações no PC a partir de conteúdo de pesquisa, de páginas ou da área de transferência. Peça a ação diretamente.";
       }
       const grounded = groundedIn(spec, checked.params, turn.message, aliases);
       const ok = grounded === "result" ? (await this.store.listedFileIds(turn.sessionId)).has(String(checked.params.id)) : grounded;
@@ -174,7 +174,10 @@ export class DesktopService {
   }
 
   /** The catalog as tools of the conversation model: one tool per action, with its validated parameters. */
-  async tools(turn: DesktopTurn): Promise<LoopTool[]> {
+  async tools(asked: DesktopTurn): Promise<LoopTool[]> {
+    // What the clipboard holds was written by anyone: after it enters the turn, no other action may come from it.
+    let tainted = false;
+    const turn: DesktopTurn = { ...asked, untrusted: () => tainted || !!asked.untrusted?.() };
     const book = await this.store.aliasBook();
     const own = Object.entries(book.apps).slice(0, 20).map(([alias, target]) => `"${alias}" = ${target}`).join(", ");
     return catalog.map((spec): LoopTool => ({
@@ -191,7 +194,9 @@ export class DesktopService {
       run: async (args) => {
         const checked = spec.validate(args);
         if (!checked.ok) throw new ToolInputError(checked.reason);
-        return this.request(spec.name, checked.params, turn, "model");
+        const answer = await this.request(spec.name, checked.params, turn, "model");
+        if (spec.privateResult) tainted = true;
+        return answer;
       },
     }));
   }

@@ -55,11 +55,25 @@ public static class VoidLinkNative {
 $in = if ($env:VOID_LINK_INPUT) { $env:VOID_LINK_INPUT | ConvertFrom-Json } else { $null }
 `;
 
-const windowMatch = String.raw`
+/**
+ * Windows of the first candidate that has any. Only the process name or the app's part of the title counts (the text
+ * after the last dash: "carta - Word"), as whole words: a page titled "reset your password" is not Word.
+ */
+export const windowMatch = String.raw`
+function Get-VoidWords($text) {
+  $plain = ([string]$text).ToLowerInvariant().Normalize([Text.NormalizationForm]::FormD) -replace '[\p{Mn}\u200B]', ''
+  ' ' + (($plain -replace '[^a-z0-9+]+', ' ').Trim()) + ' '
+}
 function Find-VoidWindows($names) {
-  Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | Where-Object {
-    $p = $_; $hay = (($p.ProcessName + ' ' + $p.MainWindowTitle).ToLowerInvariant().Normalize([Text.NormalizationForm]::FormD) -replace '\p{Mn}', '')
-    @($names | Where-Object { $hay.Contains($_) }).Count -gt 0 }
+  $open = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } | ForEach-Object {
+    $app = ($_.MainWindowTitle -split '\s[-\u2013\u2014]\s')[-1]
+    [pscustomobject]@{ Process = $_; Words = (Get-VoidWords $_.ProcessName) + '|' + (Get-VoidWords $app) } })
+  foreach ($name in $names) {
+    $wanted = Get-VoidWords $name
+    if (-not $wanted.Trim()) { continue }
+    $hit = @($open | Where-Object { $_.Words.Contains($wanted) } | ForEach-Object { $_.Process })
+    if ($hit.Count) { return $hit }
+  }
 }`;
 
 /** Fixed scripts by action. None of them ever receives the request as code. */
@@ -68,7 +82,9 @@ export const scripts = {
   appFocus: nativeHelper + windowMatch + String.raw`
 $w = Find-VoidWindows $in.names | Select-Object -First 1
 if ($w) { if ([VoidLinkNative]::IsIconic($w.MainWindowHandle)) { [void][VoidLinkNative]::ShowWindow($w.MainWindowHandle, 9) }
-  [void][VoidLinkNative]::SetForegroundWindow($w.MainWindowHandle); $w.MainWindowTitle }`,
+  # Windows only lets a background process change the foreground right after some input: a tap of Alt is enough.
+  [VoidLinkNative]::Key(0x12)
+  if ([VoidLinkNative]::SetForegroundWindow($w.MainWindowHandle)) { $w.MainWindowTitle } else { throw 'foreground refused' } }`,
   appClose: nativeHelper + windowMatch + String.raw`
 $ws = @(Find-VoidWindows $in.names | Select-Object -First 5)
 foreach ($w in $ws) { [void]$w.CloseMainWindow() }

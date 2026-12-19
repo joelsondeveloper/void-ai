@@ -21,6 +21,8 @@ export const desktopLimits = {
   requestsPerMinute: 120,
   /** A "confirma" action waits this long for the user's "sim". */
   confirmMs: 60_000,
+  /** A private result (clipboard) is only stored while the turn still waits for it. */
+  privateMs: 8_000,
   /** Aliases one user may keep. */
   aliases: 100,
   /** Longest result kept (lists, status); the log keeps less. */
@@ -289,7 +291,9 @@ export class DesktopStore {
 
   /** The Link's report on a claimed action of its own. */
   async finish(deviceId: string, actionId: string, ok: boolean, detail: string, privateResult = false): Promise<boolean> {
-    const result = JSON.stringify({ ok, detail: detail.slice(0, desktopLimits.resultChars) });
+    const asked = privateResult ? await this.action(actionId) : undefined;
+    const late = privateResult && (!asked || this.now() - asked.createdAt > desktopLimits.privateMs);
+    const result = JSON.stringify({ ok, detail: late ? "(chegou tarde; conteúdo descartado)" : detail.slice(0, desktopLimits.resultChars) });
     const { changes } = await this.db.run(`UPDATE desktop_actions SET status = ?, finished_at = ?, result = ?
       WHERE id = ? AND device_id = ? AND status = 'claimed'`, [ok ? "done" : "failed", this.now(), result, actionId, deviceId]);
     if (changes) {

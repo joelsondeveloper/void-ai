@@ -9,7 +9,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { SimulatedExecutor, WindowsExecutor } from "../desktop/executor.js";
 import { LinkClient } from "../desktop/link-client.js";
-import { FolderRegistry, forbiddenFolder } from "../desktop/windows.js";
+import { FolderRegistry, forbiddenFolder, scripts } from "../desktop/windows.js";
 import { type AliasBook, emptyAliases } from "../src/desktop/aliases.js";
 import { actionNames, actionSpec, capabilities, catalog, groundedIn, validateAction } from "../src/desktop/catalog.js";
 import { DesktopService } from "../src/desktop/DesktopService.js";
@@ -241,6 +241,27 @@ test("file.open only takes an id the Link listed in this session; clipboard cont
   assert.ok(!log.includes("segredo"), "the log never has it");
   const kept = await store.action((await store.recentLog()).find(({ name }) => name === "clipboard.read")!.actionId!);
   assert.ok(!JSON.stringify(kept).includes("segredo"), "and the database wipes it after the turn read it");
+  // Once the clipboard entered the turn, the model gets no other action out of it.
+  const tools = await service.tools({ sessionId: "s", message: "vê o que eu copiei e abre a calculadora" });
+  const tool = (name: string) => tools.find(({ spec }) => spec.name === name)!;
+  assert.match(String(await tool("pc_clipboard_read").run({}, new AbortController().signal)), /segredo/);
+  assert.match(String(await tool("pc_app_open").run({ name: "Calculadora" }, new AbortController().signal)), /conteúdo/);
+});
+
+test("a clipboard result that arrives after the turn gave up is never stored", async (t) => {
+  const db = new SqliteDatabase(join(tempDirectory("void-desktop-late-"), "d.sqlite"));
+  t.after(() => db.close());
+  let now = 1_800_000_000_000;
+  const store = new DesktopStore(db, () => now);
+  const { code } = await store.createPairingCode();
+  const paired = await store.pair({ code, name: "PC", platform: "windows", capabilities: [...capabilities] });
+  assert.ok("device" in paired);
+  const queued = await store.enqueue({ deviceId: paired.device.id, name: "clipboard.read", params: {}, risk: "livre" });
+  assert.ok("id" in queued);
+  await store.claimNext(paired.device.id);
+  now += desktopLimits.privateMs + 1;
+  await store.finish(paired.device.id, queued.id, true, "segredo", true);
+  assert.ok(!JSON.stringify(await store.action(queued.id)).includes("segredo"));
 });
 
 // --- The Link ----------------------------------------------------------------------------------------------------
@@ -250,7 +271,7 @@ test("the Link shows \"Modo: push\" or \"Modo: consulta\" on connect and wheneve
   const client = new LinkClient("https://x.example", "vdl_t", {
     fetch: async (input) => String(input).endsWith("/token") ? new Response(null, { status: 503 }) : Response.json({ action: null }),
     executor: new SimulatedExecutor(), log: (line) => lines.push(line), session: async () => ({ locked: false, idleMs: 0 }),
-    sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, Math.min(ms, 2)); }), timings: { pollMs: 1, pushRetryMs: 0 },
+    sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, Math.min(ms, 2)); }), timings: { pollMs: 1, pushRetryMs: 5 },
   });
   const stop = new AbortController();
   setTimeout(() => stop.abort(), 30);
@@ -309,5 +330,5 @@ test("the Windows executor: fixed scripts with JSON input, folders confined, pro
   assert.deepEqual(await executor.run("folder.open", { name: "downloads" }), { ok: true, detail: "Abri a pasta downloads." });
   assert.deepEqual(started.at(-1), ["explorer.exe", "shell:Downloads"]);
   assert.equal((await executor.run("shell.run", { command: "del" })).ok, false);
-  for (const { script } of ps) assert.ok(!script.includes("30") || script.includes("Win32"), "no request value is ever part of a script");
+  for (const { script } of ps) assert.ok((Object.values(scripts) as string[]).includes(script), "only the fixed scripts run, unchanged");
 });

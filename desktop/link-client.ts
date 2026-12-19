@@ -111,7 +111,7 @@ export class LinkClient {
     else if (!(action.expiresInMs > 0)) result = { ok: false, detail: "pedido vencido" };
     else if (this.paused) result = { ok: false, detail: "Link pausado" };
     else result = await this.deps.executor.run(checked.spec.name, checked.params);
-    this.deps.log(`${result.ok ? "✓" : "✗"} ${action.name}: ${result.detail}`);
+    this.deps.log(`${result.ok ? "✓" : "✗"} ${action.name}: ${checked.ok && checked.spec.privateResult && result.ok ? "(conteúdo omitido)" : result.detail}`);
     await this.call("result", { actionId: action.id, ok: result.ok, detail: result.detail });
   }
 
