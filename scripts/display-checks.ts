@@ -41,3 +41,16 @@ export function inventedNumbers(display: Display, sources: readonly string[], al
   // A share written as 0.75 for "75%" is the same number.
   return [...new Set(shownNumbers(display))].filter((value) => !known.some((given) => close(value, given) || close(value * 100, given)));
 }
+
+/** A display that says its data is made up ("ilustrativo", "fictício", "exemplo"), in its title or any text it shows. */
+export const labelledIllustrative = (display: Display) => /ilustrativ|fict[íi]ci|exemplo/i.test(JSON.stringify([display.title,
+  ...Object.values(display.elements).map(({ props }) => props)]));
+
+/**
+ * The data a display shows, without the sentences that describe it: a chart summary "agosto saiu" or a detail line is
+ * not agosto on screen. Used to check what a revision dropped.
+ */
+export function dataText(display: Display): string {
+  return JSON.stringify(Object.values(display.elements).filter(({ type }) => type !== "Text")
+    .map(({ props }) => Object.fromEntries(Object.entries(props).filter(([name]) => name !== "summary" && name !== "detail"))));
+}

@@ -13,7 +13,8 @@ import { actionPanels, catalogPrompt, currencyOf, displayCatalog, displayErrors,
 import { builtinWindows } from "../src/web/ui-runtime.js";
 import { applyUiAction, initialLayout, isUiAction } from "../src/web/ui-contracts.js";
 import { UiRuntimeService } from "../src/web/ui-runtime.js";
-import { fellBack, inventedNumbers, placeholders } from "../scripts/display-checks.js";
+import { dataText, fellBack, inventedNumbers, labelledIllustrative, placeholders } from "../scripts/display-checks.js";
+import { authorCases, episodeCases, rendererCases } from "../scripts/eval-roles-cases.js";
 
 const one = (type: string, props: Record<string, unknown>, children?: string[]): Display =>
   ({ version: 2, title: "T", root: "a", elements: { a: { type, props, ...(children ? { children } : {}) } } });
@@ -259,4 +260,41 @@ test("a display shows one heading when its first piece already says it", () => {
     grafico: { type: "Chart", props: { title: "Vendas por mês", summary: "s", points: [{ label: "jan", value: 1 }] } },
   } };
   assert.equal(displayHeading(stacked), undefined, "the first piece of a root Stack counts too");
+});
+
+test("the renderer prompt asks for reuse, illustrative labels and fresh derived values", () => {
+  assert.match(rendererInstructions, /kind:'reuse',key:'custo-mes'/);
+  assert.match(rendererInstructions, /\(ilustrativo\)/);
+  assert.match(rendererInstructions, /recompute every total/);
+});
+
+test("eval checks: illustrative examples, derived values, dropped data and the kit's primitives", () => {
+  const example: Display = { version: 2, title: "Finanças (ilustrativo)", root: "r", elements: {
+    r: { type: "Stack", props: {}, children: ["a", "n"] },
+    a: { type: "Stat", props: { label: "Receita", value: 9300 } },
+    n: { type: "Text", props: { text: "Dados ilustrativos.", variant: "apoio" } },
+  } };
+  assert.ok(labelledIllustrative(example));
+  assert.ok(!labelledIllustrative(one("Stat", { label: "Receita", value: 9300 })));
+  assert.equal(rendererCases.find(({ id }) => id === "example")?.illustrative, true);
+  const quota = rendererCases.find(({ id }) => id === "quota")!;
+  const meter: Display = { version: 2, title: "Cota", root: "r", elements: {
+    r: { type: "Stack", props: {}, children: ["m", "s"] },
+    m: { type: "Meter", props: { label: "Usado", value: 7.5, max: 10 } },
+    s: { type: "Stat", props: { label: "Restante", value: 2.5, unit: "GB" } },
+  } };
+  assert.deepEqual(inventedNumbers(meter, [quota.objective], quota.allow), [], "the remainder follows from the data");
+  const last = episodeCases.find(({ id }) => id === "vendas")!.turns.at(-1)!;
+  const revised: Display = { version: 2, title: "Vendas", root: "r", elements: {
+    r: { type: "Stack", props: {}, children: ["t", "c"] },
+    t: { type: "Stat", props: { label: "Total", value: 139 } },
+    c: { type: "Chart", props: { title: "Vendas", summary: "Agosto saiu do gráfico.", points: [{ label: "julho", value: 40 }, { label: "setembro", value: 47 }, { label: "outubro", value: 52 }] } },
+  } };
+  assert.ok(!last.drops!.test(dataText(revised)), "a summary that mentions agosto is not agosto on screen");
+  assert.ok(last.drops!.test(dataText({ ...revised, elements: { ...revised.elements, t: { type: "Stat", props: { label: "Total", value: 183 } } } })), "a stale total stays");
+  assert.deepEqual(inventedNumbers(revised, episodeCases[0]!.turns.map(({ objective }) => objective), last.allow), []);
+  const needs = (id: string) => authorCases.find((item) => item.id === id)!.needs;
+  const kit = '<Stack><Field label="Valor" value={v} onChange={set}/><Button onClick={add}>Adicionar</Button><Table caption="x"/></Stack>';
+  for (const pattern of [needs("counter")[1]!, needs("todo")[1]!, needs("todo")[2]!, needs("filter")[0]!]) assert.match(kit, pattern);
+  assert.match('<Chart title="Vendas"/>', needs("chart")[0]!);
 });

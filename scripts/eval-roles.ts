@@ -37,7 +37,7 @@ import { ComponentRegistry } from "../src/web/ComponentRegistry.js";
 import { compileComponent } from "../src/web/component-compiler.js";
 import { authorCapability, previewPermission, renderCapability } from "../src/web/render-contracts.js";
 import { displayErrors, toDisplay, validateDisplay, type Display } from "../src/web/display-catalog.js";
-import { fellBack, inventedNumbers, pieces, placeholders } from "./display-checks.js";
+import { dataText, fellBack, inventedNumbers, labelledIllustrative, pieces, placeholders } from "./display-checks.js";
 import { UiRuntimeService } from "../src/web/ui-runtime.js";
 import { authorCases, devCases, episodeCases, judgeCases, memoryCases, rendererCases, summaryCases } from "./eval-roles-cases.js";
 
@@ -300,11 +300,14 @@ const runners: Record<Role, Run> = {
     const display = shownDisplay(action);
     if (display) recordDisplay("renderer", candidate.model, item.id, display);
     const repaired = decision.kind === "display" && displayErrors(validateDisplay(decision.schema)).length > 0;
-    const invented = display ? inventedNumbers(display, [item.objective, "julho 40 setembro 47"], item.allow) : [];
+    // Made-up numbers are the point of an example, as long as the display says so (the keeps check the label).
+    const invented = display && !(item.illustrative && labelledIllustrative(display))
+      ? inventedNumbers(display, [item.objective, "julho 40 setembro 47"], item.allow) : [];
     const result = verdict([
       failure && "inválido: " + failure,
       !item.kind.includes(decision.kind as never) && `kind ${decision.kind ?? "?"} (esperado ${item.kind.join("/")})`,
-      ...missing(display ? JSON.stringify(display) : raw, item.keeps ?? []).map((pattern) => "faltou " + pattern),
+      // The decision counts too: a reuse names its key there, and the reopened display carries only the title.
+      ...missing((display ? JSON.stringify(display) : raw) + (decision.kind === "reuse" ? raw : ""), item.keeps ?? []).map((pattern) => "faltou " + pattern),
       decision.kind === "display" && !display && "sem display",
       display && fellBack(display) && "caiu no cartão de texto",
       display && placeholders(display) > 0 && placeholders(display) + " peça(s) inválida(s) após reparo",
@@ -347,7 +350,7 @@ const runners: Record<Role, Run> = {
         !display && !failure && "sem display",
         display && (fellBack(display) || placeholders(display) > 0) && "inválido após reparo",
         ...missing(text, step.keeps).map((pattern) => "perdeu " + pattern),
-        step.drops?.test(text) && "manteve " + step.drops,
+        display && step.drops?.test(dataText(display)) && "manteve " + step.drops,
         step.piece && display && !pieces(display).has(step.piece) && "sem " + step.piece,
         invented.length > 0 && "inventou " + invented.join(","),
       ].filter((problem): problem is string => !!problem);

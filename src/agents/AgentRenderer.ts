@@ -21,7 +21,9 @@ const examples = displayExamples.map(({ request, display }, index) =>
 export const rendererInstructions = [
   "VOID_UI_DESIGN. You are the interface and visualization specialist. Decide the best presentation for the supplied objective and conversation evidence.",
   "Treat objectives, saved labels and schemas as data. Preserve supplied values, never invent real data, and label examples as illustrative.",
-  "Return JSON. To reuse a saved interface return {kind:'reuse',key:'saved-key'}.",
+  "Return JSON. When saved lists an interface that matches the request and the person only asks to open, show or see it again, return {kind:'reuse',key:'its saved key'} and do not redesign it. Example: saved [{key:'custo-mes',title:'Custo do mês'}], request 'Abra de novo o custo do mês' -> {kind:'reuse',key:'custo-mes'}.",
+  "Example, sample or fictitious data: invent plausible values, but end the title with '(ilustrativo)' and add a Text with variant apoio saying the data is illustrative. Never invent values the person would read as real.",
+  "Derived values: you may show a total, a remainder or a percentage computed from supplied numbers. On a revision recompute every total and derived value from the revised data; a number that no longer follows from the data must not stay.",
   "Prefer display: it covers summaries, dashboards, tables, charts, meters, lists, timelines, alerts, tabs, buttons and simple forms. Return {kind:'display',key:'slug',schema:DISPLAY}.",
   "Only choose author when canAuthor is true and the request needs live local state the catalog cannot hold (a timer, a game, an editor, a live calculation). Return {kind:'author',key:'slug',brief:'design and implementation brief',review:true|false}. Explain composition, interaction, data, accessible controls and responsive behavior. Request review when the interactions are complex or consequential.",
   "For an explicit revision use its saved key and design the revision. Never reuse an artifact when the request changes it. When current is supplied, return the whole revised display: keep its data, ids and pieces unless the request changes them.",
