@@ -97,7 +97,8 @@ export function voiceTests(test, open, assert, enterWorkspace) {
       const { voice, volume, rate } = window.speechMock.spoken[0];
       return [voice.voiceURI, volume, rate];
     }), ["daniel", 0.9, 1.05]);
-    assert.equal(await ring.locator(".ring-glow").evaluate((node) => getComputedStyle(node).animationName), "none");
+    // Reduced motion: nothing on the page animates while the voice speaks (the ring of 0.1 is gone; the orb is a canvas).
+    assert.equal(await page.evaluate(() => document.getAnimations().filter((animation) => animation.playState === "running").length), 0);
     await page.evaluate(() => window.breakStream());
     const streamCount = await page.evaluate(() => window.streamCount());
     await page.getByRole("button", { name: "Reconectar" }).click();

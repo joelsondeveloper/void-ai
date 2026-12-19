@@ -94,7 +94,7 @@ export function workspaceTests(test, openWorkspace, assert, captures, command) {
     if (captures) await page.screenshot({ path: join(captures, "fase3-operacoes-390.png") });
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Abrir sessões" }).click();
-    await page.getByRole("dialog", { name: "Sessões" }).getByRole("button", { name: "Nova sessão" }).waitFor();
+    await page.getByRole("dialog", { name: "Sessões" }).locator(".new-session").waitFor();
     if (captures) await page.screenshot({ path: join(captures, "fase3-sessoes-390.png") });
   });
 }

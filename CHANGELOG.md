@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.4 — Workspace no campo preto (2026-12-19)
+
+Fase 3 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md)): o Workspace deixa o "Singularity OS" navy/ciano e passa a usar o campo preto da tela limpa. Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#workspace-044).
+
+- **Um só indicador de estado: o orbe de partículas.** Saem o anel em SVG da 0.1 (`SingularityRing`, da boas-vindas e do cabeçalho da conversa), o círculo da marca e o título "VOID · Singularity OS". A aba do navegador diz só "VOID".
+- **Faixa de 48 px** no topo, com o wordmark "VOID", o estado em palavras (mono) e o seletor Foco/Workspace. Entre o celular e o notebook ela vira duas faixas.
+- **Estado combinado do núcleo**, com prioridade: erro > falando > ouvindo > execução (pensando ou pesquisando) > dormindo ou desligado. Um pedido digitado com o microfone desligado agora também faz o núcleo pensar. "Pesquisando" só aparece quando uma etapa de pesquisa está de fato rodando; acabou o palpite pelas palavras do rascunho.
+- **Conversa sem balões:** o rótulo mono "VOCÊ" / "VOID", uma linha fina à esquerda das suas mensagens e, na resposta sendo escrita, uma linha branca que pulsa. O compositor é a mesma pílula da barra de texto do Foco.
+- **Operações vira painel de instrumentos** com as peças do kit: estado em etiqueta, etapas em cartões (só a etapa em andamento ganha colchetes), linha do tempo com marcas em vez de cor, "Modelos" em tabela mono e a aprovação como alerta de decisão.
+- **No celular, folhas em vez de abas.** Sessões (botão de menu) e Operações abrem em tela cheia. O orbe fica na faixa do topo, ao lado do estado, longe do compositor.
+- **O orbe nunca cobre o foco.** Janelas ficam acima dele; no desktop, Operações tem uma margem embaixo e um controle que recebe o foco sob o orbe rola para fora dele. Um teste percorre a página com Tab em três larguras.
+- **Grade de pontos** estática no fundo, desligada em Efeitos Reduzido e Parado.
+- **Cor só pelos tokens:** zero cores literais fora de `tokens.css` (eram 113). O canvas do núcleo pinta com `ink()` e `shade()` de `design-tokens.ts`, e a folha do iframe de componentes usa os tokens. A barra de texto do Foco perde o `backdrop-filter` que borrava o canvas.
+- **Correção:** no celular, as janelas que não são folha lateral (Sessões, Operações) não chegavam até o rodapé da tela.
+
 ## 0.4.3 — Painel de controle (2026-12-19)
 
 Fase 2 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md)): Configurações, Uso, Memória e Pesquisas viram um só **Painel de controle**, com sete abas e em linguagem simples. Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#painel-de-controle-043).
