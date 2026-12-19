@@ -8,8 +8,8 @@ import type { ModelRouter } from "../src/models/ModelRouter.js";
 import type { ModelRequest } from "../src/types/model.js";
 import { ComponentRegistry } from "../src/web/ComponentRegistry.js";
 import { compileComponent, styleViolations } from "../src/web/component-compiler.js";
-import { actionPanels, catalogPrompt, displayCatalog, displayErrors, displayExamples, displayTypes, formMessage, isDisplay, textCard,
-  toDisplay, upgradeLegacy, validateDisplay, type Display } from "../src/web/display-catalog.js";
+import { actionPanels, catalogPrompt, currencyOf, displayCatalog, displayErrors, displayExamples, displayHeading, displayTypes, formatMoney,
+  formMessage, isDisplay, moneyColumn, sameTitle, textCard, toDisplay, upgradeLegacy, validateDisplay, type Display } from "../src/web/display-catalog.js";
 import { builtinWindows } from "../src/web/ui-runtime.js";
 import { applyUiAction, initialLayout, isUiAction } from "../src/web/ui-contracts.js";
 import { UiRuntimeService } from "../src/web/ui-runtime.js";
@@ -227,4 +227,36 @@ test("data fidelity: a number on screen that the request never gave is reported"
   assert.deepEqual(inventedNumbers(one("Stat", { label: "Receita", value: 42000 }), ["Receita 42 mil"]), []);
   assert.deepEqual(inventedNumbers(one("Stat", { label: "MRR", value: 18400 }), ["MRR R$ 18.400"]), []);
   assert.deepEqual(inventedNumbers(one("Meter", { label: "Uso", value: 0.75 }), ["75% da cota"]), []);
+});
+
+test("money reads the pt-BR way: the symbol first and two decimals", () => {
+  assert.equal(formatMoney(12.4, "US$"), "US$\u00a012,40");
+  assert.equal(formatMoney(19, "R$"), "R$\u00a019,00");
+  assert.equal(formatMoney(18400, "R$"), "R$\u00a018.400,00");
+  assert.equal(formatMoney(-5, "R$"), "-R$\u00a05,00");
+  assert.deepEqual(["US$", "usd", "R$", "BRL", "€", "h", "%", undefined].map(currencyOf), ["US$", "US$", "R$", "R$", "€", undefined, undefined, undefined]);
+  assert.deepEqual(moneyColumn("Preço (R$)"), { label: "Preço", symbol: "R$" });
+  assert.deepEqual(moneyColumn("Custo (USD)"), { label: "Custo", symbol: "US$" });
+  assert.equal(moneyColumn("Tempo (h)"), undefined);
+  assert.equal(moneyColumn("Usuários"), undefined);
+  assert.match(catalogPrompt(), /R\$ 19,00/);
+});
+
+test("a display shows one heading when its first piece already says it", () => {
+  assert.ok(sameTitle("Planos", "Comparação de planos"));
+  assert.ok(sameTitle("Deploy", "Deploy em andamento"));
+  assert.ok(sameTitle("COMPARAÇÃO DE PLANOS", "comparacao planos"));
+  assert.ok(!sameTitle("Nova despesa", "Registrar despesa"));
+  assert.ok(!sameTitle("Custo do mês", "Por semana"));
+  const titled = (title: string) => displayExamples.find(({ display }) => display.title === title)!.display;
+  assert.equal(displayHeading(titled("Planos")), undefined, "the table caption says it");
+  assert.equal(displayHeading(titled("Deploy")), undefined, "the frame title says it");
+  assert.equal(displayHeading(titled("Backup")), undefined, "the alert title says it");
+  assert.equal(displayHeading(titled("Custo do mês")), "Custo do mês");
+  assert.equal(displayHeading(titled("Nova despesa")), "Nova despesa");
+  const stacked: Display = { version: 2, title: "Vendas", root: "raiz", elements: {
+    raiz: { type: "Stack", props: {}, children: ["grafico"] },
+    grafico: { type: "Chart", props: { title: "Vendas por mês", summary: "s", points: [{ label: "jan", value: 1 }] } },
+  } };
+  assert.equal(displayHeading(stacked), undefined, "the first piece of a root Stack counts too");
 });

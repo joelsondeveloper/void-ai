@@ -1,4 +1,4 @@
-// The renderer's eval harness (0.4.5): draw a DisplaySchema v2 on the display bench (/dev/display, the host's own
+// The renderer's eval harness (0.4.6): draw a DisplaySchema v2 on the display bench (/dev/display, the host's own
 // renderer), photograph it and audit what the screen shows: every computed color a gray, every pixel a gray, no
 // serious accessibility violation (axe), nothing wider than the stage. Shared by the browser tests and
 // scripts/eval-render.ts (which runs it over the displays the models produced in eval:roles).

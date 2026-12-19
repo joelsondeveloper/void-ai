@@ -368,7 +368,7 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: var(--v-hai
 .choice .hud-text { margin: 0; }
 
 .session-panel { display: grid; gap: 16px; }
-/* DisplaySchema v2 (0.4.5): the HUD kit draws every piece; these rules only space them and draw the two pieces of
+/* DisplaySchema v2 (0.4.6): the HUD kit draws every piece; these rules only space them and draw the two pieces of
    its own (text and the placeholder of a piece that failed validation). */
 .dynamic-display { display: grid; gap: var(--v-s4); min-width: 0; overflow-wrap: anywhere; }
 .dynamic-display .display-title { margin: 0; color: var(--v-fg-3); }

@@ -1,12 +1,12 @@
 "use client";
 
 import { useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
-import { formMessage, type Cell, type Display, type DisplayAction, type DisplayElement, type StepState } from "../../src/web/display-catalog";
+import { currencyOf, displayHeading, formatMoney, formMessage, moneyColumn, type Cell, type Display, type DisplayAction, type DisplayElement, type StepState } from "../../src/web/display-catalog";
 import { HudAlert, HudButton, HudChart, HudChip, HudDisclosure, HudField, HudFrame, HudGrid, HudList, HudMeter, HudSelect, HudSlider,
   HudStack, HudStat, HudSwitch, HudTable, HudTabs, HudTimeline } from "./hud";
 
 /**
- * DisplaySchema v2 drawn with the HUD kit (0.4.5). Every piece of the catalog (src/web/display-catalog.ts) maps to one
+ * DisplaySchema v2 drawn with the HUD kit (0.4.6). Every piece of the catalog (src/web/display-catalog.ts) maps to one
  * primitive, so a generated display has the app's lines, type and grays and nothing else: there is no prop that could
  * carry a color. The schema arrives validated; a piece that failed is a Placeholder, drawn as a dashed empty frame.
  *
@@ -101,8 +101,13 @@ function Piece({ display, id, onAction }: { display: Display; id: string; onActi
       <HudStack gap={4}>{children(display, element, onAction)}</HudStack></HudFrame>;
     case "Text": return props.variant === "titulo" ? <h4 className="display-heading">{str(props, "text")}</h4>
       : <p className="display-text" data-variant={str(props, "variant") ?? "corpo"}>{str(props, "text")}</p>;
-    case "Stat": return <HudStat label={str(props, "label") ?? ""} value={shown(props.value as Cell)} unit={str(props, "unit")} detail={str(props, "detail")}
-      size={props.size === "s" ? "s" : "m"}/>;
+    case "Stat": {
+      // Money reads the pt-BR way, "US$ 12,40"; any other unit stays a small suffix.
+      const symbol = currencyOf(str(props, "unit"));
+      const value = props.value as Cell;
+      return <HudStat label={str(props, "label") ?? ""} value={symbol && typeof value === "number" ? formatMoney(value, symbol) : shown(value)}
+        unit={symbol && typeof value === "number" ? undefined : str(props, "unit")} detail={str(props, "detail")} size={props.size === "s" ? "s" : "m"}/>;
+    }
     case "Meter": return <HudMeter label={str(props, "label") ?? ""} value={num(props, "value") ?? 0} max={num(props, "max") ?? 1} text={str(props, "text")}
       shape={props.shape === "ring" ? "ring" : "bar"}/>;
     case "Chart": return <HudChart title={str(props, "title") ?? ""} summary={str(props, "summary") ?? ""} kind={props.kind === "line" ? "line" : "bar"}
@@ -110,9 +115,16 @@ function Piece({ display, id, onAction }: { display: Display; id: string; onActi
     case "Table": {
       const columns = props.columns as string[], rows = props.rows as Cell[][];
       return <HudTable caption={str(props, "caption") ?? ""} rows={rows.map((row, index) => ({ index, row }))} rowKey={({ index }) => String(index)}
-        columns={columns.map((label, column) => ({ key: String(column), label,
-          align: rows.every((row) => typeof row[column] === "number" || row[column] === null) ? "end" as const : "start" as const,
-          cell: ({ row }: { row: Cell[] }) => shown(row[column]) }))}/>;
+        columns={columns.map((header, column) => {
+          // "Preço (R$)" over numbers: the header loses the symbol and each cell reads "R$ 19,00".
+          const numeric = rows.every((row) => typeof row[column] === "number" || row[column] === null);
+          const money = numeric ? moneyColumn(header) : undefined;
+          return { key: String(column), label: money?.label ?? header, align: numeric ? "end" as const : "start" as const,
+            cell: ({ row }: { row: Cell[] }) => {
+              const value = row[column];
+              return money && typeof value === "number" ? formatMoney(value, money.symbol) : shown(value);
+            } };
+        })}/>;
     }
     case "List": return <HudList label={str(props, "label") ?? ""}
       items={(props.items as { title: string; meta?: string }[]).map((item, index) => ({ id: String(index), title: item.title, meta: item.meta }))}/>;
@@ -131,8 +143,10 @@ function Piece({ display, id, onAction }: { display: Display; id: string; onActi
 
 export function DynamicDisplay({ schema, onAction }: { schema: Display | null; onAction?: Run }) {
   if (!schema) return <p className="muted">Peça ao VOID para exibir uma tabela, gráfico ou cartão.</p>;
+  // One heading: when the first piece already carries the title ("Planos" over "Comparação de planos"), the host's goes.
+  const heading = displayHeading(schema);
   return <section className="dynamic-display" aria-label={schema.title}>
-    <h3 className="display-title hud-label">{schema.title}</h3>
+    {heading && <h3 className="display-title hud-label">{heading}</h3>}
     <Piece display={schema} id={schema.root} onAction={onAction}/>
   </section>;
 }

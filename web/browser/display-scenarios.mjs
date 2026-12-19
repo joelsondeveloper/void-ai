@@ -1,4 +1,4 @@
-// Phase 4 of the Stark interface (0.4.5): DisplaySchema v2 drawn by the host with the HUD kit. The catalog's examples
+// Phase 4 of the Stark interface (0.4.6): DisplaySchema v2 drawn by the host with the HUD kit. The catalog's examples
 // are photographed and audited on the display bench (grays only, axe clean, no sideways scroll, desktop and 390 px);
 // a broken schema shows its good pieces and placeholders; buttons and forms act only on a real gesture; and the
 // console opens a v2 display and sends a button's message as the person's own.
@@ -27,6 +27,17 @@ export function displayTests(test, { open, assert, captures, command, enterWorks
         assert.equal(audit.placeholders, 0);
       }
       assert.equal(result.overflow, false, "no sideways scroll");
+      // Money reads the pt-BR way, and a title the first piece already carries is not drawn twice.
+      const custo = stages.filter({ has: page.getByRole("region", { name: "Custo do mês" }) });
+      await custo.getByText("US$\u00a012,40", { exact: true }).waitFor();
+      assert.equal(await custo.getByText("US$", { exact: true }).count(), 0, "no trailing currency unit");
+      const planos = stages.filter({ has: page.getByRole("region", { name: "Planos" }) });
+      await planos.getByRole("cell", { name: "R$\u00a019,00" }).waitFor();
+      await planos.getByRole("columnheader", { name: "Preço", exact: true }).waitFor();
+      for (const title of ["Planos", "Deploy", "Backup"]) {
+        assert.equal(await stages.filter({ has: page.getByRole("region", { name: title }) }).locator(".display-title").count(), 0, `${title}: one heading`);
+      }
+      assert.equal(await custo.locator(".display-title").count(), 1);
       if (captures) await page.screenshot({ path: join(captures, `fase4-displays-${name}.png`), fullPage: true });
     });
   }

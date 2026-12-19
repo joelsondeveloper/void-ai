@@ -85,11 +85,18 @@ function Toggle({ label }) {
     h("input", { type: "checkbox", checked, onChange: event => setChecked(event.target.checked) }), label);
 }
 
-// The HUD primitives of the open level (0.4.5): the same vocabulary as the catalog, drawn by the preview's stylesheet
+// The HUD primitives of the open level (0.4.6): the same vocabulary as the catalog, drawn by the preview's stylesheet
 // (component-preview.ts) on the app's tokens. They take no style: a generated component composes them instead of
 // writing colors, fonts or shadows.
 const number = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 12 });
 const shown = value => typeof value === "number" ? number.format(value) : value ?? "—";
+// Money the pt-BR way, as the host draws it (display-catalog.ts, formatMoney): "US$ 12,40".
+const currencies = { "r$": "R$", brl: "R$", "us$": "US$", "u$": "US$", usd: "US$", "$": "US$", "€": "€", eur: "€", "£": "£", gbp: "£" };
+const cents = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = (value, unit) => {
+  const symbol = typeof unit === "string" ? currencies[unit.trim().toLowerCase()] : undefined;
+  return symbol && typeof value === "number" ? (value < 0 ? "-" : "") + symbol + "\u00a0" + cents.format(Math.abs(value)) : undefined;
+};
 const pick = (value, allowed, fallback) => allowed.includes(value) ? value : fallback;
 
 function Stack({ gap = "m", direction = "column", children }) {
@@ -103,8 +110,9 @@ function Frame({ title, tone = "neutro", children }) {
     title ? h("h2", { className: "v-label" }, title) : null, children);
 }
 function Stat({ label, value, unit, detail }) {
+  const said = money(value, unit);
   return h("div", { className: "v-stat" }, h("span", { className: "v-label" }, label),
-    h("span", { className: "v-stat-value" }, shown(value), unit ? h("span", { className: "v-stat-unit" }, unit) : null),
+    h("span", { className: "v-stat-value" }, said ?? shown(value), unit && !said ? h("span", { className: "v-stat-unit" }, unit) : null),
     detail ? h("p", { className: "v-muted" }, detail) : null);
 }
 function Meter({ label, value = 0, max = 1, text }) {

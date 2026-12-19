@@ -9,7 +9,7 @@
  * the AgentRenderer and the component author are the real code; the summary and judge prompts are read from their
  * sources. A candidate is measured alone: no model fallback and, for memory, no fixed rules after it.
  *
- * The renderer runs on DisplaySchema v2 (0.4.5), and `episode` replays five "revise this panel" turns on one key. Every
+ * The renderer runs on DisplaySchema v2 (0.4.6), and `episode` replays five "revise this panel" turns on one key. Every
  * display a model produced is written to .data/eval-displays.json; `npm run eval:render` draws and audits them (no calls).
  *
  * North Mini Code stays among the candidates as the record of why it was replaced: it left the free catalog.

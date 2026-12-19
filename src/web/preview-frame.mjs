@@ -14,7 +14,7 @@ worker.postMessage(null, [port2]);
 const blockedTags = new Set(("a area audio base body embed fencedframe font foreignObject frame frameset head html iframe image img link " +
   "meta noscript object param portal script source style title track use video animate animateMotion animateTransform set").toLowerCase().split(" "));
 
-// The last barrier of the open level (0.4.5): a style object keeps layout and spacing; anything that paints (color,
+// The last barrier of the open level (0.4.6): a style object keeps layout and spacing; anything that paints (color,
 // background, border, outline, SVG fill and stroke) takes only the app's tokens, var(--v-*). Fonts, shadows, filters,
 // gradients, images, transforms and animations never pass. docs/research/stark-ui.md, "O sandbox fica; o estilo livre sai".
 const layoutStyle = new Set(("display flex flexDirection flexWrap flexFlow flexGrow flexShrink flexBasis alignItems alignContent alignSelf " +
@@ -46,6 +46,10 @@ function paintValue(value) {
   const rest = value.replace(token, " ").replace(/\b(?:none|transparent|currentcolor|inherit|solid|dashed|dotted|double|\d*\.?\d+(?:px|em|rem)?)\b/gi, " ");
   return rest.trim() === "";
 }
+
+// A refused color never falls back to a default that paints (SVG fills black, a UA background): the shape or the box
+// turns transparent and the panel shows through (0.4.6).
+const refusedPaint = { fill: "none", stroke: "none", background: "transparent", backgroundColor: "transparent" };
 
 function allowedStyle(property, value) {
   if (property.startsWith("--")) return false;
@@ -90,10 +94,14 @@ function element(node, depth, budget) {
   for (const [key, value] of Object.entries(node.props)) {
     if (!/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(key) || blockedProps.test(key)) continue;
     if (key === "style") {
-      if (value && typeof value === "object") props.style = Object.fromEntries(Object.entries(value).filter(([property, v]) =>
-        /^[a-zA-Z][a-zA-Z0-9]*$/.test(property) && (typeof v === "string" || typeof v === "number") && allowedStyle(property, v)));
+      if (value && typeof value === "object") props.style = Object.fromEntries(Object.entries(value).flatMap(([property, v]) => {
+        if (!/^[a-zA-Z][a-zA-Z0-9]*$/.test(property)) return [];
+        if ((typeof v === "string" || typeof v === "number") && allowedStyle(property, v)) return [[property, v]];
+        return Object.hasOwn(refusedPaint, property) ? [[property, refusedPaint[property]]] : [];
+      }));
     } else if (paintAttribute.test(key)) {
       if (paintValue(value)) props[key] = value;
+      else if (/^(?:fill|stroke)$/i.test(key)) props[key.toLowerCase()] = "none";
     } else if (["string", "number", "boolean"].includes(typeof value)) props[key] = value;
   }
   for (const name of node.events) {

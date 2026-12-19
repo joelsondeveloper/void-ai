@@ -2,7 +2,7 @@ import { buildSync, transformSync } from "esbuild";
 import type { ComponentDraft } from "./render-contracts.js";
 
 /**
- * Styles a generated component may not write (0.4.5). The preview draws with the app's tokens and the HUD primitives;
+ * Styles a generated component may not write (0.4.6). The preview draws with the app's tokens and the HUD primitives;
  * each rule here answers the author's two-attempt loop with a diagnostic it can act on. The frame filters style
  * objects again (preview-frame.mjs), so a rule this text check misses still cannot paint.
  */

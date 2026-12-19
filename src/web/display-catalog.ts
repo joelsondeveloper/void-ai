@@ -1,5 +1,5 @@
 /**
- * DisplaySchema v2 (0.4.5): the renderer assembles pieces from a catalog instead of writing style.
+ * DisplaySchema v2 (0.4.6): the renderer assembles pieces from a catalog instead of writing style.
  *
  * A flat map `{ version: 2, title, root, elements: { id: { type, props, children } } }`, the shape of json-render and
  * A2UI. The catalog is the data subset of the HUD kit (web/app/hud). Props are semantic enums and data, never a color,
@@ -382,6 +382,61 @@ export function formMessage(message: string, values: readonly { label: string; v
   return [message.trim(), ...values.map(({ label, value }) => `${label}: ${value.trim() || "—"}`)].join("\n");
 }
 
+// ---------- presentation helpers (0.4.6) ----------
+
+const currencySymbols: Record<string, string> = { "r$": "R$", brl: "R$", "us$": "US$", "u$": "US$", usd: "US$", "$": "US$",
+  "€": "€", eur: "€", "£": "£", gbp: "£" };
+
+/** The currency a unit names ("US$", "brl", "€"), as its pt-BR symbol, or undefined when the unit is not money. */
+export function currencyOf(unit: string | undefined): string | undefined {
+  return unit === undefined ? undefined : currencySymbols[unit.trim().toLowerCase()];
+}
+
+const cents = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** Money the pt-BR way: the symbol first, two decimals, a no-break space ("US$ 12,40", "-R$ 5,00"). */
+export function formatMoney(value: number, symbol: string): string {
+  return `${value < 0 ? "-" : ""}${symbol}\u00a0${cents.format(Math.abs(value))}`;
+}
+
+/** A table header that names its currency, "Preço (R$)": the bare label and the symbol for its cells. */
+export function moneyColumn(label: string): { label: string; symbol: string } | undefined {
+  const match = label.match(/^(.*?)\s*\(\s*([^()]+?)\s*\)\s*$/);
+  const symbol = currencyOf(match?.[2]);
+  return match && symbol ? { label: match[1]!.trim() || label, symbol } : undefined;
+}
+
+const titleNoise = new Set(["a", "o", "as", "os", "de", "do", "da", "dos", "das", "e", "em", "no", "na", "nos", "nas", "por", "para", "com"]);
+const titleWords = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/[^a-z0-9]+/)
+  .filter((word) => word && !titleNoise.has(word));
+
+/** Two titles say the same when every word of one is in the other ("Planos" and "Comparação de planos"). */
+export function sameTitle(a: string, b: string): boolean {
+  const [left, right] = [titleWords(a), titleWords(b)];
+  if (!left.length || !right.length) return false;
+  const [short, long] = left.length <= right.length ? [left, right] : [right, left];
+  return short.every((word) => long.includes(word));
+}
+
+const titleProp: Partial<Record<string, string>> = { Frame: "title", Table: "caption", Chart: "title", Alert: "title", List: "label",
+  Timeline: "label", Form: "label", Disclosure: "summary", Tabs: "label" };
+
+/**
+ * The heading the host draws above a display, or undefined when the first piece already says it: a Frame "Deploy em
+ * andamento" under the title "Deploy" shows one heading, not two. The first piece is the root, or the first child of a
+ * root Stack.
+ */
+export function displayHeading(display: Display): string | undefined {
+  const root = display.elements[display.root];
+  const first = root?.type === "Stack" && root.children?.[0] ? display.elements[root.children[0]] : root;
+  const own = [root, first].map((element) => {
+    const prop = element && titleProp[element.type];
+    const value = prop ? element.props[prop] : undefined;
+    return typeof value === "string" ? value : undefined;
+  });
+  return own.some((title) => title !== undefined && sameTitle(title, display.title)) ? undefined : display.title;
+}
+
 // ---------- prompt ----------
 
 /** The catalog as the renderer reads it. Written from displayCatalog, so prompt and validator always agree. */
@@ -397,7 +452,7 @@ export function catalogPrompt(): string {
     "DISPLAY v2: {version:2,title,root,elements:{id:{type,props,children?}}}. elements é um mapa plano; children lista ids; root é o id da peça de fora.",
     `Cada peça tem um só pai, sem ciclos. Até ${displayLimits.elements} peças e ${displayLimits.depth} níveis. Ids: letras, números, - e _.`,
     "O host desenha tudo com o próprio estilo: nunca escreva cor, fonte, CSS, pixel, HTML ou código. Props são só dados e os enums abaixo.",
-    "Números em props numéricas, sem formatação; a unidade vai em unit. Não invente dados: use os fornecidos e marque exemplos como ilustrativos.",
+    "Números em props numéricas, sem formatação; a unidade vai em unit. Dinheiro: unit é a moeda (R$, US$, €) ou o cabeçalho da coluna termina nela, \"Preço (R$)\"; o host escreve \"R$ 19,00\". Não invente dados: use os fornecidos e marque exemplos como ilustrativos.",
     "Catálogo:",
     ...lines,
   ].join("\n");
@@ -409,7 +464,7 @@ export const displayExamples: readonly { request: string; display: Display }[] =
     raiz: { type: "Stack", props: {}, children: ["topo", "semanas"] },
     topo: { type: "Grid", props: { columns: 2 }, children: ["gasto", "cota"] },
     gasto: { type: "Stat", props: { label: "Gasto", value: 12.4, unit: "US$" } },
-    cota: { type: "Meter", props: { label: "Cota mensal", value: 12.4, max: 20, text: "62% de US$ 20" } },
+    cota: { type: "Meter", props: { label: "Cota mensal", value: 12.4, max: 20, text: "62% de US$ 20,00" } },
     semanas: { type: "Chart", props: { title: "Por semana", summary: "Gasto semanal em dólares: 2,1; 3,8; 4,0; 2,5. A terceira semana foi a maior.",
       points: [{ label: "S1", value: 2.1 }, { label: "S2", value: 3.8 }, { label: "S3", value: 4 }, { label: "S4", value: 2.5 }], highlight: 2 } },
   } } },

@@ -43,7 +43,7 @@ const restricted = `
   }
 `;
 
-// A component that tries every way of painting by itself, next to the HUD primitives it is meant to use (0.4.5).
+// A component that tries every way of painting by itself, next to the HUD primitives it is meant to use (0.4.6).
 // The compiler refuses the plain spellings (fontFamily is built here so this text gets past it); the frame is tested on
 // its own, as the last barrier.
 const painted = `
@@ -59,7 +59,8 @@ const painted = `
       <p id="red" style={{ color: "red", background: "yellow", gap: 6, borderColor: "lime", outline: "2px solid blue" }}>vermelho</p>
       <p id="token" style={{ color: "var(--v-fg-3)", border: "var(--v-hair) solid var(--v-line)", padding: "var(--v-s2)" }}>token</p>
       <p id="sneaky" style={{ width: "url(x)", margin: "calc(4px + 2px)", ["font" + "Family"]: "Comic Sans MS", transform: "rotate(4deg)" }}>calc</p>
-      <svg viewBox="0 0 20 20"><rect id="coral" width="10" height="10" fill="coral"/><rect id="current" width="10" height="10" fill="currentColor"/></svg>
+      <svg viewBox="0 0 30 10" width="180" height="60"><rect id="coral" width="10" height="10" fill="coral" stroke="white"/><rect id="current" x="10" width="10" height="10" fill="currentColor"/><rect id="styled" x="20" width="10" height="10" style={{ fill: "white" }}/></svg>
+      <div id="white" style={{ background: "white", height: 40 }}>fundo</div>
       <font color="magenta">fonte</font>
     </Stack>;
   }
@@ -101,7 +102,7 @@ test("isolated worker supports React state, events, SVG and CSS and can be termi
   assert.equal(await frame.locator("rect").count(), 3);
   assert.equal(await frame.locator("main main").evaluate(node => getComputedStyle(node).gap), "14px", "layout styles pass");
   assert.equal(await frame.locator("#preview style").count(), 0, "a style element of the component never reaches the page");
-  assert.equal(await frame.locator("rect").first().getAttribute("fill"), null, "a literal SVG color is dropped");
+  assert.equal(await frame.locator("rect").first().getAttribute("fill"), "none", "a literal SVG color turns transparent");
   assert.equal(await frame.locator("body").evaluate(() => self.origin), "null");
 
   await page.locator("iframe").evaluate(node => { node.src = "/restricted"; });
@@ -135,7 +136,16 @@ test("isolated worker supports React state, events, SVG and CSS and can be termi
   assert.equal(sneaky.margin, "6px", "calc of lengths passes");
   assert.equal(sneaky.transform, "none");
   assert.doesNotMatch(sneaky.font, /Comic/);
-  assert.equal(await frame.locator("#coral").getAttribute("fill"), null);
+  // A refused color turns transparent, never a solid default (the SVG black, a white box): the panel shows through.
+  const refused = await frame.locator("#coral, #styled, #white").evaluateAll(nodes => nodes.map(node => {
+    const style = getComputedStyle(node);
+    return { id: node.id, fill: style.fill, stroke: style.stroke, background: style.backgroundColor };
+  }));
+  assert.deepEqual(refused, [
+    { id: "coral", fill: "none", stroke: "none", background: "rgba(0, 0, 0, 0)" },
+    { id: "styled", fill: "none", stroke: "none", background: "rgba(0, 0, 0, 0)" },
+    { id: "white", fill: "rgb(0, 0, 0)", stroke: "none", background: "rgba(0, 0, 0, 0)" },
+  ]);
   assert.equal(await frame.locator("#current").getAttribute("fill"), "currentColor");
   assert.equal(await frame.locator("font").count(), 0);
   const colors = await frame.locator("body").evaluate(() => {
