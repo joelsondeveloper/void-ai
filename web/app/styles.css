@@ -356,7 +356,7 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
 @keyframes bar-in { from { opacity: 0; translate: 0 12px; } to { opacity: 1; translate: 0 0; } }
 @keyframes caption-in { from { opacity: 0; } to { opacity: 1; } }
 @media (max-width: 650px) {
-  .focus-top { top: 16px; left: 16px; right: 12px; gap: 10px; }
+  .focus-top { top: 16px; left: 16px; right: 12px; gap: 10px; flex-wrap: nowrap; }
   .focus-brand { font-size: 16px; }
   .focus-state { font-size: 11px; }
   .focus-enter .icon-label { display: none; }
