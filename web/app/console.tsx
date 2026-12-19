@@ -5,6 +5,7 @@ import { efforts, failureText, type ActionName, type ApiError, type Effort, type
   type SendMessage, type Session, type Snapshot, type SystemInfo } from "../../src/web/contracts";
 import { applyUiAction, initialLayout, isUiEvent, panelRegistry, type PanelId, type UiAction } from "../../src/web/ui-contracts";
 import { DynamicDisplay } from "./runtime-panels";
+import type { DisplayAction } from "../../src/web/display-catalog";
 import { HudButton, HudDisclosure, HudSegmented, HudSelect, HudSlider, HudStack, HudSwitch, HudTabs, HudWindow, useEdgeMore } from "./hud";
 import { Icon } from "./icons";
 import { micLabels, restingRunLabels } from "./state-labels";
@@ -174,7 +175,6 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const [effort, setEffort] = useState<Effort>("auto");
   const [layout, setLayout] = useState(initialLayout);
   const { mode, panel } = layout;
-  const [windowActivation, setWindowActivation] = useState(0);
   const [settingsTab, setSettingsTab] = useState<ControlTab>("voz");
   const [commandOpen, setCommandOpen] = useState(false);
   // Tela limpa (docs/clean-screen.md): only the core in Focus, controls revealed for a moment by the top edge, Esc or a long press.
@@ -703,6 +703,12 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     void sendMessage(draft.trim(), "text");
   }
 
+  /** A button or form of a generated display, after a real click (runtime-panels checks the gesture): text goes to VOID as the person's message. */
+  function runDisplayAction(action: DisplayAction) {
+    if (action.name === "abrir_painel") openPanel(action.panel);
+    else void sendMessage(action.text, "text");
+  }
+
   async function signOut() {
     try { await onSignOut?.(); } catch (failure) { setError(report(failure)); }
   }
@@ -760,7 +766,6 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     setLayout((previous) => applyUiAction(previous, action));
     if (action.type === "open_panel" || action.type === "update_panel" || action.type === "open_component") {
       setCommandOpen(false);
-      setWindowActivation((value) => value + 1);
     }
     if (action.type === "switch_mode" || action.type === "reset_layout") {
       setCommandOpen(false);
@@ -1046,9 +1051,10 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       onClose={() => dismissPanel(panel)}>
       {panel === "sessions" && <div className="session-panel">{sessionList}</div>}
       {panel === "operations" && operations}
-      {panel === "display" && <DynamicDisplay schema={layout.display}/>}
+      {panel === "display" && <DynamicDisplay schema={layout.display} onAction={runDisplayAction}/>}
       {generated && component && sessionId && <iframe
-        key={component.id + ":" + component.version + ":" + windowActivation}
+        // A new version reloads the frame; bringing the window back does not (it would lose what was typed in it).
+        key={component.id + ":" + component.version}
         ref={previewFrame} title={"Prévia · " + generated.title} className="component-preview"
         sandbox="allow-scripts" referrerPolicy="no-referrer"
         src={`/api/sessions/${sessionId}/components/${component.id}/${component.version}`}/>}

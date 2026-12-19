@@ -1,4 +1,7 @@
 import { isGeneratedWindow, type GeneratedWindow, type RenderRequest } from "./render-contracts.ts";
+import { isDisplay, isLegacyDisplay, toDisplay, type Display, type LegacyDisplay } from "./display-catalog.ts";
+
+export type { Cell } from "./display-catalog.ts";
 
 export const panelRegistry = {
   settings: "Configurações",
@@ -31,17 +34,15 @@ export interface RenderToolCall {
 }
 
 export type UiMode = "focus" | "workspace";
-export type Cell = string | number | null;
-export type DisplayBlock =
-  | { kind: "card"; title: string; value: string | number; detail?: string }
-  | { kind: "table"; title: string; columns: string[]; rows: Cell[][] }
-  | { kind: "bar_chart"; title: string; points: { label: string; value: number }[] };
-export interface DisplaySchema { title: string; blocks: DisplayBlock[] }
+/** What the host draws: DisplaySchema v2 (display-catalog.ts). */
+export type DisplaySchema = Display;
+/** What the host accepts on the way in: v2, or the first schema, upgraded when it is applied (old events and saved artifacts). */
+export type DisplayInput = Display | LegacyDisplay;
 
 export type UiAction =
   | { type: "switch_mode"; mode: UiMode }
   | { type: "open_panel" | "close_panel"; panel: PanelId }
-  | { type: "update_panel"; panel: "display"; schema: DisplaySchema }
+  | { type: "update_panel"; panel: "display"; schema: DisplayInput }
   | { type: "open_component"; window: GeneratedWindow }
   | { type: "close_current" }
   | { type: "reset_layout" }
@@ -59,7 +60,7 @@ export function applyUiAction(layout: UiLayout, action: UiAction): UiLayout {
     case "open_panel": return { ...layout, panel: action.panel };
     case "close_panel": return layout.panel === action.panel ? { ...layout, panel: null } : layout;
     case "close_current": return { ...layout, panel: null };
-    case "update_panel": return { ...layout, panel: "display", display: action.schema };
+    case "update_panel": return { ...layout, panel: "display", display: toDisplay(action.schema) ?? null };
     case "open_component": return { ...layout, panel: "generated", generated: action.window };
     case "reset_layout": return initialLayout;
     case "voice_sleep": return layout;
@@ -70,36 +71,8 @@ const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const keys = (value: Record<string, unknown>, ...allowed: string[]) =>
   Object.keys(value).every((key) => allowed.includes(key));
-const label = (value: unknown): value is string =>
-  typeof value === "string" && value.trim().length > 0 && value.length <= 120;
-const number = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 1e15;
-const cell = (value: unknown): value is Cell => value === null || number(value) ||
-  (typeof value === "string" && value.length <= 240);
-const list = (value: unknown, max: number): value is unknown[] =>
-  Array.isArray(value) && value.length > 0 && value.length <= max;
-
-function block(value: unknown): value is DisplayBlock {
-  if (!record(value) || !label(value.title)) return false;
-  switch (value.kind) {
-    case "card": return keys(value, "kind", "title", "value", "detail") &&
-      (label(value.value) || number(value.value)) &&
-      (value.detail === undefined || (typeof value.detail === "string" && value.detail.length <= 240));
-    case "table": {
-      const { columns, rows } = value;
-      return keys(value, "kind", "title", "columns", "rows") && list(columns, 8) && columns.every(label) &&
-        list(rows, 50) && rows.every((row) => Array.isArray(row) && row.length === columns.length && row.every(cell));
-    }
-    case "bar_chart": return keys(value, "kind", "title", "points") && list(value.points, 20) &&
-      value.points.every((point) => record(point) && keys(point, "label", "value") &&
-        label(point.label) && number(point.value));
-    default: return false;
-  }
-}
-
-export function isDisplaySchema(value: unknown): value is DisplaySchema {
-  return record(value) && keys(value, "title", "blocks") && label(value.title) &&
-    list(value.blocks, 8) && value.blocks.every(block);
+export function isDisplaySchema(value: unknown): value is DisplayInput {
+  return isLegacyDisplay(value) || isDisplay(value);
 }
 
 function isPanel(value: unknown): value is PanelId {

@@ -9,6 +9,9 @@
  * the AgentRenderer and the component author are the real code; the summary and judge prompts are read from their
  * sources. A candidate is measured alone: no model fallback and, for memory, no fixed rules after it.
  *
+ * The renderer runs on DisplaySchema v2 (0.4.6), and `episode` replays five "revise this panel" turns on one key. Every
+ * display a model produced is written to .data/eval-displays.json; `npm run eval:render` draws and audits them (no calls).
+ *
  * North Mini Code stays among the candidates as the record of why it was replaced: it left the free catalog.
  *
  * Stops spending at VOID_EVAL_MAX_USD (default 0.9) and stops calling free models when the key's daily free requests
@@ -33,9 +36,10 @@ import type { ModelProvider, ModelReasoning, ModelRequest, ModelResponse } from 
 import { ComponentRegistry } from "../src/web/ComponentRegistry.js";
 import { compileComponent } from "../src/web/component-compiler.js";
 import { authorCapability, previewPermission, renderCapability } from "../src/web/render-contracts.js";
-import { isDisplaySchema } from "../src/web/ui-contracts.js";
+import { displayErrors, toDisplay, validateDisplay, type Display } from "../src/web/display-catalog.js";
+import { dataText, fellBack, inventedNumbers, labelledIllustrative, pieces, placeholders } from "./display-checks.js";
 import { UiRuntimeService } from "../src/web/ui-runtime.js";
-import { authorCases, devCases, judgeCases, memoryCases, rendererCases, summaryCases } from "./eval-roles-cases.js";
+import { authorCases, devCases, episodeCases, judgeCases, memoryCases, rendererCases, summaryCases } from "./eval-roles-cases.js";
 
 const key = process.env.OPENROUTER_API_KEY?.trim();
 if (!key) throw new Error("Configure OPENROUTER_API_KEY.");
@@ -44,7 +48,7 @@ const maxUsd = Number(process.env.VOID_EVAL_MAX_USD ?? 0.9);
 const minFree = Number(process.env.VOID_EVAL_MIN_FREE ?? 300);
 const maxPrice = { prompt: 1, completion: 4 };
 
-type Role = "memory" | "summary" | "dev" | "renderer" | "author" | "judge";
+type Role = "memory" | "summary" | "dev" | "renderer" | "episode" | "author" | "judge";
 interface Candidate { model: string; reasoning?: ModelReasoning }
 
 const off: ModelReasoning = { enabled: false };
@@ -66,12 +70,13 @@ const candidates: Record<Role, Candidate[]> = {
   dev: [{ model: freeModelIds.north }, { model: freeModelIds.particle }, { model: luna, reasoning: low }, { model: deepseek, reasoning: low },
     { model: qwen, reasoning: low }, { model: minimax, reasoning: low }],
   renderer: [{ model: freeModelIds.superVl }, ...short],
+  episode: [{ model: freeModelIds.superVl }, ...short],
   author: [{ model: freeModelIds.north }, { model: freeModelIds.superVl }, { model: luna, reasoning: low }, { model: deepseek, reasoning: low },
     { model: qwen, reasoning: low }, { model: minimax, reasoning: low }],
   judge: [{ model: freeModelIds.ultra, reasoning: off }, ...short],
 };
 const caseCount: Record<Role, number> = { memory: memoryCases.length, summary: summaryCases.length, dev: devCases.length,
-  renderer: rendererCases.length, author: authorCases.length, judge: judgeCases.length };
+  renderer: rendererCases.length, episode: episodeCases.length, author: authorCases.length, judge: judgeCases.length };
 
 // ---------- calls ----------
 
@@ -167,6 +172,33 @@ const character = fromSource<string[]>("scripts/eval-personality.ts", "const cha
 
 // ---------- the roles ----------
 
+const stubDraft = compileComponent("stub", "export default function Stub() { return <div>ok</div>; }");
+
+/** The renderer's real operation (as the main agent calls it, with key and revise), the review accepted without a call. */
+function rendererHandler(router: ModelRouter, components: ComponentRegistry, candidate: Candidate) {
+  const renderer = new AgentRenderer({ generate: (providerId: string, request: ModelRequest) =>
+    (request.messages[0]?.content ?? "").startsWith("VOID_UI_REVIEW") ? Promise.resolve({ content: "{\"kind\":\"accept\"}", model: "stub" })
+      : router.generate(providerId, request) } as unknown as ModelRouter, components, new UiRuntimeService(), route(candidate));
+  let handler: ((input: unknown, context: unknown) => Promise<{ response: string; action?: unknown }>) | undefined;
+  renderer.register({ registerOperation: (_operation: unknown, _callers: unknown, run: never) => { handler = run; } } as never);
+  return handler!;
+}
+
+const shownDisplay = (action: unknown): Display | undefined => {
+  const value = action as { type?: string; schema?: unknown } | undefined;
+  return value?.type === "update_panel" ? toDisplay(value.schema) : undefined;
+};
+
+/** Every display a model produced, for eval-render.ts to draw, photograph and audit (.data/eval-displays.json). */
+const displaysPath = resolve(".data/eval-displays.json");
+const displays: Record<string, { role: string; model: string; id: string; display: Display }> = existsSync(displaysPath)
+  ? JSON.parse(readFileSync(displaysPath, "utf8")) : {};
+function recordDisplay(role: string, model: string, id: string, display: Display) {
+  displays[[role, model, id].join("|")] = { role, model, id, display };
+  mkdirSync(dirname(displaysPath), { recursive: true });
+  writeFileSync(displaysPath, JSON.stringify(displays, null, 1));
+}
+
 type Run = (index: number, candidate: Candidate, router: ModelRouter, replies: string[]) => Promise<{ score: number; note: string }>;
 
 const runners: Record<Role, Run> = {
@@ -254,27 +286,81 @@ const runners: Record<Role, Run> = {
     const directory = temp();
     const components = new ComponentRegistry(join(directory, "c.sqlite"));
     if (item.saved) await components.save("eval", "vendas-trimestre", { kind: "display", schema: { title: "Vendas do trimestre",
-      blocks: [{ kind: "bar_chart", title: "Vendas", points: [{ label: "julho", value: 40 }, { label: "setembro", value: 47 }] }] } } as never, "seed");
-    const renderer = new AgentRenderer({ generate: (providerId: string, request: ModelRequest) =>
-      (request.messages[0]?.content ?? "").startsWith("VOID_UI_REVIEW") ? Promise.resolve({ content: "{\"kind\":\"accept\"}", model: "stub" })
-        : router.generate(providerId, request) } as unknown as ModelRouter, components, new UiRuntimeService(), route(candidate));
-    const draft = compileComponent("stub", "export default function Stub() { return <div>ok</div>; }");
+      blocks: [{ kind: "bar_chart", title: "Vendas", points: [{ label: "julho", value: 40 }, { label: "setembro", value: 47 }] }] } }, "seed");
+    const handler = rendererHandler(router, components, candidate);
     let failure = "";
+    let action: unknown;
     try {
-      await renderer.execute({ objective: item.objective } as never,
-        { ...context(), taskId: "task-" + index, invoke: async () => draft } as never);
+      ({ action } = await handler({ brief: item.objective, sessionId: "eval", ...(item.revise ? { key: "vendas-trimestre", revise: true } : {}) },
+        { ...context(), taskId: "task-" + index, invoke: async () => stubDraft }));
     } catch (error) { failure = describeFailure(error).message; if (error instanceof Stop) throw error; if (!replies.length) throw error; }
     const raw = replies[0] ?? "";
     let decision: { kind?: string; schema?: unknown; key?: string } = {};
     try { decision = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1)); } catch { /* The renderer already failed on it. */ }
-    const blocks = isDisplaySchema(decision.schema) ? decision.schema.blocks as { kind: string }[] : [];
-    return verdict([
+    const display = shownDisplay(action);
+    if (display) recordDisplay("renderer", candidate.model, item.id, display);
+    const repaired = decision.kind === "display" && displayErrors(validateDisplay(decision.schema)).length > 0;
+    // Made-up numbers are the point of an example, as long as the display says so (the keeps check the label).
+    const invented = display && !(item.illustrative && labelledIllustrative(display))
+      ? inventedNumbers(display, [item.objective, "julho 40 setembro 47"], item.allow) : [];
+    const result = verdict([
       failure && "inválido: " + failure,
       !item.kind.includes(decision.kind as never) && `kind ${decision.kind ?? "?"} (esperado ${item.kind.join("/")})`,
-      ...missing(raw, item.keeps ?? []).map((pattern) => "faltou " + pattern),
-      item.block && decision.kind === "display" && !blocks.some(({ kind }) => kind === item.block) && "sem bloco " + item.block,
-      item.revise && decision.key !== "vendas-trimestre" && "chave trocada",
+      // The decision counts too: a reuse names its key there, and the reopened display carries only the title.
+      ...missing((display ? JSON.stringify(display) : raw) + (decision.kind === "reuse" ? raw : ""), item.keeps ?? []).map((pattern) => "faltou " + pattern),
+      decision.kind === "display" && !display && "sem display",
+      display && fellBack(display) && "caiu no cartão de texto",
+      display && placeholders(display) > 0 && placeholders(display) + " peça(s) inválida(s) após reparo",
+      item.piece && decision.kind === "display" && display && !pieces(display).has(item.piece) && "sem " + item.piece,
+      invented.length > 0 && "número inventado: " + invented.join(", "),
+      item.revise && decision.key !== undefined && decision.key !== "vendas-trimestre" && "chave trocada",
     ]);
+    // A schema the repair round fixed still counts as valid (the exit criterion is "after repair"); the note keeps the count.
+    return { score: result.score, note: [result.note, repaired && "reparado"].filter(Boolean).join("; ") };
+  },
+
+  /** Five turns on one key. Score: the share of turns that passed; the note says where the episode broke. */
+  async episode(index, candidate, router, replies) {
+    const item = episodeCases[index]!;
+    const directory = temp();
+    const components = new ComponentRegistry(join(directory, "c.sqlite"));
+    const handler = rendererHandler(router, components, candidate);
+    const failed: string[] = [];
+    const repairs: string[] = [];
+    const sources: string[] = [];
+    for (const [turn, step] of item.turns.entries()) {
+      sources.push(step.objective);
+      const before = replies.length;
+      let action: unknown;
+      let failure = "";
+      try {
+        ({ action } = await handler({ brief: step.objective, sessionId: "eval", key: item.key, ...(turn ? { revise: true } : {}) },
+          { ...context(), taskId: `task-${index}-${turn}`, invoke: async () => stubDraft }));
+      } catch (error) { if (error instanceof Stop) throw error; failure = describeFailure(error).message; }
+      const first = replies[before] ?? "";
+      let decision: { kind?: string; schema?: unknown } = {};
+      try { decision = JSON.parse(first.slice(first.indexOf("{"), first.lastIndexOf("}") + 1)); } catch { /* Counted below. */ }
+      if (decision.kind === "display" && displayErrors(validateDisplay(decision.schema)).length) repairs.push("t" + (turn + 1));
+      const display = shownDisplay(action);
+      if (display) recordDisplay("episode", candidate.model, `${item.id}-${turn + 1}`, display);
+      const text = display ? JSON.stringify(display) : "";
+      const invented = display ? inventedNumbers(display, sources, step.allow) : [];
+      const problems = [
+        failure && "falhou: " + failure.slice(0, 80),
+        !display && !failure && "sem display",
+        display && (fellBack(display) || placeholders(display) > 0) && "inválido após reparo",
+        ...missing(text, step.keeps).map((pattern) => "perdeu " + pattern),
+        display && step.drops?.test(dataText(display)) && "manteve " + step.drops,
+        step.piece && display && !pieces(display).has(step.piece) && "sem " + step.piece,
+        invented.length > 0 && "inventou " + invented.join(","),
+      ].filter((problem): problem is string => !!problem);
+      if (problems.length) failed.push(`t${turn + 1}: ${problems.join(", ")}`);
+    }
+    const passed = item.turns.length - failed.length;
+    // Full credit only for the whole episode; a broken one keeps half the share of its passing turns, so the table
+    // still tells "broke at turn 5" from "broke at turn 1".
+    return { score: passed === item.turns.length ? 1 : passed / item.turns.length / 2,
+      note: [...failed, repairs.length ? "reparo em " + repairs.join(",") : ""].filter(Boolean).join("; ") };
   },
 
   async author(index, candidate, router) {
@@ -340,7 +426,7 @@ function report(): void {
 }
 
 const ids: Record<Role, { id: string }[]> = { memory: memoryCases, summary: summaryCases, dev: devCases, renderer: rendererCases,
-  author: authorCases, judge: judgeCases };
+  episode: episodeCases, author: authorCases, judge: judgeCases };
 const initialFree = await freeRemaining();
 console.log(`requisições free restantes hoje: ${initialFree}; gasto acumulado: US$ ${cache.spentUsd.toFixed(5)}`);
 if (process.env.VOID_EVAL_RESCORE === "1") await rescore();

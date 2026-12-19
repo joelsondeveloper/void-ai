@@ -3,9 +3,9 @@ import { ExecutionError } from "../types/failure.js";
 import type { PlanStep } from "../types/plan.js";
 import { parseModelJson } from "./parseModelJson.js";
 
-import { isDisplaySchema, isRenderToolCall, isWindowToolCall, type BuiltinWindow, type DisplaySchema, type RenderToolCall, type LocalUiToolCall } from "../web/ui-contracts.js";
+import { isDisplaySchema, isRenderToolCall, isWindowToolCall, type BuiltinWindow, type DisplayInput, type RenderToolCall, type LocalUiToolCall } from "../web/ui-contracts.js";
 
-export type MainDecision = { mode: "tool"; call: LocalUiToolCall | RenderToolCall | { name: string; arguments: unknown } } | { mode: "display"; schema: DisplaySchema } | { mode: "direct"; response: string } | { mode: "delegate"; steps: PlanStep[] } | { mode: "ignore" };
+export type MainDecision = { mode: "tool"; call: LocalUiToolCall | RenderToolCall | { name: string; arguments: unknown } } | { mode: "display"; schema: DisplayInput } | { mode: "direct"; response: string } | { mode: "delegate"; steps: PlanStep[] } | { mode: "ignore" };
 
 function invalid(message: string, code = "decision_schema"): never {
   throw new ExecutionError({ category: "invalid_response", code, message, retryable: false });
