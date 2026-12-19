@@ -2,6 +2,7 @@
 // names (environment variables, diagnostics) only in Avançado, folded. Modal: the focus stays inside and Esc gives it back
 // to the control that opened it. Over the Focus it is a side sheet, and the core moves to the free side and stays lit.
 // Shares the mock server of singularity.test.mjs.
+import assert from "node:assert/strict";
 import { join } from "node:path";
 import sharp from "sharp";
 import { axe, maxChroma } from "./hud-scenarios.mjs";
@@ -16,6 +17,45 @@ async function litPixels(page, clip) {
   let lit = 0;
   for (let i = 0; i < data.length; i += info.channels) if (Math.max(data[i], data[i + 1], data[i + 2]) > 60) lit++;
   return lit;
+}
+
+/**
+ * What shows through the panel: the rectangles of the panel's own text lines are sampled with the panel's contents
+ * hidden, so only its background is left there. Every pixel must be the sheet's own color (--v-sheet, #060606); the
+ * largest channel difference from it is returned (0 or 1 means nothing behind the panel shows through).
+ */
+async function showThrough(page, panel) {
+  const clips = await panel.evaluate((element) => {
+    const body = element.querySelector(".hud-window-body");
+    // Inside the body and 4 px clear of the window's edges, where its own focus ring is drawn.
+    const box = body.getBoundingClientRect(), frame = element.getBoundingClientRect();
+    const area = { left: Math.max(box.left, frame.left + 4), top: Math.max(box.top, frame.top + 4),
+      right: Math.min(box.right, frame.right - 4), bottom: Math.min(box.bottom, frame.bottom - 4) };
+    const boxes = [];
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.textContent.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const line of range.getClientRects()) {
+        const x1 = Math.max(line.left, area.left), y1 = Math.max(line.top, area.top);
+        const x2 = Math.min(line.right, area.right), y2 = Math.min(line.bottom, area.bottom);
+        if (x2 - x1 >= 4 && y2 - y1 >= 4) boxes.push({ x: Math.ceil(x1), y: Math.ceil(y1), width: Math.floor(x2 - x1) - 1, height: Math.floor(y2 - y1) - 1 });
+      }
+    }
+    for (const child of element.children) child.style.visibility = "hidden";
+    return boxes;
+  });
+  let worst = 0;
+  for (const clip of clips.slice(0, 60)) {
+    const { data, info } = await sharp(await page.screenshot({ clip })).raw().toBuffer({ resolveWithObject: true });
+    for (let i = 0; i < data.length; i += info.channels) {
+      worst = Math.max(worst, Math.abs(data[i] - 6), Math.abs(data[i + 1] - 6), Math.abs(data[i + 2] - 6));
+    }
+  }
+  await panel.evaluate((element) => { for (const child of element.children) child.style.visibility = ""; });
+  assert.ok(clips.length >= 5, "the panel has text lines to sample (" + clips.length + ")");
+  return worst;
 }
 
 export function controlPanelTests(test, open, assert, captures, command) {
@@ -38,6 +78,8 @@ export function controlPanelTests(test, open, assert, captures, command) {
     assert.equal(covered, true, "the docked core stays under the window");
     assert.deepEqual((await panel.getByRole("tab").allTextContents()).map((text) => text.trim()), tabNames);
     assert.equal(await panel.getByRole("tab", { selected: true }).textContent(), "Voz");
+    // Opaque: behind every line of the panel's text, only the panel's own background (the Workspace is under it here).
+    assert.ok(await showThrough(page, panel) <= 1, "nothing behind the window shows through its text (Workspace, Voz)");
 
     for (const name of tabNames) {
       await panel.getByRole("tab", { name, exact: true }).click();
@@ -106,6 +148,7 @@ export function controlPanelTests(test, open, assert, captures, command) {
     await page.waitForTimeout(600);
     const beside = await litPixels(page, free);
     assert.ok(beside > before * 0.6, `the core stays lit beside the panel (${beside} of ${before})`);
+    assert.ok(await showThrough(page, panel) <= 1, "nothing of the Focus shows through the side sheet");
     if (captures) await page.screenshot({ path: join(captures, "control-panel-clean.png") });
     // Over the black field every tab is pure black and white: no hue anywhere in the panel.
     for (const name of tabNames) {
@@ -129,6 +172,32 @@ export function controlPanelTests(test, open, assert, captures, command) {
     assert.deepEqual(await core.boundingBox(), { x: 0, y: 0, width: 1280, height: 800 });
   });
 
+  test("Control Panel · over the Focus the top controls keep to the free side of the sheet", { timeout: 30_000 }, async (t) => {
+    const page = await open(t, { width: 1280, height: 800 });
+    await page.locator('.void-core[data-docked="false"]').waitFor();
+    await command(page, "abra configurações");
+    const panel = page.getByRole("dialog", { name: "Painel de controle" });
+    await panel.waitFor();
+    const fits = async (edge) => page.locator(".focus-top").evaluate((bar, edge) => [...bar.querySelectorAll("button, span, strong, b, a")]
+      .filter((item) => item.getClientRects().length && getComputedStyle(item).visibility !== "hidden")
+      .map((item) => [item.textContent?.trim() || item.getAttribute("aria-label"), item.getBoundingClientRect()])
+      .filter(([, box]) => edge.side === "right" ? box.right > edge.at : box.left < edge.at).map(([name]) => name), edge);
+    assert.deepEqual(await fits({ side: "right", at: 680 }), [], "nothing of the top bar runs under the sheet on the right");
+    // The caption and "Clique para falar" under the core follow it to the free side.
+    for (const item of await page.locator(".focus-caption-wrap :is(p, span, button)").all()) {
+      if (!(await item.isVisible())) continue;
+      const box = await item.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= 680, `under the core, on the free side: ${await item.textContent()}`);
+    }
+    if (captures) await page.screenshot({ path: join(captures, "control-panel-focus-top.png") });
+    await panel.getByRole("button", { name: "Encostar à esquerda" }).click();
+    assert.deepEqual(await fits({ side: "left", at: 600 }), [], "nor under the sheet on the left");
+    await page.keyboard.press("Escape");
+    await panel.waitFor({ state: "detached" });
+    const bar = await page.locator(".focus-top").boundingBox();
+    assert.ok(bar.x < 40 && bar.x + bar.width > 1240, "the bar spans the screen again once the panel closes");
+  });
+
   test("Control Panel · on a phone it covers the screen, the tabs scroll and nothing overflows", { timeout: 30_000 }, async (t) => {
     const page = await open(t, { width: 390, height: 844 });
     await page.locator('.void-core[data-docked="false"]').waitFor();
@@ -139,6 +208,7 @@ export function controlPanelTests(test, open, assert, captures, command) {
     assert.equal(await page.locator(".void-core").evaluate((element) => element.getBoundingClientRect().x), 0, "the core does not move under a full-screen sheet");
     assert.equal(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1), true);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.ok(await showThrough(page, panel) <= 1, "nothing of the Focus shows through the sheet on a phone");
     if (captures) await page.screenshot({ path: join(captures, "control-panel-390.png") });
     await panel.getByRole("tab", { name: "Avançado" }).click();
     await panel.getByRole("tab", { name: "Avançado" }).evaluate((element) => {

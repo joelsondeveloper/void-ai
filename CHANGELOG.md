@@ -13,6 +13,8 @@ Fase 2 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md
 - **Efeitos** (Completo / Reduzido / Parado) em Aparência: Reduzido tira brilhos e cascatas; Parado para a interface. O núcleo continua vivo.
 - **Apagar tudo** (Memória e Pesquisas) confirma no próprio painel, com "Apagar de vez" e "Cancelar", em vez da caixa do navegador.
 - **Uso, Memória e Pesquisas em preto e branco.** O estado da cota é palavra e peso: normal em cinza, perto do limite em branco, esgotado invertido.
+- **Janelas opacas.** O fundo das janelas e da folha (`--v-sheet`) passa a ser preto sólido, sem transparência: o texto de trás ("Operações", os textos do Foco) aparecia levemente através do painel. Um teste de navegador amostra os pixels atrás de cada linha de texto do painel, no Workspace, sobre a tela limpa e no celular.
+- **O Foco cabe ao lado da folha.** Com o painel aberto, a barra do topo encolhe até a borda da folha (e quebra linha no que não cabe), e a legenda, "Clique para falar" e a barra de texto acompanham o núcleo para o meio do lado livre.
 - **Correção:** a órbita do núcleo no Workspace ficava por cima das janelas abertas; agora fica embaixo.
 
 ## 0.4.2 — Void Link: pareamento e primeiras ações no PC (2026-12-18)

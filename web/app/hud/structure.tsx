@@ -120,14 +120,19 @@ export function HudWindow({ title, onClose, children, width = 560, initialDock =
     return () => { before?.focus?.(); };
   }, []);
 
-  // A side sheet tells the page where the free side is: --hud-sheet-shift moves the core (and anything else that wants
-  // to stay in view) by half the sheet's width, away from it. On a phone the sheet covers the screen and the CSS ignores it.
+  // A side sheet tells the page where the free side is: --hud-sheet-shift moves the core by half the sheet's width, away
+  // from it. On a phone the sheet covers the screen and the CSS ignores it.
   const beside = sheet && !maximized;
+  // --hud-sheet-left / --hud-sheet-right say how much of each edge the sheet takes, so a bar over the Focus (the top
+  // controls) can keep to the free side instead of running under the sheet.
   useEffect(() => {
     if (!beside) return;
     const root = document.documentElement.style;
-    root.setProperty("--hud-sheet-shift", `calc(min(${width}px, 100vw) / ${dock === "esquerda" ? 2 : -2})`);
-    return () => { root.removeProperty("--hud-sheet-shift"); };
+    const span = `min(${width}px, 100vw)`;
+    const side = dock === "esquerda" ? "--hud-sheet-left" : "--hud-sheet-right";
+    root.setProperty("--hud-sheet-shift", `calc(${span} / ${dock === "esquerda" ? 2 : -2})`);
+    root.setProperty(side, span);
+    return () => { for (const name of ["--hud-sheet-shift", side]) root.removeProperty(name); };
   }, [beside, dock, width]);
 
   const keys = useCallback((event: globalThis.KeyboardEvent) => {

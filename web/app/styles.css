@@ -287,8 +287,10 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
   isolation: isolate; position: relative; z-index: 1; height: 100dvh; overflow: hidden; background: transparent;
   font-family: var(--v-font-ui); color: var(--v-fg);
 }
+/* With a side sheet open (the Control Panel over the Focus) the bar keeps to the free side and wraps what does not fit. */
 .focus-top {
-  position: absolute; top: 24px; left: 28px; right: 20px; display: flex; align-items: center; gap: 16px;
+  position: absolute; top: 24px; left: calc(28px + var(--hud-sheet-left, 0px)); right: calc(20px + var(--hud-sheet-right, 0px));
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
 }
 .focus-brand { font-size: 20px; font-weight: 600; letter-spacing: .32em; }
 .focus-state { display: inline-flex; align-items: center; gap: 10px; margin-left: auto; font: 13px/1 var(--mono);
@@ -300,8 +302,9 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
 .focus-tool:hover, .focus-tool:focus-visible { color: #fff; border-color: #ffffff70; }
 .focus-tool:focus-visible { outline: var(--v-focus-w) solid var(--v-focus); outline-offset: var(--v-focus-off); }
 /* Under the core: its center is at 40% of the height and its radius 31% of the smaller side (particle-core.ts). */
-.focus-caption-wrap { position: absolute; left: 50%; top: min(calc(40dvh + 34vmin + 8px), calc(100dvh - 172px)); transform: translateX(-50%);
-  width: min(720px, calc(100% - 48px));
+/* The caption and the text bar stay centered under the core: with a side sheet open, on the free side (--hud-sheet-*). */
+.focus-caption-wrap { position: absolute; left: calc(50% + var(--hud-sheet-shift, 0px)); top: min(calc(40dvh + 34vmin + 8px), calc(100dvh - 172px)); transform: translateX(-50%);
+  width: min(720px, calc(100% - 48px - var(--hud-sheet-left, 0px) - var(--hud-sheet-right, 0px)));
   display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; pointer-events: none; }
 .focus-caption { font-size: 20px; line-height: 1.5; color: #ececec; overflow-wrap: anywhere; }
 .focus-hint { font: 12px/1.4 var(--mono); letter-spacing: .06em; color: #9a9a9a; }
@@ -330,8 +333,8 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
 .clean-caption { top: min(calc(40dvh + 34vmin + 8px), calc(100dvh - 140px)); font-size: 17px; line-height: 1.5; color: #e6e6e6; --fade: 8s; }
 @keyframes clean-fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .clean-controls, .clean-alert, .clean-caption { animation: none; } }
-.focus-bar { position: absolute; left: 50%; top: min(calc(40dvh + 34vmin + 76px), calc(100dvh - 72px)); transform: translateX(-50%);
-  width: min(640px, calc(100% - 32px));
+.focus-bar { position: absolute; left: calc(50% + var(--hud-sheet-shift, 0px)); top: min(calc(40dvh + 34vmin + 76px), calc(100dvh - 72px)); transform: translateX(-50%);
+  width: min(640px, calc(100% - 32px - var(--hud-sheet-left, 0px) - var(--hud-sheet-right, 0px)));
   display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 20px; border-radius: 999px; border: 1px solid #ffffff4d;
   background: #0a0a0ad1; backdrop-filter: blur(8px); }
 .focus-bar input { flex: 1; min-width: 0; min-height: 44px; border: 0; background: transparent; color: #fff; font-size: 17px; }
