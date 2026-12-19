@@ -1,9 +1,10 @@
 import type { LoopTool } from "../conversation/toolLoop.js";
 import { ToolInputError } from "../conversation/toolLoop.js";
-import { catalog, validateAction } from "./catalog.js";
-import type { DesktopStore, Device, QueuedAction } from "./DesktopStore.js";
+import { type AliasBook, bareName } from "./aliases.js";
+import { type ActionSpec, actionSpec, catalog, groundedIn, validateAction } from "./catalog.js";
+import type { Device, DesktopStore, QueuedAction } from "./DesktopStore.js";
 import { desktopLimits } from "./DesktopStore.js";
-import { desktopCommand, grounded } from "./intents.js";
+import { desktopCommand } from "./intents.js";
 import type { Push } from "./push.js";
 
 /** What a desktop action needs to know about the turn that asks for it. */
@@ -23,12 +24,12 @@ export interface DesktopOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-const describeTarget = (action: { name: string; params: Record<string, unknown> }) =>
-  action.name === "web.open" ? String(action.params.url) : String(action.params.name ?? action.name);
+/** Actions that take an app name: the user's own alias is resolved here, before the Link sees it. */
+const appActions = new Set(["app.open", "app.focus", "app.close"]);
 
 /**
- * The DesktopAgent of the VOID: validates against the catalog, checks where the request came from, queues the action
- * for the paired PC, wakes the Link and waits briefly for its report.
+ * The DesktopAgent of the VOID: validates against the catalog, checks where the request came from, asks for
+ * confirmation when the action needs it, queues it for the paired PC, wakes the Link and waits briefly for its report.
  */
 export class DesktopService {
   private readonly waitMs: number;
@@ -49,38 +50,59 @@ export class DesktopService {
 
   async hasDevice(): Promise<boolean> { return (await this.store.devices()).length > 0; }
 
-  /** Validates, queues, wakes and waits. Returns the sentence the VOID says. */
+  /** "aquele editor de código" → "editor de codigo"; an alias of the user's own → the app it names. */
+  private resolveNames(spec: ActionSpec, params: Record<string, unknown>, aliases: AliasBook): Record<string, unknown> {
+    if (!appActions.has(spec.name) || typeof params.name !== "string") return params;
+    const bare = bareName(params.name);
+    return { ...params, name: aliases.apps[bare] ?? (bare || params.name) };
+  }
+
+  /** Validates, checks the origin, asks or queues, wakes and waits. Returns the sentence the VOID says. */
   async request(name: string, params: unknown, turn: DesktopTurn, origin: "command" | "model"): Promise<string> {
     const checked = validateAction(name, params);
     if (!checked.ok) {
       await this.store.log("refused", { name: String(name).slice(0, 40), detail: checked.reason });
       return "Não posso fazer isso no PC: " + checked.reason;
     }
+    const { spec } = checked;
+    const aliases = await this.store.aliasBook();
     if (origin === "model") {
       if (turn.untrusted?.()) {
-        await this.store.log("refused", { name: checked.spec.name, detail: "conteúdo externo no turno" });
+        await this.store.log("refused", { name: spec.name, detail: "conteúdo externo no turno" });
         return "Não executo ações no PC a partir de conteúdo de pesquisa ou de páginas. Peça a ação diretamente.";
       }
-      if (!grounded(checked.spec.name, checked.params, turn.message)) {
-        await this.store.log("refused", { name: checked.spec.name, detail: "fora do pedido do usuário" });
-        return "Só executo no PC o que você pediu com as suas palavras neste turno. Diga o que quer abrir.";
+      const grounded = groundedIn(spec, checked.params, turn.message, aliases);
+      const ok = grounded === "result" ? (await this.store.listedFileIds(turn.sessionId)).has(String(checked.params.id)) : grounded;
+      if (!ok) {
+        await this.store.log("refused", { name: spec.name, detail: "fora do pedido do usuário" });
+        return "Só executo no PC o que você pediu com as suas palavras neste turno. Diga o que quer fazer.";
       }
     }
-    if (checked.spec.risk === "confirma") {
-      await this.store.log("refused", { name: checked.spec.name, detail: "confirmação ainda indisponível" });
-      return "Essa ação precisa de confirmação, que ainda não está disponível.";
-    }
-    const device = await this.target(checked.spec.capability);
+    const queuedParams = this.resolveNames(spec, checked.params, aliases);
+    const device = await this.target(spec.capability);
     if (!device) return "Nenhum PC pareado. Diga \"pareia o PC\" para gerar um código.";
-    const queued = await this.store.enqueue({ deviceId: device.id, name: checked.spec.name, params: checked.params, risk: checked.spec.risk,
-      sessionId: turn.sessionId, ...(turn.turnId ? { turnId: turn.turnId } : {}) });
-    if ("refused" in queued) {
-      if (queued.refused === "paused") return "O Void Link está pausado. Diga \"retomar Link\" para voltar.";
-      if (queued.refused === "rate") return "Muitas ações no PC em pouco tempo. Espere um minuto.";
-      return "Nenhum PC pareado. Diga \"pareia o PC\" para gerar um código.";
+    const awaiting = checked.risk === "confirma";
+    const queued = await this.store.enqueue({ deviceId: device.id, name: spec.name, params: queuedParams, risk: checked.risk,
+      sessionId: turn.sessionId, ...(turn.turnId ? { turnId: turn.turnId } : {}), awaiting });
+    if ("refused" in queued) return this.refusal(queued.refused);
+    if (awaiting) {
+      return `Confirma ${spec.summary(queuedParams)} no ${device.name}? Diga "sim" em até ${desktopLimits.confirmMs / 1000} s.`;
     }
+    return this.dispatch(queued, device, spec);
+  }
+
+  private refusal(reason: "paused" | "rate" | "unknown_device"): string {
+    if (reason === "paused") return "O Void Link está pausado. Diga \"retomar Link\" para voltar.";
+    if (reason === "rate") return "Muitas ações no PC em pouco tempo. Espere um minuto.";
+    return "Nenhum PC pareado. Diga \"pareia o PC\" para gerar um código.";
+  }
+
+  private async dispatch(queued: QueuedAction, device: Device, spec: ActionSpec): Promise<string> {
     await this.push.wake(device.channel);
-    return this.outcome(await this.wait(queued), device);
+    const final = await this.wait(queued);
+    // The clipboard is read once by this turn and then wiped from the database.
+    const read = spec.privateResult ? await this.store.takeResult(queued.id, true) ?? final : final;
+    return this.outcome(read, device, spec);
   }
 
   private async wait(queued: QueuedAction): Promise<QueuedAction> {
@@ -94,18 +116,17 @@ export class DesktopService {
     return current;
   }
 
-  private outcome(action: QueuedAction, device: Device): string {
-    const target = describeTarget(action);
+  private outcome(action: QueuedAction, device: Device, spec: ActionSpec): string {
     switch (action.status) {
-      case "done": return action.name === "web.open" ? `Abri ${target} no ${device.name}.` : `Abri ${action.result?.detail || target} no ${device.name}.`;
-      case "failed": return `O ${device.name} não conseguiu: ${action.result?.detail ?? "erro desconhecido"}.`;
-      case "claimed": return `O ${device.name} recebeu o pedido e ainda está abrindo ${target}.`;
+      case "done": return action.result?.detail || `Feito: ${spec.summary(action.params)}.`;
+      case "failed": return `O ${device.name} não conseguiu ${spec.summary(action.params)}: ${action.result?.detail ?? "erro desconhecido"}.`;
+      case "claimed": return `O ${device.name} recebeu o pedido e ainda está trabalhando nele (${spec.summary(action.params)}).`;
       case "refused": return `O ${device.name} recusou o pedido.`;
       default: return `O ${device.name} não respondeu. O pedido vale por ${desktopLimits.queueMs / 1000} s; confira se o Void Link está aberto.`;
     }
   }
 
-  /** A plain command of the user, run before the model. Undefined: not a desktop command, or nothing paired to run it. */
+  /** A plain command of the user, run before the model. Undefined: not a desktop command, or nothing to run it on. */
   async command(turn: DesktopTurn): Promise<string | undefined> {
     const command = desktopCommand(turn.message);
     if (!command) return undefined;
@@ -115,25 +136,56 @@ export class DesktopService {
         "No PC, rode npm run link -- pair e digite o código.";
     }
     if (!await this.hasDevice()) return undefined;
-    if (command.kind === "pause") {
-      await this.store.setPaused(true);
-      return "Void Link pausado. Nenhuma ação vai para o PC até você dizer \"retomar Link\".";
+    switch (command.kind) {
+      case "answer": {
+        // "sim" means something only while this session has a question pending; otherwise it is conversation.
+        const pending = await this.store.pendingConfirmation(turn.sessionId);
+        if (!pending) return undefined;
+        const spec = actionSpec(pending.name);
+        const answered = await this.store.answer(pending.id, command.yes);
+        if (!answered || !spec) return "A confirmação venceu. Peça de novo.";
+        if (!command.yes) return `Certo, não vou ${spec.summary(answered.params)}.`;
+        const device = await this.store.device(answered.deviceId);
+        if (!device) return "Esse PC não está mais pareado.";
+        return this.dispatch(answered, device, spec);
+      }
+      case "pause":
+        await this.store.setPaused(true);
+        return "Void Link pausado. Nenhuma ação vai para o PC até você dizer \"retomar Link\".";
+      case "resume":
+        await this.store.setPaused(false);
+        return "Void Link retomado.";
+      case "alias": {
+        const saved = await this.store.setAlias(command.alias, command.target);
+        return saved === "full" ? `Já há ${desktopLimits.aliases} apelidos. Apague algum antes.`
+          : `Anotado: "${bareName(command.alias)}" agora abre ${command.target}.`;
+      }
+      case "unalias":
+        return await this.store.removeAlias(command.alias) ? `Apelido "${bareName(command.alias)}" apagado.` : `Não há o apelido "${bareName(command.alias)}".`;
+      case "aliases": {
+        const book = await this.store.aliasBook();
+        const list = Object.entries(book.apps).map(([alias, target]) => `${alias} → ${target}`);
+        const folders = book.folders.length ? ` Pastas cadastradas: ${book.folders.join(", ")}.` : "";
+        return (list.length ? `Apelidos: ${list.join("; ")}.` : "Nenhum apelido salvo ainda.") + folders;
+      }
+      default:
+        return this.request(command.name, command.params, turn, "command");
     }
-    if (command.kind === "resume") {
-      await this.store.setPaused(false);
-      return "Void Link retomado.";
-    }
-    return this.request(command.name, command.params, turn, "command");
   }
 
   /** The catalog as tools of the conversation model: one tool per action, with its validated parameters. */
-  tools(turn: DesktopTurn): LoopTool[] {
+  async tools(turn: DesktopTurn): Promise<LoopTool[]> {
+    const book = await this.store.aliasBook();
+    const own = Object.entries(book.apps).slice(0, 20).map(([alias, target]) => `"${alias}" = ${target}`).join(", ");
     return catalog.map((spec): LoopTool => ({
       label: "Void Link",
       status: "Falando com o PC…",
       spec: {
         name: "pc_" + spec.name.replace(/[^a-zA-Z0-9]/g, "_"),
-        description: `No PC do usuário (Void Link): ${spec.description} Use só quando o usuário pedir isso com as palavras dele neste turno.`,
+        description: `No PC do usuário (Void Link): ${spec.description}` +
+          (appActions.has(spec.name) && own ? ` Apelidos do usuário: ${own}.` : "") +
+          (spec.name === "folder.open" && book.folders.length ? ` Pastas cadastradas: ${book.folders.join(", ")}.` : "") +
+          " Use só quando o usuário pedir isso com as palavras dele neste turno.",
         parameters: spec.parameters,
       },
       run: async (args) => {

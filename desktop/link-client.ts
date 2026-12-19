@@ -48,12 +48,15 @@ const defaultSleep = (ms: number, signal: AbortSignal) => new Promise<void>((res
 });
 
 export class LinkClient {
-  mode: Mode = "push";
+  /** null until the first connection: the first mode is always printed. */
+  mode: Mode | null = null;
   paused = false;
   private readonly timings: LinkTimings;
   private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   private readonly now: () => number;
   private draining: Promise<void> | undefined;
+  /** The VOID answered 401 to a fetch made while listening: the device was revoked. */
+  private revoked = false;
   private again = false;
 
   constructor(private readonly server: string, private readonly token: string, private readonly deps: LinkDeps) {
@@ -72,7 +75,7 @@ export class LinkClient {
     const response = await this.deps.fetch(new URL(`/api/desktop/link/${operation}`, this.server), {
       method: "POST",
       headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ mode: this.mode, paused: this.paused, ...extra }),
+      body: JSON.stringify({ ...(this.mode ? { mode: this.mode } : {}), paused: this.paused, ...extra }),
       signal: AbortSignal.timeout(20_000),
     });
     const data = await response.json().catch(() => ({})) as Record<string, unknown>;
@@ -120,15 +123,13 @@ export class LinkClient {
       if (error instanceof LinkError && error.status === 401) throw error;
       return error instanceof LinkError && error.status === 503 ? "push sem configuração no servidor" : "token do push indisponível";
     }
-    this.setMode("push");
     while (!signal.aborted) {
       if (minted.expiresAt - this.now() < this.timings.renewBeforeMs) {
         try { minted = await this.call("token") as typeof minted; }
         catch (error) { if (error instanceof LinkError && error.status === 401) throw error; return "falha ao renovar o token"; }
       }
-      // Catch up on whatever arrived while disconnected, then listen.
-      await this.drain().catch((error) => { if (error instanceof LinkError && error.status === 401) throw error; });
       const reason = await this.listen(minted, signal);
+      if (this.revoked) throw new LinkError(401, "Dispositivo revogado.");
       if (reason) return reason;
     }
     return "encerrado";
@@ -138,11 +139,19 @@ export class LinkClient {
   private async listen(minted: { token: string; channel: string }, outer: AbortSignal): Promise<string | undefined> {
     const url = `${ablyStream}?channels=${encodeURIComponent(minted.channel)}&v=1.2&accessToken=${encodeURIComponent(minted.token)}`;
     const scheduled = AbortSignal.timeout(this.timings.reconnectMs);
-    const signal = AbortSignal.any([outer, scheduled]);
+    const local = new AbortController();
+    const signal = AbortSignal.any([outer, scheduled, local.signal]);
+    const fetchQueue = (failure: string) => void this.drain().catch((error) => {
+      if (error instanceof LinkError && error.status === 401) { this.revoked = true; local.abort(); }
+      else this.deps.log(failure);
+    });
     let response: Response;
     try { response = await this.deps.fetch(url, { headers: { Accept: "text/event-stream" }, signal }); }
     catch { return scheduled.aborted || outer.aborted ? undefined : "sem conexão com o Ably"; }
     if (!response.ok || !response.body) return `Ably respondeu ${response.status}`;
+    // Connected (again): fetch the queue once, so a wake sent while the connection was being reopened is not lost.
+    this.setMode("push");
+    fetchQueue("Falha ao buscar a fila ao conectar; tento de novo no próximo sinal.");
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "", event = "message";
     try {
@@ -158,7 +167,7 @@ export class LinkClient {
           else if (line.startsWith("data:")) {
             if (event === "error") return "Ably recusou a conexão";
             // The channel only ever carries wake signals, with no content: any message means "fetch".
-            void this.drain().catch(() => { this.deps.log("Falha ao buscar ações; tento de novo no próximo sinal."); });
+            fetchQueue("Falha ao buscar ações; tento de novo no próximo sinal.");
           } else if (line === "") event = "message";
         }
       }

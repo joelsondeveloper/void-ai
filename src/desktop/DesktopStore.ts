@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import type { Database, Row, StorageSource } from "../storage/database.js";
 import { openStore } from "../storage/sqlite.js";
+import { type AliasBook, bareName, fold } from "./aliases.js";
 import type { Risk } from "./catalog.js";
 
 /**
@@ -18,11 +19,17 @@ export const desktopLimits = {
   actionsPerMinute: 20,
   /** Requests one Link may make per minute (3 s polling is 20). */
   requestsPerMinute: 120,
+  /** A "confirma" action waits this long for the user's "sim". */
+  confirmMs: 60_000,
+  /** Aliases one user may keep. */
+  aliases: 100,
+  /** Longest result kept (lists, status); the log keeps less. */
+  resultChars: 2_000,
   /** Log and finished actions are kept this long. */
   keepMs: 90 * 24 * 3_600_000,
 } as const;
 
-export type ActionStatus = "queued" | "claimed" | "done" | "failed" | "expired" | "refused";
+export type ActionStatus = "awaiting" | "queued" | "claimed" | "done" | "failed" | "expired" | "refused";
 export type LinkMode = "push" | "poll";
 
 export interface Device {
@@ -33,6 +40,7 @@ export interface Device {
 export interface QueuedAction {
   id: string; deviceId: string; name: string; params: Record<string, unknown>; risk: Risk; status: ActionStatus;
   createdAt: number; expiresAt: number; result: { ok: boolean; detail: string } | null;
+  sessionId: string | null; confirmUntil: number | null;
 }
 
 export interface LogEntry { at: number; deviceId: string | null; actionId: string | null; event: string; name: string | null; detail: string | null }
@@ -61,6 +69,7 @@ function action(row: Row): QueuedAction {
     params: parseJson<Record<string, unknown>>(row.params, {}), risk: row.risk === "confirma" ? "confirma" : "livre",
     status: String(row.status) as ActionStatus, createdAt: Number(row.created_at), expiresAt: Number(row.expires_at),
     result: parseJson<{ ok: boolean; detail: string } | null>(row.result, null),
+    sessionId: (row.session_id as string | null) ?? null, confirmUntil: row.confirm_until == null ? null : Number(row.confirm_until),
   };
 }
 
@@ -69,7 +78,7 @@ export class DesktopStore {
   private readonly closeDatabase: () => Promise<void>;
 
   constructor(source: StorageSource, private readonly now: () => number = Date.now) {
-    const { db, close } = openStore(source, (raw) => raw.exec(`
+    const { db, close } = openStore(source, (raw) => { raw.exec(`
       CREATE TABLE IF NOT EXISTS desktop_devices (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, platform TEXT NOT NULL, capabilities TEXT NOT NULL,
         token_hash TEXT NOT NULL UNIQUE, channel TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, last_seen_at INTEGER,
@@ -93,7 +102,12 @@ export class DesktopStore {
         at INTEGER NOT NULL, device_id TEXT, action_id TEXT, event TEXT NOT NULL, name TEXT, detail TEXT
       ) STRICT;
       CREATE INDEX IF NOT EXISTS desktop_log_at ON desktop_log (at);
-    `));
+      CREATE TABLE IF NOT EXISTS desktop_aliases (alias TEXT PRIMARY KEY, target TEXT NOT NULL, created_at INTEGER NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS desktop_folders (name TEXT PRIMARY KEY, device_id TEXT NOT NULL, created_at INTEGER NOT NULL) STRICT;
+    `);
+      const columns = raw.prepare("PRAGMA table_info(desktop_actions)").all().map((column) => String(column.name));
+      if (!columns.includes("confirm_until")) raw.exec("ALTER TABLE desktop_actions ADD COLUMN confirm_until INTEGER");
+    });
     this.db = db;
     this.closeDatabase = close;
   }
@@ -168,6 +182,10 @@ export class DesktopStore {
     return row ? device(row) : undefined;
   }
 
+  async setCapabilities(id: string, capabilities: string[]): Promise<void> {
+    await this.db.run("UPDATE desktop_devices SET capabilities = ? WHERE id = ?", [JSON.stringify(capabilities), id]);
+  }
+
   async devices(): Promise<Device[]> {
     return (await this.db.all("SELECT * FROM desktop_devices WHERE revoked_at IS NULL ORDER BY rowid")).map(device);
   }
@@ -209,7 +227,8 @@ export class DesktopStore {
   }
 
   /** Queues a validated action. Refused when the device is paused or past its per-minute limit. */
-  async enqueue(input: { deviceId: string; name: string; params: Record<string, unknown>; risk: Risk; sessionId?: string; turnId?: string }):
+  async enqueue(input: { deviceId: string; name: string; params: Record<string, unknown>; risk: Risk; sessionId?: string; turnId?: string;
+    /** Wait for the user's "sim" instead of going to the Link now. */ awaiting?: boolean }):
     Promise<QueuedAction | { refused: "paused" | "rate" | "unknown_device" }> {
     const now = this.now();
     const id = randomUUID();
@@ -220,16 +239,18 @@ export class DesktopStore {
       const recent = await tx.get("SELECT COUNT(*) AS n FROM desktop_actions WHERE device_id = ? AND created_at > ?",
         [input.deviceId, now - 60_000]);
       if (Number(recent?.n ?? 0) >= desktopLimits.actionsPerMinute) return "rate" as const;
-      await tx.run(`INSERT INTO desktop_actions (id, device_id, name, params, risk, status, session_id, turn_id, created_at, expires_at)
-        VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)`, [id, input.deviceId, input.name, JSON.stringify(input.params), input.risk,
-        input.sessionId ?? null, input.turnId ?? null, now, now + desktopLimits.queueMs]);
+      const confirmUntil = input.awaiting ? now + desktopLimits.confirmMs : null;
+      await tx.run(`INSERT INTO desktop_actions (id, device_id, name, params, risk, status, session_id, turn_id, created_at, expires_at, confirm_until)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [id, input.deviceId, input.name, JSON.stringify(input.params), input.risk,
+        input.awaiting ? "awaiting" : "queued", input.sessionId ?? null, input.turnId ?? null, now,
+        (confirmUntil ?? now) + desktopLimits.queueMs, confirmUntil]);
       return undefined;
     });
     if (refused) {
       await this.log("refused", { deviceId: input.deviceId, name: input.name, detail: refused });
       return { refused };
     }
-    await this.log("requested", { deviceId: input.deviceId, actionId: id, name: input.name });
+    await this.log(input.awaiting ? "awaiting_confirmation" : "requested", { deviceId: input.deviceId, actionId: id, name: input.name });
     return (await this.action(id))!;
   }
 
@@ -241,10 +262,13 @@ export class DesktopStore {
   /** Marks queued actions past their time as expired (they never run) and logs each. */
   async expire(): Promise<number> {
     const now = this.now();
-    const rows = await this.db.all("SELECT id, device_id, name FROM desktop_actions WHERE status = 'queued' AND expires_at <= ?", [now]);
+    const rows = await this.db.all(`SELECT id, device_id, name, status FROM desktop_actions
+      WHERE (status = 'queued' AND expires_at <= ?) OR (status = 'awaiting' AND confirm_until <= ?)`, [now, now]);
     for (const row of rows) {
-      const { changes } = await this.db.run("UPDATE desktop_actions SET status = 'expired', finished_at = ? WHERE id = ? AND status = 'queued'", [now, row.id as string]);
-      if (changes) await this.log("expired", { deviceId: String(row.device_id), actionId: String(row.id), name: String(row.name) });
+      const { changes } = await this.db.run("UPDATE desktop_actions SET status = 'expired', finished_at = ? WHERE id = ? AND status = ?",
+        [now, row.id as string, row.status as string]);
+      if (changes) await this.log(row.status === "awaiting" ? "confirmation_expired" : "expired",
+        { deviceId: String(row.device_id), actionId: String(row.id), name: String(row.name) });
     }
     return rows.length;
   }
@@ -264,14 +288,83 @@ export class DesktopStore {
   }
 
   /** The Link's report on a claimed action of its own. */
-  async finish(deviceId: string, actionId: string, ok: boolean, detail: string): Promise<boolean> {
-    const result = JSON.stringify({ ok, detail: detail.slice(0, 300) });
+  async finish(deviceId: string, actionId: string, ok: boolean, detail: string, privateResult = false): Promise<boolean> {
+    const result = JSON.stringify({ ok, detail: detail.slice(0, desktopLimits.resultChars) });
     const { changes } = await this.db.run(`UPDATE desktop_actions SET status = ?, finished_at = ?, result = ?
       WHERE id = ? AND device_id = ? AND status = 'claimed'`, [ok ? "done" : "failed", this.now(), result, actionId, deviceId]);
     if (changes) {
       const done = await this.action(actionId);
-      await this.log(ok ? "executed" : "failed", { deviceId, actionId, ...(done ? { name: done.name } : {}), detail });
+      // Private results (the clipboard) never reach the log.
+      await this.log(ok ? "executed" : "failed", { deviceId, actionId, ...(done ? { name: done.name } : {}),
+        detail: privateResult ? "(conteúdo omitido)" : detail });
+      if (ok && done?.name === "folder.add" && typeof done.params.name === "string") {
+        await this.db.run(`INSERT INTO desktop_folders (name, device_id, created_at) VALUES (?, ?, ?)
+          ON CONFLICT (name) DO UPDATE SET device_id = excluded.device_id`, [fold(done.params.name), deviceId, this.now()]);
+      }
     }
+    return changes > 0;
+  }
+
+  /** The result of an action, read once by the turn; a private one is wiped right after. */
+  async takeResult(actionId: string, privateResult: boolean): Promise<QueuedAction | undefined> {
+    const found = await this.action(actionId);
+    if (found && privateResult && found.result) {
+      await this.db.run("UPDATE desktop_actions SET result = ? WHERE id = ?", [JSON.stringify({ ok: found.result.ok, detail: "(lido)" }), actionId]);
+    }
+    return found;
+  }
+
+  /** The newest action of this session still waiting for "sim". */
+  async pendingConfirmation(sessionId: string): Promise<QueuedAction | undefined> {
+    await this.expire();
+    const row = await this.db.get(`SELECT * FROM desktop_actions WHERE session_id = ? AND status = 'awaiting' AND confirm_until > ?
+      ORDER BY rowid DESC LIMIT 1`, [sessionId, this.now()]);
+    return row ? action(row) : undefined;
+  }
+
+  /** "sim": the action goes to the queue, with its own 30 s from now. "não": refused. */
+  async answer(actionId: string, yes: boolean): Promise<QueuedAction | undefined> {
+    const now = this.now();
+    const { changes } = await this.db.run(`UPDATE desktop_actions SET status = ?, expires_at = ?, finished_at = ?
+      WHERE id = ? AND status = 'awaiting' AND confirm_until > ?`,
+      [yes ? "queued" : "refused", now + desktopLimits.queueMs, yes ? null : now, actionId, now]);
+    if (!changes) return undefined;
+    const answered = await this.action(actionId);
+    await this.log(yes ? "confirmed" : "declined", { actionId, ...(answered ? { deviceId: answered.deviceId, name: answered.name } : {}) });
+    return answered;
+  }
+
+  /** Ids the Link returned in this session's recent file lists: the only ids file.open may use. */
+  async listedFileIds(sessionId: string): Promise<Set<string>> {
+    const rows = await this.db.all(`SELECT result FROM desktop_actions WHERE session_id = ? AND status = 'done'
+      AND name IN ('file.find', 'downloads.recent') AND created_at > ?`, [sessionId, this.now() - 30 * 60_000]);
+    const ids = new Set<string>();
+    for (const row of rows) for (const match of String(row.result ?? "").matchAll(/\[([a-z0-9]{6})\]/g)) ids.add(match[1]!);
+    return ids;
+  }
+
+  /** The user's own words: aliases, registered folders and routine names. */
+  async aliasBook(): Promise<AliasBook> {
+    const apps = Object.fromEntries((await this.db.all("SELECT alias, target FROM desktop_aliases ORDER BY rowid"))
+      .map((row) => [String(row.alias), String(row.target)]));
+    const folders = (await this.db.all("SELECT name FROM desktop_folders ORDER BY rowid")).map((row) => String(row.name));
+    const routines = (await this.db.all("SELECT name FROM desktop_routines ORDER BY rowid")).map((row) => String(row.name));
+    return { apps, folders, routines };
+  }
+
+  async setAlias(alias: string, target: string): Promise<"saved" | "full"> {
+    const key = bareName(alias);
+    const count = await this.db.get("SELECT COUNT(*) AS n FROM desktop_aliases WHERE alias <> ?", [key]);
+    if (Number(count?.n ?? 0) >= desktopLimits.aliases) return "full";
+    await this.db.run(`INSERT INTO desktop_aliases (alias, target, created_at) VALUES (?, ?, ?)
+      ON CONFLICT (alias) DO UPDATE SET target = excluded.target`, [key, target, this.now()]);
+    await this.log("alias_saved", { detail: `${key} → ${target}` });
+    return "saved";
+  }
+
+  async removeAlias(alias: string): Promise<boolean> {
+    const { changes } = await this.db.run("DELETE FROM desktop_aliases WHERE alias = ?", [bareName(alias)]);
+    if (changes) await this.log("alias_removed", { detail: bareName(alias) });
     return changes > 0;
   }
 
