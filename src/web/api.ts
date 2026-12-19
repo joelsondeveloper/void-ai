@@ -9,6 +9,7 @@ import { withTurnDeadline } from "../governance/turnDeadline.js";
 import { failureCategories, isOutputLimit, type ExecutionFailure, type FailureCategory } from "../types/failure.js";
 import { efforts, isFailureDetail, type FailureDetail, type ActionName, type Effort, type Execution, type Extension, type Notice, type Snapshot } from "./contracts.js";
 import { clientAddress, createAuth, maxPasswordLength, type AuthSettings } from "./auth.js";
+import { capabilities as desktopCapabilities } from "../desktop/catalog.js";
 import { previewDocument } from "./component-preview.js";
 import { nodeHandler } from "./node-handler.js";
 import type { WebRuntime } from "./runtime.js";
@@ -691,6 +692,77 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     start(sessionId, job, (signal, sink) => main.resume(sessionId, id, context(sessionId, signal), extension, sink));
   }
 
+  /** /api/desktop/link/*: the Void Link, authenticated by its device token (src/desktop). */
+  async function desktopLink(request: Request, operation: string | undefined, extra: string | undefined): Promise<Response> {
+    const { store, push } = runtime.desktop;
+    if (request.method !== "POST" || extra !== undefined) missing();
+    if (operation === "pair") {
+      const address = "desktop-pair:" + clientAddress(request, hosted);
+      const wait = await runtime.auth.reserveAttempt(address);
+      if (wait) {
+        const seconds = Math.ceil(wait / 1000);
+        const response = json(429, { error: { code: "too_many_attempts", message: `Muitas tentativas. Tente de novo em ${seconds} s.` } });
+        response.headers.set("Retry-After", String(seconds));
+        return response;
+      }
+      const data = await body(request, 2048);
+      const { code, name, platform, capabilities: declared } = data;
+      if (typeof code !== "string" || typeof name !== "string" || typeof platform !== "string" || !Array.isArray(declared) ||
+          Object.keys(data).length !== 4 || !/^[\p{L}\p{N} ._-]{1,60}$/u.test(name) || platform !== "windows" ||
+          declared.some((item) => !desktopCapabilities.includes(item))) invalid();
+      const paired = await store.pair({ code: code.replace(/\s+/g, ""), name: name.trim(), platform, capabilities: [...new Set(declared as string[])] });
+      if ("error" in paired) throw new HttpError(401, "invalid_code", "Código inválido ou vencido. Peça um novo ao VOID.");
+      await runtime.auth.forgetAttempts(address);
+      return json(200, { deviceId: paired.device.id, name: paired.device.name, token: paired.token });
+    }
+    const token = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
+    const device = token ? await store.deviceByToken(token) : undefined;
+    if (!device) throw new HttpError(401, "invalid_device", "Dispositivo não pareado ou revogado.");
+    const data = await body(request, 4096);
+    const mode = data.mode === "push" || data.mode === "poll" ? data.mode : undefined;
+    const linkPaused = typeof data.paused === "boolean" ? data.paused : undefined;
+    if (!await store.touch(device.id, { mode, linkPaused })) {
+      const response = json(429, { error: { code: "rate_limited", message: "Muitas solicitações deste dispositivo." } });
+      response.headers.set("Retry-After", "60");
+      return response;
+    }
+    if (operation === "token") {
+      const minted = push.token(device.channel, device.id);
+      if (!minted) throw new HttpError(503, "push_not_configured", "Push sem configuração no servidor: use a consulta.");
+      return json(200, { ...minted, channel: device.channel });
+    }
+    if (operation === "next") {
+      // A paused Link takes nothing: the action stays queued and expires.
+      if (linkPaused) return json(200, { action: null });
+      const next = await store.claimNext(device.id);
+      if (!next) return json(200, { action: null });
+      return json(200, { action: { id: next.id, name: next.name, params: next.params, risk: next.risk,
+        expiresInMs: Math.max(0, next.expiresAt - Date.now()) } });
+    }
+    if (operation === "result") {
+      const { actionId, ok, detail } = data;
+      if (typeof actionId !== "string" || !uuid.test(actionId) || typeof ok !== "boolean" || typeof detail !== "string") invalid();
+      if (!await store.finish(device.id, actionId, ok, detail)) missing();
+      return json(200, { ok: true });
+    }
+    if (operation === "hello") return json(200, { deviceId: device.id, name: device.name, paused: device.paused, push: push.configured });
+    return missing();
+  }
+
+  /** /api/desktop/*: the owner of the VOID manages pairing and devices (session cookie). */
+  async function desktopOwner(request: Request, method: string, part: string | undefined, id: string | undefined, extra: string | undefined): Promise<Response> {
+    const { store } = runtime.desktop;
+    if (extra !== undefined) missing();
+    if (part === "pairing" && id === undefined && method === "POST") {
+      if (Object.keys(await body(request, 1024)).length) invalid();
+      return json(200, await store.createPairingCode());
+    }
+    if (part === "devices" && id === undefined && method === "GET") return json(200, { devices: await store.devices() });
+    if (part === "devices" && id && uuid.test(id) && method === "DELETE") return json(200, { ok: await store.revoke(id) || missing() });
+    if (part === "log" && id === undefined && method === "GET") return json(200, { log: await store.recentLog(100) });
+    return missing();
+  }
+
   async function route(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const host = request.headers.get("host") ?? url.host;
@@ -700,21 +772,24 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       throw new HttpError(403, "invalid_host", "Acesso permitido apenas pelo endereço local.");
     }
     if (method !== "GET" && method !== "POST" && method !== "DELETE") throw new HttpError(405, "method_not_allowed", "Método indisponível.");
-    if (method !== "GET" && request.headers.get("origin") !== (hosted ? "https://" : "http://") + host) {
+    const [, api, resource, sessionId, subresource, id, operation, ...extra] = url.pathname.split("/");
+    // The Void Link is a program, not a page: it sends no Origin and no cookie, and proves itself with its device token.
+    const link = api === "api" && resource === "desktop" && sessionId === "link";
+    if (method !== "GET" && !link && request.headers.get("origin") !== (hosted ? "https://" : "http://") + host) {
       throw new HttpError(403, "invalid_origin", "Origem da solicitação não autorizada.");
     }
-    const [, api, resource, sessionId, subresource, id, operation, ...extra] = url.pathname.split("/");
     // Everything needs the session, also what does not exist, except signing in, the health check and the
     // scheduler, which has its own secret.
     const open = (resource === "health" && sessionId === undefined) || (resource === "cron" && sessionId === "purge") ||
-      (resource === "auth" && sessionId === "login" && subresource === undefined);
+      (resource === "auth" && sessionId === "login" && subresource === undefined) || link;
     if (auth && !open) {
       if (!auth.configured) unprotected();
       if (!await auth.authenticated(request)) throw new HttpError(401, "unauthenticated", "Entre com a sua senha.");
     }
     if (api !== "api" || extra.length) missing();
     if (method === "DELETE" && resource !== "memory" && resource !== "research" &&
-        !(resource === "sessions" && sessionId && subresource === undefined)) {
+        !(resource === "sessions" && sessionId && subresource === undefined) &&
+        !(resource === "desktop" && sessionId === "devices" && subresource && id === undefined)) {
       throw new HttpError(405, "method_not_allowed", "Método indisponível.");
     }
     if (resource === "health" && sessionId === undefined && method === "GET") {
@@ -724,7 +799,11 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       return json(200, { ok: true, ...status });
     } else if (resource === "cron" && sessionId === "purge" && subresource === undefined && method === "GET") {
       if (!bearer(request, options.cronSecret)) throw new HttpError(401, "unauthorized", "Segredo do agendador ausente ou inválido.");
-      return json(200, { ok: true, research: await research.purgeExpired(), state: await state.sweep() + await runtime.auth.sweep() });
+      return json(200, { ok: true, research: await research.purgeExpired(),
+        state: await state.sweep() + await runtime.auth.sweep() + await runtime.desktop.store.sweep() });
+    } else if (resource === "desktop") {
+      if (link) return desktopLink(request, subresource, id);
+      return desktopOwner(request, method, sessionId, subresource, id);
     } else if (resource === "auth") {
       // /api/auth/session, /api/auth/login and /api/auth/logout.
       if (subresource !== undefined) missing();

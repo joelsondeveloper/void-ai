@@ -9,9 +9,9 @@ O VOID roda na Vercel e não alcança o PC. Um programa local, o **Void Link**, 
 - **Conexão de saída**: o Link é quem chama a API do VOID (HTTPS de saída). Nada de porta aberta no roteador e nada de página falando com `localhost`. Funciona também quando o pedido vem do celular ("void, abre o VS Code no PC").
 - **Transporte (decidido em 18/12/2026): sinal de push sem conteúdo pelo Ably + busca autenticada na API do VOID.** Conta abaixo; detalhes de operação em [deploy.md](../deploy.md#void-link-conta-de-uso).
   - O Link mantém uma conexão SSE com o Ably, no canal do dispositivo (nome aleatório, um por dispositivo). Quando nasce uma ação, o VOID publica no canal só um sinal `wake`, **sem conteúdo**. O Link então busca a ação em `POST /api/desktop/link/next` com o token do dispositivo.
-  - O Link **nunca guarda a chave do Ably**: pede à API, com o token do dispositivo, um token temporário (JWT assinado na Vercel, 1 h) com permissão **só de assinar o próprio canal**. A chave fica só na Vercel (Sensitive) e no `.env` local (`ABLY_API_KEY`).
+  - O Link **nunca guarda a chave do Ably**: pede à API, com o token do dispositivo, um token temporário (JWT assinado na Vercel, 1 h) com permissão **só de assinar o próprio canal**. A chave fica só na Vercel (Sensitive) e no `.env` local (`ABLY_API_KEY`). O Link renova o token a cada ~6 h (uma chamada à API).
   - **Fallback automático**: se o push cair ou o token falhar, o Link passa sozinho para consulta curta (a cada 3 s, com recuo até 30 s quando o PC fica ocioso; nenhuma consulta com o Windows bloqueado) e volta ao push quando ele responder. O modo atual (`push` / `consulta`) aparece no terminal do Link e em `GET /api/desktop/devices`.
-  - Uma busca de segurança a cada 10 min no modo push cobre um sinal perdido sem manter a Neon acordada.
+  - Sem busca periódica no modo push: cada consulta ao banco acorda a Neon por 5 min (uma a cada 10 min a deixaria acordada metade do tempo, ~90 CU-h), e uma ação cujo sinal se perdesse expira em 30 s de qualquer jeito. O Link reabre a conexão com o Ably periodicamente, sem custo na Vercel.
 
   **Por que não SSE nem long-poll direto na Vercel** (limites oficiais conferidos em 18/12/2026; mês de 30 dias):
   - A Vercel cobra a *Provisioned Memory* (2 GB fixos no Hobby) enquanto houver requisição em voo, inclusive esperando I/O. Incluído: 360 GB-h/mês. A Neon grátis tem 100 CU-h/mês e só desliga o banco após 5 min sem consultas.
@@ -19,7 +19,7 @@ O VOID roda na Vercel e não alcança o PC. Um programa local, o **Void Link**, 
 
   | 24 h por dia | Incluído | SSE (reconecta a cada ~290 s) | Long-poll (25 s) | Push + busca (escolhido) |
   |---|---|---|---|---|
-  | Invocações | 1.000.000 | ~8.900 (1%) | ~104.000 (10%) | ~1 por ação + ~4.300 buscas de segurança (<1%) |
+  | Invocações | 1.000.000 | ~8.900 (1%) | ~104.000 (10%) | ~1 por ação + ~120 renovações de token (<1%) |
   | Memória (GB-h) | 360 | **1.440 (400%)** | **1.440 (400%)** | ~0 |
   | CPU ativa | 4 h | ~1,4 h checando o banco a cada 1 s | baixa | ~0 |
   | Neon (CU-h) | 100 | **180 (180%)** | **180 (180%)** | só quando há uso |
