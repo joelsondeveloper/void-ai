@@ -16,7 +16,9 @@ import { DesktopService } from "../src/desktop/DesktopService.js";
 import { DesktopStore, desktopLimits } from "../src/desktop/DesktopStore.js";
 import { desktopCommand } from "../src/desktop/intents.js";
 import type { Push } from "../src/desktop/push.js";
+import type { Database } from "../src/storage/database.js";
 import { SqliteDatabase } from "../src/storage/sqlite.js";
+import { postgresSchema, withoutPostgres } from "./support/postgres.js";
 import { tempDirectory } from "./support/sqliteTemp.js";
 
 const grounded = (name: string, params: Record<string, unknown>, message: string, aliases: AliasBook = emptyAliases) =>
@@ -165,9 +167,19 @@ function fakePush(): Push {
   return { configured: true, token: () => { throw new Error("not used"); }, async wake() { return true; } };
 }
 
-async function serviceOn(t: TestContext) {
-  const db = new SqliteDatabase(join(tempDirectory("void-desktop-cat-"), "d.sqlite"));
-  t.after(() => db.close());
+const backends = ["sqlite", "postgres"] as const;
+const skipOn = (backend: typeof backends[number]) => backend === "postgres" && withoutPostgres;
+
+async function serviceOn(t: TestContext, backend: typeof backends[number]) {
+  // The Link stops before its database goes away (hooks run in registration order).
+  let running = true;
+  let link: Promise<void> = Promise.resolve();
+  t.after(async () => { running = false; await link; });
+  let db: Database;
+  if (backend === "sqlite") {
+    db = new SqliteDatabase(join(tempDirectory("void-desktop-cat-"), "d.sqlite"));
+    t.after(() => db.close());
+  } else db = (await postgresSchema(t)).connect();
   let now = 1_800_000_000_000;
   const store = new DesktopStore(db, () => now);
   const service = new DesktopService(store, fakePush(), { waitMs: 60, pollMs: 5, sleep: async (ms) => { await new Promise((r) => { setTimeout(r, ms); }); } });
@@ -177,9 +189,7 @@ async function serviceOn(t: TestContext) {
   const deviceId = paired.device.id;
   /** A Link in the same process: claims what is queued and runs it simulated. */
   const executor = new SimulatedExecutor();
-  let running = true;
-  t.after(() => { running = false; });
-  void (async () => {
+  link = (async () => {
     while (running) {
       const next = await store.claimNext(deviceId);
       if (next) {
@@ -192,8 +202,8 @@ async function serviceOn(t: TestContext) {
   return { store, service, executor, advance: (ms: number) => { now += ms; } };
 }
 
-test("a confirma action waits for the user's own \"sim\" in the same session, and expires in 60 s", async (t) => {
-  const { store, service, executor, advance } = await serviceOn(t);
+for (const backend of backends) test(`[${backend}] a confirma action waits for the user's own "sim" in the same session, and expires in 60 s`, { skip: skipOn(backend) }, async (t) => {
+  const { store, service, executor, advance } = await serviceOn(t, backend);
   const turn = (message: string, sessionId = "s1") => ({ sessionId, message });
   const ask = await service.command(turn("desliga o pc"));
   assert.match(ask!, /Confirma desligar o PC em 30 s no PC\? Diga "sim"/);
@@ -216,8 +226,8 @@ test("a confirma action waits for the user's own \"sim\" in the same session, an
   assert.deepEqual(executor.ran.map(({ name }) => name), ["system.shutdown"]);
 });
 
-test("the user's aliases are saved by voice, resolved before the Link, and accepted by the origin rule", async (t) => {
-  const { service, executor, store } = await serviceOn(t);
+for (const backend of backends) test(`[${backend}] the user's aliases are saved by voice, resolved before the Link, and accepted by the origin rule`, { skip: skipOn(backend) }, async (t) => {
+  const { service, executor, store } = await serviceOn(t, backend);
   const turn = (message: string) => ({ sessionId: "s", message });
   assert.equal(await service.command(turn("salva o apelido editor para o Visual Studio Code")), "Anotado: \"editor\" agora abre visual studio code.");
   assert.match(await service.command(turn("abre o editor")) ?? "", /simulado/);
@@ -230,8 +240,8 @@ test("the user's aliases are saved by voice, resolved before the Link, and accep
   assert.deepEqual((await store.aliasBook()).apps, {});
 });
 
-test("file.open only takes an id the Link listed in this session; clipboard content never reaches the log", async (t) => {
-  const { service, store } = await serviceOn(t);
+for (const backend of backends) test(`[${backend}] file.open only takes an id the Link listed in this session; clipboard content never reaches the log`, { skip: skipOn(backend) }, async (t) => {
+  const { service, store } = await serviceOn(t, backend);
   const turn = { sessionId: "s", message: "abre o primeiro arquivo" };
   const open = (await service.tools(turn)).find(({ spec }) => spec.name === "pc_file_open")!;
   assert.match(String(await open.run({ id: "abc123" }, new AbortController().signal)), /com as suas palavras/);
@@ -262,6 +272,13 @@ test("a clipboard result that arrives after the turn gave up is never stored", a
   now += desktopLimits.privateMs + 1;
   await store.finish(paired.device.id, queued.id, true, "segredo", true);
   assert.ok(!JSON.stringify(await store.action(queued.id)).includes("segredo"));
+});
+
+for (const backend of backends) test(`[${backend}] an ordinary message with a paired PC gets the desktop tools (0.4.5 failed every turn here)`, { skip: skipOn(backend) }, async (t) => {
+  const { service } = await serviceOn(t, backend);
+  const oi = { sessionId: "s", message: "oi" };
+  assert.equal(await service.command(oi), undefined);
+  assert.equal((await service.tools(oi)).length, catalog.length);
 });
 
 // --- The Link ----------------------------------------------------------------------------------------------------
