@@ -93,13 +93,6 @@ export function desktopCommand(message: string): DesktopCommand | undefined {
   if (text.includes("?")) return undefined;
   const folder = addFolder.exec(text);
   if (folder) return action("folder.add", { path: folder[1]!.replace(/\//g, "\\"), name: folder[2]!.trim() });
-  if (text.split(" ").length > maxCommandWords) return undefined;
-  const level = volume.exec(text);
-  if (level) return Number(level[1]) <= 100 ? action("volume.set", { level: Number(level[1]) }) : undefined;
-  const found = search.exec(text);
-  if (found) return action("web.search", { where: siteOf(found[1]!), query: found[2]!.trim() });
-  const after = searchAfter.exec(text);
-  if (after) return action("web.search", { where: siteOf(after[2]!), query: after[1]!.trim() });
   const alias = addAlias.exec(text);
   if (alias) {
     const [name, target] = [alias[1]!, alias[2]!];
@@ -107,6 +100,13 @@ export function desktopCommand(message: string): DesktopCommand | undefined {
   }
   const forget = removeAlias.exec(text);
   if (forget) return { kind: "unalias", alias: forget[1]!.trim() };
+  if (text.split(" ").length > maxCommandWords) return undefined;
+  const level = volume.exec(text);
+  if (level) return Number(level[1]) <= 100 ? action("volume.set", { level: Number(level[1]) }) : undefined;
+  const found = search.exec(text);
+  if (found) return action("web.search", { where: siteOf(found[1]!), query: found[2]!.trim() });
+  const after = searchAfter.exec(text);
+  if (after) return action("web.search", { where: siteOf(after[2]!), query: after[1]!.trim() });
   const closing = close.exec(text);
   if (closing && closing[1]!.split(" ").length <= 4) return action("app.close", { name: closing[1]!.trim() });
   const match = open.exec(text);
