@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.5 — Void Link: o catálogo completo de ações no PC (2026-12-19)
+
+Etapa 2 do DesktopAgent ([docs/desktop-link.md](docs/desktop-link.md)): de duas ações para o catálogo v1 inteiro, menos Spotify, descrição de tela e avisos, que vêm nas próximas etapas. Sem mudanças na interface.
+
+- **Novas ações:** mostrar, listar e fechar apps; minimizar tudo e encaixar janela; buscar no Google, YouTube, Maps e Imagens; abrir e cadastrar pastas; achar e abrir arquivos; últimos downloads; teclas de mídia e volume; estado do PC; bloquear, suspender, reiniciar e desligar; área de transferência; ditado na janela em foco.
+- **Confirmação.** Fechar app, cadastrar pasta, suspender, reiniciar, desligar e digitar mais de 200 caracteres esperam o seu "sim" por 60 s, na mesma sessão. O modelo só pergunta; quem confirma é você, por voz ou texto. Suspender, reiniciar e desligar ainda têm 30 s de contagem, com "cancela o desligamento".
+- **Apelidos.** "Salva o apelido editor para o Visual Studio Code", "quais são os apelidos", "esquece o apelido editor". Descrições comuns já funcionam ("aquele editor de código", "o navegador", "o zap"), e um erro de uma letra é tolerado.
+- **Regra de origem por ação.** Cada ação diz quais palavras suas a justificam. Aceita apelidos e frases naturais (30 frases comuns testadas) e recusa pedidos vindos de textos (16 injeções testadas). `file.open` só aceita um arquivo que o Link listou na sessão, e nunca programas, scripts ou atalhos.
+- **Área de transferência protegida.** O conteúdo não vai para o registro nem para o terminal do Link, e sai da fila depois de lido. Depois que ele entra no turno, o modelo não executa outra ação. A resposta do VOID com o texto fica na conversa, como qualquer outra.
+- **Link:** busca a fila uma vez ao conectar ou reconectar no push, e mostra "Modo: push" ou "Modo: consulta" ao conectar e quando muda.
+- **Banco:** migração `006_desktop_aliases.sql` (apelidos, nomes de pastas, prazo da confirmação).
+
 ## 0.4.4 — Workspace no campo preto (2026-12-19)
 
 Fase 3 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md)): o Workspace deixa o "Singularity OS" navy/ciano e passa a usar o campo preto da tela limpa. Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#workspace-044).
