@@ -545,6 +545,7 @@ test("Workspace · the Pesquisas panel lists, opens, pins and deletes stored res
   // Apagar todas asks in the panel itself (no browser dialog); Cancelar keeps everything, Apagar de vez deletes.
   await panel.getByRole("button", { name: "Apagar todas" }).click();
   await panel.getByRole("status").getByText("Apagar todas as pesquisas guardadas?").waitFor();
+  if (captures) await page.screenshot({ path: join(captures, "void-research-confirm.png") });
   await panel.getByRole("button", { name: "Cancelar" }).click();
   await panel.getByText("1 de 200 pesquisas").waitFor();
   await panel.getByRole("button", { name: "Apagar todas" }).click();
