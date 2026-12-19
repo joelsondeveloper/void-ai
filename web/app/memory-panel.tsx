@@ -2,6 +2,8 @@
 
 import { api } from "./session";
 import { useEffect, useState } from "react";
+import { DeleteAll } from "./delete-all";
+import { HudButton } from "./hud";
 
 interface MemoryItem {
   id: string;
@@ -47,10 +49,9 @@ export function MemoryPanel() {
     <p className="muted">O que o VOID guarda sobre você, em texto puro, só neste computador. Vale em todas as sessões.</p>
     <div className="memory-tools">
       <span className="technical">{records ? `${records.length} de ${limit} registros` : "Carregando…"}</span>
-      <button type="button" className="button" disabled={busy} onClick={() => void load()}>Atualizar</button>
-      <button type="button" className="button" disabled={busy || !records?.length} onClick={() => {
-        if (window.confirm("Apagar toda a memória? Isso não pode ser desfeito.")) void remove("/api/memory", { confirm: "apagar-tudo" });
-      }}>Apagar tudo</button>
+      <HudButton variant="secondary" disabled={busy} onClick={() => void load()}>Atualizar</HudButton>
+      <DeleteAll label="Apagar tudo" question="Apagar toda a memória?" detail="O VOID esquece tudo o que guardou sobre você, em todas as sessões. Não dá para desfazer."
+        disabled={busy || !records?.length} onConfirm={() => void remove("/api/memory", { confirm: "apagar-tudo" })}/>
     </div>
     {error && <p role="alert">{error}</p>}
     {records && !records.length && <p className="muted">A memória está vazia.</p>}
@@ -59,8 +60,8 @@ export function MemoryPanel() {
         <span className="kicker">{kinds[record.kind]} · {origins[record.origin] ?? record.origin} · {new Date(record.updatedAt).toLocaleDateString("pt-BR")}</span>
         <p className="prewrap">{record.text}</p>
       </div>
-      <button type="button" className="button" disabled={busy} aria-label={"Apagar: " + record.text.slice(0, 60)}
-        onClick={() => void remove("/api/memory/" + record.id)}>Apagar</button>
+      <HudButton variant="secondary" disabled={busy} aria-label={"Apagar: " + record.text.slice(0, 60)}
+        onClick={() => void remove("/api/memory/" + record.id)}>Apagar</HudButton>
     </li>)}</ul>
   </div>;
 }

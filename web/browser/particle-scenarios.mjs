@@ -271,10 +271,11 @@ export function particleTests(test, open, assert, captures) {
     assert.equal(await core(page).getAttribute("data-dim"), "2d");
     await page.getByRole("button", { name: "Abrir workspace" }).click();
     await page.getByRole("button", { name: "Configurações", exact: true }).click();
+    await page.getByRole("tab", { name: "Aparência" }).click();
     await page.getByRole("radio", { name: "3D" }).check();
     await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.dim === "3d");
     assert.equal(await page.evaluate(() => localStorage.getItem("void:core-dim")), "3d");
-    const sound = page.getByRole("checkbox", { name: "Sons de acordar e dormir" });
+    const sound = page.getByRole("switch", { name: "Sons de acordar e dormir" });
     assert.equal(await sound.isChecked(), true);
     await sound.uncheck();
     assert.equal(await page.evaluate(() => localStorage.getItem("void:core-sound")), "off");

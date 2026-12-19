@@ -93,10 +93,10 @@ Antes a tela tinha dois visuais para três situações e os misturava: com o mic
 
 ### Motor de reconhecimento e celular (Fase 0, hotfix)
 
-- **Causa do microfone travado:** o serviço do navegador era opt-in. Sem o pacote local pt-BR (todo celular, e Chrome de computador sem o pacote), `engine` ficava `null` e o microfone nunca abria. Agora o **serviço do navegador é o padrão** quando o local não está disponível (`configureFallback` começa ligado; só `void:voice-browser-recognition=off` o desliga). Aviso discreto "O áudio é reconhecido pelo serviço do navegador" com botão **Desligar**; a mesma opção está em Configurações → Microfone.
+- **Causa do microfone travado:** o serviço do navegador era opt-in. Sem o pacote local pt-BR (todo celular, e Chrome de computador sem o pacote), `engine` ficava `null` e o microfone nunca abria. Agora o **serviço do navegador é o padrão** quando o local não está disponível (`configureFallback` começa ligado; só `void:voice-browser-recognition=off` o desliga). Aviso discreto "O áudio é reconhecido pelo serviço do navegador" com botão **Desligar**; a mesma opção está em Painel de controle → Voz.
 - **Toque inicial (no celular, substituído pelo modo turno abaixo):** `getUserMedia`, `AudioContext.resume()` e o primeiro `play()` acontecem dentro do toque. No celular o botão é **Tocar para falar**; depois de recarregar a página, um celular que já concedeu o microfone **não** abre sozinho (o áudio não destrava sem toque): pede o toque. `webkitAudioContext` serve iPhones antigos.
 - **Consulta do pacote** que nunca responde: depois de 4 s vira "indisponível" e o motor do navegador assume.
-- **Diagnóstico de voz** (Configurações → Microfone): contexto seguro, permissão do microfone, Permissions-Policy efetiva (microfone e `on-device-speech-recognition`), motor e estado do pacote, último erro (nome e código), navegador detectado e, se for um navegador embutido (WhatsApp, Instagram, Facebook, TikTok…), a instrução de abrir no Chrome/Safari (`src/web/voice-diagnostics.ts`).
+- **Diagnóstico de voz** (Painel de controle → Avançado → Diagnóstico da escuta): contexto seguro, permissão do microfone, Permissions-Policy efetiva (microfone e `on-device-speech-recognition`), motor e estado do pacote, último erro (nome e código), navegador detectado e, se for um navegador embutido (WhatsApp, Instagram, Facebook, TikTok…), a instrução de abrir no Chrome/Safari (`src/web/voice-diagnostics.ts`).
 - **Cabeçalhos:** `Permissions-Policy: microphone=(self), on-device-speech-recognition=(self), …`; a CSP não precisa mudar (o reconhecimento do navegador não passa pelo `connect-src`).
 - **Confirmado em aparelho real (Android 10, Chrome 158):** com `getUserMedia` aberto, o reconhecedor fica mudo e não dá erro. Daí o modo turno.
 
@@ -120,7 +120,7 @@ Vale quando o ponteiro principal é o dedo (`(pointer: coarse)`) **e** o motor �
 
 `web/app/voice-probe.ts` lê o que o navegador oferece, sem pedir permissão, abrir o microfone nem usar a rede. `src/web/voice-profile.ts` (puro) transforma isso em um **perfil** e em uma **escada**: reconhecimento local → nuvem → serviço do navegador → segurar para falar → teclado. Cada degrau pulado diz o motivo. Nuvem (Fase 9) e segurar para falar (Fase 8) aparecem como "ainda não disponível".
 
-- **Onde ver:** Configurações → Microfone, e no painel `?debug=voz` (entra no "Copiar tudo").
+- **Onde ver:** Painel de controle → Avançado, e no painel `?debug=voz` (entra no "Copiar tudo").
 - **Só diagnóstico:** o microfone ainda escolhe o motor sozinho; a escada passa a mandar na Fase 6. Se o motor local falhar durante o uso, "Motor em uso" mostra o motor real, e a escada segue mostrando a escolha inicial.
 - **Por capacidade, não por nome:** o user-agent só identifica navegadores embutidos (WhatsApp, Instagram…).
 - Os eventos do traço agora são tipados (`TraceType`, em `src/web/voice-trace.ts`).
@@ -203,7 +203,7 @@ Sem `?debug=voz` nada é guardado. Com ele, tudo fica na memória da página, so
 ### Diagnóstico
 
 - O indicador mostra o estado (aguardando wake, escutando, finalizando, "fale para interromper"), o motor e o texto parcial entre aspas.
-- Configurações → Microfone → bloco de diagnóstico: estado, motor em uso, se o barge-in está ligado, **última frase reconhecida**, último motivo de falha em português e o código técnico.
+- Painel de controle → Avançado → Diagnóstico da escuta: estado, motor em uso, se o barge-in está ligado, **última frase reconhecida**, último motivo de falha em português e o código técnico.
 - `VOID_DEBUG_VOICE=1`: o **console do navegador** (nível debug) mostra, para cada resultado final, o texto bruto, as alternativas e "wake aceito"/"wake recusado", além de interrupções e parciais usados no lugar do final. Nada é gravado, nada é enviado, nada vai para o log do servidor. Sem a variável, nenhum texto reconhecido aparece no console.
 
 ## Fala
@@ -284,7 +284,7 @@ Um pedido de voz novo substitui o que ainda está em andamento (a ElevenLabs ace
 
 ### Painel de voz
 
-Configurações → Voz de saída: ativar voz, provedor (ElevenLabs ou voz do sistema), voz do sistema, volume, velocidade (com o valor) e **Ouvir exemplo**, que fala uma frase fixa com a voz e a velocidade escolhidas (na ElevenLabs, `POST /api/voice/sample`, que o cache torna gratuito a partir da segunda vez).
+Painel de controle → Voz (Saída): ativar voz, provedor (ElevenLabs ou voz do sistema), voz do sistema, volume, velocidade (com o valor) e **Ouvir exemplo**, que fala uma frase fixa com a voz e a velocidade escolhidas (na ElevenLabs, `POST /api/voice/sample`, que o cache torna gratuito a partir da segunda vez).
 
 ## Variáveis
 

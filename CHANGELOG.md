@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.2 — Painel de controle (2026-12-19)
+
+Fase 2 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md)): Configurações, Uso, Memória e Pesquisas viram um só **Painel de controle**, com sete abas e em linguagem simples. Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#painel-de-controle-042).
+
+- **Sete abas:** Voz, Aparência, Respostas, Uso, Memória, Pesquisas e Avançado. "Abre a memória", "abre o painel de uso" e os outros comandos abrem a aba certa, como antes.
+- **Linguagem simples.** "Esforço" virou "Profundidade das respostas", com uma linha explicando cada opção; "Pausa entre falas" virou "Silêncio que encerra a frase"; "Inatividade", "Dormir depois de"; "toque no anel", "toque no núcleo". Nenhum nome de variável de ambiente fora de Avançado, e um teste lê o texto de cada aba para garantir isso.
+- **Avançado recolhido:** diagnóstico da escuta e do navegador, perfil do aparelho e os nomes das variáveis, tudo fechado por padrão. O diagnóstico não repete mais cada rótulo duas vezes.
+- **Sobre o Foco e a tela limpa o painel é uma folha lateral** de altura inteira, e o núcleo vai para o meio do lado livre, aceso e inteiro. Encostado à esquerda, o núcleo vai para a direita. No celular o painel cobre a tela.
+- **Janelas acessíveis.** Todas as janelas passam a ser a `HudWindow` do kit: modais, com o foco preso dentro, Esc fechando e devolvendo o foco a quem abriu, e movimento sem arrastar (botões de encaixe e setas). Saem o minimizar e o redimensionar pela borda, junto com a `FloatingWindow` antiga.
+- **Volume com leitura** (em %), como a velocidade e o silêncio. O seletor Foco/Workspace virou um controle segmentado de verdade.
+- **Efeitos** (Completo / Reduzido / Parado) em Aparência: Reduzido tira brilhos e cascatas; Parado para a interface. O núcleo continua vivo.
+- **Apagar tudo** (Memória e Pesquisas) confirma no próprio painel, com "Apagar de vez" e "Cancelar", em vez da caixa do navegador.
+- **Uso, Memória e Pesquisas em preto e branco.** O estado da cota é palavra e peso: normal em cinza, perto do limite em branco, esgotado invertido.
+- **Correção:** a órbita do núcleo no Workspace ficava por cima das janelas abertas; agora fica embaixo.
+
 ## 0.4.1 — Kit HUD (2026-12-17)
 
 Fase 1 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md)): as peças com que as próximas fases vão montar as telas. Nada muda ainda nas telas que você usa.

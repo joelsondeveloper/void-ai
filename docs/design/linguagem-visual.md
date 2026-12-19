@@ -118,6 +118,26 @@ As 20 primitivas vivem em [`web/app/hud/`](../../web/app/hud/) e só usam tokens
 - **Galeria** em `/dev/hud`: só em `next dev`, ou num build de produção com `VOID_HUD_GALLERY=1`, nunca no deploy de produção da Vercel, e sempre atrás do login. A chave "Silhuetas" desenha os pontos onde as partículas pousariam.
 - **Testes** (`web/browser/hud-scenarios.mjs`): axe sem violação séria ou crítica (computador, 390 px e janela aberta), alvos ≥ 44 px, nenhum texto < 12 px, sem rolagem lateral em 390 px, teclado de ponta a ponta, silhueta de todas as 20 dentro da própria caixa e reproduzível com semente, só cinzas nos pixels (galeria, janela e sobreposição de silhuetas) e nada se movendo com movimento reduzido ou Efeitos "Parado".
 
+## Painel de controle (0.4.2)
+
+Uma só `HudWindow`, "Painel de controle", no lugar das janelas soltas de Configurações, Uso, Memória e Pesquisas. Cada ID do `panelRegistry` abre uma aba, então "abre a memória" e os outros comandos de voz seguem funcionando.
+
+| Aba | O que tem |
+|---|---|
+| Voz | Entrada: mãos livres, como o VOID te escuta, serviço do navegador como reserva, silêncio que encerra a frase, dormir depois de. Saída: ativar voz, provedor, voz do sistema, volume (com o valor em %), velocidade, ouvir exemplo |
+| Aparência | Tela limpa, tela cheia, visual do núcleo (2D/3D), Efeitos (Completo / Reduzido / Parado), sons de acordar e dormir |
+| Respostas | Profundidade das respostas, com uma linha que explica a opção escolhida |
+| Uso | Cotas e consumo; o estado da cota é palavra e peso (normal cinza, perto do limite branco, esgotado invertido), nunca matiz |
+| Memória | Lista, apagar um registro, apagar tudo |
+| Pesquisas | Lista, detalhe com fontes, fixar, apagar, apagar todas |
+| Avançado | Diagnóstico da escuta e do navegador, perfil do aparelho, nomes das variáveis de ambiente, atalho para `?debug=voz`, tudo em `HudDisclosure` fechado |
+
+- **Linguagem.** Fora de Avançado só aparece o que alguém diria em voz alta. Nenhum nome de variável de ambiente (`VOID_…`, `ELEVENLABS_…`): o teste de navegador lê o texto de cada aba. Mensagens do servidor mostradas em Voz apontam para Avançado em vez de citar a variável.
+- **Apagar tudo** (Memória e Pesquisas) abre uma confirmação no próprio painel (`HudAlert` de decisão; "Apagar de vez" é o único botão invertido; "Cancelar" mantém tudo). Nada de `window.confirm`.
+- **Sobre o Foco e a tela limpa** a janela é uma folha lateral de altura inteira (`sheet`), sem borda em cima e embaixo. Ela publica `--hud-sheet-shift` em `<html>`, e o núcleo se desloca metade da largura da folha para o lado livre, continuando aceso e inteiro. Encostada à esquerda, o núcleo vai para a direita. Sem `backdrop-filter`. No celular a folha cobre a tela e o núcleo não se move.
+- **Mover sem arrastar.** Botões de encaixe (esquerda, direita, ampliar) e, nas janelas que não são folha, setas com a alça "Mover janela" focada (16 px; Shift, 64 px). Arrastar a alça continua funcionando. Não há mais minimizar nem redimensionar pela borda.
+- **Órbita do Workspace** (o núcleo encaixado no canto) fica em `--v-z-orb`, abaixo das janelas.
+
 ## Cláusulas pétreas
 
 1. **O núcleo nunca é coberto por fundo opaco.** O teste de pixels acesos (`particle-scenarios.mjs`) reprova qualquer camada que apague o núcleo (a regressão da 0.3.3). Fundo só onde há painel; nada de `backdrop-filter` sobre o canvas.

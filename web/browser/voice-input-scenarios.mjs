@@ -62,6 +62,17 @@ export function mockInput() {
 }
 
 // Replace browser audio APIs only. Messages and snapshots use the real MOCK server.
+/** Opens the Control Panel's Avançado tab with the listening diagnostics unfolded, and returns the panel. */
+export async function openDiagnostics(page) {
+  const panel = page.getByRole("dialog", { name: "Painel de controle" });
+  await panel.getByRole("tab", { name: "Avançado" }).click();
+  await panel.locator("summary", { hasText: "Diagnóstico da escuta" }).click();
+  return panel;
+}
+
+/** The value (dd) of one term (dt) in a list of facts. */
+export const fact = (list, term) => list.locator("div").filter({ has: list.page().getByText(term, { exact: true }) }).locator("dd");
+
 export function voiceInputTests(test, open, assert, command) {
   test("microphone · manual and local wake, VAD, playback guard, idle expiry and privacy", { timeout: 30_000 }, async (t) => {
     const sent = [];
@@ -151,8 +162,8 @@ export function voiceInputTests(test, open, assert, command) {
     await mic.getByText(/Clique para retomar a escuta/).waitFor();
     assert.equal(await page.evaluate(() => window.inputMock.requests), requestsBeforeResume);
     await mic.getByRole("button", { name: "Detalhes de áudio" }).click();
-    await page.getByRole("dialog", { name: "Configurações" }).getByText(/Clique para retomar a escuta/).waitFor();
-    await page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true }).click();
+    await page.getByRole("dialog", { name: "Painel de controle" }).getByText(/Clique para retomar a escuta/).waitFor();
+    await page.getByRole("dialog", { name: "Painel de controle" }).getByRole("button", { name: "Fechar (Esc)" }).click();
     await mic.getByRole("button", { name: "Retomar escuta" }).click();
     await mic.getByText("Escutando · fale agora").waitFor();
     await page.evaluate(() => {
@@ -277,7 +288,7 @@ export function voiceInputTests(test, open, assert, command) {
       };
     }));
     const manual = page.getByRole("button", { name: "Clique para falar" });
-    const settings = page.getByRole("dialog", { name: "Configurações" });
+    const settings = page.getByRole("dialog", { name: "Painel de controle" });
     assert.equal(await manual.isDisabled(), true);
     await page.getByRole("button", { name: "Configurar microfone" }).click();
     const install = settings.getByRole("button", { name: "Instalar reconhecimento pt-BR" });
@@ -289,11 +300,11 @@ export function voiceInputTests(test, open, assert, command) {
     await page.evaluate(() => { window.pack = "available"; });
     await verify.click();
     await verify.waitFor({ state: "hidden" });
-    await page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true }).click();
+    await page.getByRole("dialog", { name: "Painel de controle" }).getByRole("button", { name: "Fechar (Esc)" }).click();
     await page.getByRole("button", { name: "Permitir microfone" }).click();
     await page.getByRole("button", { name: "Detalhes de áudio" }).click();
     await settings.getByText(/acesso ao microfone foi recusado/).waitFor();
-    await page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true }).click();
+    await page.getByRole("dialog", { name: "Painel de controle" }).getByRole("button", { name: "Fechar (Esc)" }).click();
     assert.equal(await page.evaluate(() => window.micRequests), 1);
     assert.equal(await page.getByRole("textbox", { name: "Mensagem para o VOID" }).isEnabled(), true);
   });
@@ -302,8 +313,8 @@ export function voiceInputTests(test, open, assert, command) {
     const page = await open(t, { width: 320, height: 740 }, (page) => page.addInitScript(mockInput));
     const setup = page.getByRole("button", { name: "Permitir microfone" });
     const resume = page.getByRole("button", { name: "Retomar escuta" });
-    const focus = page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true });
-    const settings = page.getByRole("dialog", { name: "Configurações" });
+    const focus = page.getByRole("dialog", { name: "Painel de controle" }).getByRole("button", { name: "Fechar (Esc)" });
+    const settings = page.getByRole("dialog", { name: "Painel de controle" });
     const openSettings = () => command(page, "abra configurações");
     const voice = page.locator(".voice-indicator");
     // Opened by itself (granted earlier): dormindo. Opened by a click: acordado.
@@ -318,12 +329,12 @@ export function voiceInputTests(test, open, assert, command) {
     assert.equal(await page.getByRole("slider").count(), 0);
     await openSettings();
     await settings.waitFor();
-    const preference = settings.getByRole("checkbox", { name: "Modo mãos livres" });
+    const preference = settings.getByRole("switch", { name: "Mãos livres" });
     assert.equal(await preference.isChecked(), true);
-    assert.equal(await settings.getByRole("checkbox", { name: "Ativar voz" }).isChecked(), true);
+    assert.equal(await settings.getByRole("switch", { name: "Ativar voz" }).isChecked(), true);
     assert.equal(await settings.evaluate((element) => element.scrollWidth <= element.clientWidth), true);
-    await settings.getByRole("slider", { name: /Pausa entre falas/ }).press("ArrowRight");
-    await settings.getByRole("slider", { name: /Inatividade/ }).press("ArrowRight");
+    await settings.getByRole("slider", { name: /Silêncio que encerra a frase/ }).press("ArrowRight");
+    await settings.getByRole("slider", { name: /Dormir depois de/ }).press("ArrowRight");
     await focus.click();
 
     await page.evaluate(() => { window.inputMock.captureError = "NotAllowedError"; });
@@ -379,8 +390,8 @@ export function voiceInputTests(test, open, assert, command) {
     assert.equal(await preference.isChecked(), false);
     assert.equal(await requests(), 0);
     // The pause is now a ceiling for the adaptive pause, and its default went from 1 s to 2 s: one step right is 2.5 s.
-    assert.equal(await settings.getByRole("slider", { name: /Pausa entre falas/ }).inputValue(), "2.5");
-    assert.equal(await settings.getByRole("slider", { name: /Inatividade/ }).inputValue(), "6");
+    assert.equal(await settings.getByRole("slider", { name: /Silêncio que encerra a frase/ }).inputValue(), "2.5");
+    assert.equal(await settings.getByRole("slider", { name: /Dormir depois de/ }).inputValue(), "6");
   });
 
   test("microphone · stale grants and errors, recognition abort and failure diagnostics", { timeout: 30_000 }, async (t) => {
@@ -392,7 +403,7 @@ export function voiceInputTests(test, open, assert, command) {
     // A click on the microphone wakes VOID: acordado.
     const wake = page.getByText("Escutando · fale agora");
     const settings = page.getByRole("button", { name: "Configurações", exact: true });
-    const focus = page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true });
+    const focus = page.getByRole("dialog", { name: "Painel de controle" }).getByRole("button", { name: "Fechar (Esc)" });
     await page.evaluate(() => { window.inputMock.deferred = true; });
     await setup.click();
     await settings.click();
@@ -417,7 +428,7 @@ export function voiceInputTests(test, open, assert, command) {
     await page.getByText(/bloqueou o reconhecimento de fala local após abrir o microfone/).waitFor();
     assert.equal(await page.evaluate(() => window.inputMock.live), 0);
     await page.getByRole("button", { name: "Detalhes de áudio" }).click();
-    await page.getByText(/permitido.*reconhecimento local · not-allowed/).waitFor();
+    await (await openDiagnostics(page)).getByText(/permitido.*reconhecimento local · not-allowed/).waitFor();
     await focus.click();
     const resume = page.getByRole("button", { name: "Retomar escuta" });
     await page.evaluate(() => { window.inputMock.audioError = true; });
@@ -453,11 +464,11 @@ export function voiceInputTests(test, open, assert, command) {
     }), [1, 0, 0, "granted"]);
     await page.getByRole("button", { name: "Configurar microfone" }).click();
     await page.getByText(/política desta página bloqueia o reconhecimento local/).waitFor();
-    const fallback = page.getByRole("checkbox", { name: /Usar o serviço do navegador/ });
+    const fallback = page.getByRole("switch", { name: /Usar o serviço do navegador/ });
     assert.equal(await fallback.isChecked(), false);
     assert.equal(await page.evaluate(() => window.inputMock.requests), 1);
     await fallback.check();
-    await page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true }).click();
+    await page.getByRole("dialog", { name: "Painel de controle" }).getByRole("button", { name: "Fechar (Esc)" }).click();
     await page.getByText(/Serviço do navegador · diga/).waitFor();
     // A dropped connection is retried three times, the microphone open; the fourth in a row gives up with the reason.
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -480,8 +491,8 @@ export function voiceInputTests(test, open, assert, command) {
     await page.getByText(/bloqueou o reconhecimento de fala local/).waitFor();
     assert.equal(await page.evaluate(() => window.inputMock.starts), 1);
     await page.getByRole("button", { name: "Detalhes de áudio" }).click();
-    await page.getByRole("checkbox", { name: /Usar o serviço do navegador/ }).check();
-    await page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true }).click();
+    await page.getByRole("switch", { name: /Usar o serviço do navegador/ }).check();
+    await page.getByRole("dialog", { name: "Painel de controle" }).getByRole("button", { name: "Fechar (Esc)" }).click();
     await page.getByRole("button", { name: "Retomar escuta" }).click();
     await page.getByText(/Escutando · fale agora · Serviço do navegador/).waitFor();
     assert.equal(await page.evaluate(() => window.inputMock.starts), 3);
@@ -498,16 +509,17 @@ export function voiceInputTests(test, open, assert, command) {
     await page.getByText(/O áudio é reconhecido pelo serviço do navegador/).waitFor();
     // The diagnostics screen says what the browser is, what the page allows and which engine runs.
     await page.getByRole("button", { name: "Configurações", exact: true }).click();
-    const diagnostics = page.getByLabel("Diagnóstico de voz do navegador");
-    await diagnostics.getByText(/Contexto seguro.*sim/).waitFor();
-    await diagnostics.getByText(/Motor · serviço do navegador; pacote pt-BR indisponível/).waitFor();
-    await diagnostics.getByText(/Navegador · /).waitFor();
-    await diagnostics.getByText(/Política da página · microfone/).waitFor();
+    const diagnostics = (await openDiagnostics(page)).getByLabel("Diagnóstico de voz do navegador");
+    await fact(diagnostics, "Contexto seguro (HTTPS ou localhost)").getByText("sim", { exact: true }).waitFor();
+    await fact(diagnostics, "Motor").getByText("serviço do navegador; pacote pt-BR indisponível").waitFor();
+    await fact(diagnostics, "Navegador").waitFor();
+    await fact(diagnostics, "Política da página").getByText(/^microfone /).waitFor();
     const ladder = page.getByRole("list", { name: "Formas de reconhecer a fala, em ordem" });
     await ladder.getByText(/reconhecimento local · pulado: não há pacote pt-BR/).waitFor();
     await ladder.getByText("serviço do navegador · escolhido").waitFor();
-    assert.equal(await page.getByRole("checkbox", { name: /Usar o serviço do navegador/ }).isChecked(), true);
-    await page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true }).click();
+    await page.getByRole("tab", { name: "Voz" }).click();
+    assert.equal(await page.getByRole("switch", { name: /Usar o serviço do navegador/ }).isChecked(), true);
+    await page.getByRole("dialog", { name: "Painel de controle" }).getByRole("button", { name: "Fechar (Esc)" }).click();
     // Opting out stops the browser engine and is remembered.
     // Settings paused the microphone for a moment: the awake window survives it.
     await page.getByText(/Escutando · fale agora · Serviço do navegador/).waitFor({ timeout: 4_000 }).catch(async () => {

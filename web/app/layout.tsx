@@ -2,6 +2,7 @@ import localFont from "next/font/local";
 import type { ReactNode } from "react";
 import "./tokens.css";
 import "./styles.css";
+import "./hud/hud.css";
 
 // The two fonts of the approved prototype, self-hosted (the pages' policy is font-src 'self'): the latin subset of
 // Fontsource 5.3.1, SIL Open Font License (web/app/fonts/OFL-*.txt). Read through --v-font-ui and --v-font-mono.

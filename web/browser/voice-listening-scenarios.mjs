@@ -1,4 +1,4 @@
-import { mockInput } from "./voice-input-scenarios.mjs";
+import { fact, mockInput, openDiagnostics } from "./voice-input-scenarios.mjs";
 
 // Listening behavior with simulated audio: the level the analyser reads, what the recognizer delivers and when.
 // Messages and replies use the real MOCK server; only browser audio APIs are replaced.
@@ -99,9 +99,9 @@ export function voiceListeningTests(test, open, assert) {
       "debug log shows the alternatives and the accepted wake");
     assert.ok(logs.some((line) => line.includes("avoid") && /wake recusado/.test(line)), "debug log shows the refused wake");
     await page.getByRole("button", { name: "Configurações", exact: true }).click();
-    const settings = page.getByRole("dialog", { name: "Configurações" });
-    await settings.getByText(/Última frase reconhecida · ei vóide, conta uma novidade/).waitFor();
-    await settings.getByText(/Motor em uso · reconhecimento local/).waitFor();
+    const listening = (await openDiagnostics(page)).getByLabel("Diagnóstico da escuta");
+    await fact(listening, "Última frase reconhecida").getByText("ei vóide, conta uma novidade").waitFor();
+    await fact(listening, "Motor em uso").getByText("reconhecimento no aparelho").waitFor();
   });
 
   test("listening · VOID_WAKE_MODE=start: a mention in the middle stays silent, the start still wakes", { timeout: 30_000 }, async (t) => {

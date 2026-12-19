@@ -7,7 +7,7 @@ Para quem tem microfone e alto-falante. Os testes automáticos simulam o áudio;
 1. `npm run build:web` e depois `npm run start:web:live` (ou `start:web` para MOCK). Abra `http://localhost:<porta>` no Chrome ou Edge.
 2. Para ver o que o reconhecedor ouve, pare o servidor, rode com `VOID_DEBUG_VOICE=1` e abra o console do navegador (F12 → Console, nível "Verbose"/"Debug").
 3. Para testar a ElevenLabs: `VOID_ELEVENLABS_TTS=1` e a chave e a voz no `.env`. **Cada fala gasta créditos**; o cache evita gastar de novo com a mesma frase.
-4. Configurações → Microfone: confirme "Modo mãos livres" ligado, "Motor de reconhecimento: Reconhecimento local pt-BR". Feche e permita o microfone no anel.
+4. Painel de controle → Voz: confirme "Mãos livres" ligado e "Como o VOID te escuta: No próprio aparelho (pt-BR)". Feche e permita o microfone no núcleo.
 
 ## 1. Variantes do wake
 
@@ -76,7 +76,7 @@ Peça respostas que contenham (ou escreva e use "Reproduzir resposta"): "Node v2
 
 ## 10. Painel de voz
 
-Configurações → Voz de saída: mude a velocidade e a voz, clique **Ouvir exemplo**. Esperado: a frase de exemplo com a voz e a velocidade escolhidas, com "VOID" lido como "Vóid". Com a ElevenLabs, o segundo clique não gasta créditos (cache).
+Painel de controle → Voz (Saída): mude a velocidade e a voz, clique **Ouvir exemplo**. Esperado: a frase de exemplo com a voz e a velocidade escolhidas, com "VOID" lido como "Vóid". Com a ElevenLabs, o segundo clique não gasta créditos (cache).
 
 ## 11. A voz fala toda resposta, ou diz por que não falou
 

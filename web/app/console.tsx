@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { efforts, failureText, type ActionName, type ApiError, type Effort, type Execution, type Extension,
   type SendMessage, type Session, type Snapshot, type SystemInfo } from "../../src/web/contracts";
-import { applyUiAction, initialLayout, isUiEvent, type PanelId, type UiAction } from "../../src/web/ui-contracts";
+import { applyUiAction, initialLayout, isUiEvent, panelRegistry, type PanelId, type UiAction } from "../../src/web/ui-contracts";
 import { DynamicDisplay } from "./runtime-panels";
-import { FloatingWindow } from "./window-manager";
+import { HudButton, HudDisclosure, HudSegmented, HudSelect, HudSlider, HudStack, HudSwitch, HudTabs, HudWindow } from "./hud";
 import { Icon, ringLabels, SingularityRing, type RingState } from "./singularity";
 import { Workspace } from "./workspace";
 import { ProviderPanel } from "./provider-panel";
@@ -30,6 +30,26 @@ function pageStorage() {
 }
 
 const coreDimKey = "void:core-dim";
+// Efeitos (Aparência): Completo is the default; Reduzido and Parado write data-effects on <html> (tokens.css).
+const effectsKey = "void:effects";
+type Effects = "full" | "reduced" | "still";
+const effectHints: Record<Effects, string> = {
+  full: "Brilhos, cascatas e animações da interface.",
+  reduced: "Sem brilho nem cascata; as transições ficam.",
+  still: "A interface não se move. O núcleo continua vivo, porque é ele que mostra o estado do VOID.",
+};
+/** A visible name over a segmented choice (the radiogroup already carries it as its accessible name), and an optional hint. */
+function Choice({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return <div className="choice">
+    <span className="choice-name" aria-hidden="true">{label}</span>
+    {children}
+    {hint && <p className="hud-text hud-muted">{hint}</p>}
+  </div>;
+}
+function applyEffects(value: Effects) {
+  if (value === "full") delete document.documentElement.dataset.effects;
+  else document.documentElement.dataset.effects = value;
+}
 const coreSoundKey = "void:core-sound";
 /** After a reply, the core stays awake (listening) this long, so the answer stays on screen in Focus. */
 const awakeAfterReplyMs = 20_000;
@@ -132,6 +152,21 @@ function ringState(snapshot: Snapshot | null): RingState {
   return turn?.response ? "completed" : "idle";
 }
 
+/** The Control Panel's tabs and the panel id each one belongs to (ui-contracts' panelRegistry stays the contract). */
+type ControlTab = "voz" | "aparencia" | "respostas" | "uso" | "memoria" | "pesquisas" | "avancado";
+type ControlPanelId = "settings" | "usage" | "memory" | "research";
+const panelTabs: Record<ControlPanelId, ControlTab> = { settings: "voz", usage: "uso", memory: "memoria", research: "pesquisas" };
+const tabPanels: Record<ControlTab, ControlPanelId> = { voz: "settings", aparencia: "settings", respostas: "settings", avancado: "settings",
+  uso: "usage", memoria: "memory", pesquisas: "research" };
+const effortLabels: Record<Effort, string> = { auto: "Automática", low: "Curta", medium: "Média", high: "Profunda", max: "Máxima" };
+const effortHints: Record<Effort, string> = {
+  auto: "O VOID decide pelo pedido: rápido no simples, mais cuidadoso no difícil.",
+  low: "Respostas rápidas e diretas.",
+  medium: "Um pouco mais de cuidado, ainda rápido.",
+  high: "Pensa mais antes de responder. Mais lento.",
+  max: "O máximo de cuidado. O mais lento.",
+};
+
 export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | undefined }) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionId, setSessionId] = useState("");
@@ -142,7 +177,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const [layout, setLayout] = useState(initialLayout);
   const { mode, panel } = layout;
   const [windowActivation, setWindowActivation] = useState(0);
-  const [minimized, setMinimized] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<ControlTab>("voz");
   const [commandOpen, setCommandOpen] = useState(false);
   // Tela limpa (docs/clean-screen.md): only the core in Focus, controls revealed for a moment by the top edge, Esc or a long press.
   const [cleanScreen, setCleanScreen] = useState(false);
@@ -151,7 +186,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const [cleanAlert, setCleanAlert] = useState("");
   const [cleanCaption, setCleanCaption] = useState("");
   const [fullscreen, setFullscreen] = useState(false);
-  const settingsOpen = panel === "settings" && !minimized;
+  const settingsOpen = panel === "settings";
   const [mobilePane, setMobilePane] = useState<"chat" | "details">("chat");
   const [showSessions, setShowSessions] = useState(false);
   const [selected, setSelected] = useState("");
@@ -176,6 +211,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const [barDraft, setBarDraft] = useState("");
   const [coreDim, setCoreDim] = useState<CoreDim>("2d");
   const [coreSound, setCoreSound] = useState(true);
+  const [effects, setEffects] = useState<Effects>("full");
   /** A reply that just arrived stays on the screen for a while (the caption only: the core follows the voice state). */
   const [replyUntil, setReplyUntil] = useState(0);
   const bar = useRef<HTMLInputElement>(null);
@@ -265,6 +301,10 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   useEffect(() => {
     setCoreDim(voicePreference(coreDimKey) === "3d" ? "3d" : "2d");
     setCoreSound(voicePreference(coreSoundKey) !== "off");
+    const saved = voicePreference(effectsKey);
+    const stored: Effects = saved === "reduced" || saved === "still" ? saved : "full";
+    setEffects(stored);
+    applyEffects(stored);
   }, []);
   // A reply that just arrived (or just finished speaking) keeps the core awake for a while.
   useEffect(() => {
@@ -619,7 +659,6 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     voice.current?.selectSession(id);
     setSessionId(id); setSnapshot(null); setSelected(""); setConnection("connecting");
     pendingUi.current = null;
-    setMinimized(false);
     setLayout((currentLayout) => ({ ...initialLayout, mode: currentLayout.mode }));
     setShowSessions(false); setMobilePane("chat"); setError(""); setDraft(""); follow.current = true;
   }
@@ -698,7 +737,6 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
 
   function applyLayout(action: UiAction) {
     setLayout((previous) => applyUiAction(previous, action));
-    if (action.type !== "close_panel") setMinimized(false);
     if (action.type === "open_panel" || action.type === "update_panel" || action.type === "open_component") {
       setCommandOpen(false);
       setWindowActivation((value) => value + 1);
@@ -710,7 +748,10 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     }
   }
 
-  const openPanel = (panel: PanelId) => applyLayout({ type: "open_panel", panel });
+  const openPanel = (panel: PanelId) => {
+    if (panel === "settings") setSettingsTab("voz");
+    applyLayout({ type: "open_panel", panel });
+  };
   useEffect(() => {
     if (panel !== "settings") return;
     let current = true;
@@ -723,6 +764,11 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     setPreferBrowserEngine(browser);
     voicePreference(recognitionEngineKey, browser ? "browser" : "local");
     input.current?.configureEngine(browser);
+  }
+
+  /** Closes a window from inside it (its close button, Esc): the window gives the focus back to whatever opened it. */
+  function dismissPanel(panel: PanelId) {
+    applyLayout({ type: "close_panel", panel });
   }
 
   function closePanel(panel: PanelId) {
@@ -743,152 +789,149 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const operations = <Workspace snapshot={current} execution={execution} select={setSelected}
     system={system} busy={busy || waiting} act={act}/>;
 
-  const settings = <div className="settings-pane">
-    <fieldset>
-      <legend>Microfone</legend>
-      <label><input type="checkbox" checked={handsFree} onChange={(event) => {
-    const enabled = event.target.checked;
-    setHandsFree(enabled);
-    voicePreference(handsFreeKey, enabled ? "on" : "off");
-    if (!enabled) input.current?.stop();
-      }}/> Modo mãos livres</label>
-      <p>Na primeira vez, toque no anel e permita o microfone. Depois, o VOID tenta retomar a escuta quando a aba está visível e o navegador já concedeu acesso. Diga “VOID” para começar, sozinho ou depois de um cumprimento (“ei, VOID”, “oi, VOID”).</p>
-      {touchTalk && <p>Neste aparelho, toque em “Tocar para falar” e fale: o toque já acorda o VOID, sem precisar dizer o nome. A conversa segue sem novo toque durante o tempo de inatividade. Enquanto o VOID fala ele não escuta; toque na tela para interromper.</p>}
-      <p>O reconhecimento dá preferência ao pacote pt-BR do dispositivo. A transcrição enviada segue a mesma rota das mensagens digitadas.</p>
-      <label><input type="checkbox" checked={browserRecognition} disabled={!inputState?.browserSupported || !!captureIssue}
-    onChange={(event) => {
-      const enabled = event.target.checked;
-      setBrowserRecognition(enabled);
-      voicePreference(browserRecognitionKey, enabled ? "on" : "off");
-      input.current?.configureFallback(enabled);
-    }}/> Usar o serviço do navegador quando o reconhecimento local não estiver disponível</label>
-      <p>Ligado por padrão, porque celulares e muitos computadores não têm o pacote local pt-BR. Nesse modo o navegador envia o áudio, inclusive durante a espera pela palavra “VOID”, ao serviço de reconhecimento dele (Google no Chrome, Apple no Safari). Desligue para só usar o reconhecimento local.</p>
-      <label>Motor de reconhecimento <select value={preferBrowserEngine ? "browser" : "local"} disabled={!inputState?.browserSupported || !!captureIssue}
-    onChange={(event) => chooseEngine(event.target.value === "browser")}>
-        <option value="local">Reconhecimento local pt-BR</option>
-        <option value="browser">Serviço do navegador (envia o áudio ao serviço dele)</option>
-      </select></label>
-      <label>Pausa entre falas (máxima) <input type="range" min="0.5" max="4" step="0.5" value={voicePause}
-    onChange={(event) => {
-      const value = event.target.valueAsNumber;
-      setVoicePause(value); voicePreference("void:voice-pause", String(value));
-      input.current?.configure({ pauseMs: value * 1_000, idleMs: voiceIdle * 60_000 });
-    }}/><span>{voicePause.toLocaleString("pt-BR")} s</span></label>
-      <label>Inatividade <input type="range" min="5" max="30" step="1" value={voiceIdle}
-    onChange={(event) => {
-      const value = event.target.valueAsNumber;
-      setVoiceIdle(value); voicePreference("void:voice-idle", String(value));
-      input.current?.configure({ pauseMs: voicePause * 1_000, idleMs: value * 60_000 });
-    }}/><span>{voiceIdle} min</span></label>
-      {captureIssue && <p role="status">{captureIssue}</p>}
-      {!localReady && <p role="status">{packLabel}</p>}
-      {!localReady && inputState?.status !== "checking" && !captureIssue &&
-    <button type="button" className="button" onClick={() => input.current?.install()}>
-      {inputState?.status === "downloadable" ? "Instalar reconhecimento pt-BR" : "Verificar reconhecimento pt-BR"}
-    </button>}
-      {inputState?.packError && <p role="status">{inputState.packError}</p>}
-      {inputState?.error && <p role="status">{inputState.error}</p>}
-      {inputState && <p>Último estado da permissão do microfone · {({ granted: "permitido", denied: "recusado", prompt: "aguarda confirmação", unknown: "desconhecido" })[inputState.permission]}.
-    {inputState.code && <> Diagnóstico · {inputState.code}.</>}</p>}
-      {inputState && <dl className="listening-diagnostics" aria-label="Diagnóstico da escuta">
-        <div><dt>Estado da escuta</dt><dd>Estado da escuta · {micLabels[micPhase]}</dd></div>
-        <div><dt>Motor</dt><dd>Motor em uso · {engineInUse === "local" ? "reconhecimento local" : engineInUse === "browser" ? "serviço do navegador" : "nenhum"}</dd></div>
-        <div><dt>Interromper</dt><dd>Interromper o VOID falando · {touchTalk ? "com um toque na tela" : system?.listening?.bargeIn === false ? "desligado (VOID_BARGE_IN=off)" : "ligado no modo mãos livres"}</dd></div>
-        <div><dt>Última frase</dt><dd>Última frase reconhecida · {inputState.heard || "nenhuma ainda"}</dd></div>
-        {inputState.failure && inputState.failure !== inputState.error && <div><dt>Falha</dt><dd>Último motivo de falha · {inputState.failure}</dd></div>}
-        {system?.listening?.debug && <div><dt>Depuração</dt><dd>VOID_DEBUG_VOICE=1 · o console deste navegador mostra o texto reconhecido, as alternativas e a decisão do wake.</dd></div>}
-      </dl>}
-      <dl className="listening-diagnostics" aria-label="Diagnóstico de voz do navegador">
-        <div><dt>Contexto seguro</dt><dd>Contexto seguro (HTTPS ou localhost) · {environment ? (environment.secure ? "sim" : "não") : "…"}</dd></div>
-        <div><dt>Permissão</dt><dd>Permissão do microfone · {environment ? ({ granted: "permitida", denied: "recusada", prompt: "aguarda confirmação", unknown: "desconhecida" })[environment.permission] : "…"}</dd></div>
-        <div><dt>Política</dt><dd>Política da página · microfone {environment?.policy.microphone ?? "…"}; fala no aparelho {environment?.policy.onDeviceSpeech ?? "…"}</dd></div>
-        <div><dt>Motor</dt><dd>Motor · {engineInUse === "local" ? "local" : engineInUse === "browser" ? "serviço do navegador" : "nenhum"}; pacote pt-BR {inputState?.status === "available" ? "instalado" : inputState?.status === "downloadable" ? "baixável" : inputState?.status === "downloading" ? "baixando" : inputState?.status === "checking" ? "verificando" : "indisponível"}</dd></div>
-        <div><dt>Último erro</dt><dd>Último erro · {inputState?.code ? inputState.code.split(" · ").pop() : inputState?.failure ? "sem código" : "nenhum"}</dd></div>
-        <div><dt>Navegador</dt><dd>Navegador · {environment ? environment.browser.name + " em " + environment.browser.platform : "…"}{environment?.browser.embedded ? " · EMBUTIDO em " + environment.browser.embedded : ""}</dd></div>
-      </dl>
-      {profile && <>
-        <p>Perfil deste aparelho · {profile.name}. {profile.interaction}; para interromper: {profile.bargeIn}.</p>
-        <ol aria-label="Formas de reconhecer a fala, em ordem">{profile.steps.map((step) => <li key={step.kind}>{describeStep(step, profile.active)}</li>)}</ol>
-      </>}
-      {environment?.advice && <p role="status">{environment.advice}</p>}
-    </fieldset>
-    <fieldset>
-      <legend>Voz de saída</legend>
-    {voiceState ? <>
-      <label><input type="checkbox" checked={voiceState.enabled}
-        onChange={(event) => {
-          const enabled = event.target.checked;
+  const engineName = engineInUse === "local" ? "reconhecimento no aparelho" : engineInUse === "browser" ? "serviço do navegador" : "nenhum";
+  const packName = inputState?.status === "available" ? "instalado" : inputState?.status === "downloadable" ? "baixável"
+    : inputState?.status === "downloading" ? "baixando" : inputState?.status === "checking" ? "verificando" : "indisponível";
+  // Painel de controle (docs/design/linguagem-visual.md): plain words only. Environment variables, codes and diagnosis
+  // live in Avançado, folded.
+  const voiceTab = <HudStack gap={5}>
+    <HudStack gap={4}>
+      <h3 className="hud-label hud-muted">Entrada</h3>
+      <HudSwitch label="Mãos livres" checked={handsFree} onChange={(enabled) => {
+        setHandsFree(enabled);
+        voicePreference(handsFreeKey, enabled ? "on" : "off");
+        if (!enabled) input.current?.stop();
+      }} description="Diga “VOID” para começar, sozinho ou depois de um cumprimento (“ei, VOID”). Na primeira vez, toque no núcleo e permita o microfone."/>
+      {touchTalk && <p className="hud-text hud-muted">Neste aparelho, toque em “Tocar para falar” e fale: o toque já acorda o VOID. A conversa segue sem novo toque enquanto você fala com ele. Enquanto o VOID fala ele não escuta; toque na tela para interromper.</p>}
+      <HudSelect label="Como o VOID te escuta" value={preferBrowserEngine ? "browser" : "local"} disabled={!inputState?.browserSupported || !!captureIssue}
+        onChange={(value) => chooseEngine(value === "browser")} options={[
+          { value: "local", label: "No próprio aparelho (pt-BR)" },
+          { value: "browser", label: "Pelo serviço do navegador (envia o áudio)" },
+        ]}/>
+      <HudSwitch label="Usar o serviço do navegador quando o aparelho não reconhecer" checked={browserRecognition}
+        disabled={!inputState?.browserSupported || !!captureIssue} onChange={(enabled) => {
+          setBrowserRecognition(enabled);
+          voicePreference(browserRecognitionKey, enabled ? "on" : "off");
+          input.current?.configureFallback(enabled);
+        }} description="Ligado por padrão: celulares e muitos computadores não reconhecem português sozinhos. Nesse modo o áudio vai ao serviço do navegador (Google no Chrome, Apple no Safari), inclusive enquanto ele espera o “VOID”."/>
+      <HudSlider label="Silêncio que encerra a frase" min={0.5} max={4} step={0.5} value={voicePause}
+        format={(value) => value.toLocaleString("pt-BR") + " s"} onChange={(value) => {
+          setVoicePause(value); voicePreference("void:voice-pause", String(value));
+          input.current?.configure({ pauseMs: value * 1_000, idleMs: voiceIdle * 60_000 });
+        }}/>
+      <HudSlider label="Dormir depois de" min={5} max={30} step={1} value={voiceIdle} format={(value) => value + " min"} onChange={(value) => {
+        setVoiceIdle(value); voicePreference("void:voice-idle", String(value));
+        input.current?.configure({ pauseMs: voicePause * 1_000, idleMs: value * 60_000 });
+      }}/>
+      {captureIssue && <p className="hud-text" role="status">{captureIssue}</p>}
+      {!localReady && <p className="hud-text hud-muted" role="status">{packLabel}</p>}
+      {!localReady && inputState?.status !== "checking" && !captureIssue && <div>
+        <HudButton variant="secondary" onClick={() => input.current?.install()}>
+          {inputState?.status === "downloadable" ? "Instalar reconhecimento pt-BR" : "Verificar reconhecimento pt-BR"}
+        </HudButton></div>}
+      {inputState?.packError && <p className="hud-text" role="status">{inputState.packError}</p>}
+      {inputState?.error && <p className="hud-text" role="status">{inputState.error}</p>}
+      {environment?.advice && <p className="hud-text" role="status">{environment.advice}</p>}
+    </HudStack>
+    <HudStack gap={4}>
+      <h3 className="hud-label hud-muted">Saída</h3>
+      {voiceState ? <>
+        <HudSwitch label="Ativar voz" checked={voiceState.enabled} onChange={(enabled) => {
           voice.current?.configure({ enabled });
           voicePreference("void:voice-enabled", enabled ? "on" : "off");
-        }}/> Ativar voz</label>
-      {voiceState.enabled && <>
-        <label>Provedor de voz <select value={voiceState.provider}
-          onChange={(event) => {
-            const provider = event.target.value === "local" ? "local" : "elevenlabs";
+        }} description="O VOID lê as respostas em voz alta."/>
+        {voiceState.enabled && <>
+          <HudSelect label="Provedor de voz" value={voiceState.provider} onChange={(value) => {
+            const provider = value === "local" ? "local" : "elevenlabs";
             voice.current?.configure({ provider });
             voicePreference("void:voice-provider", provider);
-          }}>
-          <option value="elevenlabs" disabled={!voiceState.remoteSupported}>ElevenLabs (pode consumir créditos)</option>
-          <option value="local" disabled={!voiceState.localSupported}>Voz do sistema</option>
-        </select></label>
-        <label>Voz do sistema <select value={voiceState.voiceURI} disabled={!voiceState.voices.length}
-          onChange={(event) => {
-            const voiceURI = event.target.value;
+          }} options={[
+            { value: "elevenlabs", label: "Voz na nuvem (ElevenLabs, pode consumir créditos)", disabled: !voiceState.remoteSupported },
+            { value: "local", label: "Voz do sistema", disabled: !voiceState.localSupported },
+          ]}/>
+          <HudSelect label="Voz do sistema" value={voiceState.voiceURI} disabled={!voiceState.voices.length} onChange={(voiceURI) => {
             voice.current?.configure({ voiceURI });
             voicePreference("void:voice-uri", voiceURI);
-          }}>
-          <option value="">Automática (pt-BR)</option>
-          {voiceState.voices.map((item) => <option key={item.voiceURI} value={item.voiceURI}>{item.name}</option>)}
-        </select></label>
-        <label>Volume <input type="range" min="0" max="1" step="0.1" value={voiceState.volume}
-          onChange={(event) => {
-            const volume = event.target.valueAsNumber;
-            voice.current?.configure({ volume });
-            voicePreference("void:voice-volume", String(volume));
-          }}/></label>
-        <label>Velocidade <input type="range" min="0.75" max="1.5" step="0.05" value={voiceState.rate}
-          onChange={(event) => {
-            const rate = event.target.valueAsNumber;
-            voice.current?.configure({ rate });
-            voicePreference("void:voice-rate", String(rate));
-          }}/><span>{voiceState.rate.toLocaleString("pt-BR")}×</span></label>
-        <button type="button" className="button" disabled={playing || voiceState.volume === 0 ||
-          (voiceState.provider === "local" && !voiceState.voices.length)} onClick={() => voice.current?.preview()}>Ouvir exemplo</button>
-        <p>A voz lê versões, datas, valores e siglas por extenso e pode começar pela primeira frase enquanto o resto ainda está sendo escrito.
-          Na ElevenLabs, o modelo vem de ELEVENLABS_MODEL_ID no servidor: flash (padrão, começa mais rápido) ou multilingual (mais natural, mais lento).</p>
-        {(voiceState.error || voiceState.remoteIssue) && <span role="status">
-          {[voiceState.error, voiceState.remoteIssue].filter(Boolean).join(" ")}
-        </span>}
-      </>}
-    </> : <span>Voz indisponível</span>}
-    </fieldset>
-    <fieldset>
-      <legend>Aparência</legend>
-      <label><input type="checkbox" checked={cleanScreen} onChange={(event) => setClean(event.target.checked)}/> Tela limpa (só o núcleo)</label>
-      <p>No Focus, só o núcleo de partículas fica na tela. Clique ou toque nele para falar; espaço abre a barra de texto. Os controles
-        aparecem por alguns segundos ao levar o mouse ao topo, com Esc ou com um toque longo no núcleo. Atalho: {cleanShortcutLabel}.
-        Vale só para este aparelho.</p>
-      {canFullscreen && <button type="button" className="button" onClick={toggleFullscreen}>{fullscreen ? "Sair da tela cheia" : "Tela cheia"}</button>}
-    </fieldset>
-    <fieldset>
-      <legend>Núcleo</legend>
-      <div role="radiogroup" aria-label="Visual do núcleo" className="core-dims">
-        {(["2d", "3d"] as const).map((value) => <label key={value}><input type="radio" name="core-dim" checked={coreDim === value}
-          onChange={() => { setCoreDim(value); voicePreference(coreDimKey, value); }}/> {value.toUpperCase()}</label>)}
-      </div>
-      <label><input type="checkbox" checked={coreSound} onChange={(event) => {
-        setCoreSound(event.target.checked); voicePreference(coreSoundKey, event.target.checked ? "on" : "off");
-      }}/> Sons de acordar e dormir</label>
-      <p>O núcleo de partículas mostra o estado do VOID e reage ao microfone e à voz da resposta. 2D é o padrão; a troca para 3D é suave.</p>
-    </fieldset>
-    <fieldset>
-      <legend>Respostas</legend>
-      <label>Esforço <select value={effort} onChange={(event) => {
-    const next = efforts.find((level) => level === event.target.value);
-    if (next) { setEffort(next); voicePreference("void:effort", next); }
-      }}>{efforts.map((level) => <option key={level} value={level}>{level === "auto" ? "Auto" : level}</option>)}</select></label>
-    </fieldset>
-    </div>;
+          }} options={[{ value: "", label: "Automática (pt-BR)" }, ...voiceState.voices.map((item) => ({ value: item.voiceURI, label: item.name }))]}/>
+          <HudSlider label="Volume" min={0} max={1} step={0.1} value={voiceState.volume} format={(value) => Math.round(value * 100) + "%"}
+            onChange={(volume) => { voice.current?.configure({ volume }); voicePreference("void:voice-volume", String(volume)); }}/>
+          <HudSlider label="Velocidade" min={0.75} max={1.5} step={0.05} value={voiceState.rate} format={(value) => value.toLocaleString("pt-BR") + "×"}
+            onChange={(rate) => { voice.current?.configure({ rate }); voicePreference("void:voice-rate", String(rate)); }}/>
+          <div><HudButton variant="secondary" disabled={playing || voiceState.volume === 0 || (voiceState.provider === "local" && !voiceState.voices.length)}
+            onClick={() => voice.current?.preview()}>Ouvir exemplo</HudButton></div>
+          <p className="hud-text hud-muted">A voz lê versões, datas, valores e siglas por extenso e pode começar pela primeira frase enquanto o resto ainda está sendo escrito.</p>
+          {(voiceState.error || voiceState.remoteIssue) && <p className="hud-text" role="status">
+            {[voiceState.error, voiceState.remoteIssue].filter(Boolean).join(" ")}
+          </p>}
+        </>}
+      </> : <p className="hud-text hud-muted">Voz indisponível neste navegador.</p>}
+    </HudStack>
+  </HudStack>;
+
+  const appearanceTab = <HudStack gap={5}>
+    <HudSwitch label="Tela limpa (só o núcleo)" checked={cleanScreen} onChange={setClean}
+      description={`No Foco, só o núcleo fica na tela. Clique ou toque nele para falar; espaço abre a barra de texto. Os controles aparecem por alguns segundos ao levar o mouse ao topo, com Esc ou com um toque longo no núcleo. Atalho: ${cleanShortcutLabel}. Vale só para este aparelho.`}/>
+    {canFullscreen && <div><HudButton variant="secondary" onClick={toggleFullscreen}>{fullscreen ? "Sair da tela cheia" : "Tela cheia"}</HudButton></div>}
+    <Choice label="Visual do núcleo" hint="2D é o padrão; 3D mostra a poeira em profundidade.">
+      <HudSegmented label="Visual do núcleo" value={coreDim} onChange={(value) => { setCoreDim(value); voicePreference(coreDimKey, value); }}
+        options={[{ value: "2d", label: "2D" }, { value: "3d", label: "3D" }]}/>
+    </Choice>
+    <Choice label="Efeitos" hint={effectHints[effects]}>
+      <HudSegmented label="Efeitos" value={effects} onChange={(value) => { setEffects(value); applyEffects(value); voicePreference(effectsKey, value); }}
+        options={[{ value: "full", label: "Completo" }, { value: "reduced", label: "Reduzido" }, { value: "still", label: "Parado" }]}/>
+    </Choice>
+    <HudSwitch label="Sons de acordar e dormir" checked={coreSound} onChange={(enabled) => {
+      setCoreSound(enabled); voicePreference(coreSoundKey, enabled ? "on" : "off");
+    }} description="Um som curto quando o VOID acorda e quando volta a dormir."/>
+  </HudStack>;
+
+  const answersTab = <HudStack gap={4}>
+    <HudSelect label="Profundidade das respostas" value={effort} hint={effortHints[effort]} onChange={(value) => {
+      const next = efforts.find((level) => level === value);
+      if (next) { setEffort(next); voicePreference("void:effort", next); }
+    }} options={efforts.map((level) => ({ value: level, label: effortLabels[level] }))}/>
+  </HudStack>;
+
+  const advancedTab = <HudStack gap={4}>
+    <p className="hud-text hud-muted">Detalhes técnicos para quando algo não funciona. Nada aqui precisa ser mudado no uso normal.</p>
+    <HudDisclosure summary="Diagnóstico da escuta">
+      <HudStack gap={3}>
+        {inputState && <p className="hud-text">Último estado da permissão do microfone · {({ granted: "permitido", denied: "recusado", prompt: "aguarda confirmação", unknown: "desconhecido" })[inputState.permission]}.
+          {inputState.code && <> Diagnóstico · {inputState.code}.</>}</p>}
+        {inputState && <dl className="hud-facts" aria-label="Diagnóstico da escuta">
+          <div><dt>Estado da escuta</dt><dd>{micLabels[micPhase]}</dd></div>
+          <div><dt>Motor em uso</dt><dd>{engineName}</dd></div>
+          <div><dt>Interromper o VOID falando</dt><dd>{touchTalk ? "com um toque na tela" : system?.listening?.bargeIn === false ? "desligado (VOID_BARGE_IN=off)" : "ligado no modo mãos livres"}</dd></div>
+          <div><dt>Última frase reconhecida</dt><dd>{inputState.heard || "nenhuma ainda"}</dd></div>
+          {inputState.failure && inputState.failure !== inputState.error && <div><dt>Último motivo de falha</dt><dd>{inputState.failure}</dd></div>}
+          {system?.listening?.debug && <div><dt>Depuração</dt><dd>VOID_DEBUG_VOICE=1 · o console deste navegador mostra o texto reconhecido, as alternativas e a decisão do wake.</dd></div>}
+        </dl>}
+        <dl className="hud-facts" aria-label="Diagnóstico de voz do navegador">
+          <div><dt>Contexto seguro (HTTPS ou localhost)</dt><dd>{environment ? (environment.secure ? "sim" : "não") : "…"}</dd></div>
+          <div><dt>Permissão do microfone</dt><dd>{environment ? ({ granted: "permitida", denied: "recusada", prompt: "aguarda confirmação", unknown: "desconhecida" })[environment.permission] : "…"}</dd></div>
+          <div><dt>Política da página</dt><dd>microfone {environment?.policy.microphone ?? "…"}; fala no aparelho {environment?.policy.onDeviceSpeech ?? "…"}</dd></div>
+          <div><dt>Motor</dt><dd>{engineName}; pacote pt-BR {packName}</dd></div>
+          <div><dt>Último erro</dt><dd>{inputState?.code ? inputState.code.split(" · ").pop() : inputState?.failure ? "sem código" : "nenhum"}</dd></div>
+          <div><dt>Navegador</dt><dd>{environment ? environment.browser.name + " em " + environment.browser.platform : "…"}{environment?.browser.embedded ? " · EMBUTIDO em " + environment.browser.embedded : ""}</dd></div>
+        </dl>
+        {profile && <>
+          <p className="hud-text">Perfil deste aparelho · {profile.name}. {profile.interaction}; para interromper: {profile.bargeIn}.</p>
+          <ol className="hud-text" aria-label="Formas de reconhecer a fala, em ordem">{profile.steps.map((step) => <li key={step.kind}>{describeStep(step, profile.active)}</li>)}</ol>
+        </>}
+        <p className="hud-text hud-muted">Para ver cada evento do microfone, abra o endereço com <code>?debug=voz</code>.</p>
+      </HudStack>
+    </HudDisclosure>
+    <HudDisclosure summary="Uso e limites">
+      <p className="hud-text">Quando a chave do OpenRouter não informa um limite, o saldo do mês usa o teto de VOID_MONTHLY_CREDIT_USD no servidor.</p>
+    </HudDisclosure>
+    <HudDisclosure summary="Voz de saída">
+      <HudStack gap={2}>
+        <p className="hud-text">A ElevenLabs só fala com VOID_ELEVENLABS_TTS=1, ELEVENLABS_API_KEY e ELEVENLABS_VOICE_ID no servidor. Sem isso, a voz do sistema responde.</p>
+        <p className="hud-text">O modelo vem de ELEVENLABS_MODEL_ID: flash (padrão, começa mais rápido) ou multilingual (mais natural, mais lento).</p>
+      </HudStack>
+    </HudDisclosure>
+  </HudStack>;
+
   const feedback = (error || system?.issue || waiting) && <div className="feedback" role={error || system?.issue ? "alert" : "status"}>
     <span>{error || system?.issue || "Conexão interrompida. O servidor pode continuar a execução."}</span>
     {(error || waiting) && <button className="button" onClick={() => { setError(""); setReload((value) => value + 1); }}>Reconectar</button>}
@@ -955,25 +998,43 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
 
   const generated = panel === "generated" ? layout.generated : null;
   const component = generated?.component;
-  const windows = panel && <FloatingWindow key={panel} panel={panel} activation={windowActivation} minimized={minimized}
-    {...(generated ? { title: generated.title } : {})}
-    minimize={() => setMinimized(true)} restore={() => setMinimized(false)} close={() => closePanel(panel)}>
-    {panel === "settings" && settings}
-    {panel === "usage" && <ProviderPanel/>}
-    {panel === "memory" && <MemoryPanel/>}
-    {panel === "research" && <ResearchPanel focus={researchFocus} onResearchAgain={(query) => {
-      closePanel("research");
-      void sendMessage("pesquisa de novo: " + query, "text");
-    }}/>}
-    {panel === "sessions" && <div className="session-panel">{sessionList}</div>}
-    {panel === "operations" && operations}
-    {panel === "display" && <DynamicDisplay schema={layout.display}/>}
-    {generated && component && sessionId && <iframe
-      key={component.id + ":" + component.version + ":" + windowActivation}
-      ref={previewFrame} title={"Prévia · " + generated.title} className="component-preview"
-      sandbox="allow-scripts" referrerPolicy="no-referrer"
-      src={`/api/sessions/${sessionId}/components/${component.id}/${component.version}`}/>}
-  </FloatingWindow>;
+  // The Control Panel is one window with seven tabs: each panel id opens its tab (voice intents keep working), and a tab
+  // change moves the layout to that panel without remounting the window. Over the Focus it is a side sheet, so the core
+  // stays in view beside it.
+  const controlPanel = panel !== null && panel in panelTabs;
+  const controlTab = panel === "settings" ? settingsTab : panel ? panelTabs[panel as ControlPanelId] : "voz";
+  const chooseTab = (tab: string) => {
+    const target = tabPanels[tab as ControlTab];
+    if (!target) return;
+    if (target === "settings") setSettingsTab(tab as ControlTab);
+    if (target !== panel) applyLayout({ type: "open_panel", panel: target });
+  };
+  const windows = panel && (controlPanel
+    ? <HudWindow key="control-panel" title="Painel de controle" width={600} sheet={mode === "focus"} onClose={() => dismissPanel(panel)}>
+      <HudTabs label="Painel de controle" value={controlTab} onChange={chooseTab} tabs={[
+        { id: "voz", label: "Voz", content: voiceTab },
+        { id: "aparencia", label: "Aparência", content: appearanceTab },
+        { id: "respostas", label: "Respostas", content: answersTab },
+        { id: "uso", label: "Uso", content: <ProviderPanel/> },
+        { id: "memoria", label: "Memória", content: <MemoryPanel/> },
+        { id: "pesquisas", label: "Pesquisas", content: <ResearchPanel focus={researchFocus} onResearchAgain={(query) => {
+          closePanel("research");
+          void sendMessage("pesquisa de novo: " + query, "text");
+        }}/> },
+        { id: "avancado", label: "Avançado", content: advancedTab },
+      ]}/>
+    </HudWindow>
+    : <HudWindow key={panel} title={generated ? generated.title : panelRegistry[panel]} width={panel === "operations" ? 870 : 660}
+      onClose={() => dismissPanel(panel)}>
+      {panel === "sessions" && <div className="session-panel">{sessionList}</div>}
+      {panel === "operations" && operations}
+      {panel === "display" && <DynamicDisplay schema={layout.display}/>}
+      {generated && component && sessionId && <iframe
+        key={component.id + ":" + component.version + ":" + windowActivation}
+        ref={previewFrame} title={"Prévia · " + generated.title} className="component-preview"
+        sandbox="allow-scripts" referrerPolicy="no-referrer"
+        src={`/api/sessions/${sessionId}/components/${component.id}/${component.version}`}/>}
+    </HudWindow>);
 
   const core = <>{voiceDebug && <VoiceDebug able={capabilities} idle={!playing} state={voiceNow} onTest={(running) => {
     // The test needs the microphone for itself: VOID's own capture goes off and does not come back by itself.
@@ -1124,9 +1185,11 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
           <span className="kicker desktop-location">Estação pessoal <span className="slash">/</span> <b>VOID</b></span><strong className="mobile-brand">VOID</strong></div>
         <div className="top-controls">
           <span className="system-pill" aria-label="Estado do sistema"><span className={"signal " + (waiting || !system?.available ? "amber" : "")}/>{waiting ? "Reconectando" : system ? system.mode : "Inicializando"}</span>
-          <div className="view-toggle" aria-label="Modo de visualização">
-            <button aria-pressed={false} onClick={() => applyLayout({ type: "switch_mode", mode: "focus" })}><Icon name="focus"/> Focus</button>
-            <span className="workspace-mode"><Icon name="workspace"/> Workspace</span>
+          {/* A true radiogroup (it was a button, a span and a constant aria-pressed). */}
+          <HudSegmented label="Modo de visualização" value="workspace" onChange={(value) => {
+            if (value === "focus") applyLayout({ type: "switch_mode", mode: "focus" });
+          }} options={[{ value: "focus", label: "Foco" }, { value: "workspace", label: "Workspace" }]}/>
+          <div className="view-toggle" role="group" aria-label="Painéis">
             <button type="button" aria-haspopup="dialog" onClick={() => openPanel("settings")}>Configurações</button>
             <button type="button" aria-haspopup="dialog" onClick={() => openPanel("usage")}>Uso</button>
             <button type="button" aria-haspopup="dialog" onClick={() => openPanel("memory")}>Memória</button>
