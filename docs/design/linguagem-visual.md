@@ -152,6 +152,14 @@ Uma só `HudWindow`, "Painel de controle", no lugar das janelas soltas de Config
 - **Rótulos com acento inteiro.** O estado mono usa altura de linha 1,5: com `overflow: hidden` e altura 1, o til de "DECISÃO" era cortado. Um teste compara os pixels do rótulo com e sem o corte, e outro procura palavras sem acento (decisao, execucao, sessao…) nos rótulos de estado e em toda frase de `web/app`.
 - **Faixa de links rolável** (abaixo de 1150 px): a borda com links escondidos esmaece, como as abas (`useEdgeMore` do kit, `.hud-edge-row`).
 
+## Renderer v2 (0.4.5)
+
+- **O modelo monta peças; o host desenha.** O DisplaySchema v2 ([`src/web/display-catalog.ts`](../../src/web/display-catalog.ts)) é um mapa plano de peças do catálogo, e cada uma vira uma primitiva do kit (`runtime-panels.tsx`). Nenhuma prop carrega aparência: `tone` e `variant` são os enums do kit (neutro/ativo/decisao, corpo/apoio/titulo), e o resto é dado.
+- **Marcador de peça inválida:** moldura tracejada em `--v-line-ui`, texto mono "PEÇA INDISPONÍVEL" em `--v-fg-3`. O resto da tela aparece.
+- **Ações pedem gesto.** Botões e formulários só agem num clique ou envio verdadeiro (evento confiável com ativação do usuário). O botão diz no título o que vai enviar.
+- **Nível aberto (iframe):** primitivas `v-*` na folha de `component-preview.ts`, só com tokens. O frame deixa passar em `style` só propriedades de layout; cor, fundo, borda, contorno, `fill` e `stroke` só com `var(--v-*)`, `currentColor`, `transparent` ou `none`. Fontes do sistema no lugar de Space Grotesk e JetBrains Mono, porque a CSP do iframe não carrega fontes.
+- **Bancada de displays** em `/dev/display` (mesma regra da galeria: nunca em produção na Vercel). O `npm run eval:render` e os testes de navegador fotografam ali.
+
 ## Cláusulas pétreas
 
 1. **O núcleo nunca é coberto por fundo opaco.** O teste de pixels acesos (`particle-scenarios.mjs`) reprova qualquer camada que apague o núcleo (a regressão da 0.3.3). Fundo só onde há painel; nada de `backdrop-filter` sobre o canvas.

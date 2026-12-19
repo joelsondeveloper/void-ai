@@ -368,19 +368,18 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: var(--v-hai
 .choice .hud-text { margin: 0; }
 
 .session-panel { display: grid; gap: 16px; }
-.dynamic-display { display: grid; gap: 14px; overflow-wrap: anywhere; }
-.display-block { margin: 0; min-width: 0; padding: 12px; border: var(--v-hair) solid var(--v-line); }
-.display-block h4 { margin: 0; }
-.display-value { display: block; margin-block: 6px; color: var(--v-fg); font-size: 24px; }
-.display-table { overflow-x: auto; }
-.display-table table { width: 100%; border-collapse: collapse; text-align: left; }
-.display-table :is(caption, th, td) { padding: 7px 9px; text-align: left; }
-.display-table :is(th, td) { border-bottom: var(--v-hair) solid var(--v-line); min-width: 6ch; }
-.display-chart ul { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 9px; }
-.display-chart li { display: grid; grid-template-columns: minmax(5ch, 1fr) minmax(3ch, 2fr) minmax(3ch, 1fr); gap: 8px; align-items: center; font-size: 13px; }
-.display-track { position: relative; height: 10px; background: var(--v-fill-2); }
-.display-bar, .display-baseline { position: absolute; height: 100%; background: var(--v-fg); }
-.display-baseline { width: 1px; background: var(--v-fg-3); }
+/* DisplaySchema v2 (0.4.5): the HUD kit draws every piece; these rules only space them and draw the two pieces of
+   its own (text and the placeholder of a piece that failed validation). */
+.dynamic-display { display: grid; gap: var(--v-s4); min-width: 0; overflow-wrap: anywhere; }
+.dynamic-display .display-title { margin: 0; color: var(--v-fg-3); }
+.display-heading { margin: 0; font-size: var(--v-t-md); font-weight: 500; color: var(--v-fg); }
+.display-text { margin: 0; color: var(--v-fg-2); line-height: 1.55; }
+.display-text[data-variant="apoio"] { color: var(--v-fg-3); }
+.display-chip { display: flex; }
+.display-form { display: grid; gap: var(--v-s4); min-width: 0; }
+.display-form > .hud-label { margin: 0; color: var(--v-fg-3); }
+.display-actions { display: flex; flex-wrap: wrap; gap: var(--v-s2); }
+.display-placeholder { padding: var(--v-s3) var(--v-s4); border: var(--v-hair) dashed var(--v-line-ui); color: var(--v-fg-3); font-family: var(--v-font-mono); font-size: var(--v-t-label); letter-spacing: var(--v-track-label); text-transform: uppercase; }
 .research-pane { display: grid; gap: var(--v-s3); }
 .research-tools { display: flex; align-items: center; gap: var(--v-s2); flex-wrap: wrap; }
 .research-tools .technical { margin-right: auto; }

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.5 — Renderer v2: peças, não estilo (2026-12-19)
+
+Fase 4 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md)): o renderer deixa de escrever estilo e passa a montar peças do kit HUD. Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#renderer-v2-045).
+
+- **DisplaySchema v2** ([`src/web/display-catalog.ts`](src/web/display-catalog.ts)): um mapa plano `{ version: 2, title, root, elements }`, o formato do json-render e do A2UI, sobre um catálogo de 21 peças (Stack, Grid, Frame, Text, Stat, Meter, Chart, Table, List, Timeline, Chip, Alert, Disclosure, Tabs, Button, Form e campos). As props são dados e enums; não existe prop de cor, fonte, CSS ou pixel.
+- **O host desenha com o kit HUD.** Cada peça vira uma primitiva de `web/app/hud`, então uma visualização gerada tem as linhas, a tipografia e os cinzas do app. Os três blocos antigos (cartão, tabela, gráfico) continuam aceitos e são convertidos, inclusive em visualizações salvas. O gráfico agora desenha valores negativos abaixo da linha do zero.
+- **Validação por peça e reparo.** Uma peça inválida vira um marcador "Peça indisponível" em vez de derrubar a tela. Os problemas têm códigos (`UNKNOWN_TYPE`, `UNALLOWED_CHILD`, `MISSING_PROP`…) e voltam ao modelo numa rodada de reparo. Se nada se aproveita, aparece um cartão de texto.
+- **Prompt escrito a partir do catálogo**, com 6 exemplos no estilo do VOID: o modelo lê exatamente as peças que o validador aceita. `display` passa a ser o padrão; o componente React livre fica para estado local que o catálogo não cobre (timer, jogo, editor).
+- **Revisões enxergam o painel que mudam.** Antes, ao revisar uma visualização, o renderer recebia só a chave e o título, sem os dados; agora recebe o display atual.
+- **Ações nomeadas, só com gesto.** Um botão pode enviar uma mensagem ao VOID ou abrir um painel; um formulário envia os campos preenchidos como mensagem sua. Nada roda sozinho: o host só age num clique ou envio de verdade, e o botão diz o que vai enviar.
+- **Nível aberto (React no iframe) tokenizado.** O Worker ganha as primitivas (Stack, Frame, Stat, Meter, Chart, Table, Alert, Button…), desenhadas com os tokens. O prompt do autor proíbe cor, fonte, sombra, filtro, gradiente e animação; o compilador recusa hex, `rgb()`/`hsl()`, `font-family`, sombras, `filter`, gradientes e `@keyframes`, e o frame filtra `style` para layout, com pintura só por `var(--v-*)`. `<style>` e `<font>` não chegam à página.
+- **Fontes no iframe:** a CSP do iframe não carrega fonte nenhuma; ele usa as fontes do sistema (sans e mono) no lugar das duas do app.
+- **Correções:** a janela de um componente gerado não recarrega mais ao voltar para a frente (perdia o que estava digitado), e a lista de tags bloqueadas tinha `buttonlink`, duas palavras coladas por engano.
+- **Eval que enxerga pixels:** `npm run eval:render` desenha cada display na bancada `/dev/display` (só em desenvolvimento), fotografa em desktop e 390 px e audita cores computadas, pixels, axe e rolagem lateral. `eval:roles` mede o renderer na v2 (16 casos) e em episódios de cinco turnos de "revise este painel", e grava os displays dos modelos para o `eval:render`.
+
 ## 0.4.4 — Workspace no campo preto (2026-12-19)
 
 Fase 3 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md)): o Workspace deixa o "Singularity OS" navy/ciano e passa a usar o campo preto da tela limpa. Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#workspace-044).

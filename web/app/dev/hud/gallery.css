@@ -9,3 +9,6 @@
 .gallery-wide { grid-column: 1 / -1; }
 .gallery-overlay { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: var(--v-z-debug); pointer-events: none; }
 @media (max-width: 640px) { .gallery { padding: var(--v-s5) var(--v-s3) var(--v-s7); } }
+.display-bench { display: grid; gap: var(--v-s6); max-width: 720px; }
+.display-bench-stage { display: grid; gap: var(--v-s3); padding: var(--v-s4); background: var(--v-sheet); border: var(--v-hair) solid var(--v-line-deco); }
+.display-bench-stage > .hud-label { margin: 0; color: var(--v-fg-4); }

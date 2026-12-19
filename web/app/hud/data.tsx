@@ -5,7 +5,7 @@ import { arc, clip, combine, emptySilhouette, outline, contents, type Silhouette
 import { cx, HudIcon, useSilhouette } from "./shared";
 
 /** A number with its label (usage, cost, latency). Tabular mono digits. */
-export function HudStat({ label, value, unit, detail, size = "m" }: { label: string; value: ReactNode; unit?: string; detail?: string; size?: "s" | "m" }) {
+export function HudStat({ label, value, unit, detail, size = "m" }: { label: string; value: ReactNode; unit?: string | undefined; detail?: string | undefined; size?: "s" | "m" }) {
   const ref = useRef<HTMLDivElement>(null);
   useSilhouette(ref, (element) => contents(element));
   return <div ref={ref} className="hud-stat" data-hud="stat" data-size={size}>
@@ -20,7 +20,7 @@ export function HudStat({ label, value, unit, detail, size = "m" }: { label: str
  * alone); at the limit the bar's border turns dashed. role=meter with min/max/now.
  */
 export function HudMeter({ label, value, max = 1, text, shape = "bar" }: {
-  label: string; value: number; max?: number; text?: string; shape?: "bar" | "ring";
+  label: string; value: number; max?: number; text?: string | undefined; shape?: "bar" | "ring";
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const ratio = Math.max(0, Math.min(1, max ? value / max : 0));
@@ -67,24 +67,27 @@ export interface ChartPoint { label: string; value: number }
  * screen readers (and a summary in the caption), so the picture is never the only way to read it.
  */
 export function HudChart({ title, summary, data, kind = "bar", highlight, format = String }: {
-  title: string; summary: string; data: readonly ChartPoint[]; kind?: "bar" | "line"; highlight?: number; format?: (value: number) => string;
+  title: string; summary: string; data: readonly ChartPoint[]; kind?: "bar" | "line"; highlight?: number | undefined; format?: (value: number) => string;
 }) {
   const ref = useRef<HTMLElement>(null);
   const width = 320, height = 120, top = 12, bottom = 1;
-  const max = Math.max(1, ...data.map((point) => point.value));
+  // Negative values hang below the zero line, which is always drawn (the axis never floats away from zero).
+  const min = Math.min(0, ...data.map((point) => point.value));
+  const max = Math.max(min < 0 ? 0 : 1, ...data.map((point) => point.value));
   const step = width / Math.max(1, data.length);
-  const y = (value: number) => top + (height - top - bottom) * (1 - value / max);
+  const y = (value: number) => top + (height - top - bottom) * (max - value) / ((max - min) || 1);
+  const zero = y(0);
   const x = (index: number) => step * index + step / 2;
   useSilhouette(ref, (element) => {
     const svg = element.querySelector("svg")!.getBoundingClientRect();
     const sx = svg.width / width, sy = svg.height / height;
     const at = (px: number, py: number) => ({ x: svg.left + px * sx, y: svg.top + py * sy });
     const result: Silhouette = emptySilhouette();
-    const base = at(0, height - bottom), end = at(width, height - bottom);
+    const base = at(0, zero), end = at(width, zero);
     result.segments.push({ x1: base.x, y1: base.y, x2: end.x, y2: end.y });
     data.forEach((point, index) => {
       if (kind === "bar") {
-        const a = at(x(index) - step * .3, y(point.value)), b = at(x(index) + step * .3, height - bottom);
+        const a = at(x(index) - step * .3, Math.min(zero, y(point.value))), b = at(x(index) + step * .3, Math.max(zero, y(point.value)));
         result.segments.push(...outline(new DOMRect(a.x, a.y, b.x - a.x, b.y - a.y)).segments);
       } else if (index) {
         const a = at(x(index - 1), y(data[index - 1]!.value)), b = at(x(index), y(point.value));
@@ -97,10 +100,10 @@ export function HudChart({ title, summary, data, kind = "bar", highlight, format
   return <figure ref={ref} className="hud-chart" data-hud="chart">
     <figcaption className="hud-label">{title}</figcaption>
     <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={summary}>
-      {[0.5, 1].map((share) => <line key={share} className="hud-chart-grid" x1="0" x2={width} y1={y(max * share)} y2={y(max * share)}/>)}
-      <line className="hud-chart-zero" x1="0" x2={width} y1={height - bottom} y2={height - bottom}/>
+      {[0.5, 1].filter(() => max > 0).map((share) => <line key={share} className="hud-chart-grid" x1="0" x2={width} y1={y(max * share)} y2={y(max * share)}/>)}
+      <line className="hud-chart-zero" x1="0" x2={width} y1={zero} y2={zero}/>
       {kind === "bar" ? data.map((point, index) => <rect key={point.label} className="hud-chart-bar" data-highlight={index === highlight}
-        x={x(index) - step * .3} y={y(point.value)} width={step * .6} height={Math.max(0, height - bottom - y(point.value))}/>)
+        x={x(index) - step * .3} y={Math.min(zero, y(point.value))} width={step * .6} height={Math.abs(zero - y(point.value))}/>)
         : <><path className="hud-chart-line" d={line}/>
           {data.map((point, index) => <circle key={point.label} className="hud-chart-dot" data-highlight={index === highlight}
             cx={x(index)} cy={y(point.value)} r={index === highlight ? 4 : 3}/>)}</>}
