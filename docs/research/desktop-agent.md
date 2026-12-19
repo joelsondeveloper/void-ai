@@ -7,10 +7,26 @@ Decisões do Joelson (18/12/2026): pacote robusto de ações que cubra boa parte
 O VOID roda na Vercel e não alcança o PC. Um programa local, o **Void Link**, roda no Windows e faz a ponte.
 
 - **Conexão de saída**: o Link é quem chama a API do VOID (HTTPS de saída). Nada de porta aberta no roteador e nada de página falando com `localhost`. Funciona também quando o pedido vem do celular ("void, abre o VS Code no PC").
-- **Transporte**: fila de ações no Postgres (Neon) + canal do Link. Opções a medir antes de escolher:
-  - SSE (`GET /api/desktop/stream`), reconectando antes do `maxDuration`;
-  - long-poll (~25 s por requisição).
-  Escolher pela conta de uso do plano Hobby da Vercel (duração/memória da função 24h por dia, invocações por mês). Se nenhuma couber com folga, o Link só mantém conexão enquanto o Windows está desbloqueado e em uso, e/ou com recuo progressivo quando ocioso.
+- **Transporte (decidido em 18/12/2026): sinal de push sem conteúdo pelo Ably + busca autenticada na API do VOID.** Conta abaixo; detalhes de operação em [deploy.md](../deploy.md#void-link-conta-de-uso).
+  - O Link mantém uma conexão SSE com o Ably, no canal do dispositivo (nome aleatório, um por dispositivo). Quando nasce uma ação, o VOID publica no canal só um sinal `wake`, **sem conteúdo**. O Link então busca a ação em `POST /api/desktop/link/next` com o token do dispositivo.
+  - O Link **nunca guarda a chave do Ably**: pede à API, com o token do dispositivo, um token temporário (JWT assinado na Vercel, 1 h) com permissão **só de assinar o próprio canal**. A chave fica só na Vercel (Sensitive) e no `.env` local (`ABLY_API_KEY`). O Link renova o token a cada ~6 h (uma chamada à API).
+  - **Fallback automático**: se o push cair ou o token falhar, o Link passa sozinho para consulta curta (a cada 3 s, com recuo até 30 s quando o PC fica ocioso; nenhuma consulta com o Windows bloqueado) e volta ao push quando ele responder. O modo atual (`push` / `consulta`) aparece no terminal do Link e em `GET /api/desktop/devices`.
+  - Sem busca periódica no modo push: cada consulta ao banco acorda a Neon por 5 min (uma a cada 10 min a deixaria acordada metade do tempo, ~90 CU-h), e uma ação cujo sinal se perdesse expira em 30 s de qualquer jeito. O Link reabre a conexão com o Ably periodicamente, sem custo na Vercel.
+
+  **Por que não SSE nem long-poll direto na Vercel** (limites oficiais conferidos em 18/12/2026; mês de 30 dias):
+  - A Vercel cobra a *Provisioned Memory* (2 GB fixos no Hobby) enquanto houver requisição em voo, inclusive esperando I/O. Incluído: 360 GB-h/mês. A Neon grátis tem 100 CU-h/mês e só desliga o banco após 5 min sem consultas.
+  - Estourar a Vercel pausa a produção (503) e ela **não volta sozinha** depois dos 30 dias. Estourar a Neon suspende o banco até o mês seguinte.
+
+  | 24 h por dia | Incluído | SSE (reconecta a cada ~290 s) | Long-poll (25 s) | Push + busca (escolhido) |
+  |---|---|---|---|---|
+  | Invocações | 1.000.000 | ~8.900 (1%) | ~104.000 (10%) | ~1 por ação + ~120 renovações de token (<1%) |
+  | Memória (GB-h) | 360 | **1.440 (400%)** | **1.440 (400%)** | ~0 |
+  | CPU ativa | 4 h | ~1,4 h checando o banco a cada 1 s | baixa | ~0 |
+  | Neon (CU-h) | 100 | **180 (180%)** | **180 (180%)** | só quando há uso |
+
+  Só com o PC em uso também não cabe: 10 h/dia de conexão aberta = 600 GB-h (167%). A consulta curta (fallback) com 10 h/dia a cada 3 s dá ~360 mil invocações (36%), ~16 GB-h (4%), ~0,5 h de CPU (12%) e ~75 CU-h na Neon (75%): serve como reserva, não como modo normal.
+
+  **Ably vs Pusher** (planos grátis conferidos em 18/12/2026): o Ably dá 6 M mensagens/mês, 500 conexões, token JWT assinado localmente com permissão por canal (`subscribe`), sem cartão, e restringe em vez de suspender. O Pusher dá 200 mil mensagens/dia e 100 conexões, mas a autorização é uma assinatura por canal sem validade, e não tem cliente Node oficial. Cada sinal conta 2 mensagens no Ably (entrada + entrega).
 - **No VOID**: `DesktopAgent` vira ferramenta do orquestrador (mesma arquitetura de tool calling dos outros especialistas). O orquestrador só enxerga o **catálogo**: nome, descrição, parâmetros validados e nível de risco de cada ação.
 - **Contrato independente de plataforma**: tabela `devices` (id, nome, plataforma, capacidades, token com hash, último contato, pausado) e ações declaradas por capacidade. O Android entra depois com outro executor, sem mudar o contrato.
 - **Executor no Windows**: Node (TypeScript), executando ações por `execFile`/`spawn` com **lista de argumentos** (nunca string de shell montada). Scripts PowerShell embutidos e fixos, recebendo parâmetros por JSON/`-EncodedCommand`, nunca por concatenação. Começa como `npm run link` (pasta `desktop/`); empacotamento e início automático com o Windows ficam como passo opcional.

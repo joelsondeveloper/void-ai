@@ -18,7 +18,8 @@ import { parseSynthesis, renderResults } from "../conversation/synthesis.js";
 import { draftWithoutTone, extractTone, type Tone } from "../conversation/tone.js";
 import { examplesBlock } from "../conversation/dialogExamples.js";
 import { asksForDetail, guardStyle, reminderLine, userNameFrom, type Drift, type StyleContext } from "../conversation/styleGuard.js";
-import { runToolLoop, writtenCallMessage, type ToolLoopTurn } from "../conversation/toolLoop.js";
+import { runToolLoop, writtenCallMessage, type LoopTool, type ToolLoopTurn } from "../conversation/toolLoop.js";
+import type { DesktopTurn } from "../desktop/DesktopService.js";
 import { callBudget, describeMemoryCommit, memoryTools, operationTools, specialistTools, type CallBudget, type MemoryCommit,
   type MemoryTurn, type SpecialistRunner, type TurnAction } from "../conversation/voidTools.js";
 import type { ExecutionGovernance, PlanningUsage } from "../governance/ExecutionGovernance.js";
@@ -127,6 +128,11 @@ export interface MainAgentOptions {
   interfaceIntent?: (message: string) => boolean;
   routesForEffort?: (effort: ExplicitEffort) => ModelRoutes;
   /**
+   * The DesktopAgent (src/desktop): plain PC commands ("abre o bloco de notas", "pareia o PC") the host runs before
+   * the model, and the action catalog as tools of the "tools" mode. Actions only come from the user's own message.
+   */
+  desktop?: DesktopHooks;
+  /**
    * The research vault. With it, every web research is stored, the conversation answers from a short summary, a
    * fixed sources line closes the reply, follow-ups ("mostra as fontes", "detalha", "como você pesquisou") are
    * answered from the vault without a model, and consultar_pesquisa reads it.
@@ -146,6 +152,11 @@ function conversationMode(value: string | undefined): ConversationMode {
   if (value === undefined || value === "" || value === "decision") return "decision";
   if (value === "tools") return "tools";
   throw new Error("VOID_CONVERSATION_MODE inválida. Use decision ou tools.");
+}
+
+export interface DesktopHooks {
+  command(turn: DesktopTurn): Promise<string | undefined>;
+  tools(turn: DesktopTurn): Promise<LoopTool[]>;
 }
 
 type Emit = (message: MainMessage) => void;
@@ -345,6 +356,13 @@ export class MainAgent {
       // The call still goes through the registry, so only what this channel may run executes.
       const candidate = this.options.tool && tools.length ? this.options.shortcut?.(message) : undefined;
       if (candidate && acceptsTool(candidate)) return this.runShortcut(input, message, candidate, limits, emit);
+      // A plain PC command ("abre o bloco de notas") goes straight to the paired PC, before and instead of the model.
+      const desktopReply = await this.options.desktop?.command({ sessionId: input.sessionId, turnId: input.turnId, message });
+      if (desktopReply !== undefined) {
+        await this.conversations.recordDirect(input.sessionId, message, desktopReply, input.turnId);
+        emit({ type: "final", text: desktopReply });
+        return { kind: "direct" };
+      }
       // Follow-ups about the stored research ("mostra as fontes", "detalha", "como você pesquisou") are answered
       // from the vault by the code, before and instead of any model. "pesquisa de novo" forces a new research.
       const followUp = this.options.research ? vaultCommand(message) : undefined;
@@ -631,6 +649,9 @@ export class MainAgent {
       route: routes?.synthesis ?? route, limits, signal, budget, trace }) : 0;
     const memoryPrompt = (await this.memoryContext(input.sessionId, message, "tools"))?.text;
 
+    // Desktop actions refuse once text from outside the user entered the turn (a research, a stored note).
+    const desktopTools = this.options.desktop ? await this.options.desktop.tools({ sessionId: input.sessionId, turnId: input.turnId, message,
+      untrusted: () => research.length > 0 || usedNotes.length > 0 || opening.length > 0 }) : [];
     const runTool = this.options.tool;
     const componentGeneration = this.componentGeneration(routes, trace, limits, planning, 0, 0);
     const tools = [
@@ -645,6 +666,7 @@ export class MainAgent {
             return componentGeneration(...args);
           } }, turnContext(), limits.steps) }) : []),
       ...(memoryTurn?.tools ?? []),
+      ...desktopTools,
       ...(vault ? [consultTool({ vault, sessionId: input.sessionId, onUse: (note) => { usedNotes.push(note); } })] : []),
     ];
     // A research the model asks for is answered from the vault when the same question was researched recently

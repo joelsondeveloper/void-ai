@@ -91,6 +91,16 @@ Para medir o banco "frio", deixe o site parado por mais de 5 minutos antes: o ro
 | Neon grátis: limite de branches (a integração cria um branch `preview/…` por deploy de preview) | atingido, o preview falha com "Resource provisioning failed" em cerca de 1 s; apague os branches `preview/` antigos no console da Neon |
 | Hobby é para uso pessoal, não comercial | |
 
+### Void Link: conta de uso
+
+O Void Link (PC) não mantém conexão aberta com a Vercel: uma função com requisição em voo cobra *Provisioned Memory* (2 GB fixos no Hobby) mesmo parada, e 24 h por dia isso daria 1.440 GB-h contra os 360 GB-h incluídos. A projeção pausaria em cerca de 7,5 dias, e a pausa do Hobby não volta sozinha. Consultar o banco o tempo todo também manteria a Neon acordada (180 CU-h contra 100).
+
+Por isso o Link escuta um canal do **Ably** (plano grátis) e só chama a Vercel quando recebe um sinal `wake` sem conteúdo, e para renovar o token a cada ~6 h. Não há busca periódica: cada consulta acorda a Neon por 5 min, e uma ação perdida expira em 30 s de qualquer jeito. Custo: ~1 invocação por ação, perto de 0% das cotas. Se o Ably cair, o Link consulta a API a cada 3 s, com recuo quando ocioso e nada com o Windows bloqueado (~36% das invocações e ~75% da Neon com 10 h/dia de uso): é reserva, não o modo normal. A conta completa e a comparação com o Pusher estão em [research/desktop-agent.md](research/desktop-agent.md).
+
+| Variável | Onde | Para quê |
+| --- | --- | --- |
+| `ABLY_API_KEY` | Vercel (Sensitive; Production e Preview) e `.env` local | publicar o sinal e assinar o token temporário do Link. Permissões da chave: só `publish` e `subscribe`. Sem ela, o Link fica no modo consulta |
+
 ## Se algo cair
 
 | Sintoma | Onde olhar |

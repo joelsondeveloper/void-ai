@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.2 — Void Link: pareamento e primeiras ações no PC (2026-12-18)
+
+Etapa 1 do DesktopAgent ([docs/research/desktop-agent.md](docs/research/desktop-agent.md), [docs/desktop-link.md](docs/desktop-link.md)): o VOID passa a alcançar o seu PC com Windows.
+
+- **Void Link** (`npm run link`): programa no PC que faz a ponte, sempre por conexão de saída. Pareamento por código de 6 dígitos ("void, pareia o PC"), de uso único e válido por 5 min. O token do dispositivo fica guardado só como hash e pode ser revogado.
+- **Primeiras ações:** `web.open` (só http/https) e `app.open`, que resolve pelo Menu Iniciar (`Get-StartApps`) com alguns apelidos ("bloco de notas", "vs code"). Comandos diretos ("abre o bloco de notas", "abre o youtube", "pausar Link", "retomar Link") rodam sem modelo. Com um PC pareado, o modelo também recebe as ações como ferramentas.
+- **Transporte que cabe no plano grátis.** O Link escuta um sinal sem conteúdo pelo Ably, com token temporário (6 h) que só assina o próprio canal; a chave fica só no servidor (`ABLY_API_KEY`). A ação vem da API do VOID. Sem push, o Link consulta a cada 3 s, mais devagar com o PC ocioso e nada com o Windows bloqueado. A conta (SSE e long-poll estourariam a memória do Hobby em 400%) está em [docs/deploy.md](docs/deploy.md#void-link-conta-de-uso).
+- **Segurança desde já:** catálogo validado na API e no Link; execução sem shell; ação do modelo só quando o alvo está nas palavras do usuário e nenhum texto de pesquisa entrou no turno; fila que expira em 30 s; pausa por voz e no Link; limites por dispositivo; registro de tudo.
+- **Banco:** migração `005_desktop.sql` (dispositivos, códigos, fila, rotinas, registro). A limpeza diária também passa por aqui.
+- **Testes:** 21 novos (`tests/Desktop.test.ts`), com executor simulado; nada toca o sistema, o Ably ou um modelo pago.
+
 ## 0.4.1 — Kit HUD (2026-12-17)
 
 Fase 1 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md)): as peças com que as próximas fases vão montar as telas. Nada muda ainda nas telas que você usa.
