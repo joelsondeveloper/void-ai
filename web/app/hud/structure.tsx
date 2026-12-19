@@ -99,8 +99,12 @@ const focusable = "a[href], button:not([disabled]), input:not([disabled]), selec
  * focused the arrow keys nudge it (16 px; Shift 64 px). It can also be dragged by the handle. On a phone it is a
  * full-screen sheet. The title deciphers once when it opens.
  */
-export function HudWindow({ title, onClose, children, width = 560, initialDock = "direita" }: {
+export function HudWindow({ title, onClose, children, width = 560, initialDock = "direita", sheet, label }: {
   title: string; onClose: () => void; children: ReactNode; width?: number; initialDock?: Dock;
+  /** A side sheet, full height against one edge (over the clean screen: the core stays in view beside it). */
+  sheet?: boolean;
+  /** The dialog's accessible name, when it should differ from the visible title. */
+  label?: string;
 }) {
   const id = useId();
   const ref = useRef<HTMLDivElement>(null);
@@ -115,6 +119,21 @@ export function HudWindow({ title, onClose, children, width = 560, initialDock =
     ref.current?.focus();
     return () => { before?.focus?.(); };
   }, []);
+
+  // A side sheet tells the page where the free side is: --hud-sheet-shift moves the core by half the sheet's width, away
+  // from it. On a phone the sheet covers the screen and the CSS ignores it.
+  const beside = sheet && !maximized;
+  // --hud-sheet-left / --hud-sheet-right say how much of each edge the sheet takes, so a bar over the Focus (the top
+  // controls) can keep to the free side instead of running under the sheet.
+  useEffect(() => {
+    if (!beside) return;
+    const root = document.documentElement.style;
+    const span = `min(${width}px, 100vw)`;
+    const side = dock === "esquerda" ? "--hud-sheet-left" : "--hud-sheet-right";
+    root.setProperty("--hud-sheet-shift", `calc(${span} / ${dock === "esquerda" ? 2 : -2})`);
+    root.setProperty(side, span);
+    return () => { for (const name of ["--hud-sheet-shift", side]) root.removeProperty(name); };
+  }, [beside, dock, width]);
 
   const keys = useCallback((event: globalThis.KeyboardEvent) => {
     const element = ref.current;
@@ -150,10 +169,16 @@ export function HudWindow({ title, onClose, children, width = 560, initialDock =
     if (start) setOffset({ x: start.from.x + event.clientX - start.x, y: start.from.y + event.clientY - start.y });
   };
 
-  const left = dock === "esquerda" ? 24 : dock === "direita" ? `calc(100vw - ${width}px - 24px)` : `calc(50vw - ${width / 2}px)`;
+  // The width is clamped first, so a window wider than the screen still starts inside it.
+  const fit = `min(${width}px, calc(100vw - 48px))`;
+  const left = dock === "esquerda" ? 24 : dock === "direita" ? `calc(100vw - ${fit} - 24px)` : `calc(50vw - ${fit} / 2)`;
+  const span = `min(${width}px, 100vw)`;
   const style = maximized ? { inset: 24, width: "auto", height: "auto" }
-    : { top: 72, left, width: `min(${width}px, calc(100vw - 48px))`, maxHeight: "calc(100dvh - 96px)", transform: `translate(${offset.x}px, ${offset.y}px)` };
-  return <div ref={ref} className="hud-window" data-hud="window" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} tabIndex={-1} style={style}>
+    : sheet ? { top: 0, height: "100dvh", maxHeight: "100dvh", width: span, left: dock === "esquerda" ? 0 : `calc(100vw - ${span})`,
+      transform: `translate(${offset.x}px, ${offset.y}px)` }
+    : { top: 72, left, width: fit, maxHeight: "calc(100dvh - 96px)", transform: `translate(${offset.x}px, ${offset.y}px)` };
+  return <div ref={ref} className="hud-window" data-hud="window" data-sheet={beside ? "true" : undefined} role="dialog" aria-modal="true"
+    {...(label ? { "aria-label": label } : { "aria-labelledby": `${id}-title` })} tabIndex={-1} style={style}>
     <div className="hud-window-bar">
       <h2 id={`${id}-title`} className="hud-window-title hud-label"><DecipherText text={title}/></h2>
       <div className="hud-window-controls">

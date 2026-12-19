@@ -9,7 +9,7 @@ import sharp from "sharp";
 
 const axeSource = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
 
-async function axe(page, include = "body") {
+export async function axe(page, include = "body") {
   await page.evaluate(axeSource);
   return page.evaluate(async (include) => {
     const result = await window.axe.run(include, { resultTypes: ["violations"] });
@@ -19,7 +19,7 @@ async function axe(page, include = "body") {
 }
 
 /** The largest difference between the color channels of any pixel: 0 is a pure gray. */
-async function maxChroma(png) {
+export async function maxChroma(png) {
   const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
   let max = 0;
   for (let i = 0; i < data.length; i += info.channels) {

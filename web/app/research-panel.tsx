@@ -2,6 +2,8 @@
 
 import { api } from "./session";
 import { useEffect, useState, type ReactNode } from "react";
+import { DeleteAll } from "./delete-all";
+import { HudButton } from "./hud";
 
 interface Source { n: number; title: string; url: string; accessed: string; published?: string; read: boolean }
 interface NoteMeta {
@@ -76,12 +78,12 @@ export function ResearchPanel({ focus, onResearchAgain }: { focus?: string | nul
     const { note: current, pages } = note;
     return <div className="research-pane">
       <div className="research-tools">
-        <button type="button" className="button" onClick={() => setSelected(null)}>Voltar à lista</button>
-        <button type="button" className="button" disabled={busy}
-          onClick={() => void change(`/api/research/${current.id}/pin`, "POST", { pinned: !current.pinned })}>{current.pinned ? "Desafixar" : "Fixar"}</button>
-        <button type="button" className="button" disabled={busy} onClick={() => onResearchAgain(current.query)}>Pesquisar de novo</button>
-        <button type="button" className="button" disabled={busy}
-          onClick={() => void change("/api/research/" + current.id, "DELETE", undefined, () => setSelected(null))}>Apagar</button>
+        <HudButton variant="secondary" onClick={() => setSelected(null)}>Voltar à lista</HudButton>
+        <HudButton variant="secondary" disabled={busy}
+          onClick={() => void change(`/api/research/${current.id}/pin`, "POST", { pinned: !current.pinned })}>{current.pinned ? "Desafixar" : "Fixar"}</HudButton>
+        <HudButton variant="secondary" disabled={busy} onClick={() => onResearchAgain(current.query)}>Pesquisar de novo</HudButton>
+        <HudButton variant="secondary" disabled={busy}
+          onClick={() => void change("/api/research/" + current.id, "DELETE", undefined, () => setSelected(null))}>Apagar</HudButton>
       </div>
       {error && <p role="alert">{error}</p>}
       <section aria-label="Pesquisa">
@@ -118,10 +120,9 @@ export function ResearchPanel({ focus, onResearchAgain }: { focus?: string | nul
     <p className="muted">As pesquisas na web que o VOID fez, guardadas por {limits.ttlDays} dias (as fixadas não expiram). Não fazem parte da memória.</p>
     <div className="research-tools">
       <span className="technical">{notes ? `${notes.length} de ${limits.notes} pesquisas` : "Carregando…"}</span>
-      <button type="button" className="button" disabled={busy} onClick={() => void load()}>Atualizar</button>
-      <button type="button" className="button" disabled={busy || !notes?.length} onClick={() => {
-        if (window.confirm("Apagar todas as pesquisas guardadas? Isso não pode ser desfeito.")) void change("/api/research", "DELETE", { confirm: "apagar-tudo" });
-      }}>Apagar todas</button>
+      <HudButton variant="secondary" disabled={busy} onClick={() => void load()}>Atualizar</HudButton>
+      <DeleteAll label="Apagar todas" question="Apagar todas as pesquisas guardadas?" detail="As fixadas também. Não dá para desfazer."
+        disabled={busy || !notes?.length} onConfirm={() => void change("/api/research", "DELETE", { confirm: "apagar-tudo" })}/>
     </div>
     {error && <p role="alert">{error}</p>}
     {notes && !notes.length && <p className="muted">Nenhuma pesquisa guardada.</p>}
@@ -130,8 +131,8 @@ export function ResearchPanel({ focus, onResearchAgain }: { focus?: string | nul
         <span className="kicker">{date(item.createdAt)} · {item.sourceCount} fonte{item.sourceCount === 1 ? "" : "s"} · {item.pinned ? "fixada" : "expira em " + date(item.expiresAt)}</span>
         <span className="research-query">{item.query}</span>
       </button>
-      <button type="button" className="button" disabled={busy} aria-label={"Apagar pesquisa: " + item.query.slice(0, 60)}
-        onClick={() => void change("/api/research/" + item.id, "DELETE")}>Apagar</button>
+      <HudButton variant="secondary" disabled={busy} aria-label={"Apagar pesquisa: " + item.query.slice(0, 60)}
+        onClick={() => void change("/api/research/" + item.id, "DELETE")}>Apagar</HudButton>
     </li>)}</ul>
   </div>;
 }

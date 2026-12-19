@@ -45,7 +45,7 @@ function PaidQuotas({ paid }: { paid: PaidUsage }) {
       <PaidWindow title="Semana" window={paid.week} renews={(at) => "renova em " + date.format(at)}/>
     </div>
     {paid.month && <p>Saldo do mês: <strong>{usd(paid.month.remainingUsd)}</strong> de {usd(paid.month.limitUsd)} · renova em {date.format(paid.month.resetsAt)}
-      {paid.month.source === "fallback" ? " (teto VOID_MONTHLY_CREDIT_USD; a chave não tem limite)" : ""}</p>}
+      {paid.month.source === "fallback" ? " (teto mensal definido no servidor, em Avançado; a chave não tem limite)" : ""}</p>}
     <p className="muted">Custo médio por turno: {usd(paid.perTurnUsd)}{Object.entries(paid.perRole).map(([role, value]) =>
       " · " + (roleLabels[role] ?? role) + ": " + usd(value?.averageUsd) + " por chamada (" + value?.calls + ")").join("")}</p>
     {paid.inputTokensPerTurn !== null && <p className="technical">Entrada média por turno: {count(paid.inputTokensPerTurn)} tokens · em cache: {count(paid.cachedTokens)}.</p>}

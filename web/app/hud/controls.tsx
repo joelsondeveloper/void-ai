@@ -117,8 +117,9 @@ function controlText(element: Element, selector: string): Silhouette {
 }
 
 /** A closed choice: the native select, styled; 16 px on a phone (no zoom on focus). */
-export function HudSelect<T extends string>({ label, hint, options, value, onChange }: {
-  label: string; hint?: string; options: readonly { value: T; label: string }[]; value: T; onChange: (value: T) => void;
+export function HudSelect<T extends string>({ label, hint, options, value, onChange, disabled }: {
+  label: string; hint?: string | undefined; options: readonly { value: T; label: string; disabled?: boolean }[]; value: T;
+  onChange: (value: T) => void; disabled?: boolean;
 }) {
   const id = useId();
   const ref = useRef<HTMLDivElement>(null);
@@ -126,8 +127,8 @@ export function HudSelect<T extends string>({ label, hint, options, value, onCha
   return <div ref={ref} className="hud-field" data-hud="select">
     <label htmlFor={id} className="hud-field-name">{label}</label>
     <div className="hud-select">
-      <select id={id} value={value} aria-describedby={hint ? id + "-hint" : undefined} onChange={(event) => onChange(event.target.value as T)}>
-        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      <select id={id} value={value} disabled={disabled} aria-describedby={hint ? id + "-hint" : undefined} onChange={(event) => onChange(event.target.value as T)}>
+        {options.map((option) => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
       </select>
       <HudIcon name="chevron"/>
     </div>

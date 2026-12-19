@@ -72,8 +72,10 @@ export function createWebRuntime(options: {
   const voiceAllowed = voiceEnv.VOID_ELEVENLABS_TTS?.trim() === "1";
   const voiceEnabled = voiceAllowed && voiceConfig.valid;
   const voiceStatus = { enabled: voiceEnabled, issue: voiceEnabled ? null : voiceAllowed
-    ? voiceConfig.issue ?? "Confira a chave, o ID da voz e o modelo da ElevenLabs no servidor."
-    : "ElevenLabs desativada no servidor. Para usar a síntese externa, configure VOID_ELEVENLABS_TTS=1." };
+    // Plain words: the panel shows this in Voz. The names of the variables are in Avançado → Voz de saída.
+    ? voiceConfig.issue ? "Um valor da ElevenLabs no servidor é inválido; veja Avançado → Voz de saída."
+      : "Confira a chave, o ID da voz e o modelo da ElevenLabs no servidor."
+    : "ElevenLabs desligada no servidor; veja como ligar em Avançado → Voz de saída." };
   const account = createAccountReader({
     ...(options.key ? { openrouter: options.key } : {}),
     ...(voiceConfig.key ? { elevenlabs: voiceConfig.key } : {}),

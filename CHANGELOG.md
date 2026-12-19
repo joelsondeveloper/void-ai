@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.3 — Painel de controle (2026-12-19)
+
+Fase 2 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md)): Configurações, Uso, Memória e Pesquisas viram um só **Painel de controle**, com sete abas e em linguagem simples. Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#painel-de-controle-043).
+
+- **Sete abas:** Voz, Aparência, Respostas, Uso, Memória, Pesquisas e Avançado. "Abre a memória", "abre o painel de uso" e os outros comandos abrem a aba certa, como antes.
+- **Linguagem simples.** "Esforço" virou "Profundidade das respostas", com uma linha explicando cada opção; "Pausa entre falas" virou "Silêncio que encerra a frase"; "Inatividade", "Dormir depois de"; "toque no anel", "toque no núcleo". Nenhum nome de variável de ambiente fora de Avançado, e um teste lê o texto de cada aba para garantir isso.
+- **Avançado recolhido:** diagnóstico da escuta e do navegador, perfil do aparelho e os nomes das variáveis, tudo fechado por padrão. O diagnóstico não repete mais cada rótulo duas vezes.
+- **Sobre o Foco e a tela limpa o painel é uma folha lateral** de altura inteira, e o núcleo vai para o meio do lado livre, aceso e inteiro. Encostado à esquerda, o núcleo vai para a direita. No celular o painel cobre a tela.
+- **Janelas acessíveis.** Todas as janelas passam a ser a `HudWindow` do kit: modais, com o foco preso dentro, Esc fechando e devolvendo o foco a quem abriu, e movimento sem arrastar (botões de encaixe e setas). Saem o minimizar e o redimensionar pela borda, junto com a `FloatingWindow` antiga.
+- **Volume com leitura** (em %), como a velocidade e o silêncio. O seletor Foco/Workspace virou um controle segmentado de verdade.
+- **Efeitos** (Completo / Reduzido / Parado) em Aparência: Reduzido tira brilhos e cascatas; Parado para a interface. O núcleo continua vivo.
+- **Apagar tudo** (Memória e Pesquisas) confirma no próprio painel, com "Apagar de vez" e "Cancelar", em vez da caixa do navegador.
+- **Uso, Memória e Pesquisas em preto e branco.** O estado da cota é palavra e peso: normal em cinza, perto do limite em branco, esgotado invertido.
+- **Janelas opacas.** O fundo das janelas e da folha (`--v-sheet`) passa a ser preto sólido, sem transparência: o texto de trás ("Operações", os textos do Foco) aparecia levemente através do painel. Um teste de navegador amostra os pixels atrás de cada linha de texto do painel, no Workspace, sobre a tela limpa e no celular.
+- **O Foco cabe ao lado da folha.** Com o painel aberto, a barra do topo encolhe até a borda da folha (e quebra linha no que não cabe), e a legenda, "Clique para falar" e a barra de texto acompanham o núcleo para o meio do lado livre.
+- **Correção:** a órbita do núcleo no Workspace ficava por cima das janelas abertas; agora fica embaixo.
+
 ## 0.4.2 — Void Link: pareamento e primeiras ações no PC (2026-12-18)
 
 Etapa 1 do DesktopAgent ([docs/research/desktop-agent.md](docs/research/desktop-agent.md), [docs/desktop-link.md](docs/desktop-link.md)): o VOID passa a alcançar o seu PC com Windows.
