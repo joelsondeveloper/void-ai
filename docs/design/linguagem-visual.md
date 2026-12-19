@@ -74,7 +74,7 @@ Imagens mostradas pelo VOID aparecem em cinza (pré-processadas ou `filter: gray
 
 ## Camadas
 
-`--v-z-canvas` 0 · `--v-z-shell` 1 · `--v-z-orb` 15 · `--v-z-window` 20 · `--v-z-window-active` 30 · `--v-z-command` 40 · `--v-z-alert` 50 · `--v-z-debug` 60. O orbe fica **abaixo** das janelas (entra em vigor na fase 3).
+`--v-z-canvas` 0 · `--v-z-shell` 1 · `--v-z-orb` 15 · `--v-z-window` 20 · `--v-z-window-active` 30 · `--v-z-command` 40 · `--v-z-alert` 50 · `--v-z-debug` 60. O orbe fica **abaixo** das janelas (em vigor desde a 0.4.4). Todo `z-index` da folha do app usa esses tokens.
 
 ## Densidade por superfície
 
@@ -82,7 +82,7 @@ Imagens mostradas pelo VOID aparecem em cinza (pré-processadas ou `filter: gray
 |---|---|---|---|
 | Tela limpa | Só o núcleo | Núcleo | Nenhum |
 | Foco | Núcleo + marca + estado + uma legenda | Núcleo + ≤ 1 transição | Nenhum |
-| Workspace | Conversa + Operações + sessões | ≤ 2 transições | 1 elemento ativo |
+| Workspace | Faixa + conversa + Operações + sessões | ≤ 2 transições | 1 elemento ativo |
 | Configurações | Uma aba por vez | Só a troca de aba | Nenhum |
 | Avançado | Denso, sempre mono | Nenhum | Nenhum |
 
@@ -138,11 +138,25 @@ Uma só `HudWindow`, "Painel de controle", no lugar das janelas soltas de Config
 - **Mover sem arrastar.** Botões de encaixe (esquerda, direita, ampliar) e, nas janelas que não são folha, setas com a alça "Mover janela" focada (16 px; Shift, 64 px). Arrastar a alça continua funcionando. Não há mais minimizar nem redimensionar pela borda.
 - **Órbita do Workspace** (o núcleo encaixado no canto) fica em `--v-z-orb`, abaixo das janelas.
 
+## Workspace (0.4.4)
+
+- **Campo preto** (`--v-bg`) com uma grade de pontos estática (`--v-fill-2`, 1 px a cada 24 px), desligada com Efeitos Reduzido e Parado. Nada de anel, marca circular ou número decorativo.
+- **O orbe é o único indicador de estado.** Encaixado no canto (desktop) ou na faixa do topo (celular), sempre em `--v-z-orb`, abaixo das janelas. Ao lado do wordmark, a faixa escreve o mesmo estado em palavras.
+- **Estado combinado**, com prioridade: erro > falando > ouvindo > execução (pensando; pesquisando só com uma etapa `research-*` rodando) > dormindo ou desligado. Quando o núcleo descansa e a execução espera você, a faixa diz "Aguardando sua decisão".
+- **Faixa de 48 px:** "VOID" (`--v-track-brand`), estado mono, `HudSegmented` Foco/Workspace e os painéis em texto mono. Abaixo de 1150 px, duas faixas; a de baixo rola para o lado e esmaece na borda.
+- **Mensagens sem balão:** rótulo mono, linha fina à esquerda (`--v-line`) só nas suas; a resposta sendo escrita ganha uma linha branca que pulsa em opacidade (parada em Efeitos Parado). Texto em Space Grotesk.
+- **Compositor = barra do Foco:** pílula em `--v-sheet` com contorno `--v-line`, que vai a `--v-line-strong` com o foco; enviar é o círculo invertido. No celular a pílula usa duas linhas.
+- **Operações:** `HudChip` para o estado, `HudFrame` por etapa (colchetes só na etapa em andamento), `HudDisclosure` para o resultado, `HudTimeline` (a última marca carrega o estado da execução), `HudTable` para Modelos e atendentes, aprovação em `HudAlert` de decisão.
+- **Celular (≤ 650 px):** uma só área, a conversa. Sessões e Operações abrem como `HudWindow` em tela cheia.
+- **O orbe nunca cobre nada.** A coluna de Operações termina 128 px acima do rodapé (o orbe tem 92 px, a 20 px da borda): a faixa de baixo é a doca do orbe, fechada por um fio. Nenhum texto ou botão rola por baixo dele, e um controle que recebe o foco sob o orbe rola para longe. O teste de navegador procura texto e controles visíveis sob o círculo, com Operações rolada no topo, no meio e no fim, e percorre a página com Tab, a 1440, 1024, 820 e 390 px.
+- **Rótulos com acento inteiro.** O estado mono usa altura de linha 1,5: com `overflow: hidden` e altura 1, o til de "DECISÃO" era cortado. Um teste compara os pixels do rótulo com e sem o corte, e outro procura palavras sem acento (decisao, execucao, sessao…) nos rótulos de estado e em toda frase de `web/app`.
+- **Faixa de links rolável** (abaixo de 1150 px): a borda com links escondidos esmaece, como as abas (`useEdgeMore` do kit, `.hud-edge-row`).
+
 ## Cláusulas pétreas
 
 1. **O núcleo nunca é coberto por fundo opaco.** O teste de pixels acesos (`particle-scenarios.mjs`) reprova qualquer camada que apague o núcleo (a regressão da 0.3.3). Fundo só onde há painel; nada de `backdrop-filter` sobre o canvas.
 2. **O sandbox do renderer não enfraquece**: Worker, iframe de origem nula, CSP `default-src 'none'`, filtros e watchdog.
-3. **Cor literal fora dos tokens só cai.** O ratchet (`tests/color-ratchet.json`) guarda o teto. Ele conta todo hex, `rgb()`, `rgba()`, `hsl()` e `hsla()` em `web/app/` (menos `tokens.css` e as fontes) e na folha do iframe (`src/web/component-preview.ts`), e conta à parte os que não são cinza. O teste falha se o número subir e também se cair sem o teto ser baixado junto, para que cada ganho fique travado. Na 0.4.0: **128 literais, 93 não cinzas** (eram 134 antes da fundação).
+3. **Cor literal fora dos tokens só cai.** O ratchet (`tests/color-ratchet.json`) guarda o teto. Ele conta todo hex, `rgb()`, `rgba()`, `hsl()` e `hsla()` em `web/app/` (menos `tokens.css` e as fontes) e na folha do iframe (`src/web/component-preview.ts`), e conta à parte os que não são cinza. O teste falha se o número subir e também se cair sem o teto ser baixado junto, para que cada ganho fique travado. Na 0.4.0: **128 literais, 93 não cinzas** (eram 134 antes da fundação). Na 0.4.4: **0** (o canvas do núcleo pinta com `ink()` e `shade()` de `design-tokens.ts`).
 
 ## Gancho determinístico do núcleo
 

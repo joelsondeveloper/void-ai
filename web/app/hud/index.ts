@@ -4,4 +4,5 @@ export { HudButton, HudSegmented, HudSwitch, HudSlider, HudSelect, HudField } fr
 export { HudTabs, HudDisclosure, HudAlert, HudWindow } from "./structure";
 export { HudStat, HudMeter, HudChart, HudTable, HudList, HudTimeline, HudChip } from "./data";
 export { DecipherText, motionOff } from "./decipher";
+export { useEdgeMore } from "./shared";
 export { collectSilhouette, sampleSilhouette, registerSilhouette, type Silhouette } from "./silhouette";

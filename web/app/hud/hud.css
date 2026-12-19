@@ -88,11 +88,11 @@
 /* ---------- tabs ---------- */
 .hud-tabs { min-width: 0; }
 .hud-tablist { display: flex; gap: var(--v-s1); overflow-x: auto; scrollbar-width: none; border-bottom: var(--v-hair) solid var(--v-line); }
-/* Tabs hidden past an edge: that edge fades out (a static mask, nothing animates). */
-.hud-tablist[data-more] { --fade: 40px; scroll-padding-inline: var(--fade); }
-.hud-tablist[data-more="end"] { mask-image: linear-gradient(to right, var(--v-bg) calc(100% - var(--fade)), transparent); }
-.hud-tablist[data-more="start"] { mask-image: linear-gradient(to left, var(--v-bg) calc(100% - var(--fade)), transparent); }
-.hud-tablist[data-more="start end"] { mask-image: linear-gradient(to right, transparent, var(--v-bg) var(--fade), var(--v-bg) calc(100% - var(--fade)), transparent); }
+/* Tabs (or any .hud-edge-row, such as the Workspace top links) hidden past an edge: that edge fades out (a static mask, nothing animates). */
+.hud-tablist[data-more], .hud-edge-row[data-more] { --fade: 40px; scroll-padding-inline: var(--fade); }
+.hud-tablist[data-more="end"], .hud-edge-row[data-more="end"] { mask-image: linear-gradient(to right, var(--v-bg) calc(100% - var(--fade)), transparent); }
+.hud-tablist[data-more="start"], .hud-edge-row[data-more="start"] { mask-image: linear-gradient(to left, var(--v-bg) calc(100% - var(--fade)), transparent); }
+.hud-tablist[data-more="start end"], .hud-edge-row[data-more="start end"] { mask-image: linear-gradient(to right, transparent, var(--v-bg) var(--fade), var(--v-bg) calc(100% - var(--fade)), transparent); }
 .hud-tab { position: relative; flex: 0 0 auto; min-height: var(--v-target); padding: 0 var(--v-s4); border: 0; background: none;
   color: var(--v-fg-3); cursor: pointer; }
 .hud-tab:hover { color: var(--v-fg-2); }
@@ -293,7 +293,7 @@
 .hud-window-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--v-s5); }
 @keyframes hud-rise { from { opacity: 0; transform: translateY(8px); } }
 @media (max-width: 640px) {
-  .hud-window { inset: 0 !important; width: auto !important; height: auto !important; border: 0; }
+  .hud-window { inset: 0 !important; width: auto !important; height: auto !important; max-height: none !important; transform: none !important; border: 0; }
   .hud-window-dock { display: none; }
   .hud-window-body { padding: var(--v-s4); }
 }

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { DecipherText } from "./decipher";
 import { combine, outline, contents } from "./silhouette";
-import { cutOf, HudIcon, useSilhouette } from "./shared";
+import { cutOf, HudIcon, useEdgeMore, useSilhouette } from "./shared";
 import { HudButton } from "./controls";
 
 export interface Tab { id: string; label: string; content: ReactNode }
@@ -20,21 +20,8 @@ export function HudTabs({ label, tabs, value, onChange }: { label: string; tabs:
     const list = element.querySelector(".hud-tablist")!.getBoundingClientRect();
     return combine({ segments: [{ x1: list.left, y1: list.bottom, x2: list.right, y2: list.bottom }], points: [] }, contents(element.querySelector(".hud-tablist")!));
   });
-  const list = useRef<HTMLDivElement>(null);
-  const [more, setMore] = useState("");
-  useEffect(() => {
-    const element = list.current;
-    if (!element) return;
-    const measure = () => {
-      const start = element.scrollLeft > 1, end = element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
-      setMore([start && "start", end && "end"].filter(Boolean).join(" "));
-    };
-    measure();
-    element.addEventListener("scroll", measure, { passive: true });
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => { element.removeEventListener("scroll", measure); observer.disconnect(); };
-  }, []);
+  const [list, setList] = useState<HTMLDivElement | null>(null);
+  const more = useEdgeMore(list);
   const move = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const count = tabs.length;
     const to = event.key === "ArrowRight" ? (index + 1) % count : event.key === "ArrowLeft" ? (index - 1 + count) % count
@@ -45,7 +32,7 @@ export function HudTabs({ label, tabs, value, onChange }: { label: string; tabs:
   };
   const active = tabs.find((tab) => tab.id === value) ?? tabs[0]!;
   return <div ref={ref} className="hud-tabs" data-hud="tabs">
-    <div ref={list} className="hud-tablist" role="tablist" aria-label={label} data-more={more || undefined}>
+    <div ref={setList} className="hud-tablist" role="tablist" aria-label={label} data-more={more || undefined}>
       {tabs.map((tab, index) => <button key={tab.id} id={`${id}-${tab.id}`} type="button" role="tab" className="hud-tab hud-label"
         aria-selected={tab.id === active.id} aria-controls={`${id}-${tab.id}-panel`} tabIndex={tab.id === active.id ? 0 : -1}
         onClick={() => onChange(tab.id)} onKeyDown={(event) => move(event, index)}>{tab.label}</button>)}

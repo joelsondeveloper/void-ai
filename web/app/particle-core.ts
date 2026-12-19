@@ -1,3 +1,4 @@
+import { ink, shade } from "../../src/web/design-tokens.js";
 /**
  * The particle core of Focus (0.2), reimplemented from docs/design/void-particles-prototype.html: the same MODES,
  * PARAMS and TONES, the same frame(). What changed from the prototype: the level comes from real audio (the
@@ -229,7 +230,6 @@ export class ParticleEngine {
     const w = canvas.width, h = canvas.height;
     const cx = w / 2, cy = h * this.cyFrac;
     const base = Math.min(w, h) * cur.R;
-    const [cr, cg, cb] = [255, 255, 255];
 
     if (this.mode === "speak" && lev > speaking.waveAt && t - this.lastWave > 0.32) { this.waves.push({ t0: t, a: Math.min(1, lev) }); this.lastWave = t; }
     if (this.mode === "listen" && lev > 0.55 && t - this.lastWave > 0.5) { this.waves.push({ t0: t, a: Math.min(1, lev) * 0.7, inward: true }); this.lastWave = t; }
@@ -240,7 +240,7 @@ export class ParticleEngine {
     const mRad = 110 * dpr;
 
     ctx.globalCompositeOperation = "source-over";
-    ctx.fillStyle = "rgba(0,0,0,0.24)";
+    ctx.fillStyle = shade(0.24);
     ctx.fillRect(0, 0, w, h);
 
     // The trail fade accumulates this gradient several times over, so speaking uses a much lower alpha.
@@ -249,8 +249,8 @@ export class ParticleEngine {
       * (1 + lev * (talking ? speaking.haloAudio : 0.8) + this.kick * 0.8);
     if (glowA > 0.003) {
       const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, base * 1.25);
-      gradient.addColorStop(0, `rgba(${cr},${cg},${cb},${glowA.toFixed(3)})`);
-      gradient.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
+      gradient.addColorStop(0, ink(glowA.toFixed(3)));
+      gradient.addColorStop(1, ink(0));
       ctx.fillStyle = gradient;
       ctx.fillRect(cx - base * 1.3, cy - base * 1.3, base * 2.6, base * 2.6);
     }
@@ -261,7 +261,7 @@ export class ParticleEngine {
       const rr = wave.inward ? base * (1.55 - age * 0.5) : base * (1.04 + age * speaking.waveReach);
       const a = 0.22 * wave.a * (1 - age) * (1 - age);
       if (a < 0.005) continue;
-      ctx.strokeStyle = `rgba(${cr},${cg},${cb},${a.toFixed(3)})`;
+      ctx.strokeStyle = ink(a.toFixed(3));
       ctx.beginPath();
       if (d3 > 0.02) ctx.ellipse(cx, cy, rr, rr * (1 - 0.18 * d3), 0, 0, Math.PI * 2);
       else ctx.arc(cx, cy, rr, 0, Math.PI * 2);
@@ -347,7 +347,7 @@ export class ParticleEngine {
       if (p.star) alpha = Math.min(1, alpha * 1.6 + 0.15 * (0.5 + 0.5 * Math.sin(t * 3 + p.tw)));
       alpha *= 0.82;
       if (alpha <= 0.01) continue;
-      ctx.fillStyle = `rgba(${cr},${cg},${cb},${Math.min(1, alpha).toFixed(3)})`;
+      ctx.fillStyle = ink(Math.min(1, alpha).toFixed(3));
       let s = size * (0.6 + 0.6 * p.ph) * (d3 > 0.001 ? (0.55 + 0.6 * depth) * f : 1);
       if (p.star) s *= 1.9;
       ctx.fillRect(p.x - s / 2, p.y - s / 2, s, s);

@@ -5,8 +5,9 @@ import { efforts, failureText, type ActionName, type ApiError, type Effort, type
   type SendMessage, type Session, type Snapshot, type SystemInfo } from "../../src/web/contracts";
 import { applyUiAction, initialLayout, isUiEvent, panelRegistry, type PanelId, type UiAction } from "../../src/web/ui-contracts";
 import { DynamicDisplay } from "./runtime-panels";
-import { HudButton, HudDisclosure, HudSegmented, HudSelect, HudSlider, HudStack, HudSwitch, HudTabs, HudWindow } from "./hud";
-import { Icon, ringLabels, SingularityRing, type RingState } from "./singularity";
+import { HudButton, HudDisclosure, HudSegmented, HudSelect, HudSlider, HudStack, HudSwitch, HudTabs, HudWindow, useEdgeMore } from "./hud";
+import { Icon } from "./icons";
+import { micLabels, restingRunLabels } from "./state-labels";
 import { Workspace } from "./workspace";
 import { ProviderPanel } from "./provider-panel";
 import { MemoryPanel } from "./memory-panel";
@@ -59,11 +60,6 @@ const microphoneSetupKey = "void:voice-hands-free-mic";
 const browserRecognitionKey = "void:voice-browser-recognition";
 const recognitionEngineKey = "void:voice-engine";
 
-const micLabels = {
-  off: "Microfone desligado", starting: "Abrindo microfone…", wake: "Escuta local · diga “VOID”",
-  listening: "Escutando · fale agora", transcribing: "Finalizando transcrição…",
-  paused: "Microfone pausado", barge: "Fale para interromper",
-};
 
 function voiceNumber(key: string, fallback: number, min: number, max: number) {
   const raw = voicePreference(key);
@@ -142,7 +138,9 @@ function report(error: unknown) {
     ? error.message : "Não foi possível conectar ao servidor local. Tente novamente.";
 }
 
-function ringState(snapshot: Snapshot | null): RingState {
+/** Where the last request stands (the run, not the voice): the Workspace state label and the tests read it as data-run. */
+type RunState = "idle" | "processing" | "delegating" | "approval" | "completed" | "failed";
+function runState(snapshot: Snapshot | null): RunState {
   if (!snapshot?.turns.length) return "idle";
   const turn = snapshot.turns.at(-1);
   const run = snapshot.executions.find((item) => item.id === turn?.executionId);
@@ -187,8 +185,6 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const [cleanCaption, setCleanCaption] = useState("");
   const [fullscreen, setFullscreen] = useState(false);
   const settingsOpen = panel === "settings";
-  const [mobilePane, setMobilePane] = useState<"chat" | "details">("chat");
-  const [showSessions, setShowSessions] = useState(false);
   const [selected, setSelected] = useState("");
   const [draft, setDraft] = useState("");
   const [optimistic, setOptimistic] = useState<{ sessionId: string; id: string; text: string } | null>(null);
@@ -233,7 +229,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const execution = current?.executions.find((item) => item.id === selected) ?? current?.executions.at(-1);
   const suggestion = current?.executions.slice().reverse().find((item) => item.status === "paused" || item.status === "awaiting_approval");
   const optimisticTurn = optimistic?.sessionId === sessionId && !turns.some((turn) => turn.id === optimistic.id) ? optimistic : null;
-  const state = optimisticTurn ? "processing" : ringState(current);
+  const runNow = optimisticTurn ? "processing" : runState(current);
   const speaking = voiceState?.playback === "speaking";
   const playing = speaking || voiceState?.playback === "pending";
   const audioBlocked = voiceState?.playback === "blocked";
@@ -288,13 +284,24 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const latestTurn = chatTurns.at(-1);
   const latestReply = latestTurn && current ? finalReply(current, latestTurn) : undefined;
   const activeDraft = current?.active?.draft ?? "";
-  const researching = /pesquis|research|fontes|lendo /i.test(activeDraft);
+  // Researching only from a real event: a research specialist step running in the active execution (never a guess
+  // from the words of the draft).
+  const activeRun = current?.active?.executionId ? current.executions.find((run) => run.id === current.active?.executionId) : undefined;
+  const researching = !!activeRun?.steps.some((step) => step.status === "running" && step.agentId.startsWith("research"));
   const [clock, setClock] = useState(0);
-  // Only the voice state decides (a lost connection aside): dust asleep, the ring only once acordado.
+  // The Workspace top links scroll sideways on a phone; the edge with links past it fades (as the tabs do).
+  const [topLinks, setTopLinks] = useState<HTMLDivElement | null>(null);
+  const topMore = useEdgeMore(topLinks);
+  // One state, by priority: error > speaking > listening > execution (thinking, researching) > sleeping or off. The
+  // voice and the run are combined, so a request typed with the microphone off still shows the core thinking.
   const coreMode: CoreMode = waiting || (!system && !booting && !!error) ? "error"
     : voiceNow === "falando" ? "speak"
-      : voiceNow === "pensando" ? (researching ? "research" : "think")
-        : voiceNow === "acordado" ? "listen" : voiceNow === "dormindo" ? "sleep" : "off";
+      : voiceNow === "acordado" ? "listen"
+        : voiceNow === "pensando" || current?.active ? (researching ? "research" : "think")
+          : voiceNow === "dormindo" ? "sleep" : "off";
+  // The Workspace's state label: the core's state in words; a run waiting for the user says so while the core rests.
+  const resting = coreMode === "sleep" || coreMode === "off";
+  const stateLabel = resting && (runNow === "approval" || runNow === "failed") ? restingRunLabels[runNow] : coreModes[coreMode].label;
   const coreTone: CoreTone = latestTurn?.tone ?? "neutro";
   const coreLevel = useEffectEvent(() => coreMode === "listen" || coreMode === "sleep" ? input.current?.level() ?? 0
     : coreMode === "speak" ? outputLevel() : 0);
@@ -601,7 +608,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
 
   useEffect(() => {
     if (follow.current && scrollRegion.current) scrollRegion.current.scrollTop = scrollRegion.current.scrollHeight;
-  }, [current, optimisticTurn, mode, mobilePane]);
+  }, [current, optimisticTurn, mode]);
 
   const receiveUiAction = useEffectEvent((action: UiAction) => {
     // The model ended the conversation: once the farewell is spoken, VOID waits for its name again. Not a layout change.
@@ -649,10 +656,24 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     if (commandOpen) composer.current?.focus();
   }, [commandOpen]);
 
+  // The docked orb never covers the focus: a control that takes the focus under it scrolls into the clear. (Windows are
+  // above the orb, and on a phone the orb sits in the top strip.)
+  useEffect(() => {
+    if (mode === "focus") return;
+    const clear = (event: FocusEvent) => {
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const orb = document.querySelector<HTMLElement>('.void-core[data-docked="true"]');
+      if (!target || !orb || orb.contains(target) || target.closest("[role=dialog]")) return;
+      const a = target.getBoundingClientRect(), b = orb.getBoundingClientRect();
+      if (a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom) target.scrollIntoView({ block: "center" });
+    };
+    document.addEventListener("focusin", clear);
+    return () => document.removeEventListener("focusin", clear);
+  }, [mode]);
+
   function selectSession(id: string, preserveMic = false) {
     if (id === sessionId) {
       applyLayout({ type: "close_panel", panel: "sessions" });
-      setShowSessions(false);
       return;
     }
     if (!preserveMic) input.current?.stopActive();
@@ -660,7 +681,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     setSessionId(id); setSnapshot(null); setSelected(""); setConnection("connecting");
     pendingUi.current = null;
     setLayout((currentLayout) => ({ ...initialLayout, mode: currentLayout.mode }));
-    setShowSessions(false); setMobilePane("chat"); setError(""); setDraft(""); follow.current = true;
+    setError(""); setDraft(""); follow.current = true;
   }
 
   async function createSession(preserveMic = false) {
@@ -743,8 +764,6 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     }
     if (action.type === "switch_mode" || action.type === "reset_layout") {
       setCommandOpen(false);
-      setMobilePane("chat");
-      setShowSessions(false);
     }
   }
 
@@ -783,7 +802,6 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
           onClick={() => selectSession(item.id)} disabled={busy} title={item.title}><Icon name="message"/><span>{item.title}</span></button>)}</nav>
         {!sessions.length && <p className="muted session-empty">{booting ? "Carregando sessões…" : "Sua próxima conversa começa aqui."}</p>}
       </div>
-      <div className="side-footer"><span className="signal"/><div><b>Instância local</b><small>Singularity OS · 4.1</small></div></div>
   </>;
 
   const operations = <Workspace snapshot={current} execution={execution} select={setSelected}
@@ -949,7 +967,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const commandForm = <>
     <form className="composer" onSubmit={send}>
       <label htmlFor="composer" className="sr-only">Mensagem para o VOID</label>
-      <textarea ref={composer} id="composer" maxLength={16_000} rows={2} value={draft} placeholder="Envie uma instrução ao VOID…"
+      <textarea ref={composer} id="composer" maxLength={16_000} rows={1} value={draft} placeholder="Envie uma instrução ao VOID…"
         onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault(); event.currentTarget.form?.requestSubmit();
@@ -1128,7 +1146,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
           {onSignOut && <button className="focus-tool focus-exit" type="button" aria-label="Sair" title="Sair" onClick={signOut}><Icon name="exit"/></button>}
         </div>
       </header>
-      <span className="sr-only" role="status">{ringLabels[state]} · {micStatus}</span>
+      <span className="sr-only" role="status">{stateLabel} · {micStatus}</span>
       <div className="focus-caption-wrap">
         <p className="focus-caption" key={coreMode + (latestTurn?.id ?? "")} aria-live="polite">{focusCaption}</p>
         {touchTalk ? !barOpen && !commandOpen && <>
@@ -1173,23 +1191,26 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     </main></>;
   }
 
-  return <>{core}<div className="shell wide" data-mobile-pane={mobilePane}>
-    <aside className={"sidebar" + (showSessions ? " drawer-open" : "")} aria-label="Sessões">
-      <div className="brand"><div className="brand-mark" aria-hidden="true"/><div><strong>V<span>O</span>ID</strong><small>SINGULARITY OS</small></div>
-        <button className="icon-button close-drawer" aria-label="Fechar sessões" onClick={() => setShowSessions(false)}><Icon name="close"/></button></div>
-      {sessionList}
-    </aside>
+  // Workspace (stark-ui.md, phase 3): the black field. The particle orb is the only state indicator; the top bar is a
+  // 48 px strip with the wordmark, the state in words and the view switch. On a phone, sessions and operations open
+  // as full-screen sheets (HudWindow) instead of panes.
+  return <>{core}<div className="shell wide">
+    <aside className="sidebar" aria-label="Sessões">{sessionList}</aside>
     <div className="deck">
       <header className="topbar">
-        <div className="top-location"><button className="icon-button menu" aria-label="Abrir sessões" aria-expanded={showSessions} onClick={() => setShowSessions(!showSessions)}><Icon name="menu"/></button>
-          <span className="kicker desktop-location">Estação pessoal <span className="slash">/</span> <b>VOID</b></span><strong className="mobile-brand">VOID</strong></div>
+        <div className="top-location">
+          <button type="button" className="ws-icon menu" aria-label="Abrir sessões" aria-haspopup="dialog" onClick={() => openPanel("sessions")}><Icon name="menu"/></button>
+          <strong className="ws-brand">VOID</strong>
+          <span className="ws-state" role="status" data-core={coreMode} data-run={runNow} data-voice={speaking ? "speaking" : "idle"}>{stateLabel}</span>
+          <span className="system-pill" aria-label="Estado do sistema" data-waiting={waiting || !system?.available ? "true" : undefined}>{waiting ? "Reconectando" : system ? system.mode : "Inicializando"}</span>
+        </div>
         <div className="top-controls">
-          <span className="system-pill" aria-label="Estado do sistema"><span className={"signal " + (waiting || !system?.available ? "amber" : "")}/>{waiting ? "Reconectando" : system ? system.mode : "Inicializando"}</span>
           {/* A true radiogroup (it was a button, a span and a constant aria-pressed). */}
           <HudSegmented label="Modo de visualização" value="workspace" onChange={(value) => {
             if (value === "focus") applyLayout({ type: "switch_mode", mode: "focus" });
           }} options={[{ value: "focus", label: "Foco" }, { value: "workspace", label: "Workspace" }]}/>
-          <div className="view-toggle" role="group" aria-label="Painéis">
+          <div ref={setTopLinks} className="view-toggle hud-edge-row" role="group" aria-label="Painéis" data-more={topMore || undefined}>
+            <button type="button" className="ws-operations" aria-haspopup="dialog" onClick={() => openPanel("operations")}>Operações</button>
             <button type="button" aria-haspopup="dialog" onClick={() => openPanel("settings")}>Configurações</button>
             <button type="button" aria-haspopup="dialog" onClick={() => openPanel("usage")}>Uso</button>
             <button type="button" aria-haspopup="dialog" onClick={() => openPanel("memory")}>Memória</button>
@@ -1199,22 +1220,14 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
         </div>
       </header>
       {feedback}
-      <div className="mobile-tabs" aria-label="Área do Workspace">
-        <button aria-pressed={mobilePane === "chat"} onClick={() => setMobilePane("chat")}>Conversa</button>
-        <button aria-pressed={mobilePane === "details"} onClick={() => setMobilePane("details")}>Operações</button>
-      </div>
       <main className="deck-main">
         <section className={"focus-pane" + (hasConversation ? " has-conversation" : "")} aria-label="Conversa">
-          {hasConversation ? <div className="conversation-top">
-            <SingularityRing state={state} speaking={speaking} compact/><div><strong>Singularity</strong><p role="status">{ringLabels[state]}</p></div>
-          </div> : null}
           <div className="scroll-area" ref={scrollRegion} onScroll={(event) => {
             const node = event.currentTarget;
             follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80;
           }}>
             {!hasConversation ? <div className="welcome">
-              <div className="field"><span className="field-index">S / 01</span><SingularityRing state={state} speaking={speaking}/><span className="field-coords">+ 00.00</span></div>
-              <p className="kicker welcome-status" role="status"><span className="signal"/>{ringLabels[state]}</p>
+              <p className="kicker">{stateLabel}</p>
               <h1>O que vamos explorar?</h1>
               <p className="welcome-copy">Converse com o VOID ou reúna especialistas para investigar uma questão.</p>
             </div> : <div className="messages" aria-live="polite" aria-relevant="additions text">
@@ -1241,7 +1254,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
                     <div className={"notice " + notice.type} key={notice.id} role="status"><span className="signal"/><p>{notice.text}</p></div>)}
                   {turn.response === "" && <p className="kicker">Fala ignorada</p>}
                   {!turn.response && !turn.failure && current?.active?.turnId === turn.id && current.active.draft &&
-                    <div className="assistant-message"><span className="kicker">VOID · Gerando</span><p className="prewrap">{current.active.draft}</p></div>}
+                    <div className="assistant-message streaming"><span className="kicker">VOID · Gerando</span><p className="prewrap">{current.active.draft}</p></div>}
                   {turn.failure && <p className="step-failure">{failureText(turn.failure, turn.failureDetail)}</p>}
                 </article>;
               })}

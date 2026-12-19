@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { combine, contents, outline, registerSilhouette, type Silhouette } from "./silhouette";
 
 /**
@@ -49,4 +49,25 @@ export function HudIcon({ name, size = 16 }: { name: IconName; size?: number }) 
   return <svg className="hud-icon" width={size} height={size} viewBox="0 0 20 20" aria-hidden="true" focusable="false">
     <path d={paths[name]}/>
   </svg>;
+}
+
+/**
+ * Which edges of a row that scrolls sideways have items hidden past them: "start", "end", both or "". Put it in
+ * data-more and the edge fades out. Takes the element (from a callback ref), so a row mounted later is measured too; (hud.css), so it is visible that there is more to that side (tabs, the top links).
+ */
+export function useEdgeMore(element: HTMLElement | null): string {
+  const [more, setMore] = useState("");
+  useEffect(() => {
+    if (!element) return;
+    const measure = () => {
+      const start = element.scrollLeft > 1, end = element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
+      setMore([start && "start", end && "end"].filter(Boolean).join(" "));
+    };
+    measure();
+    element.addEventListener("scroll", measure, { passive: true });
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => { element.removeEventListener("scroll", measure); observer.disconnect(); };
+  }, [element]);
+  return more;
 }

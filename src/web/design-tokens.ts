@@ -21,6 +21,7 @@ export const designTokens = {
   "v-invert-bg": "#fff",
   "v-invert-fg": "#000",
   "v-focus": "#fff",
+  "v-shade": "rgb(0 0 0 / .55)",
   // geometry
   "v-hair": "1px",
   "v-focus-w": "2px",
@@ -113,3 +114,12 @@ export function contrast(a: [number, number, number], b: [number, number, number
   const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
   return (light + 0.05) / (dark + 0.05);
 }
+
+/**
+ * White (--v-fg) or black (--v-bg) at an alpha, in the form the canvas wants ("rgba(r,g,b,a)"). The particle core draws
+ * with these, so no color is written in its code. The channels are read once.
+ */
+const inkChannels = parseColor(designTokens["v-fg"])?.rgb.join(",") ?? "255,255,255";
+const shadeChannels = parseColor(designTokens["v-bg"])?.rgb.join(",") ?? "0,0,0";
+export function ink(alpha: number | string): string { return "rgba(" + inkChannels + "," + alpha + ")"; }
+export function shade(alpha: number | string): string { return "rgba(" + shadeChannels + "," + alpha + ")"; }

@@ -110,13 +110,13 @@ export function voiceInputTests(test, open, assert, command) {
       await page.clock.runFor(600);
     };
     const finishAudio = async () => {
-      await page.locator('.singularity[data-voice="speaking"]').waitFor();
+      await page.locator('.ws-state[data-voice="speaking"]').waitFor();
       assert.equal(await live(), 0);
       // The local voice now speaks one sentence at a time: end each one until the reply is over.
-      for (let i = 0; i < 30 && !(await page.locator('.singularity[data-voice="idle"]').count()); i++) {
+      for (let i = 0; i < 30 && !(await page.locator('.ws-state[data-voice="idle"]').count()); i++) {
         await page.evaluate(() => { const last = window.inputMock.spoken.at(-1); if (last && !last.ended) { last.ended = true; last.onend(); } });
       }
-      await page.locator('.singularity[data-voice="idle"]').waitFor();
+      await page.locator('.ws-state[data-voice="idle"]').waitFor();
     };
 
     await page.clock.install();
@@ -136,7 +136,7 @@ export function voiceInputTests(test, open, assert, command) {
     assert.equal(sent.length, 1);
     await talk("Pode continuar");
     await mic.getByText("Pode continuar", { exact: true }).waitFor();
-    await page.locator('.singularity[data-voice="speaking"]').waitFor();
+    await page.locator('.ws-state[data-voice="speaking"]').waitFor();
     await talk("áudio do próprio VOID");
     assert.equal(await live(), 0);
     assert.equal(sent.length, 2);
@@ -234,7 +234,7 @@ export function voiceInputTests(test, open, assert, command) {
     for (let i = 0; i < 100 && !sent.length; i++) await page.waitForTimeout(50);
     assert.deepEqual(sent, ["que horas são"], "awake, sent without “void”");
     // The reply is thought and spoken, and VOID comes back awake (the ring), not asleep.
-    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "listen" && !document.querySelector('.singularity[data-voice="speaking"]'));
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "listen" && !document.querySelector('.ws-state[data-voice="speaking"]'));
     // Only the user turns the microphone off: desligado is its own dim core.
     await page.getByRole("region", { name: "Conversa" }).getByRole("button", { name: "Desligar microfone" }).first().click();
     await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "off");
