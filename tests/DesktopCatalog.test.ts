@@ -282,7 +282,7 @@ test("the Link shows \"Modo: push\" or \"Modo: consulta\" on connect and wheneve
 
 // --- The Windows executor, with fake system calls ------------------------------------------------------------------
 
-test("the Windows executor: fixed scripts with JSON input, folders confined, programs never opened", async (t) => {
+test("the Windows executor: fixed scripts with JSON input, folders confined, programs never opened", async () => {
   const home = tempDirectory("void-link-home-");
   const downloads = join(home, "Downloads");
   const projects = join(home, "projetos");
@@ -291,6 +291,8 @@ test("the Windows executor: fixed scripts with JSON input, folders confined, pro
   writeFileSync(join(downloads, "relatorio final.pdf"), "x");
   writeFileSync(join(downloads, "instalador.exe"), "x");
   writeFileSync(join(projects, "sub", "curriculo 2026.docx"), "x");
+  const folders = new FolderRegistry(join(home, ".void-link", "folders.json"));
+  folders.add("Projetos", projects);
   const ps: { script: string; input: unknown }[] = [];
   const started: string[][] = [];
   const execs: string[][] = [];
@@ -302,15 +304,13 @@ test("the Windows executor: fixed scripts with JSON input, folders confined, pro
       if (script.includes("Win32_Battery")) return JSON.stringify({ battery: 81, charging: true, cpu: 12, ramFree: 6.1, ramTotal: 16, diskFree: 120, diskTotal: 475, network: "Casa", online: "Internet" });
       return "";
     },
-    folders: new FolderRegistry(join(home, ".void-link", "folders.json")), knownPaths: async () => ({ downloads }), countdownMs: 30_000,
+    folders, knownPaths: async () => ({ downloads }), countdownMs: 30_000,
   });
-  t.after(() => {});
   assert.deepEqual(await executor.run("volume.set", { level: 30 }), { ok: true, detail: "Volume em 30%." });
   assert.deepEqual(ps.at(-1)!.input, { op: "set", level: 30 }, "parameters go as JSON, never into the script");
   assert.match((await executor.run("system.status", {})).detail, /bateria 81% carregando, CPU 12%/);
   assert.deepEqual(await executor.run("folder.add", { name: "sistema", path: "C:\\Windows\\System32" }), { ok: false, detail: "essa pasta não pode ser cadastrada (sistema, programas ou raiz do disco)" });
   assert.ok(forbiddenFolder("C:\\") && forbiddenFolder("C:\\Users\\x\\AppData\\Roaming") && !forbiddenFolder("C:\\dev\\projetos"));
-  assert.ok((await executor.run("folder.add", { name: "projetos", path: projects })).ok);
   const found = await executor.run("file.find", { name: "curriculo" });
   assert.match(found.detail, /\[([a-z0-9]{6})\] curriculo 2026\.docx \(projetos\)/);
   const recent = await executor.run("downloads.recent", {});
@@ -330,5 +330,11 @@ test("the Windows executor: fixed scripts with JSON input, folders confined, pro
   assert.deepEqual(await executor.run("folder.open", { name: "downloads" }), { ok: true, detail: "Abri a pasta downloads." });
   assert.deepEqual(started.at(-1), ["explorer.exe", "shell:Downloads"]);
   assert.equal((await executor.run("shell.run", { command: "del" })).ok, false);
+  if (process.platform === "win32") {
+    // A real path outside AppData (where the temp folder is, and where nothing may be registered).
+    assert.ok((await executor.run("folder.add", { name: "repositorio", path: process.cwd() })).ok);
+    assert.equal(folders.all().repositorio, process.cwd());
+    assert.equal((await executor.run("folder.add", { name: "temp", path: home })).ok, false);
+  }
   for (const { script } of ps) assert.ok((Object.values(scripts) as string[]).includes(script), "only the fixed scripts run, unchanged");
 });
