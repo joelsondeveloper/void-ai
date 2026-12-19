@@ -109,6 +109,8 @@ Por isso o Link escuta um canal do **Ably** (plano grátis) e só chama a Vercel
 | "Não consegui falar com o servidor" | `https://SEU-PROJETO.vercel.app/api/health`; depois *Logs* na Vercel |
 | `/api/health` responde 503 | o banco: painel da Neon (suspenso, cota, indisponível) |
 | Preview falha em cerca de 1 s com "Resource provisioning failed", sem log de build | limite de branches da Neon (plano grátis, um branch por deploy de preview): apague os branches `preview/` antigos no console da Neon e refaça o deploy (visto em 14/12/2026, PR 29) |
+| O chat responde "O servidor não conseguiu concluir a solicitação" | procure `VOID web: o turno falhou:` nos logs da função: a linha traz a causa (desde a 0.4.6) |
+| Sem reserva quando o modelo pago falha | visto em 19/12/2026: `nemotron-3-ultra-550b-a55b:free` (conversa, memória e juiz) responde http 400, e os modelos de dev e autor deixaram de ser grátis no catálogo. A troca dos reservas em `src/models/modelSelection.ts` é uma tarefa à parte |
 | Build falha em "Este banco é o de…" | preview e produção com o mesmo banco: veja *Como um deploy acontece* |
 | Respostas só com modelos free | painel **Uso**: cota de sessão ou semana esgotada, ou saldo da chave no OpenRouter |
 | Voz muda para a do sistema | cota diária de voz, saldo da ElevenLabs ou variáveis de voz |

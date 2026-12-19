@@ -10,6 +10,7 @@ import { failureCategories, isOutputLimit, type ExecutionFailure, type FailureCa
 import { efforts, isFailureDetail, type FailureDetail, type ActionName, type Effort, type Execution, type Extension, type Notice, type Snapshot } from "./contracts.js";
 import { clientAddress, createAuth, maxPasswordLength, type AuthSettings } from "./auth.js";
 import { actionSpec, capabilities as desktopCapabilities } from "../desktop/catalog.js";
+import { cause } from "./logCause.js";
 import { previewDocument } from "./component-preview.js";
 import { nodeHandler } from "./node-handler.js";
 import type { WebRuntime } from "./runtime.js";
@@ -620,8 +621,12 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
         const result = options.turnLimitMs === undefined ? await answer()
           : await withTurnDeadline(Date.now() + options.turnLimitMs, answer);
         if (job.expired) await salvage(sessionId, job, fail);
-        else if (result.kind === "error" && !reported) fail("internal_error");
-      } catch {
+        else if (result.kind === "error" && !reported) {
+          console.error("VOID web: o turno terminou em erro sem dizer a causa.");
+          fail("internal_error");
+        }
+      } catch (error) {
+        console.error(`VOID web: o turno falhou: ${cause(error)}`);
         if (job.expired) await salvage(sessionId, job, fail);
         else fail("internal_error");
       } finally {
@@ -636,7 +641,7 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       // The memory capture and the usage records come after the answer: the function waits for them.
       await main.settled();
       await runtime.flush();
-    })().catch(() => { console.error("VOID web: falha depois da resposta."); });
+    })().catch((error) => { console.error(`VOID web: falha depois da resposta: ${cause(error)}`); });
     options.defer?.(work);
   }
 

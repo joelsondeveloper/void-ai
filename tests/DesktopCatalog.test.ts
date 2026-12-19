@@ -278,7 +278,36 @@ for (const backend of backends) test(`[${backend}] an ordinary message with a pa
   const { service } = await serviceOn(t, backend);
   const oi = { sessionId: "s", message: "oi" };
   assert.equal(await service.command(oi), undefined);
+  assert.equal((await service.offeredTools(oi)).length, catalog.length);
   assert.equal((await service.tools(oi)).length, catalog.length);
+});
+
+test("a desktop query that fails costs the turn its PC tools, never the conversation, and the log says why", async (t) => {
+  const { service, store } = await serviceOn(t, "sqlite");
+  const lines: string[] = [];
+  t.mock.method(console, "error", (line: string) => { lines.push(line); });
+  t.mock.method(store, "aliasBook", async () => { throw new Error("column \"rowid\" does not exist"); });
+  assert.deepEqual(await service.offeredTools({ sessionId: "s", message: "oi" }), []);
+  assert.match(lines.join("\n"), /rowid/);
+});
+
+test("every tool schema is one a strict provider accepts", async (t) => {
+  const { service } = await serviceOn(t, "sqlite");
+  const specs = (await service.tools({ sessionId: "s", message: "oi" })).map(({ spec }) => spec);
+  assert.equal(new Set(specs.map(({ name }) => name)).size, specs.length, "names are unique");
+  for (const { name, description, parameters } of specs) {
+    const schema = parameters as { type: string; properties: Record<string, { type?: string; enum?: unknown[] }>; required: string[]; additionalProperties: boolean };
+    assert.match(name, /^[a-zA-Z0-9_-]{1,64}$/);
+    assert.ok(description.length <= 1_024, `${name}: ${description.length}`);
+    assert.equal(schema.type, "object", name);
+    assert.equal(schema.additionalProperties, false, name);
+    assert.deepEqual([...schema.required].sort(), Object.keys(schema.properties).sort(), name);
+    for (const property of Object.values(schema.properties)) {
+      assert.ok(["string", "integer"].includes(property.type ?? ""), name);
+      if (property.enum) assert.ok(property.enum.length && property.enum.every((value) => typeof value === "string"), name);
+    }
+  }
+  assert.ok(Buffer.byteLength(JSON.stringify(specs)) < 24_000, `${Buffer.byteLength(JSON.stringify(specs))} bytes`);
 });
 
 // --- The Link ----------------------------------------------------------------------------------------------------
