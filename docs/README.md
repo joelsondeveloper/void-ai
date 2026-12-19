@@ -8,6 +8,8 @@
 | [deploy.md](deploy.md) | Vercel e Neon: variáveis, primeiro deploy, smoke, rollback, limites e o que fazer se cair | atual |
 | [auth.md](auth.md) | login do usuário único, sessão, força bruta e cabeçalhos de segurança | atual |
 | [serverless.md](serverless.md) | API em Route Handlers, estado no banco, limites e diferenças entre local e hospedado | atual |
+| [desktop-link.md](desktop-link.md) | Void Link no Windows: pareamento, push/consulta, comandos, segurança e API | atual |
+| [research/desktop-agent.md](research/desktop-agent.md) | especificação do DesktopAgent e do Void Link, com a conta de uso do transporte | referência |
 | [personality.md](personality.md) | camadas da personalidade | atual |
 | [voice.md](voice.md) | desenho, variáveis e limites da escuta e da fala | atual |
 | [clean-screen.md](clean-screen.md) | tela limpa: só o núcleo, gestos, atalho `Ctrl+.` e tela cheia | atual |
