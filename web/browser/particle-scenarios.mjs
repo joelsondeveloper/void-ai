@@ -98,7 +98,18 @@ export function particleTests(test, open, assert, captures) {
     await page.getByText("Pensando…", { exact: true }).waitFor();
     await capture(page, "think");
 
+    // Words in the draft are not an event: "Pesquisando…" alone keeps the core thinking (0.4.4, no regex guess).
     await push(page, [ask], { turnId, draft: "Pesquisando…" });
+    await page.waitForTimeout(300);
+    assert.equal(await coreMode(page), "think");
+    // Researching comes from a real event: a research specialist step running in the active execution.
+    const at = new Date().toISOString();
+    const run = { id: "run-1", revision: "1", createdAt: at, updatedAt: at, status: "running", effort: "medium", reason: null, extension: null,
+      actions: ["pause", "cancel"], limits: { calls: 4, steps: 3, pauseAfterMs: 60_000, outputTokens: 4_000 },
+      usage: { calls: 1, steps: 1, elapsedMs: 900, outputTokens: 80 }, routes: null, served: [],
+      steps: [{ id: "A", agentId: "research-agent", objective: "Buscar fontes.", dependsOn: [], status: "running", output: null, failure: null,
+        startedAt: at, finishedAt: null }] };
+    await push(page, [{ ...ask, executionId: "run-1" }], { turnId, executionId: "run-1", draft: "" }, { executions: [run] });
     await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.mode === "research");
     await capture(page, "research");
 

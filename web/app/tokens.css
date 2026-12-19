@@ -25,6 +25,7 @@
   --v-invert-bg: #fff;
   --v-invert-fg: #000;
   --v-focus: #fff;
+  --v-shade: rgb(0 0 0 / .55);
   /* geometry */
   --v-hair: 1px;
   --v-focus-w: 2px;

@@ -85,7 +85,7 @@ export function voiceTests(test, open, assert, enterWorkspace) {
 
     await push([history, final]);
     await page.getByText(final.response, { exact: true }).waitFor();
-    const ring = page.locator('.singularity[data-voice="speaking"]');
+    const ring = page.locator('.ws-state[data-voice="speaking"]');
     await ring.waitFor();
     // Which voice spoke, and why it was the system voice.
     await page.locator(".voice-source").filter({ hasText: /^Voz: Sistema · ElevenLabs informou cota esgotada\.$/ }).first().waitFor();
@@ -97,7 +97,8 @@ export function voiceTests(test, open, assert, enterWorkspace) {
       const { voice, volume, rate } = window.speechMock.spoken[0];
       return [voice.voiceURI, volume, rate];
     }), ["daniel", 0.9, 1.05]);
-    assert.equal(await ring.locator(".ring-glow").evaluate((node) => getComputedStyle(node).animationName), "none");
+    // Reduced motion: nothing on the page animates while the voice speaks (the ring of 0.1 is gone; the orb is a canvas).
+    assert.equal(await page.evaluate(() => document.getAnimations().filter((animation) => animation.playState === "running").length), 0);
     await page.evaluate(() => window.breakStream());
     const streamCount = await page.evaluate(() => window.streamCount());
     await page.getByRole("button", { name: "Reconectar" }).click();
@@ -107,7 +108,7 @@ export function voiceTests(test, open, assert, enterWorkspace) {
     assert.equal(await page.evaluate(() => window.remoteVoiceCalls.length), 1);
 
     await page.getByRole("button", { name: "Parar", exact: true }).click();
-    await page.locator('.singularity[data-voice="idle"]').waitFor();
+    await page.locator('.ws-state[data-voice="idle"]').waitFor();
     assert.equal(await page.evaluate(() => window.speechMock.cancelled), 1);
     await settings();
     await provider.selectOption("local");
@@ -118,7 +119,7 @@ export function voiceTests(test, open, assert, enterWorkspace) {
     await settings();
     await toggle.uncheck();
     await focus();
-    await page.locator('.singularity[data-voice="idle"]').waitFor();
+    await page.locator('.ws-state[data-voice="idle"]').waitFor();
     assert.equal(await page.evaluate(() => window.speechMock.cancelled), 2);
 
     await settings();
@@ -127,7 +128,7 @@ export function voiceTests(test, open, assert, enterWorkspace) {
     await replay.click();
     await page.getByRole("complementary", { name: "Sessões" }).getByRole("button", { name: "Sessão dois", exact: true }).click();
     await push([history], null, "two");
-    await page.locator('.singularity[data-voice="idle"]').waitFor();
+    await page.locator('.ws-state[data-voice="idle"]').waitFor();
     assert.equal(await page.evaluate(() => window.speechMock.cancelled), 3);
     assert.equal(await page.evaluate(() => window.speechMock.spoken.length), 3);
     assert.equal(await page.evaluate(() => window.remoteVoiceCalls.length), 1);
@@ -191,9 +192,9 @@ export function voiceTests(test, open, assert, enterWorkspace) {
     await page.locator(".voice-indicator").getByText(/Falando/).waitFor();
     await page.locator(".voice-source").filter({ hasText: /^Voz: ElevenLabs$/ }).first().waitFor();
     assert.equal(await page.evaluate(() => window.remoteVoiceCalls), 1);
-    await page.locator('.singularity[data-voice="speaking"]').waitFor();
+    await page.locator('.ws-state[data-voice="speaking"]').waitFor();
     await page.getByRole("button", { name: "Parar", exact: true }).click();
-    await page.locator('.singularity[data-voice="idle"]').waitFor();
+    await page.locator('.ws-state[data-voice="idle"]').waitFor();
     assert.equal(await page.evaluate(() => window.audioStops), 1);
   });
 
@@ -242,13 +243,13 @@ export function voiceTests(test, open, assert, enterWorkspace) {
     await page.getByText(history.response, { exact: true }).waitFor();
     const pending = { id: "new", request: "Pergunta", response: null, failure: null, executionId: null, model: null };
     await push([history, pending], { turnId: "new", executionId: null, draft: "Primeira frase. Seg", speech: "Primeira frase." });
-    await page.locator('.singularity[data-voice="speaking"]').waitFor();
+    await page.locator('.ws-state[data-voice="speaking"]').waitFor();
     assert.deepEqual(await spoken(), ["Primeira frase."], "spoken while the reply is still being written");
     await push([history, { ...pending, response: "Primeira frase. Custa R$ 10 na v2.1." }]);
     await end();
     assert.deepEqual(await spoken(), ["Primeira frase.", "Custa dez reais na versão 2 ponto 1."], "the rest of the final follows, normalized");
     await end();
-    await page.locator('.singularity[data-voice="idle"]').waitFor();
+    await page.locator('.ws-state[data-voice="idle"]').waitFor();
     // A reply corrected after its first sentence was spoken: stop and speak the final one from the start.
     const corrected = { ...pending, id: "fixed" };
     await push([history, corrected], { turnId: "fixed", executionId: null, speech: "Anotei tudo." });
@@ -258,7 +259,7 @@ export function voiceTests(test, open, assert, enterWorkspace) {
     assert.deepEqual((await spoken()).slice(2), ["Anotei tudo.", "Não anotei nada ainda."]);
     await end();
     await end();
-    await page.locator('.singularity[data-voice="idle"]').waitFor();
+    await page.locator('.ws-state[data-voice="idle"]').waitFor();
     await page.getByText("Não anotei nada ainda. Quer que eu guarde?", { exact: true }).waitFor();
     // The voice panel: speed, then "Ouvir exemplo" with the chosen voice.
     await page.getByRole("button", { name: "Configurações", exact: true }).click();
