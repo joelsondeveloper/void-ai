@@ -4,6 +4,7 @@
 // Shares the mock server of singularity.test.mjs.
 import { join } from "node:path";
 import sharp from "sharp";
+import { axe, maxChroma } from "./hud-scenarios.mjs";
 
 const tabNames = ["Voz", "Aparência", "Respostas", "Uso", "Memória", "Pesquisas", "Avançado"];
 /** An environment variable's name, the way the server reads it (VOID_BARGE_IN, ELEVENLABS_MODEL_ID). */
@@ -28,6 +29,13 @@ export function controlPanelTests(test, open, assert, captures, command) {
     await panel.waitFor();
     const inside = () => panel.evaluate((element) => element.contains(document.activeElement));
     assert.equal(await inside(), true, "the focus moves into the panel");
+    // The core docked in the corner stays under an open window.
+    const orb = await page.locator('.void-core[data-docked="true"]').boundingBox();
+    const covered = await panel.evaluate((element, [x, y]) => {
+      const hit = document.elementFromPoint(x, y);
+      return element.contains(hit) || String(hit?.className);
+    }, [orb.x + orb.width / 2, orb.y + orb.height / 2]);
+    assert.equal(covered, true, "the docked core stays under the window");
     assert.deepEqual((await panel.getByRole("tab").allTextContents()).map((text) => text.trim()), tabNames);
     assert.equal(await panel.getByRole("tab", { selected: true }).textContent(), "Voz");
 
@@ -49,6 +57,7 @@ export function controlPanelTests(test, open, assert, captures, command) {
         const text = await body.textContent();
         assert.doesNotMatch(text, technical, `no environment variable in ${name}: ${text.match(technical)?.[0]}`);
       }
+      assert.deepEqual(await axe(page, "[role=dialog]"), [], `no serious accessibility violation in ${name}`);
       if (captures) await page.screenshot({ path: join(captures, `control-panel-${name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()}.png`) });
     }
 
@@ -98,6 +107,15 @@ export function controlPanelTests(test, open, assert, captures, command) {
     const beside = await litPixels(page, free);
     assert.ok(beside > before * 0.6, `the core stays lit beside the panel (${beside} of ${before})`);
     if (captures) await page.screenshot({ path: join(captures, "control-panel-clean.png") });
+    // Over the black field every tab is pure black and white: no hue anywhere in the panel.
+    for (const name of tabNames) {
+      await panel.getByRole("tab", { name, exact: true }).click();
+      if (name === "Uso") await panel.getByRole("article", { name: "OpenRouter" }).waitFor();
+      if (name === "Avançado") for (const summary of await panel.locator("summary").all()) await summary.click();
+      const chroma = await maxChroma(await panel.screenshot());
+      assert.ok(chroma <= 2, `${name} is only grays (largest channel difference ${chroma})`);
+    }
+    await panel.getByRole("tab", { name: "Voz", exact: true }).click();
 
     // Docked to the left, the core follows to the right.
     await panel.getByRole("button", { name: "Encostar à esquerda" }).click();

@@ -1259,6 +1259,5 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
         {operations}
       </main>
     </div>
-    {windows}
-  </div></>;
+  </div>{windows}</>;
 }

@@ -384,7 +384,7 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: 1px solid v
 .wide { isolation: isolate; }
 .hud-window-body:has(> .component-preview) { flex: 1; display: flex; }
 .component-preview { display: block; width: 100%; height: 100%; min-height: 150px; border: var(--v-hair) solid var(--v-line); }
-.hud-window-body .workspace, .wide[data-mobile-pane] .hud-window-body .workspace {
+.hud-window-body .workspace {
   display: block; overflow: visible; border: 0; background: transparent; padding: 0;
 }
 /* Inside a window, what the panels written before the kit use (Uso, Sessões, Operações) speaks the kit's language too. */
