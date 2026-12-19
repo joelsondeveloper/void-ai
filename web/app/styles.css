@@ -47,8 +47,9 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: var(--v-hai
   border-bottom: var(--v-hair) solid var(--v-line-deco); background: var(--v-bg); }
 .top-location, .top-controls { display: flex; align-items: center; gap: var(--v-s4); min-width: 0; }
 .ws-brand { font: 600 var(--v-t-md)/1 var(--v-font-ui); letter-spacing: var(--v-track-brand); }
+/* Line height 1.5, not 1: with overflow hidden (for the ellipsis) a tighter line clipped the tilde of "DECISÃO". */
 .ws-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--v-fg-2);
-  font: 400 var(--v-t-label)/1 var(--v-font-mono); letter-spacing: var(--v-track-label); text-transform: uppercase; }
+  font: 400 var(--v-t-label)/1.5 var(--v-font-mono); letter-spacing: var(--v-track-label); text-transform: uppercase; }
 .system-pill { padding: 3px 6px; border: var(--v-hair) solid var(--v-line); color: var(--v-fg-3); font: 400 var(--v-t-label)/1 var(--v-font-mono);
   letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
 .system-pill[data-waiting] { border-style: dashed; color: var(--v-fg); }
@@ -114,9 +115,10 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: var(--v-hai
   font: 400 var(--v-t-label)/1.45 var(--v-font-mono); }
 
 /* ---------- Operações: an instrument panel ---------- */
-/* The bottom padding and scroll padding keep the last controls clear of the docked orb in the corner. */
-.workspace { min-width: 0; overflow: auto; padding: var(--v-s5) clamp(16px, 2.6vw, 32px) 128px; border-left: var(--v-hair) solid var(--v-line-deco);
-  scroll-padding-bottom: 128px; }
+.workspace { min-width: 0; overflow: auto; padding: var(--v-s5) clamp(16px, 2.6vw, 32px); border-left: var(--v-hair) solid var(--v-line-deco); }
+/* The orb's corner: the Operações column stops 128 px above the bottom (the orb is 92 px, 20 px from the edge), so no
+   text or button ever scrolls under it. The strip below is the orb's dock, closed by a hairline. */
+.wide .deck-main > .workspace { margin-bottom: var(--orb-dock, 128px); border-bottom: var(--v-hair) solid var(--v-line-deco); }
 .workspace-heading { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: var(--v-s3); margin-bottom: var(--v-s5); }
 .workspace-heading h2 { font: 500 var(--v-t-xl)/1.1 var(--v-font-ui); letter-spacing: -.03em; }
 .workspace-heading .hud-field { min-width: 200px; }
@@ -144,8 +146,8 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: var(--v-hai
   .topbar { height: auto; flex-wrap: wrap; row-gap: 0; padding: 0 var(--v-s4); }
   .top-location { flex: 1 1 100%; height: 48px; gap: var(--v-s3); }
   .top-controls { flex: 1 1 100%; justify-content: space-between; gap: var(--v-s2); padding-bottom: 6px; }
-  /* Scrolls sideways; the edge fades so a cut label reads as "more to the right". */
-  .view-toggle { min-width: 0; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(90deg, var(--v-bg) calc(100% - 32px), transparent); }
+  /* Scrolls sideways; an edge with links past it fades (.hud-edge-row, as the tabs), so a cut label reads as "more". */
+  .view-toggle { min-width: 0; overflow-x: auto; scrollbar-width: none; }
 }
 @media (max-width: 1050px) {
   .shell { grid-template-columns: 196px minmax(0, 1fr); }

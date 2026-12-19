@@ -1,16 +1,11 @@
 import { failureText, type ActionName, type Execution, type Extension, type Notice, type Snapshot, type SystemInfo } from "../../src/web/contracts";
 import { HudAlert, HudButton, HudChip, HudDisclosure, HudField, HudFrame, HudSelect, HudTable, HudTimeline } from "./hud";
 import { useId } from "react";
+import { pauseReasons, runStatusLabels } from "./state-labels";
 import type { TimelineStep } from "./hud/data";
 
-const statusLabels: Record<Execution["status"], string> = {
-  pending: "Pendente", running: "Em execução", pausing: "Pausando", paused: "Pausada",
-  awaiting_approval: "Aguardando aprovação", completed: "Concluída", failed: "Com falhas", cancelled: "Cancelada",
-};
-const reasons: Record<NonNullable<Execution["reason"]>, string> = {
-  requested: "Pausa solicitada", time: "Limite de tempo", calls: "Limite de chamadas", steps: "Limite de etapas",
-  tokens: "Limite de tokens", usage_unknown: "O provedor não informou o consumo de tokens", recovery: "Recuperação após interrupção do servidor",
-};
+const statusLabels = runStatusLabels;
+const reasons = pauseReasons;
 const extensions: Record<keyof Extension, { label: string; amount: number }> = {
   calls: { label: "Chamadas adicionais", amount: 2 }, steps: { label: "Etapas adicionais", amount: 1 },
   timeMs: { label: "Tempo adicional (ms)", amount: 60_000 }, outputTokens: { label: "Tokens de saída adicionais", amount: 1_000 },

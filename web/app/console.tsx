@@ -5,8 +5,9 @@ import { efforts, failureText, type ActionName, type ApiError, type Effort, type
   type SendMessage, type Session, type Snapshot, type SystemInfo } from "../../src/web/contracts";
 import { applyUiAction, initialLayout, isUiEvent, panelRegistry, type PanelId, type UiAction } from "../../src/web/ui-contracts";
 import { DynamicDisplay } from "./runtime-panels";
-import { HudButton, HudDisclosure, HudSegmented, HudSelect, HudSlider, HudStack, HudSwitch, HudTabs, HudWindow } from "./hud";
+import { HudButton, HudDisclosure, HudSegmented, HudSelect, HudSlider, HudStack, HudSwitch, HudTabs, HudWindow, useEdgeMore } from "./hud";
 import { Icon } from "./icons";
+import { micLabels, restingRunLabels } from "./state-labels";
 import { Workspace } from "./workspace";
 import { ProviderPanel } from "./provider-panel";
 import { MemoryPanel } from "./memory-panel";
@@ -59,11 +60,6 @@ const microphoneSetupKey = "void:voice-hands-free-mic";
 const browserRecognitionKey = "void:voice-browser-recognition";
 const recognitionEngineKey = "void:voice-engine";
 
-const micLabels = {
-  off: "Microfone desligado", starting: "Abrindo microfone…", wake: "Escuta local · diga “VOID”",
-  listening: "Escutando · fale agora", transcribing: "Finalizando transcrição…",
-  paused: "Microfone pausado", barge: "Fale para interromper",
-};
 
 function voiceNumber(key: string, fallback: number, min: number, max: number) {
   const raw = voicePreference(key);
@@ -293,6 +289,9 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const activeRun = current?.active?.executionId ? current.executions.find((run) => run.id === current.active?.executionId) : undefined;
   const researching = !!activeRun?.steps.some((step) => step.status === "running" && step.agentId.startsWith("research"));
   const [clock, setClock] = useState(0);
+  // The Workspace top links scroll sideways on a phone; the edge with links past it fades (as the tabs do).
+  const [topLinks, setTopLinks] = useState<HTMLDivElement | null>(null);
+  const topMore = useEdgeMore(topLinks);
   // One state, by priority: error > speaking > listening > execution (thinking, researching) > sleeping or off. The
   // voice and the run are combined, so a request typed with the microphone off still shows the core thinking.
   const coreMode: CoreMode = waiting || (!system && !booting && !!error) ? "error"
@@ -301,8 +300,8 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
         : voiceNow === "pensando" || current?.active ? (researching ? "research" : "think")
           : voiceNow === "dormindo" ? "sleep" : "off";
   // The Workspace's state label: the core's state in words; a run waiting for the user says so while the core rests.
-  const stateLabel = runNow === "approval" && (coreMode === "sleep" || coreMode === "off") ? "Aguardando sua decisão"
-    : runNow === "failed" && (coreMode === "sleep" || coreMode === "off") ? "Atenção necessária" : coreModes[coreMode].label;
+  const resting = coreMode === "sleep" || coreMode === "off";
+  const stateLabel = resting && (runNow === "approval" || runNow === "failed") ? restingRunLabels[runNow] : coreModes[coreMode].label;
   const coreTone: CoreTone = latestTurn?.tone ?? "neutro";
   const coreLevel = useEffectEvent(() => coreMode === "listen" || coreMode === "sleep" ? input.current?.level() ?? 0
     : coreMode === "speak" ? outputLevel() : 0);
@@ -1210,7 +1209,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
           <HudSegmented label="Modo de visualização" value="workspace" onChange={(value) => {
             if (value === "focus") applyLayout({ type: "switch_mode", mode: "focus" });
           }} options={[{ value: "focus", label: "Foco" }, { value: "workspace", label: "Workspace" }]}/>
-          <div className="view-toggle" role="group" aria-label="Painéis">
+          <div ref={setTopLinks} className="view-toggle hud-edge-row" role="group" aria-label="Painéis" data-more={topMore || undefined}>
             <button type="button" className="ws-operations" aria-haspopup="dialog" onClick={() => openPanel("operations")}>Operações</button>
             <button type="button" aria-haspopup="dialog" onClick={() => openPanel("settings")}>Configurações</button>
             <button type="button" aria-haspopup="dialog" onClick={() => openPanel("usage")}>Uso</button>

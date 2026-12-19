@@ -148,7 +148,9 @@ Uma só `HudWindow`, "Painel de controle", no lugar das janelas soltas de Config
 - **Compositor = barra do Foco:** pílula em `--v-sheet` com contorno `--v-line`, que vai a `--v-line-strong` com o foco; enviar é o círculo invertido. No celular a pílula usa duas linhas.
 - **Operações:** `HudChip` para o estado, `HudFrame` por etapa (colchetes só na etapa em andamento), `HudDisclosure` para o resultado, `HudTimeline` (a última marca carrega o estado da execução), `HudTable` para Modelos e atendentes, aprovação em `HudAlert` de decisão.
 - **Celular (≤ 650 px):** uma só área, a conversa. Sessões e Operações abrem como `HudWindow` em tela cheia.
-- **O orbe nunca cobre o foco.** Operações reserva 128 px embaixo (`padding` e `scroll-padding`), e um controle que recebe o foco sob o orbe rola para longe dele. O teste de navegador percorre a página com Tab a 1440, 1024 e 390 px.
+- **O orbe nunca cobre nada.** A coluna de Operações termina 128 px acima do rodapé (o orbe tem 92 px, a 20 px da borda): a faixa de baixo é a doca do orbe, fechada por um fio. Nenhum texto ou botão rola por baixo dele, e um controle que recebe o foco sob o orbe rola para longe. O teste de navegador procura texto e controles visíveis sob o círculo, com Operações rolada no topo, no meio e no fim, e percorre a página com Tab, a 1440, 1024, 820 e 390 px.
+- **Rótulos com acento inteiro.** O estado mono usa altura de linha 1,5: com `overflow: hidden` e altura 1, o til de "DECISÃO" era cortado. Um teste compara os pixels do rótulo com e sem o corte, e outro procura palavras sem acento (decisao, execucao, sessao…) nos rótulos de estado e em toda frase de `web/app`.
+- **Faixa de links rolável** (abaixo de 1150 px): a borda com links escondidos esmaece, como as abas (`useEdgeMore` do kit, `.hud-edge-row`).
 
 ## Cláusulas pétreas
 

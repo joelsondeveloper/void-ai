@@ -10,7 +10,9 @@ Fase 3 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md
 - **Conversa sem balões:** o rótulo mono "VOCÊ" / "VOID", uma linha fina à esquerda das suas mensagens e, na resposta sendo escrita, uma linha branca que pulsa. O compositor é a mesma pílula da barra de texto do Foco.
 - **Operações vira painel de instrumentos** com as peças do kit: estado em etiqueta, etapas em cartões (só a etapa em andamento ganha colchetes), linha do tempo com marcas em vez de cor, "Modelos" em tabela mono e a aprovação como alerta de decisão.
 - **No celular, folhas em vez de abas.** Sessões (botão de menu) e Operações abrem em tela cheia. O orbe fica na faixa do topo, ao lado do estado, longe do compositor.
-- **O orbe nunca cobre o foco.** Janelas ficam acima dele; no desktop, Operações tem uma margem embaixo e um controle que recebe o foco sob o orbe rola para fora dele. Um teste percorre a página com Tab em três larguras.
+- **O orbe nunca cobre nada.** Janelas ficam acima dele; no desktop, a coluna de Operações termina acima do canto do orbe, então nenhum texto ou botão passa por baixo, e um controle que recebe o foco sob ele rola para fora. Um teste procura texto, controles e foco sob o orbe em quatro larguras, com Operações rolada no topo, no meio e no fim.
+- **Acentos inteiros.** O til de "AGUARDANDO SUA DECISÃO" era cortado pela altura de linha do rótulo; corrigido, com teste de pixels e um teste que procura palavras sem acento nos rótulos de estado e nas frases da interface.
+- **Links do topo roláveis** no celular e no tablet, com a borda esmaecida quando há mais links para aquele lado (como as abas do painel).
 - **Grade de pontos** estática no fundo, desligada em Efeitos Reduzido e Parado.
 - **Cor só pelos tokens:** zero cores literais fora de `tokens.css` (eram 113). O canvas do núcleo pinta com `ink()` e `shade()` de `design-tokens.ts`, e a folha do iframe de componentes usa os tokens. A barra de texto do Foco perde o `backdrop-filter` que borrava o canvas.
 - **Correção:** no celular, as janelas que não são folha lateral (Sessões, Operações) não chegavam até o rodapé da tela.
