@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { ApiError } from "../../src/web/contracts";
 import { Console } from "./console";
 import { signedOutEvent } from "./session";
-import { Icon } from "./singularity";
+import { Icon } from "./icons";
 import { VoidCore } from "./void-core";
 
 type Gate = { view: "checking" } | { view: "login" } | { view: "unavailable"; message: string } | { view: "in"; required: boolean };

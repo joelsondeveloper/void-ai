@@ -25,7 +25,7 @@ const mono = localFont({
 });
 
 export const metadata = {
-  title: "VOID · Singularity OS",
+  title: "VOID",
   description: "Estação pessoal de trabalho do VOID.",
 };
 

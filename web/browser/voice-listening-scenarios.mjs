@@ -55,12 +55,12 @@ async function listeningPage(t, open, { system, phrases = false, asleep = false 
     if (after) await page.clock.runFor(after);
   };
   const finishAudio = async () => {
-    await page.locator('.singularity[data-voice="speaking"]').waitFor();
+    await page.locator('.ws-state[data-voice="speaking"]').waitFor();
     // One sentence at a time: end each one until the reply is over.
-    for (let i = 0; i < 30 && !(await page.locator('.singularity[data-voice="idle"]').count()); i++) {
+    for (let i = 0; i < 30 && !(await page.locator('.ws-state[data-voice="idle"]').count()); i++) {
       await page.evaluate(() => { const last = window.inputMock.spoken.at(-1); if (last && !last.ended) { last.ended = true; last.onend(); } });
     }
-    await page.locator('.singularity[data-voice="idle"]').waitFor();
+    await page.locator('.ws-state[data-voice="idle"]').waitFor();
   };
   await page.clock.install();
   return { page, mic, sent, logs, live, talk, finishAudio };
@@ -157,13 +157,13 @@ export function voiceListeningTests(test, open, assert) {
   // voice stop it (commit) and become the next message; anything else gives the volume back after 1.5 s (restore).
   test("listening · barge-in: noise and VOID's own echo only duck the voice; real words stop it and are sent", { timeout: 40_000 }, async (t) => {
     const { page, mic, sent, live, talk, logs } = await listeningPage(t, open, { system: { debug: true }, asleep: true });
-    const speaking = page.locator('.singularity[data-voice="speaking"]');
+    const speaking = page.locator('.ws-state[data-voice="speaking"]');
     const loud = async (ms) => { await page.evaluate(() => { window.inputMock.level = 0.1; }); await page.clock.runFor(ms); };
     const quiet = async (ms) => { await page.evaluate(() => { window.inputMock.level = 0; }); await page.clock.runFor(ms); };
     const logged = (pattern) => logs.filter((line) => pattern.test(line)).length;
     await mic.getByText(/diga “VOID”/).waitFor();
     await talk("void, me conta uma história");
-    await page.locator('.singularity[data-voice="speaking"]').waitFor();
+    await page.locator('.ws-state[data-voice="speaking"]').waitFor();
     assert.equal(await live(), 1, "the microphone stays open (echo cancelled) for barge-in");
     const constraints = await page.evaluate(() => window.inputMock.constraints.at(-1));
     assert.equal(constraints.audio.echoCancellation, true);
@@ -197,7 +197,7 @@ export function voiceListeningTests(test, open, assert) {
     await loud(1_000);
     assert.ok(await page.evaluate(() => window.inputMock.recognition !== null), "recognition runs over the lowered voice");
     await page.evaluate(() => { window.inputMock.pending = "para, já entendi"; window.inputMock.interim("para, já entendi"); });
-    await page.locator('.singularity[data-voice="idle"]').waitFor();
+    await page.locator('.ws-state[data-voice="idle"]').waitFor();
     assert.equal(logged(/barge: commit/), 1);
     assert.ok(await page.evaluate(() => window.inputMock.cancelled >= 1), "the voice was cancelled");
     // The cut reply says why and can be heard again.

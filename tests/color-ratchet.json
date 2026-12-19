@@ -1,5 +1,5 @@
 {
   "//": "Color literals (hex, rgb, hsl) in the interface code outside web/app/tokens.css. May only fall: lower these numbers when a change removes literals. See docs/design/linguagem-visual.md.",
-  "literals": 113,
-  "notGray": 80
+  "literals": 0,
+  "notGray": 0
 }

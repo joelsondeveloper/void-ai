@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { buildSync } from "esbuild";
 import { projectFile } from "../projectFiles.js";
+import { tokensStylesheet } from "./design-tokens.js";
 
 const bundles = new Map<string, string>();
 
@@ -16,13 +17,14 @@ function runtime(file: string): string {
   return output.text;
 }
 
-const style = [
-  'html{color-scheme:dark}body{margin:0;padding:16px;font:15px/1.45 system-ui;color:#e7ebf2;background:#10131a}',
+// The isolated preview speaks the app's language: the tokens of design-tokens.ts, never a color of its own.
+const style = tokensStylesheet() + [
+  'body{margin:0;padding:16px;font:15px/1.45 var(--v-font-ui);color:var(--v-fg);background:var(--v-bg)}',
   'h1,h2,h3,p{margin:0 0 .55em}.stack{display:grid;gap:12px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px}',
-  '.card,.widget{border:1px solid #353d50;border-radius:10px;padding:12px;background:#1c2230}.widget{display:flex;align-items:center;gap:10px;margin:5px 0}',
-  '.widget{flex-wrap:wrap}.widget-label{flex:1 1 100%;color:#a8b4c9}.widget output{min-width:3ch;text-align:center;font-size:2rem;font-weight:650;font-variant-numeric:tabular-nums}.widget button{min-width:44px;min-height:44px}button:focus-visible,input:focus-visible{outline:2px solid #9cdbff;outline-offset:3px}',
-  '.metric{font-size:1.65em;font-weight:650}.muted{color:#a8b4c9}.accent{color:#9cdbff}button{color:inherit;background:#303b50;border:1px solid #67748b;border-radius:5px;font:inherit;padding:2px 10px;cursor:pointer}',
-  'table{width:100%;border-collapse:collapse}td,th{text-align:start;border-bottom:1px solid #353d50;padding:6px}',
+  '.card,.widget{border:var(--v-hair) solid var(--v-line);padding:12px;background:var(--v-sheet)}.widget{display:flex;align-items:center;gap:10px;margin:5px 0}',
+  '.widget{flex-wrap:wrap}.widget-label{flex:1 1 100%;color:var(--v-fg-3)}.widget output{min-width:3ch;text-align:center;font-size:2rem;font-weight:650;font-variant-numeric:tabular-nums}.widget button{min-width:44px;min-height:44px}button:focus-visible,input:focus-visible{outline:var(--v-focus-w) solid var(--v-focus);outline-offset:var(--v-focus-off)}',
+  '.metric{font-size:1.65em;font-weight:650}.muted{color:var(--v-fg-3)}.accent{color:var(--v-fg)}button{color:inherit;background:transparent;border:var(--v-hair) solid var(--v-line-ui);border-radius:var(--v-pill);font:inherit;padding:2px 12px;cursor:pointer}',
+  'table{width:100%;border-collapse:collapse}td,th{text-align:start;border-bottom:var(--v-hair) solid var(--v-line);padding:6px}',
 ].join("");
 
 export function previewDocument(compiled: string) {

@@ -1,5 +1,7 @@
 import { failureText, type ActionName, type Execution, type Extension, type Notice, type Snapshot, type SystemInfo } from "../../src/web/contracts";
-import { Icon } from "./singularity";
+import { HudAlert, HudButton, HudChip, HudDisclosure, HudField, HudFrame, HudSelect, HudTable, HudTimeline } from "./hud";
+import { useId } from "react";
+import type { TimelineStep } from "./hud/data";
 
 const statusLabels: Record<Execution["status"], string> = {
   pending: "Pendente", running: "Em execução", pausing: "Pausando", paused: "Pausada",
@@ -16,6 +18,13 @@ const extensions: Record<keyof Extension, { label: string; amount: number }> = {
 
 type Act = (action: ActionName, execution: Execution, extension?: Extension) => void;
 
+/** A run's state as a chip tone: the word always says it; the tone only adds the mark (pulse, check, dashes, inversion). */
+const chipTones: Record<Execution["status"], "neutro" | "ativo" | "concluido" | "aguardando" | "falha"> = {
+  pending: "neutro", running: "ativo", pausing: "aguardando", paused: "aguardando", awaiting_approval: "aguardando",
+  completed: "concluido", failed: "falha", cancelled: "falha",
+};
+
+/** A paused run asks for a decision: a HudAlert in the decision tone (dashes and brackets, never a color). */
 export function ApprovalPanel({ execution, busy, act }: { execution: Execution; busy: boolean; act: Act }) {
   const { extension, actions, reason } = execution;
   if (execution.status !== "awaiting_approval" && execution.status !== "paused") return null;
@@ -23,21 +32,20 @@ export function ApprovalPanel({ execution, busy, act }: { execution: Execution; 
   const limit = extension === "timeMs" ? execution.limits.pauseAfterMs : extension ? execution.limits[extension] : null;
   const completed = execution.steps.filter(({ status }) => status === "completed").length;
   return <section className="approval" aria-label="Decisão necessária">
-    <p className="kicker"><span className="signal amber"/> Decisão necessária</p>
-    <h3>{reason ? reasons[reason] : "Execução pausada"}</h3>
-    <p>{completed} de {execution.steps.length} etapas concluídas{limit == null ? "." : " · Limite atual: " + limit + "."}</p>
-    {resource && extension && actions.includes("approve") && <form onSubmit={(event) => {
-      event.preventDefault();
-      const value = Number(new FormData(event.currentTarget).get("additional"));
-      act("approve", execution, { [extension]: value });
-    }}>
-      <label>{resource.label}<input name="additional" type="number" min="1" step="1" required defaultValue={resource.amount} disabled={busy}/></label>
-      <button className="button primary" disabled={busy}>Autorizar e retomar</button>
-    </form>}
-    <div className="approval-actions">
-      {actions.includes("resume") && <button className="button primary" disabled={busy} onClick={() => act("resume", execution)}>Retomar</button>}
-      {actions.includes("cancel") && <button className="button" disabled={busy} onClick={() => act("cancel", execution)}>Encerrar execução</button>}
-    </div>
+    <HudAlert tone="decisao" title={reason ? reasons[reason] : "Execução pausada"} actions={<>
+      {actions.includes("resume") && <HudButton disabled={busy} onClick={() => act("resume", execution)}>Retomar</HudButton>}
+      {actions.includes("cancel") && <HudButton variant="secondary" disabled={busy} onClick={() => act("cancel", execution)}>Encerrar execução</HudButton>}
+    </>}>
+      <p>Decisão necessária · {completed} de {execution.steps.length} etapas concluídas{limit == null ? "." : " · Limite atual: " + limit + "."}</p>
+      {resource && extension && actions.includes("approve") && <form className="approval-form" onSubmit={(event) => {
+        event.preventDefault();
+        const value = Number(new FormData(event.currentTarget).get("additional"));
+        act("approve", execution, { [extension]: value });
+      }}>
+        <HudField label={resource.label} name="additional" type="number" min="1" step="1" required defaultValue={resource.amount} disabled={busy}/>
+        <HudButton type="submit" disabled={busy}>Autorizar e retomar</HudButton>
+      </form>}
+    </HudAlert>
   </section>;
 }
 
@@ -53,52 +61,68 @@ function timeline(execution: Execution, notices: Notice[]) {
     ...(live.some((notice) => notice.stepId) ? [] : restored), ...live, ...end].sort((a, b) => a.at.localeCompare(b.at));
 }
 
+/** The timeline's last entry carries the run's state; the ones before it are done. */
+function timelineSteps(execution: Execution, notices: Notice[]): TimelineStep[] {
+  const entries = timeline(execution, notices);
+  const last: TimelineStep["state"] = execution.status === "running" || execution.status === "pending" || execution.status === "pausing" ? "ativo"
+    : execution.status === "paused" || execution.status === "awaiting_approval" ? "decisao"
+      : execution.status === "failed" || execution.status === "cancelled" ? "falha" : "concluido";
+  return entries.map((entry, index) => ({ id: entry.id, time: new Date(entry.at).toLocaleTimeString("pt-BR"), title: entry.text,
+    state: index === entries.length - 1 ? last : "concluido" }));
+}
+
+type Route = { role: string; model: string };
+type Served = { role: string; returned: string; key: string };
+
+/** Operações as an instrument panel: the run's state, its steps (brackets only on the running one), the timeline, the models. */
 export function Workspace({ snapshot, execution, select, system, busy, act }: {
   snapshot: Snapshot | null; execution: Execution | undefined; select: (id: string) => void; system: SystemInfo | null; busy: boolean; act: Act;
 }) {
+  const id = useId();
   const history = snapshot?.executions ?? [];
-  const entries = execution ? timeline(execution, snapshot?.notices ?? []) : [];
+  const routes: Route[] = Object.entries(execution?.routes ?? system?.models ?? {}).map(([role, route]) => ({ role, model: route.model }));
+  const served: Served[] = (execution?.served ?? []).map((model, index) => ({ role: model.role, returned: model.returned, key: model.role + index }));
   return <section className="workspace" aria-label="Workspace">
     <header className="workspace-heading">
-      <div><p className="kicker"><Icon name="workspace"/> Spatial workspace</p><h2>Operações</h2></div>
-      {history.length > 0 && <label className="select-wrap"><span className="sr-only">Execução</span><select value={execution?.id ?? ""} onChange={(event) => select(event.target.value)}>
-        {[...history].reverse().map((item) => <option value={item.id} key={item.id}>Execução {item.id.slice(0, 8)}</option>)}
-      </select></label>}
+      <h2>Operações</h2>
+      {history.length > 0 && <HudSelect label="Execução" value={execution?.id ?? ""} onChange={select}
+        options={[...history].reverse().map((item) => ({ value: item.id, label: "Execução " + item.id.slice(0, 8) }))}/>}
     </header>
     {execution ? <>
       <div className="execution-head">
-        <div><span className="run-label" data-status={execution.status}><span className="signal"/>{statusLabels[execution.status]}</span>
+        <div><HudChip tone={chipTones[execution.status]}>{statusLabels[execution.status]}</HudChip>
           <p className="technical">{execution.effort} · {execution.usage.calls}/{execution.limits.calls} chamadas · {execution.steps.filter(({ status }) => status === "completed").length}/{execution.steps.length} etapas concluídas</p></div>
-        {execution.actions.includes("pause") && <button className="button" disabled={busy} onClick={() => act("pause", execution)}>Pausar</button>}
+        {execution.actions.includes("pause") && <HudButton variant="secondary" disabled={busy} onClick={() => act("pause", execution)}>Pausar</HudButton>}
         {execution.actions.includes("cancel") && !["paused", "awaiting_approval"].includes(execution.status) &&
-          <button className="button" disabled={busy} onClick={() => act("cancel", execution)}>Cancelar</button>}
+          <HudButton variant="secondary" disabled={busy} onClick={() => act("cancel", execution)}>Cancelar</HudButton>}
       </div>
       <ApprovalPanel key={execution.revision} execution={execution} busy={busy} act={act}/>
-      <section className="work-section">
-        <h3><Icon name="activity"/> Atividade dos agentes</h3>
-        <div className="steps">{execution.steps.map((step) => <article className="step" key={step.id}>
+      <section className="work-section" aria-labelledby={id + "steps"}>
+        <h3 id={id + "steps"} className="hud-label">Atividade dos agentes</h3>
+        <div className="steps">{execution.steps.map((step) => <HudFrame key={step.id} as="article" className="step" cut="s" surface="line" pad="s"
+          tone={step.status === "running" ? "ativo" : "neutro"}>
           <div className="step-heading"><span className="step-id">{step.id}</span><div><strong>{step.agentId}</strong>
             <span className="technical">{step.dependsOn.length ? "Após " + step.dependsOn.join(", ") : "Etapa independente"}</span></div>
-            <span className="run-label" data-status={step.status}><span className="signal"/>{statusLabels[step.status]}</span></div>
+            <HudChip tone={chipTones[step.status]}>{statusLabels[step.status]}</HudChip></div>
           {step.failure && <p className="step-failure">{failureText(step.failure, step.failureDetail)}</p>}
-          <details><summary>{step.output !== null ? "Inspecionar resultado" : "Ver objetivo"}</summary>
+          <HudDisclosure summary={step.output !== null ? "Inspecionar resultado" : "Ver objetivo"}>
             <p className="step-objective">{step.objective}</p>
             {step.output !== null && <p className="prewrap">{step.output}</p>}
-          </details>
-        </article>)}</div>
+          </HudDisclosure>
+        </HudFrame>)}</div>
       </section>
-      <section className="work-section"><h3><Icon name="layers"/> Linha do tempo</h3>
-        <ol className="timeline">{entries.map((entry) => <li key={entry.id}>
-          <time dateTime={entry.at}>{new Date(entry.at).toLocaleTimeString("pt-BR")}</time><span>{entry.text}</span></li>)}</ol>
+      <section className="work-section" aria-labelledby={id + "timeline"}>
+        <h3 id={id + "timeline"} className="hud-label">Linha do tempo</h3>
+        <HudTimeline label="Linha do tempo da execução" steps={timelineSteps(execution, snapshot?.notices ?? [])}/>
       </section>
-    </> : <div className="empty-work"><Icon name="activity" size={24}/><p>Nenhuma execução nesta sessão.</p><span>Quando a conversa envolver especialistas, as etapas e os resultados aparecem aqui.</span></div>}
-    <section className="work-section"><h3>Modelos</h3>
-      <dl className="model-list">{Object.entries(execution?.routes ?? system?.models ?? {}).map(([role, route]) =>
-        <div key={role}><dt>{role}</dt><dd>{route.model}</dd></div>)}</dl>
+    </> : <div className="empty-work"><p>Nenhuma execução nesta sessão.</p><span>Quando a conversa envolver especialistas, as etapas e os resultados aparecem aqui.</span></div>}
+    <section className="work-section">
+      <HudTable caption="Modelos" rows={routes} rowKey={(row) => row.role} columns={[
+        { key: "role", label: "Papel", cell: (row) => row.role }, { key: "model", label: "Modelo", cell: (row) => row.model }]}/>
       <p className="technical">Rotas selecionadas {execution ? "para esta execução" : "para o próximo envio"}</p>
-      {execution?.served.length ? <ul className="served">{execution.served.map((model, index) =>
-        <li key={model.role + index}><strong>{model.role}</strong> · {model.returned}</li>)}</ul> : <p className="technical">Nenhum modelo atendente registrado nesta execução.</p>}
-      {!!execution?.served.length && <p className="technical">{system?.mode === "MOCK" ? "Atendentes simulados" : "Modelos efetivamente utilizados"}</p>}
+      {served.length ? <HudTable caption={system?.mode === "MOCK" ? "Atendentes simulados" : "Modelos efetivamente utilizados"} rows={served}
+        rowKey={(row) => row.key} columns={[{ key: "role", label: "Papel", cell: (row) => row.role }, { key: "returned", label: "Atendeu", cell: (row) => row.returned }]}/>
+        : <p className="technical">Nenhum modelo atendente registrado nesta execução.</p>}
     </section>
   </section>;
 }

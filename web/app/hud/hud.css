@@ -293,7 +293,7 @@
 .hud-window-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--v-s5); }
 @keyframes hud-rise { from { opacity: 0; transform: translateY(8px); } }
 @media (max-width: 640px) {
-  .hud-window { inset: 0 !important; width: auto !important; height: auto !important; border: 0; }
+  .hud-window { inset: 0 !important; width: auto !important; height: auto !important; max-height: none !important; transform: none !important; border: 0; }
   .hud-window-dock { display: none; }
   .hud-window-body { padding: var(--v-s4); }
 }

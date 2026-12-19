@@ -14,6 +14,7 @@ import { particleTests } from "./particle-scenarios.mjs";
 import { controlPanelTests } from "./control-panel-scenarios.mjs";
 import { foundationTests } from "./foundation-scenarios.mjs";
 import { hudTests } from "./hud-scenarios.mjs";
+import { workspaceTests } from "./workspace-scenarios.mjs";
 
 let server, generatedServer, generatedBase, liveServer, browser, directory, base;
 const captures = process.env.VOID_WEB_SCREENSHOTS;
@@ -259,7 +260,7 @@ test("desktop · direct answer, staged progress, approval after reload, and orig
   assert.ok((await field.inputValue()).endsWith("\n"));
   await field.press("Enter");
   await conversation.getByText(/Paralelismo é executá-las/).waitFor();
-  await page.locator('.singularity[data-state="completed"]').waitFor();
+  await page.locator('.ws-state[data-run="completed"]').waitFor();
   assert.equal(await page.getByRole("region", { name: "Workspace" }).count(), 1);
 
   await page.getByRole("button", { name: "Configurações", exact: true }).click();
@@ -268,7 +269,7 @@ test("desktop · direct answer, staged progress, approval after reload, and orig
   await page.getByRole("dialog", { name: "Painel de controle" }).getByRole("button", { name: "Fechar (Esc)" }).click();
   await field.fill("Analise a função TypeScript e compare alternativas.");
   await field.press("Enter");
-  await page.locator('.singularity[data-state="processing"]').waitFor();
+  await page.locator('.ws-state[data-run="processing"]').waitFor();
   await conversation.getByText(/Vou encaminhar a análise para Dev Agent, Research Agent/).waitFor();
   await conversation.getByText("Já recebi um resultado da análise.").waitFor();
   assert.equal(await conversation.getByText(/dev-agent iniciou a etapa/).count(), 0);
@@ -286,7 +287,7 @@ test("desktop · direct answer, staged progress, approval after reload, and orig
   await conversation.getByText(/Vou encaminhar a análise para Dev Agent, Research Agent/).waitFor();
   await workspace.getByRole("button", { name: "Autorizar e retomar" }).click();
   await conversation.getByText(/Comparação simulada/).waitFor();
-  await page.locator('.singularity[data-state="completed"]').waitFor();
+  await page.locator('.ws-state[data-run="completed"]').waitFor();
   assert.equal(await workspace.getByText("Inspecionar resultado", { exact: true }).count(), 2);
   assert.equal(await conversation.getByText("Analise a função TypeScript e compare alternativas.", { exact: true }).count(), 1);
   assert.ok(await noOverflow(page));
@@ -303,17 +304,19 @@ test("tablet and mobile · switch views, navigate sessions, and preserve a parti
   await command(page, "Analise esta função com falha simulada.");
   await page.getByRole("button", { name: "Operações", exact: true }).click();
   await page.getByRole("button", { name: "Autorizar e retomar" }).click();
-  await page.getByText("Com falhas", { exact: true }).first().waitFor();
-  assert.equal(await page.getByText("Inspecionar resultado", { exact: true }).count(), 1);
+  const sheet = page.getByRole("dialog", { name: "Operações" });
+  await sheet.getByText("Com falhas", { exact: true }).first().waitFor();
+  assert.equal(await sheet.getByText("Inspecionar resultado", { exact: true }).count(), 1);
   assert.ok(await noOverflow(page));
-  await page.getByRole("button", { name: "Conversa", exact: true }).click();
+  // On a phone Operações is a full-screen sheet over the conversation; closing it brings the conversation back.
+  await page.getByRole("dialog", { name: "Operações" }).getByRole("button", { name: "Fechar (Esc)" }).click();
   await field.waitFor();
   await page.getByRole("button", { name: "Abrir sessões" }).click();
-  await page.getByRole("complementary", { name: "Sessões" }).locator(".new-session").click();
+  await page.getByRole("dialog", { name: "Sessões" }).locator(".new-session").click();
   await page.getByRole("heading", { name: "O que vamos explorar?" }).waitFor();
   await page.getByRole("button", { name: "Abrir sessões" }).click();
   await page.getByRole("button", { name: "Analise esta função com falha simulada." }).click();
-  await page.locator('.singularity[data-state="failed"]').waitFor();
+  await page.locator('.ws-state[data-run="failed"]').waitFor();
   assert.ok(await noOverflow(page));
 });
 
@@ -323,6 +326,7 @@ particleTests(test, open, assert, captures);
 foundationTests(test, open, assert, captures);
 hudTests(test, openGallery, assert, captures);
 controlPanelTests(test, open, assert, captures, command);
+workspaceTests(test, openWorkspace, assert, captures, command);
 voiceListeningTests(test, openWorkspace, assert);
 
 test("Focus · core only, the Control Panel as a side sheet, windows that move without dragging, and Workspace by command", { timeout: 50_000 }, async (t) => {
