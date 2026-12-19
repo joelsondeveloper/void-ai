@@ -11,6 +11,7 @@ import { voiceTests } from "./voice-scenarios.mjs";
 import { voiceInputTests } from "./voice-input-scenarios.mjs";
 import { voiceListeningTests } from "./voice-listening-scenarios.mjs";
 import { particleTests } from "./particle-scenarios.mjs";
+import { controlPanelTests } from "./control-panel-scenarios.mjs";
 import { foundationTests } from "./foundation-scenarios.mjs";
 import { hudTests } from "./hud-scenarios.mjs";
 
@@ -190,7 +191,7 @@ test("usage panel separates remote quotas and local voice caps, including on mob
       await route.continue();
     }));
   await command(page, "abra uso");
-  const panel = page.getByRole("dialog", { name: "Uso e limites" });
+  const panel = page.getByRole("dialog", { name: "Painel de controle" });
   await panel.getByRole("article", { name: "OpenRouter" }).getByText("Desconhecido", { exact: true }).first().waitFor();
   const voice = panel.getByRole("article", { name: "ElevenLabs" });
   await voice.getByText("Chave ausente").waitFor();
@@ -226,7 +227,7 @@ test("usage panel renders local telemetry before quota refresh and keeps it on a
     }));
   t.after(() => remote.resolve());
   await command(page, "abra uso");
-  const panel = page.getByRole("dialog", { name: "Uso e limites" });
+  const panel = page.getByRole("dialog", { name: "Painel de controle" });
   const local = panel.getByRole("article", { name: "Limites internos de voz" });
   await local.waitFor();
   await panel.getByText(/Último registro.*Origem desconhecida/).waitFor();
@@ -262,8 +263,9 @@ test("desktop · direct answer, staged progress, approval after reload, and orig
   assert.equal(await page.getByRole("region", { name: "Workspace" }).count(), 1);
 
   await page.getByRole("button", { name: "Configurações", exact: true }).click();
-  await page.getByLabel("Esforço").selectOption("medium");
-  await page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true }).click();
+  await page.getByRole("tab", { name: "Respostas" }).click();
+  await page.getByLabel("Profundidade das respostas").selectOption("medium");
+  await page.getByRole("dialog", { name: "Painel de controle" }).getByRole("button", { name: "Fechar (Esc)" }).click();
   await field.fill("Analise a função TypeScript e compare alternativas.");
   await field.press("Enter");
   await page.locator('.singularity[data-state="processing"]').waitFor();
@@ -320,15 +322,16 @@ voiceInputTests(test, openWorkspace, assert, command);
 particleTests(test, open, assert, captures);
 foundationTests(test, open, assert, captures);
 hudTests(test, openGallery, assert, captures);
+controlPanelTests(test, open, assert, captures, command);
 voiceListeningTests(test, openWorkspace, assert);
 
-test("Focus · core only, real windows, drag, resize, maximize, minimize, and Workspace by command", { timeout: 50_000 }, async (t) => {
+test("Focus · core only, the Control Panel as a side sheet, windows that move without dragging, and Workspace by command", { timeout: 50_000 }, async (t) => {
   const page = await open(t, { width: 1440, height: 900 });
   // 0.2: the particle core fills Focus (the ring of 0.1 is gone from Focus; Workspace keeps it).
   const focus = page.locator('.void-core[data-docked="false"]');
   const field = page.getByRole("textbox", { name: "Mensagem para o VOID" });
   const dialog = page.getByRole("dialog");
-  const settings = page.getByRole("dialog", { name: "Configurações" });
+  const settings = page.getByRole("dialog", { name: "Painel de controle" });
   await focus.waitFor();
   assert.equal(await page.locator(".topbar, .sidebar, .messages, .composer, .menu").count(), 0);
   const ring = await focus.boundingBox();
@@ -340,45 +343,51 @@ test("Focus · core only, real windows, drag, resize, maximize, minimize, and Wo
   await field.waitFor();
   assert.ok(await page.getByRole("button", { name: "Clique para falar" }).isVisible());
   await command(page, "abra configurações");
-  await settings.getByRole("checkbox", { name: "Modo mãos livres" }).waitFor();
+  await settings.getByRole("switch", { name: "Mãos livres" }).waitFor();
   assert.equal(await field.count(), 0);
   assert.equal(await settings.evaluate((node) => document.activeElement === node), true);
-  const original = await settings.boundingBox();
-  const heading = await settings.getByRole("heading", { name: "Configurações" }).boundingBox();
-  await page.mouse.move(heading.x + 110, heading.y + 18);
-  await page.mouse.down();
-  await page.mouse.move(heading.x + 200, heading.y + 63, { steps: 5 });
-  await page.mouse.up();
-  const moved = await settings.boundingBox();
-  assert.equal(moved.x, original.x + 90);
-  assert.equal(moved.y, original.y + 45);
-  await page.mouse.move(moved.x + moved.width - 4, moved.y + moved.height - 4);
-  await page.mouse.down();
-  await page.mouse.move(moved.x + moved.width + 76, moved.y + moved.height + 36, { steps: 5 });
-  await page.mouse.up();
-  const resized = await settings.boundingBox();
-  assert.equal(resized.width, moved.width + 80);
-  assert.equal(resized.height, moved.height + 40);
+  // Over the Focus the Control Panel is a side sheet, full height against the right edge; the core stays beside it.
+  assert.deepEqual(await settings.boundingBox(), { x: 840, y: 0, width: 600, height: 900 });
+  await settings.getByRole("heading", { name: "Painel de controle" }).waitFor();
   if (captures) await page.screenshot({ path: join(captures, "void-settings-window.png") });
-
-  await settings.getByRole("button", { name: "Maximizar", exact: true }).click();
-  assert.deepEqual(await settings.boundingBox(), { x: 0, y: 0, width: 1440, height: 900 });
+  await settings.getByRole("button", { name: "Encostar à esquerda" }).click();
+  assert.deepEqual(await settings.boundingBox(), { x: 0, y: 0, width: 600, height: 900 });
+  await settings.getByRole("button", { name: "Ampliar", exact: true }).click();
+  assert.deepEqual(await settings.boundingBox(), { x: 24, y: 24, width: 1392, height: 852 });
   await settings.getByRole("button", { name: "Restaurar tamanho" }).click();
-  assert.deepEqual(await settings.boundingBox(), resized);
-  await settings.getByRole("button", { name: "Minimizar" }).click();
-  await settings.waitFor({ state: "hidden" });
-  assert.ok(await focus.isVisible());
-  await page.getByRole("button", { name: "Restaurar Configurações" }).click();
-  await settings.waitFor();
+  assert.deepEqual(await settings.boundingBox(), { x: 0, y: 0, width: 600, height: 900 });
+  await settings.getByRole("button", { name: "Encostar à direita" }).click();
+  assert.deepEqual(await settings.boundingBox(), { x: 840, y: 0, width: 600, height: 900 });
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "hidden" });
 
+  // Any other window moves without dragging (arrow keys on the move handle) and also by dragging the handle.
   await command(page, "abra sessões");
-  await page.getByRole("dialog", { name: "Sessões" }).locator(".new-session").waitFor();
+  const sessions = page.getByRole("dialog", { name: "Sessões" });
+  await sessions.locator(".new-session").waitFor();
+  const original = await sessions.boundingBox();
+  const handle = sessions.getByRole("button", { name: "Mover janela (setas)" });
+  await handle.focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Shift+ArrowDown");
+  const nudged = await sessions.boundingBox();
+  assert.equal(nudged.x, original.x - 16);
+  assert.equal(nudged.y, original.y + 64);
+  const grip = await handle.boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2 - 90, grip.y + grip.height / 2 + 45, { steps: 5 });
+  await page.mouse.up();
+  const dragged = await sessions.boundingBox();
+  assert.equal(dragged.x, nudged.x - 90);
+  assert.equal(dragged.y, nudged.y + 45);
+  await sessions.getByRole("button", { name: "Encostar à direita" }).click();
+  assert.deepEqual(await sessions.boundingBox(), original);
+
   await command(page, "mostre operações");
   await dialog.getByText("Nenhuma execução nesta sessão.").waitFor();
   assert.equal(await dialog.count(), 1);
-  await dialog.getByRole("button", { name: "Fechar", exact: true }).click();
+  await dialog.getByRole("button", { name: "Fechar (Esc)" }).click();
 
   await enterWorkspace(page);
   assert.ok(await page.locator(".topbar").isVisible());
@@ -402,7 +411,7 @@ test("Focus · narrow viewport clamps the window and renders the validated displ
   await display.getByText("Total").waitFor();
   await page.setViewportSize({ width: 320, height: 580 });
   await page.waitForFunction(() => {
-    const rect = document.querySelector(".floating-window").getBoundingClientRect();
+    const rect = document.querySelector(".hud-window").getBoundingClientRect();
     return rect.right <= innerWidth && rect.bottom <= innerHeight;
   });
   assert.ok(await noOverflow(page));
@@ -419,14 +428,14 @@ test("Focus · the workspace opens by the control on the screen and by a plain s
   await page.getByRole("button", { name: "Abrir workspace" }).click();
   await page.locator(".shell.wide").waitFor();
   assert.ok(await page.locator(".topbar").isVisible());
-  await page.getByRole("button", { name: "Focus" }).click();
+  await page.getByRole("radio", { name: "Foco" }).click();
   await page.locator('.void-core[data-docked="false"]').waitFor();
   // The MOCK provider only knows "modo workspace". This sentence works because the host runs it, not the model.
   await command(page, "abre o workspace");
   await page.locator(".shell.wide").waitFor();
   assert.equal(await page.locator(".assistant-message, .user-message").count(), 0, "interface turns stay out of the chat");
   await command(page, "abre o painel de uso");
-  await page.getByRole("dialog", { name: "Uso e limites" }).waitFor();
+  await page.getByRole("dialog", { name: "Painel de controle" }).waitFor();
   await command(page, "fecha o painel");
   await page.getByRole("dialog").waitFor({ state: "detached" });
   await command(page, "volta pro focus");
@@ -455,7 +464,7 @@ test("Workspace · what a turn saved to the memory stays visible under the answe
   assert.equal(await page.locator(".notice.memory").count(), 1, "the notice belongs to its turn and stays after the next one");
   // The memory panel lists what was saved and deletes it.
   await command(page, "abre a memória");
-  const panel = page.getByRole("dialog", { name: "Memória" });
+  const panel = page.getByRole("dialog", { name: "Painel de controle" });
   await panel.getByText("O usuário mora em Recife.").waitFor();
   await panel.getByText("captado da conversa").waitFor();
   await panel.getByRole("button", { name: /^Apagar: O usuário mora em Recife/ }).click();
@@ -470,7 +479,7 @@ test("LIVE without a provider rejects semantic chat dispatch", { timeout: 45_000
     response.url().endsWith("/messages"));
   await command(page, "Abra as configurações.");
   assert.equal((await unavailable).status(), 503);
-  assert.equal(await page.getByRole("dialog", { name: "Configurações" }).count(), 0);
+  assert.equal(await page.getByRole("dialog", { name: "Painel de controle" }).count(), 0);
 });
 
 // ---------- the research vault ----------
@@ -512,7 +521,7 @@ test("Workspace · the Pesquisas panel lists, opens, pins and deletes stored res
   await enterWorkspace(page);
   // By the interface shortcut, no model involved.
   await command(page, "abre as pesquisas");
-  const panel = page.getByRole("dialog", { name: "Pesquisas" });
+  const panel = page.getByRole("dialog", { name: "Painel de controle" });
   await panel.getByText("2 de 200 pesquisas").waitFor();
   await panel.locator(".research-open", { hasText: "quanto custa o plano Pro do Nuvemix?" }).click();
   await panel.getByText("O plano Pro do Nuvemix custa R$ 39,90 por mês, com 2 TB.").waitFor();
@@ -533,8 +542,14 @@ test("Workspace · the Pesquisas panel lists, opens, pins and deletes stored res
   await panel.getByRole("button", { name: "Voltar à lista" }).click();
   await panel.getByRole("button", { name: /^Apagar pesquisa: qual a versão mais recente do Node\.js/ }).click();
   await panel.getByText("1 de 200 pesquisas").waitFor();
-  page.once("dialog", (dialog) => void dialog.accept());
+  // Apagar todas asks in the panel itself (no browser dialog); Cancelar keeps everything, Apagar de vez deletes.
   await panel.getByRole("button", { name: "Apagar todas" }).click();
+  await panel.getByRole("status").getByText("Apagar todas as pesquisas guardadas?").waitFor();
+  if (captures) await page.screenshot({ path: join(captures, "void-research-confirm.png") });
+  await panel.getByRole("button", { name: "Cancelar" }).click();
+  await panel.getByText("1 de 200 pesquisas").waitFor();
+  await panel.getByRole("button", { name: "Apagar todas" }).click();
+  await panel.getByRole("button", { name: "Apagar de vez" }).click();
   await panel.getByText("Nenhuma pesquisa guardada.").waitFor();
   if (captures) await page.screenshot({ path: join(captures, "void-research-panel.png") });
 });
@@ -552,7 +567,7 @@ test("Workspace · the sources line under a researched reply opens that note, an
   assert.match(await chip.innerText(), /^Fontes: 2 · pesquisa de \d{2}\/\d{2}\/\d{4}\. Peça para ver as fontes ou os detalhes\.$/);
   assert.doesNotMatch(await page.locator(".assistant-message").first().locator("p").first().innerText(), /Fontes:/, "the line is not repeated in the text");
   await chip.click();
-  const panel = page.getByRole("dialog", { name: "Pesquisas" });
+  const panel = page.getByRole("dialog", { name: "Painel de controle" });
   await panel.getByText("O plano Pro do Nuvemix custa R$ 39,90 por mês, com 2 TB.").waitFor();
   await panel.getByRole("button", { name: "Fechar" }).click();
   await panel.waitFor({ state: "detached" });

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import "../../hud/hud.css";
 import "./gallery.css";
 import {
   collectSilhouette, DecipherText, HudAlert, HudButton, HudChart, HudChip, HudDisclosure, HudField, HudFrame, HudGrid, HudList, HudMeter,

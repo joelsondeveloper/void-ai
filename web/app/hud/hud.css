@@ -283,6 +283,7 @@
   max-height: 100dvh; background: var(--v-sheet); border: var(--v-hair) solid var(--v-line-ui); color: var(--v-fg);
   animation: hud-rise var(--v-d3) var(--v-ease); }
 .hud-window:focus { outline: none; }
+.hud-window[data-sheet="true"] { border-top: 0; border-bottom: 0; }
 .hud-window:focus-visible { outline: var(--v-focus-w) solid var(--v-focus); outline-offset: calc(var(--v-focus-w) * -1); }
 .hud-window-bar { display: flex; align-items: center; gap: var(--v-s2); min-height: 48px; padding: 0 var(--v-s1) 0 var(--v-s4);
   border-bottom: var(--v-hair) solid var(--v-line); }
@@ -311,3 +312,11 @@
 
 /* In a list the tip opens to the left of its button, inside the scrolled area, instead of below the last row. */
 .hud-list .hud-button[data-tip]::after { top: 50%; right: calc(100% + var(--v-s1)); transform: translateY(-50%); }
+
+/* ---------- facts (diagnosis in Avançado) ---------- */
+.hud-facts { display: grid; gap: var(--v-s2); margin: 0; }
+.hud-facts > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--v-s3); padding-bottom: var(--v-s2);
+  border-bottom: var(--v-hair) solid var(--v-line-deco); }
+.hud-facts dt { color: var(--v-fg-3); font: 400 var(--v-t-sm)/1.4 var(--v-font-ui); }
+.hud-facts dd { margin: 0; color: var(--v-fg); font: 400 var(--v-t-sm)/1.4 var(--v-font-mono); overflow-wrap: anywhere; }
+@media (max-width: 560px) { .hud-facts > div { grid-template-columns: 1fr; gap: var(--v-s1); } }

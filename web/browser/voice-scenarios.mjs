@@ -68,13 +68,12 @@ export function voiceTests(test, open, assert, enterWorkspace) {
     await push([history]);
     await page.getByText(history.response, { exact: true }).waitFor();
     const settings = () => page.getByRole("button", { name: "Configurações", exact: true }).click();
-    const focus = () => page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true }).click();
+    const focus = () => page.getByRole("dialog", { name: "Painel de controle" }).getByRole("button", { name: "Fechar (Esc)" }).click();
     await settings();
-    const toggle = page.getByRole("checkbox", { name: "Ativar voz" });
+    const toggle = page.getByRole("switch", { name: "Ativar voz" });
     assert.equal(await toggle.isChecked(), true);
     const provider = page.getByLabel("Provedor de voz");
-    // The recognition engine select now comes first in the pane; look for the provider by its value.
-    await page.waitForFunction(() => [...document.querySelectorAll(".settings-pane select")].some((select) => select.value === "elevenlabs"));
+    await page.waitForFunction(() => [...document.querySelectorAll(".hud-window select")].some((select) => select.value === "elevenlabs"));
     assert.deepEqual(await page.evaluate(() => [window.remoteVoiceCalls.length, window.speechMock.spoken.length]), [0, 0]);
     await page.getByLabel(/^Voz do sistema/).selectOption("daniel");
     await page.getByRole("slider", { name: "Volume" }).press("ArrowLeft");
@@ -176,14 +175,13 @@ export function voiceTests(test, open, assert, enterWorkspace) {
     });
     const composer = page.getByRole("textbox", { name: "Mensagem para o VOID" });
     const settings = () => page.getByRole("button", { name: "Configurações", exact: true }).click();
-    const focus = () => page.getByRole("dialog", { name: "Configurações" }).getByRole("button", { name: "Fechar", exact: true }).click();
+    const focus = () => page.getByRole("dialog", { name: "Painel de controle" }).getByRole("button", { name: "Fechar (Esc)" }).click();
     await settings();
-    const toggle = page.getByRole("checkbox", { name: "Ativar voz" });
+    const toggle = page.getByRole("switch", { name: "Ativar voz" });
     await toggle.waitFor();
     assert.equal(await toggle.isChecked(), true);
     const provider = page.getByLabel("Provedor de voz");
-    // The recognition engine select now comes first in the pane; look for the provider by its value.
-    await page.waitForFunction(() => [...document.querySelectorAll(".settings-pane select")].some((select) => select.value === "elevenlabs"));
+    await page.waitForFunction(() => [...document.querySelectorAll(".hud-window select")].some((select) => select.value === "elevenlabs"));
     assert.equal(await provider.locator('option[value="local"]').isDisabled(), true);
     await focus();
     await composer.fill("Explique concorrência e paralelismo.");
@@ -264,15 +262,15 @@ export function voiceTests(test, open, assert, enterWorkspace) {
     await page.getByText("Não anotei nada ainda. Quer que eu guarde?", { exact: true }).waitFor();
     // The voice panel: speed, then "Ouvir exemplo" with the chosen voice.
     await page.getByRole("button", { name: "Configurações", exact: true }).click();
-    const settings = page.getByRole("dialog", { name: "Configurações" });
+    const settings = page.getByRole("dialog", { name: "Painel de controle" });
     await settings.getByRole("slider", { name: /Velocidade/ }).press("ArrowRight");
     await settings.getByRole("button", { name: "Ouvir exemplo" }).click();
     await page.waitForFunction(() => window.speechMock.spoken.at(-1)?.text === "Olá, eu sou o Vóid.");
     assert.deepEqual(await page.evaluate(() => { const { voice, rate } = window.speechMock.spoken.at(-1); return [voice.voiceURI, rate]; }), ["daniel", 1.05]);
     await end();
     // A reply that is not spoken says why, with Reproduzir, instead of silence.
-    await settings.getByRole("checkbox", { name: "Ativar voz" }).uncheck();
-    await settings.getByRole("button", { name: "Fechar", exact: true }).click();
+    await settings.getByRole("switch", { name: "Ativar voz" }).uncheck();
+    await settings.getByRole("button", { name: "Fechar (Esc)" }).click();
     const before = (await spoken()).length;
     await push([history, { ...pending, id: "muted", response: "Esta não toca sozinha." }]);
     const notice = page.locator(".voice-skip").filter({ hasText: "Voz desligada nas Configurações." });

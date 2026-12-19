@@ -20,7 +20,7 @@ Nenhum matiz. Toda cor do app é um cinza (R = G = B) ou uma transparência de b
 |---|---|---|---|
 | `--v-bg` | `#000` | — | O campo. Sempre preto puro. |
 | `--v-panel` | `rgb(6 6 6 / .92)` | — | Fundo de painéis **só onde há painel**. Nunca `backdrop-filter` sobre o canvas. |
-| `--v-sheet` | `rgb(6 6 6 / .985)` | — | Fundo de janelas e folhas: o que está atrás fica ilegível (texto branco atrás aparece a cerca de 1,03:1; o teste exige menos de 1,05:1). Sobre a tela limpa a janela é folha lateral, e o núcleo continua visível ao lado. |
+| `--v-sheet` | `#060606` | — | Fundo de janelas e folhas, **opaco** (0.4.3): nada do que está atrás aparece. O teste de tokens exige alfa 1, e o teste de navegador amostra os pixels atrás de cada linha de texto do painel. Sobre a tela limpa a janela é folha lateral, e o núcleo continua visível ao lado. |
 | `--v-fill-1` / `--v-fill-2` | branco 4% / 8% | — | Hover / selecionado. |
 | `--v-fg` | `#fff` | 21:1 | Conteúdo, valores. |
 | `--v-fg-2` | `#d6d6d6` | 14,5:1 | Rótulos de estado. |
@@ -110,13 +110,33 @@ As 20 primitivas vivem em [`web/app/hud/`](../../web/app/hud/) e só usam tokens
   | `confirm` | Invertida + ícone de alerta | Só o botão de confirmar dentro da confirmação de uma ação destrutiva. |
 
   Desativado é contorno apagado (`--v-line`, texto `--v-fg-4`), nunca um branco esmaecido. Dentro do bloco invertido de falha, as cores se invertem junto. Botão só de ícone tem `aria-label` e uma dica com o mesmo texto, que aparece no hover e no foco do teclado.
-- **Janela.** Fundo `--v-sheet`: o que está atrás fica ilegível. A barra tem ícones distintos para mover, encostar à esquerda e encostar à direita (moldura com a metade marcada e seta para o lado), ampliar e fechar.
+- **Janela.** Fundo `--v-sheet`, opaco: o que está atrás não aparece. A barra tem ícones distintos para mover, encostar à esquerda e encostar à direita (moldura com a metade marcada e seta para o lado), ampliar e fechar.
 - **Gráficos.** Os rótulos dos eixos ficam fora do desenho escalado, em HTML: mono 12 px, o mesmo peso de todo rótulo, qualquer que seja a largura do gráfico.
 - **Abas no celular.** Quando há abas escondidas para um lado, aquela borda da lista esmaece (máscara estática), e a aba focada rola para fora do esmaecido.
 - **Teclado.** Tudo é alcançável por Tab, com o anel branco de 2 px (num wrapper sem `clip-path`). Abas e controles segmentados seguem o padrão ARIA, com setas e Home/End. A `HudWindow` prende o foco, fecha com Esc devolvendo o foco a quem abriu e se move sem arrastar (setas, Shift + seta, botões de encaixe). O `HudList` é **um só ponto de Tab**: ↑/↓ trocam de linha, ←/→ trocam de ação dentro da linha, Home/End vão ao primeiro e ao último item (a lista virtual rola até lá).
 - **Silhueta.** Cada primitiva registra a própria silhueta em segmentos e pontos lidos do layout (`silhouette.ts`): contorno com cortes, linhas de texto, barras, arco do medidor. Nada é rasterizado. Texto que não aparece (o corpo de um `<details>` fechado) não entra, e cada primitiva é recortada pelos contêineres com rolagem acima dela. A fase 5 amostra essas silhuetas para os alvos das partículas.
 - **Galeria** em `/dev/hud`: só em `next dev`, ou num build de produção com `VOID_HUD_GALLERY=1`, nunca no deploy de produção da Vercel, e sempre atrás do login. A chave "Silhuetas" desenha os pontos onde as partículas pousariam.
 - **Testes** (`web/browser/hud-scenarios.mjs`): axe sem violação séria ou crítica (computador, 390 px e janela aberta), alvos ≥ 44 px, nenhum texto < 12 px, sem rolagem lateral em 390 px, teclado de ponta a ponta, silhueta de todas as 20 dentro da própria caixa e reproduzível com semente, só cinzas nos pixels (galeria, janela e sobreposição de silhuetas) e nada se movendo com movimento reduzido ou Efeitos "Parado".
+
+## Painel de controle (0.4.3)
+
+Uma só `HudWindow`, "Painel de controle", no lugar das janelas soltas de Configurações, Uso, Memória e Pesquisas. Cada ID do `panelRegistry` abre uma aba, então "abre a memória" e os outros comandos de voz seguem funcionando.
+
+| Aba | O que tem |
+|---|---|
+| Voz | Entrada: mãos livres, como o VOID te escuta, serviço do navegador como reserva, silêncio que encerra a frase, dormir depois de. Saída: ativar voz, provedor, voz do sistema, volume (com o valor em %), velocidade, ouvir exemplo |
+| Aparência | Tela limpa, tela cheia, visual do núcleo (2D/3D), Efeitos (Completo / Reduzido / Parado), sons de acordar e dormir |
+| Respostas | Profundidade das respostas, com uma linha que explica a opção escolhida |
+| Uso | Cotas e consumo; o estado da cota é palavra e peso (normal cinza, perto do limite branco, esgotado invertido), nunca matiz |
+| Memória | Lista, apagar um registro, apagar tudo |
+| Pesquisas | Lista, detalhe com fontes, fixar, apagar, apagar todas |
+| Avançado | Diagnóstico da escuta e do navegador, perfil do aparelho, nomes das variáveis de ambiente, atalho para `?debug=voz`, tudo em `HudDisclosure` fechado |
+
+- **Linguagem.** Fora de Avançado só aparece o que alguém diria em voz alta. Nenhum nome de variável de ambiente (`VOID_…`, `ELEVENLABS_…`): o teste de navegador lê o texto de cada aba. Mensagens do servidor mostradas em Voz apontam para Avançado em vez de citar a variável.
+- **Apagar tudo** (Memória e Pesquisas) abre uma confirmação no próprio painel (`HudAlert` de decisão; "Apagar de vez" é o único botão invertido; "Cancelar" mantém tudo). Nada de `window.confirm`.
+- **Sobre o Foco e a tela limpa** a janela é uma folha lateral de altura inteira (`sheet`), sem borda em cima e embaixo. Ela publica em `<html>` `--hud-sheet-shift` (metade da largura, para o lado livre) e `--hud-sheet-left` ou `--hud-sheet-right` (o quanto ocupa daquela borda). O núcleo, a legenda, "Clique para falar" e a barra de texto se deslocam para o meio do lado livre, e a barra do topo encolhe até a folha e quebra linha no que não cabe. Encostada à esquerda, o núcleo vai para a direita. Sem `backdrop-filter`. No celular a folha cobre a tela e o núcleo não se move.
+- **Mover sem arrastar.** Botões de encaixe (esquerda, direita, ampliar) e, nas janelas que não são folha, setas com a alça "Mover janela" focada (16 px; Shift, 64 px). Arrastar a alça continua funcionando. Não há mais minimizar nem redimensionar pela borda.
+- **Órbita do Workspace** (o núcleo encaixado no canto) fica em `--v-z-orb`, abaixo das janelas.
 
 ## Cláusulas pétreas
 
