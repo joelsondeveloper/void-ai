@@ -38,7 +38,7 @@ export const coreParams: Record<CoreMode, Params> = {
   error: { R: 0.30, spread: 0.09, spin: 0.0, bright: 0.6, breathe: 0, audio: 0, swirl: 0, burst: 0, ripple: 0, jitter: 1, size: 1.4, dust: 0, pull: 0 },
 };
 
-/** The off state in the docked orb: a thin ring turning slowly (0.4.11, the off core was nearly invisible there). */
+/** The off state in the docked orb: a thin ring turning slowly (0.4.12, the off core was nearly invisible there). */
 export const dockedOff: Params = { ...coreParams.off, R: 0.33, spread: 0.012, bright: 0.85, size: 1.1 };
 
 export const coreTones: Record<CoreTone, { rate: number; amp: number; spin: number }> = {

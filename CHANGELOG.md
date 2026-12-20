@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.4.11 — Acabamento: o que aparece nasce das partículas (2026-12-20)
+## 0.4.12 — Acabamento: o que aparece nasce das partículas (2026-12-20)
 
-Fase 5 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md), adendo B). Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#acabamento-0411).
+Fase 5 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md), adendo B). Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#acabamento-0412).
 
 - **Materialização por partículas.** Um display novo (ou uma revisão dele) surge do núcleo: até 40% das partículas saem do orbe, voam até a silhueta da peça (moldura, linhas de texto, barras, trilho do medidor), seguram a forma, e a peça real aparece por baixo enquanto elas voltam. O voo usa a curva da casa, cubic-bezier(.2,.8,.2,1), de 400 a 700 ms, numa cascata de no máximo 8 elementos. A silhueta vem do layout (`getBoundingClientRect`, caixas de linha), nunca de uma captura de tela. A janela de um componente gerado (iframe) materializa o próprio retângulo, porque nada atravessa o sandbox.
 - **O conteúdo está no DOM desde o primeiro quadro**, com `aria-busy` enquanto a forma se monta; as partículas são decoração. Com Efeitos Reduzido, só um fade curto. Com Parado ou `prefers-reduced-motion`, a peça aparece direto. Se a forma não fechar em 1,6 s (aba escondida, quadro travado), a peça aparece mesmo assim.
@@ -15,6 +15,17 @@ Fase 5 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md
 - **Correção:** as primitivas do kit registram a silhueta num efeito de layout. Antes o registro chegava depois do quadro em que a materialização lia a forma, e só as linhas de texto apareciam.
 - **Testes:** cenários de navegador com semente e relógio congelado (forma no meio do voo, peça visível no fim, partículas de volta), Parado sem nenhum pixel mudando, boot, sons (nada no hover), compositor em desktop e 390 px e desempenho com a CPU 4× mais lenta e um painel aberto. Testes de unidade para a curva, a cascata, o orçamento de 40%, a contagem adaptativa e o intervalo dos sons.
 - **Fica para depois:** imagens com pontilhado por luminância (o catálogo de displays ainda não tem peça de imagem).
+
+## 0.4.11 — Spotify por voz, uso pessoal (2026-12-20)
+
+Recurso pessoal, por decisão do dono do projeto: a política da Spotify proíbe assistentes de voz. Numa versão comercial ele fica desligado por padrão ou é removido ([docs/research/desktop-agent.md](docs/research/desktop-agent.md#3-spotify)).
+
+- **Comandos:** "toca Djavan", "toca o álbum Clube da Esquina", "pausa o spotify", "próxima", "volume do spotify em 30", "toca no PC", "passa pro celular". Sem aparelho aberto, o Void Link abre o Spotify no PC e o VOID tenta de novo.
+- **Ativação:** liga sozinho com `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` e `VOID_SPOTIFY_TOKEN_KEY`. Em Painel de controle → Avançado, a chave "Spotify (uso pessoal)" desliga e religa, e o botão Conectar liga a conta.
+- **Nenhum conteúdo da Spotify chega ao modelo:** ele só manda a intenção (o que buscar, o tipo, o aparelho). O servidor toca o primeiro resultado e responde "Tocando agora no PC", sem título ou artista na conversa, na memória ou no log.
+- **Permissões mínimas:** controlar a reprodução e ler os aparelhos. Nada de biblioteca ou histórico; por isso "minhas curtidas" não toca.
+- **Token cifrado** no banco; "desconecta o spotify" apaga. Acesso cortado ou vencido desliga só o Spotify, com aviso. "Toca foco", pelo link salvo, continua pelo Link.
+- **Banco:** migração 008 (configurações do Spotify).
 
 ## 0.4.10 — As reservas grátis voltam a responder (2026-12-19)
 

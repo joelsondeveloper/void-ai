@@ -121,7 +121,7 @@ export function workspaceTests(test, openWorkspace, assert, captures, command) {
     const shot = await page.screenshot();
     assert.ok(await maxChroma(shot) <= 2, "every pixel of the Workspace is a gray");
     if (captures) await page.screenshot({ path: join(captures, "fase3-workspace-desktop.png") });
-    // With the system asking for less motion and nothing saved, Efeitos starts on Reduzido (0.4.11): no dot grid.
+    // With the system asking for less motion and nothing saved, Efeitos starts on Reduzido (0.4.12): no dot grid.
     assert.equal(await page.evaluate(() => document.documentElement.dataset.effects), "reduced");
     assert.equal(await page.locator(".wide").evaluate((element) => getComputedStyle(element).backgroundImage), "none");
     // The dot grid shows with Completo and is off with reduced effects.

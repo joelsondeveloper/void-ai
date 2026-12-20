@@ -163,7 +163,7 @@ Uma só `HudWindow`, "Painel de controle", no lugar das janelas soltas de Config
 - **Cor recusada é transparente:** `fill`/`stroke` recusados viram `none`, fundo recusado vira `transparent`. Nunca um bloco sólido no lugar da cor.
 - **Bancada de displays** em `/dev/display` (mesma regra da galeria: nunca em produção na Vercel). O `npm run eval:render` e os testes de navegador fotografam ali.
 
-## Acabamento (0.4.11)
+## Acabamento (0.4.12)
 
 - **Materialização:** o que o renderer mostra nasce do núcleo. Até 40% das partículas (`borrowShare`, `web/app/swarm.ts`) voam para a silhueta da peça, seguram a forma e voltam quando a peça real aparece. Curva da casa cubic-bezier(.2,.8,.2,1), voo de 400 a 700 ms conforme o tamanho, cascata de 40 ms por elemento até o 8º. As partículas voam num canvas próprio (`.void-swarm`, `--v-z-swarm`), acima das janelas e sem receber clique; no alvo, cada uma é um ponto nítido, mesmo com o núcleo apagado.
 - **Silhueta do layout, nunca de pixels.** Cada primitiva do kit descreve o próprio desenho (`hud/silhouette.ts`): moldura, linhas de texto, barras, trilho do medidor, arco. O iframe de um componente gerado é só o seu retângulo. Imagens (pontilhado por luminância) ficam para quando o catálogo tiver uma peça de imagem.

@@ -40,6 +40,7 @@ import type { Database } from "../storage/database.js";
 import { previewPermission } from "./render-contracts.js";
 import { DesktopStore } from "../desktop/DesktopStore.js";
 import { DesktopService, type DesktopOptions } from "../desktop/DesktopService.js";
+import { SpotifyApi, spotifyConfig, type SpotifyConfig, type SpotifyOptions } from "../desktop/spotifyApi.js";
 import { createPush, type Push } from "../desktop/push.js";
 
 export { mockProviderId } from "./demo-provider.js";
@@ -59,6 +60,8 @@ export function createWebRuntime(options: {
   /** The Void Link's wake signal. Defaults to Ably with ABLY_API_KEY (tests pass a fake). */
   push?: Push;
   desktopOptions?: DesktopOptions;
+  /** Overrides Spotify's variables (tests, with a fake fetch). null turns it off. */
+  spotify?: (SpotifyOptions & { config: SpotifyConfig }) | null;
 }) {
   const mode: SystemInfo["mode"] = options.live ? "LIVE" : "MOCK";
   const local = options.mock ?? demoProvider(options.mockDelay ?? 850);
@@ -161,7 +164,11 @@ export function createWebRuntime(options: {
   });
   // The DesktopAgent: paired PCs, their action queue and the wake signal of the Void Link (src/desktop).
   const desktopStore = new DesktopStore(storage);
-  const desktop = new DesktopService(desktopStore, options.push ?? createPush(process.env.ABLY_API_KEY), options.desktopOptions);
+  // Spotify by the Web API exists only with SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET and VOID_SPOTIFY_TOKEN_KEY.
+  const spotifySettings = options.spotify === null ? undefined : options.spotify?.config ?? spotifyConfig(process.env);
+  const spotify = spotifySettings && new SpotifyApi(spotifySettings, desktopStore, options.spotify ?? {});
+  const desktop = new DesktopService(desktopStore, options.push ?? createPush(process.env.ABLY_API_KEY),
+    { ...options.desktopOptions, ...(spotify ? { spotify } : {}) });
   const main = new MainAgent(router, registry, governance, conversations, {
     // The live server talks in free text with tool calling by default. VOID_CONVERSATION_MODE=decision restores the
     // strict-JSON coordinator. MOCK keeps the coordinator because its local provider only understands that format.

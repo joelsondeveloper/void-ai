@@ -83,6 +83,9 @@ async function open(t, viewport, setup, url = base, mode = "MOCK", { reducedMoti
   page.on("console", (message) => {
     if (message.type() !== "error") return;
     if (mode === "LIVE" && message.location().url.endsWith("/messages") && message.text().includes("503")) return;
+    // Without Spotify's variables /api/spotify does not exist (0.4.11, by design): the switch in Avançado asks, gets a
+    // 404 and stays hidden.
+    if (new URL(message.location().url || "about:blank", base).pathname === "/api/spotify" && message.text().includes("404")) return;
     failures.push(message.text());
   });
   t.after(() => assert.deepEqual(failures, [], "browser errors"));

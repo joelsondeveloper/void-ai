@@ -300,7 +300,7 @@ export function particleTests(test, open, assert, captures) {
       await page.waitForFunction(() => document.querySelector(".void-core").getBoundingClientRect().width < 120);
       await page.waitForTimeout(2_000);
       const seen = await ring();
-      // 0.4.10 drew a 16 px ring at 0.42 brightness in the 92 px orb: about 190 bright pixels, and nearly lost in the print.
+      // Up to 0.4.11 the 92 px orb drew the off core as a 16 px dot at 0.42 brightness, nearly lost on the black.
       const least = seen.side > 60 ? 300 : 60;
       assert.ok(seen.bright >= least, `docked and off at ${viewport.width} px: ${JSON.stringify(seen)}`);
       assert.ok(seen.outer >= seen.bright * 0.8, `a ring, not a dot in the middle: ${JSON.stringify(seen)}`);
