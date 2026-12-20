@@ -385,7 +385,7 @@ export class DesktopService {
       if (final.status === "failed") failed.push(`${stepSummary(step)} (${final.result?.detail ?? "erro desconhecido"})`);
       else if (final.status === "done" || final.status === "claimed" || (final.status === "queued" && !await this.store.withdraw(queued.id))) {
         done++;
-        // Whether the music started is worth saying: "Abri a playlist foco, é só dar play."
+        // The user still has to press play: "Abri a playlist foco, é só dar play."
         if (step.action === "spotify.play" && final.result) music = " " + final.result.detail;
       } else return report(` Parei: o ${device.name} não respondeu. Confira se o Void Link está aberto.`);
     }

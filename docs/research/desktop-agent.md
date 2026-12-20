@@ -74,9 +74,9 @@ O que existe no lugar, só pelo Void Link, sem conta, chave ou app da Spotify:
 - `spotify.play(name)` abre um link que o usuário salvou com um nome: "salva a playlist foco com o link …" e depois "toca foco".
 - As teclas de mídia da seção 2 continuam valendo para o que estiver tocando, em qualquer programa.
 
-**Abrir não toca.** Teste no PC em 19/12/2026 (Windows 11, Spotify aberto e pausado): 12 s depois de abrir uma playlist pela URI, o Windows ainda informava o Spotify em pausa. Por isso o Link espera 2 s, lê no Windows só o estado da sessão de mídia do Spotify (tocando ou pausado) e manda o comando de play dessa sessão apenas se estiver pausada; nunca a tecla que alterna. Sem estado legível, não aperta nada. Cliques na interface do Spotify não são automatizados.
+**Abrir não toca.** Teste no PC em 19/12/2026 (Windows 11, Spotify aberto e pausado): 12 s depois de abrir uma playlist pela URI, o Windows ainda informava o Spotify em pausa. Mandar o play pela sessão de mídia do Windows também não serve: testado no mesmo dia, ele retoma a música que estava pausada antes, não a playlist aberta. Por isso o Link só abre e avisa, e o usuário dá o play. Cliques na interface do Spotify não são automatizados.
 
-Limites que o código mantém: nada lê dados do Spotify (faixa atual, título, fila, biblioteca), só se ele está tocando ou pausado, e nenhum link do Spotify chega a um modelo; `ModelRouter` troca cada um por "(link do Spotify)" em toda mensagem. O modelo só vê os nomes que o usuário deu.
+Limites que o código mantém: nada lê dados do Spotify (faixa atual, fila, biblioteca, se está tocando), e nenhum link do Spotify chega a um modelo; `ModelRouter` troca cada um por "(link do Spotify)" em toda mensagem. O modelo só vê os nomes que o usuário deu.
 
 ## 4. Rotinas criadas falando
 

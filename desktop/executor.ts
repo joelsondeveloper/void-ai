@@ -210,12 +210,9 @@ export class WindowsExecutor implements Executor {
           if (typeof uri !== "string") return { ok: false, detail: "faltou o link salvo" };
           if (!(await this.appList()).some((app) => words(app.name).includes("spotify"))) return { ok: false, detail: "o Spotify não está instalado neste PC" };
           await this.start("explorer.exe", [uri]);
-          if (checked.spec.name === "spotify.play") {
-            // Opening a link shows it and does not start the music (tested on 2026-12-19).
-            const what = `Abri ${spotifyNoun(uri)} ${p.name}`;
-            const state = (await this.ps(scripts.spotifyPlay).catch(() => "unknown")).trim();
-            return { ok: true, detail: state === "started" ? `${what} e dei play.` : state === "playing" ? `${what}.` : `${what}, é só dar play.` };
-          }
+          // Opening a link shows it and does not start the music. A play command would resume what was paused before, not
+          // the list just opened (both tested on 2026-12-19), so nothing is pressed.
+          if (checked.spec.name === "spotify.play") return { ok: true, detail: `Abri ${spotifyNoun(uri)} ${p.name}, é só dar play.` };
           return { ok: true, detail: checked.spec.name === "spotify.open" ? "Abri o Spotify."
             : `Abri a busca por "${p.query}" no Spotify. Escolha e dê o play.` };
         }

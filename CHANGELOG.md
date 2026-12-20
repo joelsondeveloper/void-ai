@@ -6,7 +6,7 @@ Etapa 4 do DesktopAgent ([docs/desktop-link.md](docs/desktop-link.md)). Atualize
 
 - **Rotinas.** "Cria a rotina modo trabalho: abre o VS Code, abre o chrome no github e toca foco." O VOID lê de volta e só salva com o seu "sim". Dá para rodar, ver, editar, apelidar, renomear e apagar falando.
 - **Só o que você disse.** Cada passo é uma ação do catálogo, presente na sua mensagem; texto de página, nota ou área de transferência não cria nem roda rotina. Passos que confirmam perguntam de novo a cada vez.
-- **Spotify sem Web API.** A política da Spotify proíbe assistentes por voz e o envio do conteúdo dela a modelos de IA. O VOID só abre o aplicativo, uma busca ou um link que você salvou com um nome ("salva a playlist foco com o link …", "toca foco"). Ao abrir um link salvo, o Link dá play só se o Spotify estiver pausado; ele lê apenas esse estado, nunca o que está tocando.
+- **Spotify sem Web API.** A política da Spotify proíbe assistentes por voz e o envio do conteúdo dela a modelos de IA. O VOID só abre o aplicativo, uma busca ou um link que você salvou com um nome ("salva a playlist foco com o link …", "toca foco"). Abrir não dá o play: um play automático retomaria a música pausada antes, não a playlist aberta.
 - **Links do Spotify não chegam a nenhum modelo:** são trocados por "(link do Spotify)" antes de cada chamada.
 - "Abre o chrome no github" agora abre a página; antes procurava um aplicativo com esse nome.
 - **Banco:** migração 007 (links salvos e perguntas pendentes).

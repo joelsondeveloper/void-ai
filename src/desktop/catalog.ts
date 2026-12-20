@@ -173,7 +173,7 @@ export const catalog: readonly ActionSpec[] = [
     grounded: (p, { message }) => mentions(String(p.query), new Set(words(message))) &&
       /\b(spotify|toca|tocar|toque|ouvir|escutar|musicas?|playlists?|album|disco|artista|banda)\b/.test(fold(message)),
     summary: (p) => `buscar "${p.query}" no Spotify` },
-  { name: "spotify.play", description: "Abre no Spotify uma playlist, álbum ou música que o usuário salvou com um nome, e dá play se o Spotify estiver pausado.",
+  { name: "spotify.play", description: "Abre no Spotify uma playlist, álbum ou música que o usuário salvou com um nome. Só abre: o usuário dá o play.",
     risk: "livre", capability: "apps", parameters: object({ name: { type: "string", maxLength: limits.appName, description: "O nome com que o usuário salvou o link." } }),
     // The VOID adds the saved link before queueing (DesktopService); the model never sees or sends one.
     validate: (params) => {

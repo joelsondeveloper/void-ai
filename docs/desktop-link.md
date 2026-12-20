@@ -41,7 +41,7 @@ As pastas cadastradas ficam em `%USERPROFILE%\.void-link\folders.json`; o servid
 
 ## Spotify
 
-O VOID só abre o aplicativo: na tela inicial, numa busca ou num link salvo por você com um nome. Não usa a API da Spotify nem lê o que está tocando ([motivo](research/desktop-agent.md#3-spotify)). Abrir uma playlist não começa a tocar sozinho: 2 s depois, o Link pergunta ao Windows só se o Spotify está tocando ou pausado, e dá play apenas se estiver pausado. Se não der para saber, ele não aperta nada e avisa. "Toca a música" manda a tecla de mídia para o que estava pausado, que pode ser outra coisa.
+O VOID só abre o aplicativo: na tela inicial, numa busca ou num link salvo por você com um nome. Não usa a API da Spotify nem lê o que está tocando ([motivo](research/desktop-agent.md#3-spotify)). Abrir uma playlist não começa a tocar sozinho: dê o play na própria playlist. A tecla de mídia retomaria o que estava pausado antes. "Toca a música" manda a tecla de mídia para o que estava pausado, que pode ser outra coisa.
 
 Serve o link completo de playlist, álbum, música, artista ou podcast (`open.spotify.com/…` ou `spotify:…`). O link curto (`spotify.link`) não serve.
 

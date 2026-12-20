@@ -93,27 +93,6 @@ foreach ($w in $ws) { [void]$w.CloseMainWindow() }
   snap: nativeHelper + String.raw`
 $vk = @{ esquerda = 0x25; direita = 0x27; maximizar = 0x26 }[$in.side]
 [VoidLinkNative]::Chord(0x5B, [byte]$vk)`,
-  /**
-   * Play for Spotify's own media session, only when Windows says it is paused: the session's play command, never the
-   * play/pause key. Reads the playback state and nothing else (no title, artist or position).
-   */
-  spotifyPlay: String.raw`
-Start-Sleep -Seconds 2
-$state = 'unknown'
-try {
-  Add-Type -AssemblyName System.Runtime.WindowsRuntime
-  $asTask = @([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1') })[0]
-  function Wait-Void($operation, $type) { $task = $asTask.MakeGenericMethod($type).Invoke($null, @($operation)); if ($task.Wait(2000)) { $task.Result } else { throw 'timeout' } }
-  $managerType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime]
-  $manager = Wait-Void ($managerType::RequestAsync()) $managerType
-  $session = @($manager.GetSessions() | Where-Object { $_.SourceAppUserModelId -match '^Spotify' })[0]
-  if ($session) {
-    $now = [string]$session.GetPlaybackInfo().PlaybackStatus
-    if ($now -eq 'Playing') { $state = 'playing' }
-    elseif ($now -eq 'Paused') { if (Wait-Void ($session.TryPlayAsync()) ([bool])) { $state = 'started' } }
-  }
-} catch { $state = 'unknown' }
-$state`,
   mediaKey: nativeHelper + `[VoidLinkNative]::Key([byte]$in.vk)`,
   volume: nativeHelper + String.raw`
 if ($in.op -eq 'set') { [VoidLinkNative]::SetMute($false); [VoidLinkNative]::SetVolume([float]($in.level / 100)) }
