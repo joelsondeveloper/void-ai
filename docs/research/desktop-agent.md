@@ -78,7 +78,7 @@ Como funciona (`src/desktop/spotifyApi.ts`, `src/desktop/spotifyControl.ts`):
 
 ### Antes, sem Web API (19/12/2026)
 
-O desenho original (OAuth, busca, play no dispositivo, curtir) tinha sido descartado antes de qualquer código. O desenho original (OAuth, busca, play no dispositivo, curtir) foi descartado antes de qualquer código. A [Developer Policy da Spotify](https://developer.spotify.com/policy) (versão publicada, com vigência em 7/1/2027) proíbe justamente o que o VOID é:
+O desenho original (OAuth, busca, play no dispositivo, curtir) tinha sido descartado antes de qualquer código. A [Developer Policy da Spotify](https://developer.spotify.com/policy) (versão publicada, com vigência em 7/1/2027) proíbe justamente o que o VOID é:
 
 - "Do not create an agent or assistant (including any AI agent or AI assistant)" que deixe o usuário controlar o Spotify com a voz;
 - passar conteúdo do Spotify a um modelo de IA, o que os [termos](https://developer.spotify.com/terms) também vetam.
