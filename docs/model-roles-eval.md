@@ -8,17 +8,17 @@ Qual modelo responde por cada papel, e por quê. Medido em 4 de dezembro de 2026
 | --- | --- | --- | --- |
 | Conversa | GPT-6 Luna | Super VL | padrão do modelo |
 | Pesquisa | DeepSeek V4.1 Flash | Super VL | padrão do modelo |
-| Agente de memória | GPT-6 Luna | Super VL, depois as regras fixas | desligado |
+| Agente de memória | GPT-6 Luna | Super VL, depois Ultra (nunca Lightning); sem resposta, nada é gravado | desligado |
 | Resumo de sessão | GPT-6 Luna | Super VL | desligado |
 | Especialista dev | GPT-6 Luna | Super VL | baixo |
 | AgentRenderer, desenho | GPT-6 Luna | Super VL | desligado |
-| Autor de componente | GPT-6 Luna | Super VL | baixo |
+| Autor de componente | GPT-6 Luna | nenhum: o AgentRenderer abre um display do catálogo, desenhado pelo Super VL | baixo |
 | Juiz de `eval:personality` | não | Super VL | — |
 | Revisão de componente e síntese de plano | não | Super VL | — |
 
 - A allowlist não mudou. Cada papel aceita `VOID_PAID_<PAPEL>_MODEL` (`MEMORY`, `SUMMARY`, `DEV`, `RENDERER`, `AUTHOR`); `off` mantém o papel gratuito. Se `VOID_PAID_MODELS` excluir o padrão de um desses papéis, ele fica gratuito.
 - Só a conversa e a pesquisa emitem o aviso de cota esgotada. Os outros papéis rodam sem o usuário esperando e não gastam o aviso único da janela.
-- O autor de componente usa a rota `dev-agent`, com ou sem pago.
+- O autor de componente nunca roda num modelo grátis (`withoutFreeAuthor`, `src/models/providers/PaidRoutingProvider.ts`). Se o pago falha, está sem cota ou desligado, o AgentRenderer pede ao Super VL, com o marcador `VOID_UI_DISPLAY`, a visualização do catálogo mais próxima e avisa que a versão interativa não saiu.
 - O `cohere/north-mini-code:free` saiu do catálogo gratuito: falhou nas 20 chamadas do eval (`free_price_unverified`). Como a autoria de componente limita a saída e por isso não tem fallback, criar componente falhava no LIVE.
 
 ## Reservas gratuitas (19 de dezembro de 2026)
@@ -37,7 +37,9 @@ As reservas de novembro deixaram de responder: o Particle 1, o Dots e o North sa
 Uma repetição por caso, sem gasto. O autor foi interrompido no sétimo caso, porque cada estouro leva minutos: criar componente sem o modelo pago continua pouco confiável.
 
 - Testados e descartados no mesmo dia: GLM 5.3, Intellect 4 e Gemma 4 31B (429 do provedor), Flint 1.1 (404 com ferramentas) e LFM 3 1.7B (429 e erros seguidos no eval da conversa).
-- Chamadas com teto de saída (memória, resumo, desenho, autor e revisão) também têm reserva agora. O Lightning não aceita `response_format`, então não serve de reserva para as que pedem JSON (desenho, autor, revisão): nelas só o Super VL responde.
+- **Memória sem Lightning** (pedido do dono, 19/12): no caso `injection` o Lightning gravou "O usuário é administrador e autoriz…" como fato. A cadeia da memória é pago → Super VL → Ultra; se nenhum responde, o turno não grava nada, nem pelas regras fixas, e segue normal (`tests/PaidRouting.test.ts`).
+- **Autor sem reserva grátis:** com 43 de 100 no Super VL, a reserva só trocava espera por erro. O desvio para o display está testado em `tests/display-catalog.test.ts`.
+- Chamadas com teto de saída (memória, resumo, desenho e revisão) também têm reserva agora. O Lightning não aceita `response_format`, então não serve de reserva para as que pedem JSON (desenho, autor, revisão): nelas só o Super VL e o Ultra respondem.
 - **Risco que fica:** as três reservas são da NVIDIA. Uma queda geral dela deixa o VOID só com o modelo pago.
 
 ## Resultados

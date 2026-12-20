@@ -29,7 +29,7 @@ import type { ExecutionCheckpoint, Extension } from "../governance/checkpoint.js
 import type { Effort, ExecutionLimits, ExplicitEffort } from "../governance/effort.js";
 import type { ModelRouter } from "../models/ModelRouter.js";
 import { logGeneration, withGenerationTrace, type DecisionDiagnostic, type GenerationTrace } from "../models/generationTrace.js";
-import { cappedFallbacks, isModelLabel, isModelRoutes } from "../models/modelSelection.js";
+import { cappedFallbacks, isModelLabel, isModelRoutes, memoryFallbackModels } from "../models/modelSelection.js";
 import type { AgentRegistry } from "../runtime/AgentRegistry.js";
 import type { AgentContext } from "../types/context.js";
 import { describeFailure, ExecutionError, isOutputLimit, type ExecutionFailure } from "../types/failure.js";
@@ -104,7 +104,7 @@ export interface MainAgentOptions {
   memory?: MemoryStore;
   /**
    * How the host captures memories on its own after a turn. true: the memory agent, one short separate model call
-   * that proposes operations; the fixed rules take over when that call cannot be made. false (default): only the
+   * that proposes operations; when no model answers it, the turn keeps nothing. false (default): only the
    * fixed rules, with no model call. Channels that talk to a real model turn it on.
    */
   memoryAgent?: boolean;
@@ -1408,12 +1408,13 @@ export class MainAgent {
   /**
    * The memory agent: one short governed model call, with its own cap and its own "memory" role in the telemetry,
    * that proposes what to keep from what the user said. Invalid JSON gets one retry. It never fails the turn: when
-   * the call cannot be made or cannot be read, the fixed rules run instead.
+   * the reply cannot be read, the fixed rules run instead; when no model answers, the turn keeps nothing.
    */
   private async agentMemory(scope: MemoryScope, memory: MemoryStore, written: MemoryCommit): Promise<MemoryCommit> {
     const turn = await this.memoryTurn(scope, memory);
     let outcome = "ok";
     let refused = 0;
+    let answered = false;
     try {
       const ranked = await memory.search(scope.message, { limit: 20, kinds: ["profile", "fact"] });
       const seen = new Set(ranked.map(({ id }) => id));
@@ -1428,11 +1429,12 @@ export class MainAgent {
           model: scope.route.model, ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
           ...(scope.route.temperature === undefined ? {} : { temperature: scope.route.temperature }),
           ...(scope.route.reasoning === undefined ? {} : { reasoning: scope.route.reasoning }),
-          ...cappedFallbacks(scope.route),
+          ...cappedFallbacks(scope.route, memoryFallbackModels),
           // No response_format: free models do not always accept it. The reply is parsed with tolerance instead.
           messages: [{ role: "system", content: memoryAgentPrompt }, { role: "user", content: payload }, ...extra],
         }, scope.limits, AbortSignal.timeout(memoryAgentTimeoutMs)));
       const first = (await ask([])).response.content;
+      answered = true;
       let ops: MemoryOp[];
       try { ops = parseMemoryOps(first); }
       catch {
@@ -1450,8 +1452,12 @@ export class MainAgent {
       const { category, code } = describeFailure(error);
       outcome = "fallback:" + (error instanceof ExecutionError ? category + (code ? ":" + code : "") : "invalid_json");
     }
+    if (!answered) {
+      this.diagnose(`VOID [memory-write] sessão=${scope.sessionId} via=agent resultado=${outcome} salvos=0 atualizados=0 apagados=0 recusados=0`);
+      return noMemoryChange;
+    }
     const proposed = await turn.commit();
-    // The fixed rules always run after it, through the same path. A free model often answers [] for a passing
+    // The fixed rules always run after an answer, through the same path. A free model often answers [] for a passing
     // mention it should keep (measured: docs/orchestrator-model-eval.md); what the rules know is not left to chance.
     // What the agent just wrote is in the store now, so the rules mark it with a topic instead of duplicating it.
     const rules = await this.memoryTurn(scope, memory);

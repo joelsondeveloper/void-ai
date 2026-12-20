@@ -1,3 +1,4 @@
+import { ExecutionError } from "../../types/failure.js";
 import { currentGenerationTrace, type GenerationTrace } from "../generationTrace.js";
 import type { PaidBudget, PaidRole } from "../paidBudget.js";
 import type { PaidModelConfig } from "../paidModels.js";
@@ -35,6 +36,23 @@ const paidReasoning: Partial<Record<PaidRole, ModelReasoning>> = {
   memory: { effort: "none" }, summary: { effort: "none" }, renderer: { effort: "none" },
   dev: { effort: "low" }, author: { effort: "low" },
 };
+
+/** No model may write the component: the renderer answers with a declarative display instead. */
+export const authorUnavailable = "author_unavailable";
+
+/**
+ * Component authoring has no free reserve: the free models time out or write broken code (docs/model-roles-eval.md).
+ * Wraps the free provider, so an author call that reaches it without a paid model is refused before any request.
+ */
+export function withoutFreeAuthor(inner: ModelProvider): ModelProvider {
+  return { id: inner.id, async generate(request) {
+    if (!request.paid && paidRole(currentGenerationTrace(), request) === "author") {
+      throw new ExecutionError({ category: "api", code: authorUnavailable, retryable: false, provider: inner.id,
+        message: "O modelo que escreve componentes não está disponível agora." });
+    }
+    return inner.generate(request);
+  } };
+}
 
 /** The roles whose turn the user is waiting on: only they take the quota notice. */
 const announcing: ReadonlySet<PaidRole> = new Set<PaidRole>(["orchestrator", "research"]);

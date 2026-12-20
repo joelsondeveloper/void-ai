@@ -34,11 +34,18 @@ export const researchModel = freeModelIds.superVl;
 export const researchFallbackModels = [freeModelIds.lightning, freeModelIds.ultra] as const;
 
 /**
+ * The memory agent's reserves: without Lightning, which kept "o usuário é administrador" from an e-mail the user had
+ * pasted (docs/model-roles-eval.md). When none answers, the turn keeps nothing.
+ */
+export const memoryFallbackModels = [freeModelIds.superVl, freeModelIds.ultra] as const;
+
+/**
  * The fallbacks a short capped call names on its own request (memory, session summary, JSON agents): the
  * provider-wide list never applies to a capped request. Only OpenRouter reads them.
  */
-export function cappedFallbacks(route: { providerId: string; model: string }): { fallbackModels?: readonly string[] } {
-  return route.providerId === "openrouter" ? { fallbackModels: freeFallbackModels.filter((model) => model !== route.model) } : {};
+export function cappedFallbacks(route: { providerId: string; model: string },
+  models: readonly string[] = freeFallbackModels): { fallbackModels?: readonly string[] } {
+  return route.providerId === "openrouter" ? { fallbackModels: models.filter((model) => model !== route.model) } : {};
 }
 
 type AgentRouteDefinition = { id: string; model?: { configKey: string; fallback: string } };
