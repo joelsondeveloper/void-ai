@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.8 — As reservas grátis voltam a responder (2026-12-19)
+## 0.4.10 — As reservas grátis voltam a responder (2026-12-19)
 
 Quando o modelo pago falhava ou a cota acabava, quase nada respondia no lugar dele.
 
@@ -12,6 +12,18 @@ Quando o modelo pago falhava ou a cota acabava, quase nada respondia no lugar de
 - **Testes:** com o modelo pago falhando e a primeira reserva recusada, a conversa e a memória ainda respondem.
 
 Medição e limites em [docs/model-roles-eval.md](docs/model-roles-eval.md#reservas-gratuitas-19-de-dezembro-de-2026).
+
+## 0.4.9 — Rotinas por voz e Spotify pelo PC (2026-12-19)
+
+Etapa 4 do DesktopAgent ([docs/desktop-link.md](docs/desktop-link.md)). Atualize e reinicie o Void Link no PC: o antigo recusa as ações do Spotify.
+
+- **Rotinas.** "Cria a rotina modo trabalho: abre o VS Code, abre o chrome no github e toca foco." O VOID lê de volta e só salva com o seu "sim". Dá para rodar, ver, editar, apelidar, renomear e apagar falando.
+- **Só o que você disse.** Cada passo é uma ação do catálogo, presente na sua mensagem; texto de página, nota ou área de transferência não cria nem roda rotina. Passos que confirmam perguntam de novo a cada vez.
+- **Spotify sem Web API.** A política da Spotify proíbe assistentes por voz e o envio do conteúdo dela a modelos de IA. O VOID só abre o aplicativo, uma busca ou um link que você salvou com um nome ("salva a playlist foco com o link …", "toca foco"). Abrir não dá o play: um play automático retomaria a música pausada antes, não a playlist aberta.
+- **Links do Spotify não chegam a nenhum modelo:** são trocados por "(link do Spotify)" antes de cada chamada.
+- "Abre o chrome no github" agora abre a página; antes procurava um aplicativo com esse nome.
+- **Banco:** migração 007 (links salvos e perguntas pendentes).
+- **Teste de cookie** (`tests/WebAuth.test.ts`): falhava 1 vez em 64, quando a alteração simulada não mudava nada.
 
 ## 0.4.7 — Correção: o chat volta a responder com um PC pareado (2026-12-19)
 

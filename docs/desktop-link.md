@@ -19,7 +19,7 @@ O programa que roda no PC e executa as ações de desktop do VOID. Especificaç�
 | `npm run link -- forget` | apaga o token local (revogue também: `DELETE /api/desktop/devices/:id`) |
 | tecla `p` / `q` | pausa ou retoma / sai |
 
-## Ações (0.4.5)
+## Ações
 
 | Grupo | Exemplos | Confirma? |
 | --- | --- | --- |
@@ -31,11 +31,36 @@ O programa que roda no PC e executa as ações de desktop do VOID. Especificaç�
 | Sistema | "como está o pc?", "bloqueia o pc", "desliga o pc", "reinicia o pc", "suspende o pc", "cancela o desligamento" | suspender, reiniciar, desligar |
 | Texto | "o que eu copiei?", "copia rua das flores 12", "digita olá, mundo" | digitar mais de 200 caracteres |
 | Apelidos | "salva o apelido editor para o Visual Studio Code", "quais são os apelidos", "esquece o apelido editor" | não |
+| Spotify | "abre o spotify", "busca daft punk no spotify", "salva a playlist foco com o link …", "toca foco", "minhas playlists", "apaga a playlist foco" | não |
+| Rotinas | ver abaixo | criar, acrescentar passo e apagar |
 | Link | "pareia o PC", "pausar Link", "retomar Link" | não |
 
 Uma ação que confirma espera "sim" ou "não" por 60 s, na mesma sessão; só então entra na fila de 30 s. Suspender, reiniciar e desligar contam mais 30 s, canceláveis.
 
 As pastas cadastradas ficam em `%USERPROFILE%\.void-link\folders.json`; o servidor só guarda os nomes. Sistema, programas, `AppData` e raiz de disco não podem ser cadastrados.
+
+## Spotify
+
+O VOID só abre o aplicativo: na tela inicial, numa busca ou num link salvo por você com um nome. Não usa a API da Spotify nem lê o que está tocando ([motivo](research/desktop-agent.md#3-spotify)). Abrir uma playlist não começa a tocar sozinho: dê o play na própria playlist. A tecla de mídia retomaria o que estava pausado antes. "Toca a música" manda a tecla de mídia para o que estava pausado, que pode ser outra coisa.
+
+Serve o link completo de playlist, álbum, música, artista ou podcast (`open.spotify.com/…` ou `spotify:…`). O link curto (`spotify.link`) não serve.
+
+## Rotinas
+
+| Para | Diga |
+| --- | --- |
+| Criar | "cria a rotina modo trabalho: abre o VS Code, abre o chrome no github e toca foco" |
+| Rodar | "roda a rotina modo trabalho", "inicia o modo trabalho" ou só "modo trabalho" |
+| Ver | "minhas rotinas", "o que faz a rotina modo trabalho?" |
+| Editar | "tira o chrome da modo trabalho", "adiciona volume 30 na rotina modo trabalho" |
+| Renomear ou apelidar | "renomeia a rotina modo trabalho para modo código", "cria o apelido trampo para a rotina modo trabalho" |
+| Apagar | "apaga a rotina modo trabalho" |
+
+- Até 50 rotinas, com até 10 passos cada. O VOID lê a rotina de volta e só salva depois do "sim" (3 minutos).
+- Um passo é sempre uma ação do catálogo, que você disse. Ficam de fora: abrir arquivo da lista, ler a área de transferência, cadastrar pasta, cancelar desligamento e chamar outra rotina.
+- Um passo que confirma (fechar app, desligar) para a rotina e pergunta de novo a cada vez. "Não" encerra a rotina ali.
+- Um passo que falha não impede os outros. Se o PC não responde, a rotina para e o passo parado é retirado da fila.
+- O VOID espera 2,5 s entre abrir algo e agir na janela.
 
 ## Segurança (seção 5 da especificação)
 
