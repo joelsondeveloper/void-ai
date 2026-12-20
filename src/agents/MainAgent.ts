@@ -29,7 +29,7 @@ import type { ExecutionCheckpoint, Extension } from "../governance/checkpoint.js
 import type { Effort, ExecutionLimits, ExplicitEffort } from "../governance/effort.js";
 import type { ModelRouter } from "../models/ModelRouter.js";
 import { logGeneration, withGenerationTrace, type DecisionDiagnostic, type GenerationTrace } from "../models/generationTrace.js";
-import { isModelLabel, isModelRoutes } from "../models/modelSelection.js";
+import { cappedFallbacks, isModelLabel, isModelRoutes } from "../models/modelSelection.js";
 import type { AgentRegistry } from "../runtime/AgentRegistry.js";
 import type { AgentContext } from "../types/context.js";
 import { describeFailure, ExecutionError, isOutputLimit, type ExecutionFailure } from "../types/failure.js";
@@ -920,6 +920,7 @@ export class MainAgent {
           // The route's reasoning setting must travel with the call. Without it a reasoning model spends the whole
           // output cap thinking and the provider reports an output-limit failure instead of a summary.
           ...(c.route.reasoning === undefined ? {} : { reasoning: c.route.reasoning }),
+          ...cappedFallbacks(c.route),
           messages: [{ role: "system", content: summaryPrompt }, { role: "user", content: transcript }],
         }, c.limits, AbortSignal.any([c.signal, AbortSignal.timeout(summaryTimeoutMs)])));
       const spent = validUsage(response.usage) ? response.usage.outputTokens : maxOutputTokens ?? 0;
@@ -1427,6 +1428,7 @@ export class MainAgent {
           model: scope.route.model, ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
           ...(scope.route.temperature === undefined ? {} : { temperature: scope.route.temperature }),
           ...(scope.route.reasoning === undefined ? {} : { reasoning: scope.route.reasoning }),
+          ...cappedFallbacks(scope.route),
           // No response_format: free models do not always accept it. The reply is parsed with tolerance instead.
           messages: [{ role: "system", content: memoryAgentPrompt }, { role: "user", content: payload }, ...extra],
         }, scope.limits, AbortSignal.timeout(memoryAgentTimeoutMs)));

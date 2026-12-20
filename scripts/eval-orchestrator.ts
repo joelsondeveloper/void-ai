@@ -277,7 +277,9 @@ async function runScenario(candidate: Candidate, scenario: Scenario, key: string
     const role = roleOf(original);
     if (role === "conversation") lastConversation = original;
     // Paid comparison: the candidate takes the conversation calls, like PaidRoutingProvider does in production.
-    let request = original;
+    // Each candidate is measured alone: a capped call's own fallbacks would hide its failures.
+    const { fallbackModels: _alone, ...alone } = original;
+    let request: ModelRequest = alone;
     if (paidEval && role === "conversation") {
       const { reasoning: _reasoning, fallbackModels: _fallbacks, ...rest } = original;
       request = { ...rest, model: candidate.id, paid: { role: "orchestrator", maxPrice: paidMaxPrice },

@@ -668,7 +668,7 @@ test("web LIVE preserves safe failure details and accepts a later send after tra
 
 test("LIVE streams direct text, falls back only to a verified JSON model and cancels the upstream", { timeout: 10_000 }, async (t) => {
   const primary = liveModelRoutes("low", {}).decision.model;
-  const fallback = freeModelIds.dots;
+  const fallback = freeModelIds.lightning;
   const attempts: string[] = [];
   const pricing = { prompt: "0", completion: "0" };
   let finish = () => {};

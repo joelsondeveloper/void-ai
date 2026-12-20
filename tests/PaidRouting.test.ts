@@ -63,13 +63,12 @@ test("a support role runs on Luna with its own reasoning, never takes the quota 
   assert.deepEqual(asked, [{ silent: true }, { silent: true }]);
 });
 
-test("the component author falls back to Super VL, with or without quota; a route the user changed is kept", async () => {
+test("the component author falls back to the dev route, with or without quota", async () => {
   for (const [allowed, fail] of [[true, true], [false, false]] as const) {
     const { requests, run } = routed(allowed, fail);
-    await run(dev, "VOID_UI_AUTHOR. …", freeModelIds.particle);
+    await run(dev, "VOID_UI_AUTHOR. …", freeModelIds.superVl);
     assert.equal(requests.at(-1)?.model, freeModelIds.superVl);
-    await run(dev, "VOID_UI_AUTHOR. …", freeModelIds.dots);
-    assert.equal(requests.at(-1)?.model, freeModelIds.dots);
+    assert.equal(requests.at(-1)?.paid, undefined);
   }
 });
 
@@ -161,12 +160,12 @@ test("prompt caching: a paid Anthropic call marks the system prompt; other model
 // ---------- The web runtime: real wiring, fake /key, fake clock, a scripted OpenRouter ----------
 
 function liveRuntime(t: TestContext, config: PaidModelConfig, credit: KeyCredit, cost = 0.01) {
-  const free = freeModelIds.ultra;
   const calls: { model: string; tools: boolean; paid: boolean }[] = [];
-  const catalog = { data: [free, freeModelIds.particle, freeModelIds.superVl, freeModelIds.dots].map((id) => ({ id,
+  const catalog = { data: [freeModelIds.superVl, freeModelIds.lightning, freeModelIds.ultra].map((id) => ({ id,
     pricing: { prompt: "0", completion: "0", request: "0" }, supported_parameters: ["tools", "response_format", "reasoning"],
     reasoning: { mandatory: false } })) };
   let failPaid = false;
+  const down = new Set<string>();
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     if (url === "https://openrouter.ai/api/v1/models") return Response.json(catalog);
     if (url !== "https://openrouter.ai/api/v1/chat/completions") throw new Error("unexpected request " + url);
@@ -174,6 +173,9 @@ function liveRuntime(t: TestContext, config: PaidModelConfig, credit: KeyCredit,
     const isPaid = !!body.usage;
     calls.push({ model: body.model, tools: !!body.tools, paid: isPaid });
     if (isPaid && failPaid) return Response.json({ error: { code: 502, message: "upstream" } }, { status: 502 });
+    // What OpenRouter returned for the free Ultra on 2026-12-19.
+    if (down.has(body.model)) return Response.json({ error: { code: 400, message: "Provider returned error",
+      metadata: { raw: '{"detail":"DEGRADED function cannot be invoked"}', provider_name: "Nvidia" } } }, { status: 400 });
     // The memory agent answers with its JSON; the conversation answers in text.
     const memory = body.messages[0]?.content.includes("memória") && !body.tools?.some((tool) => JSON.stringify(tool).includes("ui_"));
     return Response.json({ model: body.model, choices: [{ finish_reason: "stop", message: { content: memory ? '{"actions":[]}' : "São 14h32." } }],
@@ -191,7 +193,7 @@ function liveRuntime(t: TestContext, config: PaidModelConfig, credit: KeyCredit,
       permissions: runtime.permissions, budgetLimit: 0, metadata: {} } }, (m) => { messages.push(m); });
     return messages;
   };
-  return { runtime, calls, ask, advance: (ms: number) => { at += ms; }, failPaid: (value: boolean) => { failPaid = value; } };
+  return { runtime, calls, ask, advance: (ms: number) => { at += ms; }, failPaid: (value: boolean) => { failPaid = value; }, down };
 }
 
 const config = (sessionShare = 1 / 6): PaidModelConfig => ({ models: { orchestrator: paid, "research": paid },
@@ -234,7 +236,20 @@ test("LIVE: a paid call that fails is answered by the free route", async (t) => 
   const messages = await ask("oi");
   assert.equal(messages.find(({ type }) => type === "final")?.text, "São 14h32.");
   assert.ok(calls.some(({ paid: isPaid }) => isPaid), "tried the paid model");
-  assert.ok(calls.some(({ model, tools }) => tools && model === freeModelIds.ultra), "then the free conversation model");
+  assert.ok(calls.some(({ model, tools }) => tools && model === freeModelIds.superVl), "then the free conversation model");
+});
+
+test("LIVE: with the paid model failing and the first reserve refused by its provider, the turn and the memory still answer", async (t) => {
+  const { runtime, calls, ask, failPaid, down } = liveRuntime(t, { ...config(), models: { orchestrator: paid, memory: "vendor/memory" } },
+    { limit: 10, remaining: 10, reset: "monthly" });
+  failPaid(true);
+  down.add(freeModelIds.superVl);
+  const messages = await ask("que horas são?");
+  assert.equal(messages.find(({ type }) => type === "final")?.text, "São 14h32.");
+  await runtime.main.settled();
+  const order = (tools: boolean) => calls.filter((call) => call.tools === tools).map(({ model }) => model).slice(0, 3);
+  assert.deepEqual(order(true), [paid, freeModelIds.superVl, freeModelIds.lightning]);
+  assert.deepEqual(order(false), ["vendor/memory", freeModelIds.superVl, freeModelIds.lightning]);
 });
 
 test("LIVE: the memory agent and the session summary are paid and recorded under their own roles", async (t) => {

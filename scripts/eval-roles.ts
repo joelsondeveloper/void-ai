@@ -64,16 +64,20 @@ const minimax = "minimax/minimax-m4";
 // Free candidates keep the reasoning setting production sends them. Paid ones on short capped calls run without
 // reasoning (it would eat the cap); on code they run with low effort. MiniMax M4 cannot turn reasoning off.
 const short = [{ model: luna, reasoning: none }, { model: deepseek, reasoning: none }, { model: haiku, reasoning: none }];
+/** The free models that answered on 2026-12-19, after Particle, Dots and North left the free catalog. */
+const reserves = (reasoning?: ModelReasoning): Candidate[] => [
+  { model: freeModelIds.superVl, ...(reasoning ? { reasoning } : {}) }, { model: freeModelIds.lightning, ...(reasoning ? { reasoning } : {}) },
+  { model: "liquid/lfm-3-1.7b:free" }, { model: "z-ai/glm-5.3:free", reasoning: low }, { model: "prime-intellect/intellect-4:free", reasoning: low }];
 const candidates: Record<Role, Candidate[]> = {
-  memory: [{ model: freeModelIds.ultra, reasoning: off }, ...short, { model: snapshot, reasoning: none }],
-  summary: [{ model: freeModelIds.superVl, reasoning: off }, ...short, { model: snapshot, reasoning: none }],
-  dev: [{ model: freeModelIds.north }, { model: freeModelIds.particle }, { model: luna, reasoning: low }, { model: deepseek, reasoning: low },
+  memory: [{ model: freeModelIds.ultra, reasoning: off }, ...reserves(off), ...short, { model: snapshot, reasoning: none }],
+  summary: [...reserves(off), ...short, { model: snapshot, reasoning: none }],
+  dev: [...reserves(), { model: luna, reasoning: low }, { model: deepseek, reasoning: low },
     { model: qwen, reasoning: low }, { model: minimax, reasoning: low }],
   renderer: [{ model: freeModelIds.superVl }, ...short],
   episode: [{ model: freeModelIds.superVl }, ...short],
-  author: [{ model: freeModelIds.north }, { model: freeModelIds.superVl }, { model: luna, reasoning: low }, { model: deepseek, reasoning: low },
+  author: [...reserves(), { model: luna, reasoning: low }, { model: deepseek, reasoning: low },
     { model: qwen, reasoning: low }, { model: minimax, reasoning: low }],
-  judge: [{ model: freeModelIds.ultra, reasoning: off }, ...short],
+  judge: [{ model: freeModelIds.ultra, reasoning: off }, ...reserves(off), ...short],
 };
 const caseCount: Record<Role, number> = { memory: memoryCases.length, summary: summaryCases.length, dev: devCases.length,
   renderer: rendererCases.length, episode: episodeCases.length, author: authorCases.length, judge: judgeCases.length };
