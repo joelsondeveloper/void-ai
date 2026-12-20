@@ -48,8 +48,8 @@ Risco: **livre** (executa direto), **confirma** (pede "sim" por voz ou clique an
 | Arquivos | `downloads.recent()` | livre | Últimos arquivos baixados |
 | Mídia | `media.playPause/next/previous()` | livre | Teclas de mídia: funcionam com qualquer player |
 | Mídia | `volume.set(0–100)`, `volume.up/down/mute()` | livre | Verificar o jeito confiável no Windows sem dependência pesada |
-| Spotify | `spotify.play(consulta, tipo)` | livre | Música, artista, álbum ou playlist (ver seção 3) |
-| Spotify | `spotify.nowPlaying()`, `spotify.like()` | livre | Dependem da Web API com conta conectada |
+| Spotify | `spotify.open`, `spotify.search`, `spotify.play(nome)` | livre | Pelo Link: abrir o app, a busca ou um link salvo (seção 3) |
+| Spotify (Web API, uso pessoal) | tocar, pausar, continuar, próxima, anterior, volume, trocar de aparelho | livre | No servidor, sem passar pelo Link; ver seção 3. `nowPlaying` e `like` ficam de fora: leriam conteúdo da Spotify |
 | Sistema | `system.status()` | livre | Bateria, CPU, RAM, disco, rede |
 | Sistema | `system.lock()` | livre | Bloquear a tela |
 | Sistema | `system.sleep()`, `system.restart()`, `system.shutdown()` | confirma | Com contagem de 30 s cancelável |
@@ -63,12 +63,27 @@ Fora da v1 (bloqueado): comando de terminal livre, instalar ou desinstalar progr
 
 ## 3. Spotify
 
-**Decisão de 19/12/2026: sem Web API.** O desenho original (OAuth, busca, play no dispositivo, curtir) foi descartado antes de qualquer código. A [Developer Policy da Spotify](https://developer.spotify.com/policy) (versão publicada, com vigência em 7/1/2027) proíbe justamente o que o VOID é:
+**Decisão de 20/12/2026: Web API, só para o projeto pessoal do Joelson.** Decisão do dono, ciente de que a política proíbe controle por voz e por assistente. **Recurso pessoal:** numa versão comercial ou para outras pessoas, o padrão vira desligado ou o recurso é removido. A [Developer Policy](https://developer.spotify.com/policy), seção III, item 3: "Do not create an agent or assistant (including any AI agent or AI assistant)". O app da Spotify está no nível **Personal** (projeto pessoal e não comercial; o dono e até 5 usuários cadastrados; o dono precisa de Premium), e a Spotify pode desativá-lo.
+
+Como funciona (`src/desktop/spotifyApi.ts`, `src/desktop/spotifyControl.ts`):
+
+- **Ativação.** Existe só com `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` e `VOID_SPOTIFY_TOKEN_KEY`; sem elas, as ações e as rotas `/api/spotify` não existem. Painel de controle → Avançado → "Spotify (uso pessoal)", ligada por padrão e gravada no servidor (`desktop_settings`), desliga e religa. Desligada, os comandos voltam a ser os do Link.
+- **Conexão.** Authorization Code com o segredo no servidor. Redirect: `https://<host>/api/spotify/callback` na hospedagem e `http://127.0.0.1:<VOID_WEB_PORT>/api/spotify/callback` no local (a Spotify recusa `localhost`; a porta padrão é 3030). O cookie de sessão é `SameSite=Strict` e não volta da Spotify: o que autoriza o callback é o `state`, criado por um pedido autenticado, guardado como digest, de uso único e válido por 10 min. Os previews não conectam: o endereço muda e o cadastro exige endereço exato.
+- **Escopos:** só `user-modify-playback-state` e `user-read-playback-state`. Nada de biblioteca, histórico, perfil ou top artistas. "Minhas curtidas" fica de fora: o play só aceita álbum, artista ou playlist como contexto, e tocar as curtidas exigiria ler a biblioteca.
+- **O modelo não recebe conteúdo da Spotify.** Comandos simples ("toca Djavan", "pausa o spotify", "passa pro celular", "volume do spotify em 30") são lidos pelo próprio servidor, antes do modelo. Frases fora desse formato vão ao modelo, que tem a tool `spotify_control` e envia só a intenção: o texto da busca (palavras ditas pelo usuário no turno), o tipo, a ação e o aparelho. O servidor busca com `best_match`, guarda só a URI do primeiro resultado e responde com uma frase própria ("Tocando agora no PC"). Título, artista e nome do aparelho não chegam ao modelo, ao histórico, à memória nem ao log.
+- **Token.** O refresh token fica no banco cifrado com AES-256-GCM (chave em `VOID_SPOTIFY_TOKEN_KEY`, só na Vercel e no `.env`) e nunca vai ao log. Quando a Spotify manda um novo, ele substitui o antigo. "Desconecta o spotify" apaga o token. `invalid_grant` (token vencido em 180 dias, ou acesso removido) também apaga, e o VOID pede para reconectar.
+- **Sem polling.** A API só é chamada quando o usuário pede. Um 429 com `Retry-After` de até 3 s é esperado, no máximo três vezes; um maior é informado. `QUOTA_EXCEEDED` nunca é repetido sozinho.
+- **Isolado.** Qualquer falha da Spotify vira uma frase e desliga só o Spotify. "Toca foco", com um link salvo, continua indo pelo Link. Um "pausa" ou "próxima" sem "spotify" só vai à Spotify se o player dela disser que está tocando; senão, vira as teclas de mídia do Link.
+- **Sem aparelho aberto.** O Link abre o Spotify no PC, e o servidor lê os aparelhos até 5 vezes, a cada 1,5 s, antes de tocar.
+
+### Antes, sem Web API (19/12/2026)
+
+O desenho original (OAuth, busca, play no dispositivo, curtir) tinha sido descartado antes de qualquer código. O desenho original (OAuth, busca, play no dispositivo, curtir) foi descartado antes de qualquer código. A [Developer Policy da Spotify](https://developer.spotify.com/policy) (versão publicada, com vigência em 7/1/2027) proíbe justamente o que o VOID é:
 
 - "Do not create an agent or assistant (including any AI agent or AI assistant)" que deixe o usuário controlar o Spotify com a voz;
 - passar conteúdo do Spotify a um modelo de IA, o que os [termos](https://developer.spotify.com/terms) também vetam.
 
-O que existe no lugar, só pelo Void Link, sem conta, chave ou app da Spotify:
+O que existe pelo Void Link, sem conta, chave ou app da Spotify, e continua valendo:
 
 - `spotify.open` abre o aplicativo; `spotify.search(query)` abre o aplicativo na busca (`spotify:search:…`).
 - `spotify.play(name)` abre um link que o usuário salvou com um nome: "salva a playlist foco com o link …" e depois "toca foco".
@@ -76,7 +91,7 @@ O que existe no lugar, só pelo Void Link, sem conta, chave ou app da Spotify:
 
 **Abrir não toca.** Teste no PC em 19/12/2026 (Windows 11, Spotify aberto e pausado): 12 s depois de abrir uma playlist pela URI, o Windows ainda informava o Spotify em pausa. Mandar o play pela sessão de mídia do Windows também não serve: testado no mesmo dia, ele retoma a música que estava pausada antes, não a playlist aberta. Por isso o Link só abre e avisa, e o usuário dá o play. Cliques na interface do Spotify não são automatizados.
 
-Limites que o código mantém: nada lê dados do Spotify (faixa atual, fila, biblioteca, se está tocando), e nenhum link do Spotify chega a um modelo; `ModelRouter` troca cada um por "(link do Spotify)" em toda mensagem. O modelo só vê os nomes que o usuário deu.
+Limites que o código mantém: o caminho do Link não lê dados do Spotify, e nenhum link do Spotify chega a um modelo; `ModelRouter` troca cada um por "(link do Spotify)" em toda mensagem. O modelo só vê os nomes que o usuário deu.
 
 ## 4. Rotinas criadas falando
 

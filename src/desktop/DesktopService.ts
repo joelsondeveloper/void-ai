@@ -7,6 +7,8 @@ import type { Device, DesktopStore, QueuedAction } from "./DesktopStore.js";
 import { desktopLimits, type Pending, type Routine, type RoutineStep } from "./DesktopStore.js";
 import { desktopCommand } from "./intents.js";
 import type { Push } from "./push.js";
+import type { SpotifyApi } from "./spotifyApi.js";
+import { forSpotify, runSpotify, spotifyCommand, spotifyTool, type SpotifyRun } from "./spotifyControl.js";
 import { asksToAdd, asksToRun, matchingSteps, plainName, type RoutineCommand, routineCommand, routineSaid, splitSteps, stepsOf, stepsText,
   stepSummary, unsaid } from "./routines.js";
 
@@ -27,6 +29,10 @@ export interface DesktopOptions {
   /** In a routine, the wait between opening something and acting on it. */
   settleMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /** Spotify by the Web API: present only when its three variables are set (src/desktop/spotifyApi.ts). */
+  spotify?: SpotifyApi;
+  /** After opening Spotify on the PC, the wait between reads of its devices. */
+  spotifySettleMs?: number;
 }
 
 /** Actions that take an app name: the user's own alias is resolved here, before the Link sees it. */
@@ -47,8 +53,12 @@ export class DesktopService {
   private readonly pollMs: number;
   private readonly settleMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
+  readonly spotify: SpotifyApi | undefined;
+  private readonly spotifySettleMs: number | undefined;
 
   constructor(readonly store: DesktopStore, readonly push: Push, options: DesktopOptions = {}) {
+    this.spotify = options.spotify;
+    this.spotifySettleMs = options.spotifySettleMs;
     this.waitMs = options.waitMs ?? desktopLimits.privateMs;
     this.pollMs = options.pollMs ?? 250;
     this.settleMs = options.settleMs ?? 2_500;
@@ -156,6 +166,8 @@ export class DesktopService {
     const own = routineCommand(turn.message);
     // A pasted Spotify link is kept even before a PC is paired: it must not go on to a model.
     if (own?.kind === "link" || own?.kind === "linkHelp") return this.linkCommand(own);
+    const music = await this.spotifyReply(turn);
+    if (music !== undefined) return music;
     if (own && await this.hasDevice()) {
       const answer = await this.routineReply(own, turn);
       if (answer !== undefined) return answer;
@@ -210,6 +222,42 @@ export class DesktopService {
       default:
         return this.request(command.name, command.params, turn, "command");
     }
+  }
+
+  // --- Spotify by the Web API (docs/research/desktop-agent.md, section 3): the switch decides, and a saved link wins
+
+  /** Whether the Spotify of the Web API answers this turn: its variables are set and its switch is on. */
+  private async spotifyOn(): Promise<SpotifyApi | undefined> {
+    try { return this.spotify && await this.spotify.enabled() ? this.spotify : undefined; }
+    catch { return undefined; }
+  }
+
+  private spotifyRun(api: SpotifyApi, turn: DesktopTurn): SpotifyRun {
+    return { api, sleep: this.sleep, ...(this.spotifySettleMs === undefined ? {} : { settleMs: this.spotifySettleMs }),
+      openOnPc: async () => {
+        const spec = actionSpec("spotify.open");
+        if (!spec || !await this.target(spec.capability)) return false;
+        await this.request("spotify.open", {}, turn, "command");
+        return true;
+      } };
+  }
+
+  private async spotifyReply(turn: DesktopTurn): Promise<string | undefined> {
+    const command = spotifyCommand(turn.message);
+    const api = command && await this.spotifyOn();
+    if (!command || !api) return undefined;
+    // "toca foco" is the user's own saved link: the Void Link opens it, as before.
+    if (command.kind === "play" && await this.store.link(command.query)) return undefined;
+    if (!await forSpotify(api, command)) return undefined;
+    await this.store.log("spotify", { name: command.kind });
+    return runSpotify(this.spotifyRun(api, turn), command);
+  }
+
+  private async spotifyTools(turn: DesktopTurn): Promise<LoopTool[]> {
+    const api = await this.spotifyOn();
+    try { if (!api || !await api.connected()) return []; }
+    catch { return []; }
+    return [spotifyTool(this.spotifyRun(api, turn), turn.message, () => !!turn.untrusted?.())];
   }
 
   // --- Saved links and routines (docs/research/desktop-agent.md, sections 3 and 4)
@@ -450,7 +498,7 @@ export class DesktopService {
    * conversation goes on without it, and the log says why (a query of ours once failed every turn on Postgres).
    */
   async offeredTools(turn: DesktopTurn): Promise<LoopTool[]> {
-    try { return await this.hasDevice() ? await this.tools(turn) : []; }
+    try { return await this.hasDevice() ? await this.tools(turn) : await this.spotifyTools(turn); }
     catch (error) {
       console.error(`VOID desktop: ações do PC indisponíveis neste turno: ${cause(error)}`);
       return [];
@@ -465,7 +513,7 @@ export class DesktopService {
     const book = await this.store.aliasBook();
     const own = Object.entries(book.apps).slice(0, 20).map(([alias, target]) => `"${alias}" = ${target}`).join(", ");
     const links = (book.links ?? []).slice(0, 30).join(", ");
-    return [...this.routineTools(turn, await this.store.routines()), ...catalog.map((spec): LoopTool => ({
+    return [...this.routineTools(turn, await this.store.routines()), ...await this.spotifyTools(turn), ...catalog.map((spec): LoopTool => ({
       label: "Void Link",
       status: "Falando com o PC…",
       spec: {

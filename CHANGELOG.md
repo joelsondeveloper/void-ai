@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.11 — Spotify por voz, uso pessoal (2026-12-20)
+
+Recurso pessoal, por decisão do dono do projeto: a política da Spotify proíbe assistentes de voz. Numa versão comercial ele fica desligado por padrão ou é removido ([docs/research/desktop-agent.md](docs/research/desktop-agent.md#3-spotify)).
+
+- **Comandos:** "toca Djavan", "toca o álbum Clube da Esquina", "pausa o spotify", "próxima", "volume do spotify em 30", "toca no PC", "passa pro celular". Sem aparelho aberto, o Void Link abre o Spotify no PC e o VOID tenta de novo.
+- **Ativação:** liga sozinho com `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` e `VOID_SPOTIFY_TOKEN_KEY`. Em Painel de controle → Avançado, a chave "Spotify (uso pessoal)" desliga e religa, e o botão Conectar liga a conta.
+- **Nenhum conteúdo da Spotify chega ao modelo:** ele só manda a intenção (o que buscar, o tipo, o aparelho). O servidor toca o primeiro resultado e responde "Tocando agora no PC", sem título ou artista na conversa, na memória ou no log.
+- **Permissões mínimas:** controlar a reprodução e ler os aparelhos. Nada de biblioteca ou histórico; por isso "minhas curtidas" não toca.
+- **Token cifrado** no banco; "desconecta o spotify" apaga. Acesso cortado ou vencido desliga só o Spotify, com aviso. "Toca foco", pelo link salvo, continua pelo Link.
+- **Banco:** migração 008 (configurações do Spotify).
+
 ## 0.4.10 — As reservas grátis voltam a responder (2026-12-19)
 
 Quando o modelo pago falhava ou a cota acabava, quase nada respondia no lugar dele.

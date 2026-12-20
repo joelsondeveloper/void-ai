@@ -44,6 +44,11 @@ Build de produção local: `npm.cmd run build:web` e depois `npm.cmd run start:w
 | `DATABASE_URL` | usa Postgres no lugar do SQLite ([docs/storage.md](docs/storage.md)) |
 | `CRON_SECRET`, `VOID_TURN_LIMIT_SECONDS` | hospedagem serverless ([docs/serverless.md](docs/serverless.md)) |
 | `VOID_AUTH`, `VOID_AUTH_PASSWORD_HASH`, `VOID_SESSION_SECRET` | login: obrigatório na hospedagem, opcional no local ([docs/auth.md](docs/auth.md)) |
+| `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `VOID_SPOTIFY_TOKEN_KEY` | Spotify por voz, **recurso pessoal** (veja abaixo) |
+
+### Spotify (recurso pessoal)
+
+Com as três variáveis do Spotify, o VOID toca, pausa, pula, muda o volume e troca de aparelho por voz. A chave "Spotify (uso pessoal)" fica em Painel de controle → Avançado. É um recurso do projeto pessoal do dono: a [Developer Policy da Spotify](https://developer.spotify.com/policy), seção III, proíbe "Do not create an agent or assistant (including any AI agent or AI assistant)" que controle o Spotify por voz. Numa versão comercial ou para outras pessoas, o padrão vira desligado ou o recurso é removido. Detalhes em [docs/research/desktop-agent.md](docs/research/desktop-agent.md#3-spotify).
 
 ## Deploy
 
