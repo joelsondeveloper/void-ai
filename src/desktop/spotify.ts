@@ -28,3 +28,7 @@ export const mentionsSpotifyLink = (message: string) => message.search(anyLink) 
 
 /** What a model sees instead of a Spotify link: that there was one. */
 export const withoutSpotifyLinks = (text: string) => text.replace(anyLink, "(link do Spotify)");
+
+const nouns: Record<string, string> = { playlist: "a playlist", album: "o álbum", track: "a música", artist: "o artista", show: "o podcast", episode: "o episódio" };
+/** "spotify:album:…" → "o álbum". */
+export const spotifyNoun = (uri: string) => nouns[uri.split(":")[1] ?? ""] ?? "o link";

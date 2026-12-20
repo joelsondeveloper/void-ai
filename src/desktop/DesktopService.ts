@@ -358,8 +358,9 @@ export class DesktopService {
     const { name, steps } = state;
     const failed = [...state.failed];
     let done = state.done;
+    let music = "";
     const report = (end = "") => `Rotina "${name}": ${done} de ${steps.length} ${steps.length === 1 ? "passo feito" : "passos feitos"}.` +
-      (failed.length ? ` Falhou: ${failed.join("; ")}.` : "") + end;
+      (failed.length ? ` Falhou: ${failed.join("; ")}.` : "") + music + end;
     const aliases = await this.store.aliasBook();
     for (let index = state.next; index < steps.length; index++) {
       const step = steps[index]!;
@@ -382,10 +383,13 @@ export class DesktopService {
       await this.push.wake(device.channel);
       const final = await this.wait(queued);
       if (final.status === "failed") failed.push(`${stepSummary(step)} (${final.result?.detail ?? "erro desconhecido"})`);
-      else if (final.status === "done" || final.status === "claimed" || (final.status === "queued" && !await this.store.withdraw(queued.id))) done++;
-      else return report(` Parei: o ${device.name} não respondeu. Confira se o Void Link está aberto.`);
+      else if (final.status === "done" || final.status === "claimed" || (final.status === "queued" && !await this.store.withdraw(queued.id))) {
+        done++;
+        // Whether the music started is worth saying: "Abri a playlist foco, é só dar play."
+        if (step.action === "spotify.play" && final.result) music = " " + final.result.detail;
+      } else return report(` Parei: o ${device.name} não respondeu. Confira se o Void Link está aberto.`);
     }
-    return report(steps.some(({ action }) => action === "spotify.play") ? " No Spotify, é só dar o play." : "");
+    return report();
   }
 
   /** Routines as tools, for phrases the host cannot read alone. Same rules: only what the user said, and "sim" to save. */

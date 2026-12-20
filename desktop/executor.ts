@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { appCandidates, fold, knownFolders, saidWord, words } from "../src/desktop/aliases.js";
 import { limits, safeFolderPath, searchSites, type SearchSite, validateAction } from "../src/desktop/catalog.js";
+import { spotifyNoun } from "../src/desktop/spotify.js";
 import { FileIndex, findFiles, FolderRegistry, forbiddenFolder, insideRoots, mediaKeys, newestFiles, openable, scripts,
   shortName } from "./windows.js";
 
@@ -209,10 +210,14 @@ export class WindowsExecutor implements Executor {
           if (typeof uri !== "string") return { ok: false, detail: "faltou o link salvo" };
           if (!(await this.appList()).some((app) => words(app.name).includes("spotify"))) return { ok: false, detail: "o Spotify não está instalado neste PC" };
           await this.start("explorer.exe", [uri]);
-          // Tested on 2026-12-19: opening a playlist by its link shows it and does not start the music.
+          if (checked.spec.name === "spotify.play") {
+            // Opening a link shows it and does not start the music (tested on 2026-12-19).
+            const what = `Abri ${spotifyNoun(uri)} ${p.name}`;
+            const state = (await this.ps(scripts.spotifyPlay).catch(() => "unknown")).trim();
+            return { ok: true, detail: state === "started" ? `${what} e dei play.` : state === "playing" ? `${what}.` : `${what}, é só dar play.` };
+          }
           return { ok: true, detail: checked.spec.name === "spotify.open" ? "Abri o Spotify."
-            : checked.spec.name === "spotify.search" ? `Abri a busca por "${p.query}" no Spotify. Escolha e dê o play.`
-            : `Abri "${p.name}" no Spotify. É só dar o play.` };
+            : `Abri a busca por "${p.query}" no Spotify. Escolha e dê o play.` };
         }
         case "window.minimizeAll": await this.ps(scripts.minimizeAll); return { ok: true, detail: "Minimizei tudo." };
         case "window.snap": await this.ps(scripts.snap, { side: p.side }); return { ok: true, detail: p.side === "maximizar" ? "Maximizei a janela." : `Encaixei a janela à ${p.side}.` };

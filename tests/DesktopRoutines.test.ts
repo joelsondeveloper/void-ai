@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { SimulatedExecutor, WindowsExecutor } from "../desktop/executor.js";
+import { scripts as fixed } from "../desktop/windows.js";
 import { capabilities, validateAction } from "../src/desktop/catalog.js";
 import { DesktopService } from "../src/desktop/DesktopService.js";
 import { DesktopStore, desktopLimits } from "../src/desktop/DesktopStore.js";
@@ -124,17 +125,27 @@ for (const backend of backends) test(`[${backend}] a saved link opens by its nam
   assert.deepEqual(executor.ran.at(-1), { name: "spotify.search", params: { query: "jazz" } });
 });
 
-test("the Windows executor opens Spotify by URI only, and never presses play", async () => {
+test("the Windows executor opens Spotify by URI, and plays a saved link only through its own paused session", async () => {
   const started: string[][] = [];
   const scripts: string[] = [];
+  let reply = "unknown";
   let apps = [{ name: "Spotify", appId: "Spotify" }];
   const executor = () => new WindowsExecutor({ listApps: async () => apps, start: async (file, args) => { started.push([file, ...args]); },
-    ps: async (script) => { scripts.push(script); return ""; } });
-  assert.match((await executor().run("spotify.play", { name: "foco", uri })).detail, /É só dar o play/);
+    ps: async (script) => { scripts.push(script); return reply; } });
+  assert.equal((await executor().run("spotify.play", { name: "foco", uri })).detail, "Abri a playlist foco, é só dar play.", "state unreadable");
+  assert.deepEqual(scripts.splice(0), [fixed.spotifyPlay]);
   await executor().run("spotify.search", { query: "a&b \"c\" spotify:x" });
   await executor().run("spotify.open", {});
   assert.deepEqual(started, [["explorer.exe", uri], ["explorer.exe", "spotify:search:a%26b%20%22c%22%20spotify%3Ax"], ["explorer.exe", "spotify:"]]);
-  assert.deepEqual(scripts, [], "no key is sent to Spotify");
+  assert.deepEqual(scripts, [], "search and open press nothing");
+  for (const [state, detail] of [["started", "Abri o álbum viagem e dei play."], ["playing", "Abri o álbum viagem."], ["unknown", "Abri o álbum viagem, é só dar play."], ["", "Abri o álbum viagem, é só dar play."]]) {
+    reply = state!;
+    assert.equal((await executor().run("spotify.play", { name: "viagem", uri: `spotify:album:${id}` })).detail, detail);
+  }
+  assert.ok(scripts.every((script) => script === fixed.spotifyPlay));
+  // Never the play/pause key, and never what is playing.
+  assert.doesNotMatch(fixed.spotifyPlay, /keybd|Key\(|Toggle|TryPause|MediaProperties|Title|Artist|Timeline/i);
+  assert.match(fixed.spotifyPlay, /-eq 'Paused'\) \{ if \(Wait-Void \(\$session\.TryPlayAsync/);
   assert.equal((await executor().run("spotify.play", { name: "foco" })).ok, false);
   apps = [];
   assert.match((await executor().run("spotify.open", {})).detail, /não está instalado/);
@@ -169,7 +180,7 @@ for (const backend of backends) test(`[${backend}] a routine is read back, saved
   assert.equal(await say("sim", "outra"), undefined, "another session's \"sim\" is conversation");
   assert.match(await say("sim") ?? "", /salva/);
   assert.equal(await say("sim"), undefined, "answered once");
-  assert.equal(await say("roda a rotina modo trabalho"), "Rotina \"modo trabalho\": 4 de 4 passos feitos. No Spotify, é só dar o play.");
+  assert.equal(await say("roda a rotina modo trabalho"), "Rotina \"modo trabalho\": 4 de 4 passos feitos. (simulado) abrir \"foco\" no Spotify.");
   assert.deepEqual(ran(), ["app.open", "web.open", "window.minimizeAll", "spotify.play"]);
   assert.deepEqual(slept, [777], "waits between opening something and acting on the window");
   assert.deepEqual(executor.ran.at(-1)!.params, { name: "foco", uri });
