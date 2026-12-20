@@ -278,8 +278,9 @@ for (const backend of backends) test(`[${backend}] an ordinary message with a pa
   const { service } = await serviceOn(t, backend);
   const oi = { sessionId: "s", message: "oi" };
   assert.equal(await service.command(oi), undefined);
-  assert.equal((await service.offeredTools(oi)).length, catalog.length);
-  assert.equal((await service.tools(oi)).length, catalog.length);
+  // One tool per action, plus saving and running a routine.
+  assert.equal((await service.offeredTools(oi)).length, catalog.length + 2);
+  assert.equal((await service.tools(oi)).length, catalog.length + 2);
 });
 
 test("a desktop query that fails costs the turn its PC tools, never the conversation, and the log says why", async (t) => {

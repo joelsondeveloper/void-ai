@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { appCandidates, fold, knownFolders, saidWord, words } from "../src/desktop/aliases.js";
 import { limits, safeFolderPath, searchSites, type SearchSite, validateAction } from "../src/desktop/catalog.js";
+import { spotifyNoun } from "../src/desktop/spotify.js";
 import { FileIndex, findFiles, FolderRegistry, forbiddenFolder, insideRoots, mediaKeys, newestFiles, openable, scripts,
   shortName } from "./windows.js";
 
@@ -202,6 +203,18 @@ export class WindowsExecutor implements Executor {
         case "app.close": {
           const closed = (await this.ps(scripts.appClose, { names: appCandidates(String(p.name)) })).trim();
           return closed ? { ok: true, detail: `Pedi para fechar: ${closed}.` } : { ok: false, detail: `não há janela aberta de "${p.name}"` };
+        }
+        case "spotify.open": case "spotify.search": case "spotify.play": {
+          const uri = checked.spec.name === "spotify.open" ? "spotify:"
+            : checked.spec.name === "spotify.search" ? "spotify:search:" + encodeURIComponent(String(p.query)) : p.uri;
+          if (typeof uri !== "string") return { ok: false, detail: "faltou o link salvo" };
+          if (!(await this.appList()).some((app) => words(app.name).includes("spotify"))) return { ok: false, detail: "o Spotify não está instalado neste PC" };
+          await this.start("explorer.exe", [uri]);
+          // Opening a link shows it and does not start the music. A play command would resume what was paused before, not
+          // the list just opened (both tested on 2026-12-19), so nothing is pressed.
+          if (checked.spec.name === "spotify.play") return { ok: true, detail: `Abri ${spotifyNoun(uri)} ${p.name}, é só dar play.` };
+          return { ok: true, detail: checked.spec.name === "spotify.open" ? "Abri o Spotify."
+            : `Abri a busca por "${p.query}" no Spotify. Escolha e dê o play.` };
         }
         case "window.minimizeAll": await this.ps(scripts.minimizeAll); return { ok: true, detail: "Minimizei tudo." };
         case "window.snap": await this.ps(scripts.snap, { side: p.side }); return { ok: true, detail: p.side === "maximizar" ? "Maximizei a janela." : `Encaixei a janela à ${p.side}.` };

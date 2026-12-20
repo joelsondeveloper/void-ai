@@ -59,6 +59,8 @@ export interface AliasBook {
   folders: readonly string[];
   /** Names of saved routines. */
   routines: readonly string[];
+  /** Names of saved Spotify links (the links themselves stay in the store). */
+  links?: readonly string[];
 }
 
 export const emptyAliases: AliasBook = { apps: {}, folders: [], routines: [] };
