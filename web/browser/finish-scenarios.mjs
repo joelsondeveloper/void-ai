@@ -134,6 +134,8 @@ export function finishTests(test, { open, assert, captures, command, enterWorksp
       assert.doesNotMatch(text, /Enter para enviar|Chat em simulação local|apenas modelos gratuitos/);
       assert.ok(await wrap.locator(".voice-indicator button").count() <= 1, `one action at most: ${await wrap.locator(".voice-indicator").innerText()}`);
       assert.equal(await page.locator("#composer").getAttribute("aria-describedby"), "composer-hint");
+      // The orb docks in about half a second: the print waits for it to settle into its ring.
+      if (captures) await page.waitForTimeout(1_500);
       if (captures) await page.screenshot({ path: join(captures, `fase5-workspace-${viewport.width === 390 ? "390" : "desktop"}.png`) });
     }
   });

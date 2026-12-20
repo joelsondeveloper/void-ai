@@ -38,6 +38,9 @@ export const coreParams: Record<CoreMode, Params> = {
   error: { R: 0.30, spread: 0.09, spin: 0.0, bright: 0.6, breathe: 0, audio: 0, swirl: 0, burst: 0, ripple: 0, jitter: 1, size: 1.4, dust: 0, pull: 0 },
 };
 
+/** The off state in the docked orb: a thin ring turning slowly (0.4.11, the off core was nearly invisible there). */
+export const dockedOff: Params = { ...coreParams.off, R: 0.33, spread: 0.012, bright: 0.85, size: 1.1 };
+
 export const coreTones: Record<CoreTone, { rate: number; amp: number; spin: number }> = {
   neutro: { rate: 1, amp: 1, spin: 1 },
   calmo: { rate: 0.6, amp: 0.75, spin: 0.55 },
@@ -157,7 +160,8 @@ export class ParticleEngine {
     this.mode = first.mode;
     this.askedCount = first.count;
     this.adaptive = new AdaptiveCount(first.count);
-    const booting = options.boot && first.effects !== "still" && !options.reduced && first.mode !== "sleep";
+    // A docked orb (92 px) cannot show the dust condensing: it starts in its state.
+    const booting = options.boot && first.effects !== "still" && !options.reduced && first.mode !== "sleep" && !first.docked;
     this.cur = { ...coreParams[booting ? "sleep" : first.mode] };
     this.toneCur = { ...coreTones[first.tone] };
     this.d3 = first.dim === "3d" ? 1 : 0;
@@ -403,11 +407,14 @@ export class ParticleEngine {
       // A sound that fails (no Web Audio, a partial implementation) never stops the animation.
       try { this.options.onMode?.(from, input.mode); } catch { /* Silent. */ }
     }
-    const target = coreParams[this.mode];
+    // Docked (92 px in the Workspace corner, 40 px on a phone), the off core's small quiet ring shrinks to a few dim
+    // pixels. There it becomes a thin ring, wider and brighter, still turning slowly: discreet but clearly visible.
+    const target = input.docked && this.mode === "off" ? dockedOff : coreParams[this.mode];
     const slow = Math.max(speed, 0.01);
     // Still jumps straight to the state's shape; otherwise the parameters ease toward it.
     const k = still ? 1 : 1 - Math.exp(-dt * 2.6 / slow);
-    const kd = still ? 1 : 1 - Math.exp(-dt * 1.3 / slow);
+    // The dust settles slowly on the full screen; in the docked orb it would leave a dim smudge for seconds.
+    const kd = still || input.docked ? k : 1 - Math.exp(-dt * 1.3 / slow);
     for (const key of Object.keys(target) as (keyof Params)[]) this.cur[key] += (target[key] - this.cur[key]) * (key === "dust" ? kd : k);
     const cur = this.cur;
     this.d3 += ((input.dim === "3d" ? 1 : 0) - this.d3) * kd;
