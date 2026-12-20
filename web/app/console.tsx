@@ -6,7 +6,7 @@ import { efforts, failureText, type ActionName, type ApiError, type Effort, type
 import { applyUiAction, initialLayout, isUiEvent, panelRegistry, type PanelId, type UiAction } from "../../src/web/ui-contracts";
 import { DynamicDisplay } from "./runtime-panels";
 import type { DisplayAction } from "../../src/web/display-catalog";
-import { HudButton, HudDisclosure, HudSegmented, HudSelect, HudSlider, HudStack, HudSwitch, HudTabs, HudWindow, useEdgeMore } from "./hud";
+import { DecipherText, HudButton, HudDisclosure, HudSegmented, HudSelect, HudSlider, HudStack, HudSwitch, HudTabs, HudWindow, useEdgeMore } from "./hud";
 import { Icon } from "./icons";
 import { micLabels, restingRunLabels } from "./state-labels";
 import { Workspace } from "./workspace";
@@ -22,6 +22,9 @@ import { browserVoiceInput, localMissesMessage, touchDevice, voiceEnvironment, t
 import { api } from "./session";
 import { outputLevel } from "./audio-level";
 import { coreModes, type CoreDim, type CoreMode, type CoreTone } from "./particle-core";
+import { audioEngine } from "./audio-engine";
+import { useMaterialize } from "./materialize";
+import { uiSound, type UiSound } from "./ui-sounds";
 import { VoidCore } from "./void-core";
 import { actionAlert, alertMs, captionMs, captionText, cleanShortcutLabel, isCleanShortcut, longPressMs, readCleanScreen, revealEdge, revealMs,
   showCaption, writeCleanScreen } from "../../src/web/clean-screen";
@@ -36,9 +39,9 @@ const coreDimKey = "void:core-dim";
 const effectsKey = "void:effects";
 type Effects = "full" | "reduced" | "still";
 const effectHints: Record<Effects, string> = {
-  full: "Brilhos, cascatas e animações da interface.",
-  reduced: "Sem brilho nem cascata; as transições ficam.",
-  still: "A interface não se move. O núcleo continua vivo, porque é ele que mostra o estado do VOID.",
+  full: "O que o VOID mostra surge das partículas do núcleo; brilhos, cascatas e animações ligados.",
+  reduced: "O núcleo anda mais devagar e as visualizações aparecem com um esmaecido curto, sem partículas voando.",
+  still: "Nada se move. O núcleo fica parado numa forma por estado, que continua mostrando o que o VOID está fazendo.",
 };
 /** A visible name over a segmented choice (the radiogroup already carries it as its accessible name), and an optional hint. */
 function Choice({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
@@ -53,6 +56,9 @@ function applyEffects(value: Effects) {
   else document.documentElement.dataset.effects = value;
 }
 const coreSoundKey = "void:core-sound";
+// Sons de interface (phase 5): off unless the person turns them on.
+const uiSoundsKey = "void:ui-sounds";
+declare global { interface Window { __VOID_SOUND_LOG__?: UiSound[] } }
 /** After a reply, the core stays awake (listening) this long, so the answer stays on screen in Focus. */
 const awakeAfterReplyMs = 20_000;
 
@@ -185,6 +191,19 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const [cleanCaption, setCleanCaption] = useState("");
   const [fullscreen, setFullscreen] = useState(false);
   const settingsOpen = panel === "settings";
+  // A phone: a window is an opaque sheet over the whole screen, so the core can rest under it (VoidCore covered).
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const query = typeof matchMedia === "function" ? matchMedia("(max-width: 640px)") : undefined;
+    if (!query) return;
+    const update = () => setNarrow(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  // Boot (phase 5): at login or reload, and each time VOID wakes, the wordmark deciphers once and the controls come in
+  // a short cascade (styles.css, [data-boot]) while the dust condenses into the ring. Efeitos Reduzido or Parado skip it.
+  const [boot, setBoot] = useState(1);
   const [selected, setSelected] = useState("");
   const [draft, setDraft] = useState("");
   const [optimistic, setOptimistic] = useState<{ sessionId: string; id: string; text: string } | null>(null);
@@ -207,6 +226,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const [barDraft, setBarDraft] = useState("");
   const [coreDim, setCoreDim] = useState<CoreDim>("2d");
   const [coreSound, setCoreSound] = useState(true);
+  const [uiSounds, setUiSounds] = useState(false);
   const [effects, setEffects] = useState<Effects>("full");
   /** A reply that just arrived stays on the screen for a while (the caption only: the core follows the voice state). */
   const [replyUntil, setReplyUntil] = useState(0);
@@ -220,6 +240,11 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const composer = useRef<HTMLTextAreaElement>(null);
   const focusTrigger = useRef<HTMLButtonElement>(null);
   const previewFrame = useRef<HTMLIFrameElement>(null);
+  // A generated component materializes as its window's rectangle: the host draws the shape over the frame, and the
+  // frame shows when it closes. Nothing crosses the sandbox (phase 5).
+  const previewKey = layout.panel === "generated" && layout.generated?.component
+    ? layout.generated.component.id + ":" + layout.generated.component.version : null;
+  useMaterialize(previewFrame, previewKey, { box: true });
   const scrollRegion = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const current = snapshot?.sessionId === sessionId ? snapshot : null;
@@ -279,6 +304,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const micIdle = !micBlocked && !playing && (!sessionId || !!current);
   const canListen = micReady && micIdle;
   const canRequestMic = !!inputState?.browserSupported && !captureIssue && inputState.status !== "checking";
+  const startAction = !touchTalk && handsFree && !micMode && canRequestMic && (!microphoneSetup || (micReady && !!inputState?.error));
 
   // ---------- the particle core (Part D): its state follows the real state of VOID ----------
   const latestTurn = chatTurns.at(-1);
@@ -301,6 +327,35 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
           : voiceNow === "dormindo" ? "sleep" : "off";
   // The Workspace's state label: the core's state in words; a run waiting for the user says so while the core rests.
   const resting = coreMode === "sleep" || coreMode === "off";
+  const wasResting = useRef(true);
+  const [booted, setBooted] = useState(true);
+  useEffect(() => {
+    if (wasResting.current && !resting) { setBoot((value) => value + 1); setBooted(true); }
+    wasResting.current = resting;
+  }, [resting]);
+  useEffect(() => {
+    if (!booted) return;
+    const timer = setTimeout(() => setBooted(false), 1400);
+    return () => clearTimeout(timer);
+  }, [booted, boot]);
+  const wordmark = <DecipherText key={"brand-" + boot} text="VOID"/>;
+  // One interface sound per change of state (never on hover, never two in a row: ui-sounds.ts).
+  const ring = useEffectEvent((kind: UiSound) => {
+    if (!uiSounds) return;
+    window.__VOID_SOUND_LOG__?.push(kind);
+    uiSound(audioEngine.running, kind);
+  });
+  const lastPanel = useRef(panel);
+  useEffect(() => {
+    if (panel && panel !== lastPanel.current) ring("open");
+    lastPanel.current = panel;
+  }, [panel]);
+  const alarm = coreMode === "error" || runNow === "failed" ? "error" : runNow === "approval" ? "decision" : null;
+  const lastAlarm = useRef(alarm);
+  useEffect(() => {
+    if (alarm && alarm !== lastAlarm.current) ring(alarm);
+    lastAlarm.current = alarm;
+  }, [alarm]);
   const stateLabel = resting && (runNow === "approval" || runNow === "failed") ? restingRunLabels[runNow] : coreModes[coreMode].label;
   const coreTone: CoreTone = latestTurn?.tone ?? "neutro";
   const coreLevel = useEffectEvent(() => coreMode === "listen" || coreMode === "sleep" ? input.current?.level() ?? 0
@@ -308,8 +363,11 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   useEffect(() => {
     setCoreDim(voicePreference(coreDimKey) === "3d" ? "3d" : "2d");
     setCoreSound(voicePreference(coreSoundKey) !== "off");
+    setUiSounds(voicePreference(uiSoundsKey) === "on");
     const saved = voicePreference(effectsKey);
-    const stored: Effects = saved === "reduced" || saved === "still" ? saved : "full";
+    // Reduzido is the default when the system asks for less motion; a saved choice always wins.
+    const lessMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const stored: Effects = saved === "reduced" || saved === "still" || saved === "full" ? saved : lessMotion ? "reduced" : "full";
     setEffects(stored);
     applyEffects(stored);
   }, []);
@@ -906,6 +964,9 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     <HudSwitch label="Sons de acordar e dormir" checked={coreSound} onChange={(enabled) => {
       setCoreSound(enabled); voicePreference(coreSoundKey, enabled ? "on" : "off");
     }} description="Um som curto quando o VOID acorda e quando volta a dormir."/>
+    <HudSwitch label="Sons de interface" checked={uiSounds} onChange={(enabled) => {
+      setUiSounds(enabled); voicePreference(uiSoundsKey, enabled ? "on" : "off");
+    }} description="Três sons curtos: ao abrir um painel, quando o VOID precisa de uma decisão sua e quando algo falha. Nunca ao passar o mouse."/>
   </HudStack>;
 
   const answersTab = <HudStack gap={4}>
@@ -972,7 +1033,9 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const commandForm = <>
     <form className="composer" onSubmit={send}>
       <label htmlFor="composer" className="sr-only">Mensagem para o VOID</label>
+      <p id="composer-hint" className="sr-only">Enter envia; Shift e Enter quebram a linha.</p>
       <textarea ref={composer} id="composer" maxLength={16_000} rows={1} value={draft} placeholder="Envie uma instrução ao VOID…"
+        aria-describedby="composer-hint"
         onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault(); event.currentTarget.form?.requestSubmit();
@@ -1009,11 +1072,12 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
         <button type="button" className="button" onClick={() => chooseEngine(true)}>Usar o serviço do navegador</button>
         <button type="button" className="button" onClick={() => input.current?.dismissSuggestion()}>Agora não</button>
       </>}
-      {!touchTalk && handsFree && !micMode && canRequestMic && (!microphoneSetup || (micReady && inputState?.error)) &&
-        <button type="button" className="button" disabled={!micIdle} onClick={() => input.current?.start("hands-free")}>
-          {touchOnly ? "Tocar para falar" : firstSetup ? "Permitir microfone" : "Retomar escuta"}
-        </button>}
-      {(voiceIssue || !micReady) && <button type="button" className="button" onClick={() => openPanel("settings")}>
+      {/* One action under the composer at rest (phase 5): starting the microphone wins over the audio details. A failure
+          keeps both, because it needs a way to look into it as much as a way to try again. */}
+      {startAction && <button type="button" className="voice-action" disabled={!micIdle} onClick={() => input.current?.start("hands-free")}>
+        {touchOnly ? "Tocar para falar" : firstSetup ? "Permitir microfone" : "Retomar escuta"}
+      </button>}
+      {((voiceIssue && !(startAction && firstSetup)) || (!micReady && !startAction)) && <button type="button" className="voice-action" onClick={() => openPanel("settings")}>
         {voiceIssue || captureIssue ? "Detalhes de áudio" : "Configurar microfone"}
       </button>}
     </div>
@@ -1065,7 +1129,8 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     voiceTesting.current = running;
     if (running) input.current?.stop();
   }}/>}<VoidCore key="void-core" mode={coreMode} tone={coreTone} dim={coreDim} docked={mode !== "focus"} level={coreLevel}
-    sound={coreSound} tremor={clean ? inputState?.refusals ?? 0 : 0} onUndock={() => applyLayout({ type: "switch_mode", mode: "focus" })}/></>;
+    sound={coreSound} tremor={clean ? inputState?.refusals ?? 0 : 0} effects={effects} covered={narrow && panel !== null} boot
+    onUndock={() => applyLayout({ type: "switch_mode", mode: "focus" })}/></>;
 
   if (mode === "focus") {
     const latest = chatTurns.at(-1);
@@ -1090,7 +1155,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     </form>;
     if (clean) {
       // Tela limpa: the core, nothing else. The controls come back for a moment (top edge, Esc, long press).
-      return <>{core}<main className="focus-shell clean-shell" data-clean="true" data-core-mode={coreMode} data-revealed={revealed ? "true" : "false"}>
+      return <>{core}<main className="focus-shell clean-shell" data-clean="true" data-boot={booted || undefined} data-core-mode={coreMode} data-revealed={revealed ? "true" : "false"}>
         <span className="sr-only" aria-label="Estado do sistema">{system?.mode ?? "Inicializando"}</span>
         <span className="sr-only" role="status">{coreModes[coreMode].label} · {micStatus}</span>
         <button type="button" className="clean-core" aria-label={playing ? "Interromper a resposta" : "Clique para falar"}
@@ -1108,7 +1173,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
           onKeyDown={(event) => { if (event.key === " ") { event.preventDefault(); openBar(""); } }}
           onKeyUp={(event) => { if (event.key === " ") event.preventDefault(); }}/>
         {revealed && <header className="focus-top clean-controls" onPointerMove={reveal} onFocus={reveal}>
-          <span className="focus-brand" aria-hidden="true">VOID</span>
+          <span className="focus-brand" aria-hidden="true">{wordmark}</span>
           <span className="focus-state"><span className="focus-dot" aria-hidden="true"/>{coreModes[coreMode].label}</span>
           <div className="focus-tools">
             {(micMode || canListen) && <button type="button" className="focus-tool" onClick={toggleTalk}>{talkLabel}</button>}
@@ -1136,10 +1201,10 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
         {windows}
       </main></>;
     }
-    return <>{core}<main className="focus-shell" data-core-mode={coreMode}>
+    return <>{core}<main className="focus-shell" data-boot={booted || undefined} data-core-mode={coreMode}>
       <span className="sr-only" aria-label="Estado do sistema">{system?.mode ?? "Inicializando"}</span>
       <header className="focus-top">
-        <span className="focus-brand" aria-hidden="true">VOID</span>
+        <span className="focus-brand" aria-hidden="true">{wordmark}</span>
         <span className="focus-state" role="status"><span className="focus-dot" aria-hidden="true"/>{coreModes[coreMode].label}</span>
         <div className="focus-tools">
           <button ref={focusTrigger} className="focus-tool" type="button" aria-label="Abrir comando de texto e voz"
@@ -1200,13 +1265,13 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   // Workspace (stark-ui.md, phase 3): the black field. The particle orb is the only state indicator; the top bar is a
   // 48 px strip with the wordmark, the state in words and the view switch. On a phone, sessions and operations open
   // as full-screen sheets (HudWindow) instead of panes.
-  return <>{core}<div className="shell wide">
+  return <>{core}<div className="shell wide" data-boot={booted || undefined}>
     <aside className="sidebar" aria-label="Sessões">{sessionList}</aside>
     <div className="deck">
       <header className="topbar">
         <div className="top-location">
           <button type="button" className="ws-icon menu" aria-label="Abrir sessões" aria-haspopup="dialog" onClick={() => openPanel("sessions")}><Icon name="menu"/></button>
-          <strong className="ws-brand">VOID</strong>
+          <strong className="ws-brand">{wordmark}</strong>
           <span className="ws-state" role="status" data-core={coreMode} data-run={runNow} data-voice={speaking ? "speaking" : "idle"}>{stateLabel}</span>
           <span className="system-pill" aria-label="Estado do sistema" data-waiting={waiting || !system?.available ? "true" : undefined}>{waiting ? "Reconectando" : system ? system.mode : "Inicializando"}</span>
         </div>
@@ -1270,9 +1335,9 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
           <div className="composer-wrap">
             {!hasConversation && <div className="prompt-grid">{prompts.map((prompt) => <button className="prompt" key={prompt.label}
               onClick={() => { setDraft(prompt.text); composer.current?.focus(); }}><div><span className="kicker">{prompt.label}</span><span>{prompt.text}</span></div><Icon name="arrow"/></button>)}</div>}
+            {/* The mode is in the top strip (MOCK/LIVE) and "Enter envia" is the composer's description: nothing more
+                under it (phase 5). */}
             {commandForm}
-            <div className="composer-footer"><span>{system?.mode === "MOCK" ? "Chat em simulação local" : system?.mode === "LIVE" ? "OpenRouter · apenas modelos gratuitos" : "Conectando ao VOID"}</span>
-              <span>Enter para enviar</span></div>
           </div>
         </section>
         {operations}

@@ -213,6 +213,12 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: var(--v-hai
 .provider-model p { margin-top: var(--v-s2); }
 
 .voice-indicator { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; color: var(--v-fg-3); font-size: var(--v-t-label); }
+/* The one action under the composer: a text link on the status line, not a pill (24 px target, WCAG 2.5.8). */
+.voice-action { min-height: 24px; padding: 0 var(--v-s1); border: 0; background: transparent; color: var(--v-fg-2); font: inherit;
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.voice-action:hover:not(:disabled) { color: var(--v-fg); }
+.voice-action:disabled { color: var(--v-fg-4); cursor: default; }
+.voice-action:focus-visible { outline: var(--v-focus-w) solid var(--v-focus); outline-offset: var(--v-focus-off); }
 .voice-skip { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; color: var(--v-fg-2); }
 .voice-source { opacity: 0.75; }
 .voice-skip-focus .voice-source { display: block; margin-top: 4px; font-size: var(--v-t-label); color: var(--v-fg-3); }
@@ -242,6 +248,13 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: var(--v-hai
   .void-core[data-docked=true] { top: 4px; left: calc(100vw - 52px); width: 40px; height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) { .void-core { transition: none; } }
+/* Materialization (phase 5): borrowed particles fly on this transparent layer over the windows. It never takes a
+   click and has no background, so nothing under it ever goes dark. */
+.void-swarm { position: fixed; inset: 0; z-index: var(--v-z-swarm); width: 100vw; height: 100dvh; pointer-events: none; }
+/* The real element is in the DOM from the start; it shows once the particles have drawn its shape. */
+[data-materialize] { transition: opacity var(--v-d3) var(--v-ease); }
+[data-materialize="pending"] { opacity: 0; }
+[data-materialize="shown"] { opacity: 1; }
 
 .focus-shell {
   isolation: isolate; position: relative; z-index: var(--v-z-shell); height: 100dvh; overflow: hidden; background: transparent;
@@ -411,3 +424,18 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: var(--v-hai
 .voice-debug ol { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
 .voice-debug li { padding: 2px 0; border-top: var(--v-hair) solid var(--v-line-deco); }
 .voice-debug textarea { width: 100%; }
+
+/* ---------- Boot (phase 5): at login and on waking, the controls come in a short cascade, 40 ms apart, never more than
+   eight steps; the wordmark deciphers once (DecipherText). Efeitos Reduzido and Parado, and less motion, skip it. ---------- */
+.ws-brand .hud-decipher, .focus-brand .hud-decipher { font: inherit; letter-spacing: inherit; }
+@keyframes void-boot { from { opacity: 0; transform: translateY(6px); } }
+[data-boot] :is(.focus-brand, .focus-state, .focus-tools, .focus-caption-wrap, .sidebar, .top-location, .top-controls, .deck-main > *) {
+  animation: void-boot var(--v-d4, .5s) var(--v-ease) both;
+}
+[data-boot] :is(.focus-state, .top-controls, .sidebar) { animation-delay: var(--v-stagger); }
+[data-boot] :is(.focus-tools, .deck-main > :first-child) { animation-delay: calc(var(--v-stagger) * 2); }
+[data-boot] :is(.focus-caption-wrap, .deck-main > :nth-child(2)) { animation-delay: calc(var(--v-stagger) * 3); }
+:root[data-effects] [data-boot] :is(.focus-brand, .focus-state, .focus-tools, .focus-caption-wrap, .sidebar, .top-location, .top-controls, .deck-main > *) { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  [data-boot] :is(.focus-brand, .focus-state, .focus-tools, .focus-caption-wrap, .sidebar, .top-location, .top-controls, .deck-main > *) { animation: none; }
+}

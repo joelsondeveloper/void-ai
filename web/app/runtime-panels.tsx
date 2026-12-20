@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
+import { useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
+import { useMaterialize } from "./materialize";
 import { currencyOf, displayHeading, formatMoney, formMessage, moneyColumn, type Cell, type Display, type DisplayAction, type DisplayElement, type StepState } from "../../src/web/display-catalog";
 import { HudAlert, HudButton, HudChart, HudChip, HudDisclosure, HudField, HudFrame, HudGrid, HudList, HudMeter, HudSelect, HudSlider,
   HudStack, HudStat, HudSwitch, HudTable, HudTabs, HudTimeline } from "./hud";
@@ -141,11 +142,15 @@ function Piece({ display, id, onAction }: { display: Display; id: string; onActi
   }
 }
 
-export function DynamicDisplay({ schema, onAction }: { schema: Display | null; onAction?: Run }) {
+export function DynamicDisplay({ schema, onAction, index = 0 }: { schema: Display | null; onAction?: Run; index?: number }) {
+  const ref = useRef<HTMLElement>(null);
+  // Every new display (or a revision of it) surges from the core's particles (phase 5, materialize.ts).
+  const key = useMemo(() => schema ? JSON.stringify(schema) : null, [schema]);
+  useMaterialize(ref, key, { index });
   if (!schema) return <p className="muted">Peça ao VOID para exibir uma tabela, gráfico ou cartão.</p>;
   // One heading: when the first piece already carries the title ("Planos" over "Comparação de planos"), the host's goes.
   const heading = displayHeading(schema);
-  return <section className="dynamic-display" aria-label={schema.title}>
+  return <section ref={ref} className="dynamic-display" aria-label={schema.title}>
     {heading && <h3 className="display-title hud-label">{heading}</h3>}
     <Piece display={schema} id={schema.root} onAction={onAction}/>
   </section>;
