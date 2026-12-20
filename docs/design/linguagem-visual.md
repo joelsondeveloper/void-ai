@@ -163,6 +163,17 @@ Uma só `HudWindow`, "Painel de controle", no lugar das janelas soltas de Config
 - **Cor recusada é transparente:** `fill`/`stroke` recusados viram `none`, fundo recusado vira `transparent`. Nunca um bloco sólido no lugar da cor.
 - **Bancada de displays** em `/dev/display` (mesma regra da galeria: nunca em produção na Vercel). O `npm run eval:render` e os testes de navegador fotografam ali.
 
+## Acabamento (0.4.12)
+
+- **Materialização:** o que o renderer mostra nasce do núcleo. Até 40% das partículas (`borrowShare`, `web/app/swarm.ts`) voam para a silhueta da peça, seguram a forma e voltam quando a peça real aparece. Curva da casa cubic-bezier(.2,.8,.2,1), voo de 400 a 700 ms conforme o tamanho, cascata de 40 ms por elemento até o 8º. As partículas voam num canvas próprio (`.void-swarm`, `--v-z-swarm`), acima das janelas e sem receber clique; no alvo, cada uma é um ponto nítido, mesmo com o núcleo apagado.
+- **Silhueta do layout, nunca de pixels.** Cada primitiva do kit descreve o próprio desenho (`hud/silhouette.ts`): moldura, linhas de texto, barras, trilho do medidor, arco. O iframe de um componente gerado é só o seu retângulo. Imagens (pontilhado por luminância) ficam para quando o catálogo tiver uma peça de imagem.
+- **Conteúdo primeiro:** a peça está no DOM desde o início, invisível e com `aria-busy`; aparece quando a forma fecha, ou em 1,6 s no máximo. Efeitos Reduzido: só fade. Parado ou movimento reduzido: direto, sem partícula.
+- **Efeitos:** Completo; Reduzido (núcleo a 0,35×, sem grade, sem cascata, padrão quando o sistema pede menos movimento); Parado (o núcleo desenha uma forma por estado e para). A contagem de partículas se adapta ao fps (−30% após 3 s abaixo de 45 fps, piso de 400; volta após 10 s a 57 fps).
+- **Orbe encaixado, microfone desligado:** anel fino (raio 0,33 do orbe, brilho 0,85) girando devagar, no canto e na faixa do celular. O teste de pixels acesos exige o anel (pixels claros longe do centro) e o giro.
+- **Boot:** poeira que se condensa no estado, wordmark decodificado e cascata curta dos controles (`data-boot`, 1,4 s), ao abrir e ao acordar.
+- **Som:** três sons de interface sintetizados (abrir painel, decisão, falha), desligados por padrão, nunca no hover, no mínimo 900 ms entre dois.
+- **Sob o compositor:** em repouso, o estado da voz e no máximo uma ação em texto sublinhado (`.voice-action`, alvo de 24 px). Numa falha de voz, "Retomar escuta" e "Detalhes de áudio" juntas. A dica de teclado vai para `aria-describedby`.
+
 ## Cláusulas pétreas
 
 1. **O núcleo nunca é coberto por fundo opaco.** O teste de pixels acesos (`particle-scenarios.mjs`) reprova qualquer camada que apague o núcleo (a regressão da 0.3.3). Fundo só onde há painel; nada de `backdrop-filter` sobre o canvas.

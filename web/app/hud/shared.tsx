@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { combine, contents, outline, registerSilhouette, type Silhouette } from "./silhouette";
 
 /**
@@ -10,7 +10,9 @@ import { combine, contents, outline, registerSilhouette, type Silhouette } from 
 export function useSilhouette<T extends Element>(ref: RefObject<T | null>, describe?: (element: T) => Silhouette, cut = 0) {
   const latest = useRef(describe);
   latest.current = describe;
-  useEffect(() => {
+  // A layout effect: a child registers before its parent's layout effects run, so the materialization (which reads the
+  // shape one frame after mount) always finds every primitive, even when React defers passive effects past that frame.
+  useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
     return registerSilhouette(element, () => latest.current?.(element)

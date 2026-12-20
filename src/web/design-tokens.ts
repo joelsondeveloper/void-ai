@@ -66,6 +66,7 @@ export const designTokens = {
   "v-z-orb": "15",
   "v-z-window": "20",
   "v-z-window-active": "30",
+  "v-z-swarm": "35",
   "v-z-command": "40",
   "v-z-alert": "50",
   "v-z-debug": "60",

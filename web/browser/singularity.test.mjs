@@ -16,6 +16,7 @@ import { foundationTests } from "./foundation-scenarios.mjs";
 import { hudTests } from "./hud-scenarios.mjs";
 import { workspaceTests } from "./workspace-scenarios.mjs";
 import { displayTests } from "./display-scenarios.mjs";
+import { finishTests } from "./finish-scenarios.mjs";
 
 let server, generatedServer, generatedBase, liveServer, browser, directory, base;
 const captures = process.env.VOID_WEB_SCREENSHOTS;
@@ -73,8 +74,8 @@ after(async () => {
   if (directory) rmSync(directory, { recursive: true, force: true });
 });
 
-async function open(t, viewport, setup, url = base, mode = "MOCK") {
-  const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
+async function open(t, viewport, setup, url = base, mode = "MOCK", { reducedMotion = "reduce" } = {}) {
+  const context = await browser.newContext({ viewport, reducedMotion });
   t.after(() => context.close());
   const page = await context.newPage();
   const failures = [];
@@ -82,6 +83,9 @@ async function open(t, viewport, setup, url = base, mode = "MOCK") {
   page.on("console", (message) => {
     if (message.type() !== "error") return;
     if (mode === "LIVE" && message.location().url.endsWith("/messages") && message.text().includes("503")) return;
+    // Without Spotify's variables /api/spotify does not exist (0.4.11, by design): the switch in Avançado asks, gets a
+    // 404 and stays hidden.
+    if (new URL(message.location().url || "about:blank", base).pathname === "/api/spotify" && message.text().includes("404")) return;
     failures.push(message.text());
   });
   t.after(() => assert.deepEqual(failures, [], "browser errors"));
@@ -329,6 +333,7 @@ hudTests(test, openGallery, assert, captures);
 controlPanelTests(test, open, assert, captures, command);
 workspaceTests(test, openWorkspace, assert, captures, command);
 displayTests(test, { open, assert, captures, command, enterWorkspace });
+finishTests(test, { open, assert, captures, command, enterWorkspace });
 voiceListeningTests(test, openWorkspace, assert);
 
 test("Focus · core only, the Control Panel as a side sheet, windows that move without dragging, and Workspace by command", { timeout: 50_000 }, async (t) => {

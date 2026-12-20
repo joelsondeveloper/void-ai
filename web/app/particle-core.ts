@@ -1,4 +1,5 @@
 import { ink, shade } from "../../src/web/design-tokens.js";
+import { AdaptiveCount, houseEase, swarmTiming } from "./swarm.ts";
 /**
  * The particle core of Focus (0.2), reimplemented from docs/design/void-particles-prototype.html: the same MODES,
  * PARAMS and TONES, the same frame(). What changed from the prototype: the level comes from real audio (the
@@ -8,6 +9,8 @@ import { ink, shade } from "../../src/web/design-tokens.js";
 export type CoreMode = "off" | "sleep" | "listen" | "think" | "research" | "speak" | "error";
 export type CoreTone = "neutro" | "calmo" | "animado" | "serio";
 export type CoreDim = "2d" | "3d";
+/** Efeitos (Aparência): full motion, slowed (0.35x, no materialization flights), or still (one frame per state). */
+export type CoreEffects = "full" | "reduced" | "still";
 
 export const coreModes: Record<CoreMode, { label: string; caption: string }> = {
   off: { label: "Microfone desligado", caption: "Clique no microfone para falar." },
@@ -34,6 +37,9 @@ export const coreParams: Record<CoreMode, Params> = {
   speak: { R: 0.31, spread: 0.02, spin: 0.14, bright: 1.0, breathe: 0, audio: 0, swirl: 0, burst: 0, ripple: 1, jitter: 0, size: 1.6, dust: 0, pull: 0 },
   error: { R: 0.30, spread: 0.09, spin: 0.0, bright: 0.6, breathe: 0, audio: 0, swirl: 0, burst: 0, ripple: 0, jitter: 1, size: 1.4, dust: 0, pull: 0 },
 };
+
+/** The off state in the docked orb: a thin ring turning slowly (0.4.12, the off core was nearly invisible there). */
+export const dockedOff: Params = { ...coreParams.off, R: 0.33, spread: 0.012, bright: 0.85, size: 1.1 };
 
 export const coreTones: Record<CoreTone, { rate: number; amp: number; spin: number }> = {
   neutro: { rate: 1, amp: 1, spin: 1 },
@@ -64,9 +70,42 @@ export interface CoreInput {
   /** In a corner (Workspace): centered, no mouse. */
   docked: boolean;
   count: number;
+  effects?: CoreEffects;
+  /** An opaque sheet covers the whole screen (a phone): the core draws nothing until it uncovers or particles fly. */
+  covered?: boolean;
 }
 
-interface Particle { a: number; u: number; layer: number; ph: number; el: number; dx: number; dy: number; dv: number; star: boolean; x: number; y: number; tw: number }
+/** A point in CSS pixels of the viewport. */
+export interface ViewPoint { x: number; y: number }
+
+/** A shape being drawn by borrowed particles (addendum B): they fly in, hold the shape, and fly back when released. */
+export interface Materialization {
+  /** Resolves when the shape has closed (every particle landed): the real element may fade in. */
+  settled: Promise<void>;
+  /** The element is showing: the particles dissolve back into the core. */
+  release(): void;
+  /** How many particles were lent (0 when the budget was spent or there was no shape). */
+  readonly size: number;
+}
+
+interface Flight {
+  id: number;
+  indices: number[];
+  targets: ViewPoint[];
+  /** Where each particle was when its flight leg started, and its own small delay (an organic cloud, not a block). */
+  from: ViewPoint[];
+  delays: number[];
+  start: number;
+  duration: number;
+  phase: "in" | "hold" | "out";
+  settle: () => void;
+  /** Every particle is home again: the flight is dropped after this frame. */
+  done?: boolean;
+}
+
+interface Particle { a: number; u: number; layer: number; ph: number; el: number; dx: number; dy: number; dv: number; star: boolean; x: number; y: number; tw: number;
+  /** The flight that borrowed it (0: home, drawn by the core). */
+  fl: number }
 
 export class ParticleEngine {
   private raf = 0;
@@ -96,13 +135,34 @@ export class ParticleEngine {
   fps = 0;
   /** Math.random, or a seeded generator for the screenshot tests (seededRandom). */
   private readonly random: () => number;
+  /** Real milliseconds since start (never slowed): the materialization's clock, frozen with the test hook. */
+  private clock = 0;
+  private flights: Flight[] = [];
+  private flightId = 0;
+  private swarm: HTMLCanvasElement | null = null;
+  private swarmDrawn = false;
+  private readonly adaptive: AdaptiveCount;
+  private askedCount: number;
+  /** Still (Parado): the frames left to draw for the current state, and the state they draw. */
+  private stillFrames = 0;
+  private stillKey = "";
+  /** Particles drawn now (the adaptive count), for the performance check. */
+  get count(): number { return this.ps.length; }
+  /** Shapes in flight or held, for the browser scenarios. */
+  get materializing(): number { return this.flights.length; }
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly input: () => CoreInput,
-    private readonly options: { reduced: boolean; onMode?: (from: CoreMode, to: CoreMode) => void; random?: () => number }) {
+    private readonly options: { reduced: boolean; onMode?: (from: CoreMode, to: CoreMode) => void; random?: () => number;
+      /** Boot (phase 5): start as the sleeping dust, which condenses into the current state. */
+      boot?: boolean; adaptive?: boolean }) {
     this.random = options.random ?? Math.random;
     const first = input();
     this.mode = first.mode;
-    this.cur = { ...coreParams[first.mode] };
+    this.askedCount = first.count;
+    this.adaptive = new AdaptiveCount(first.count);
+    // A docked orb (92 px) cannot show the dust condensing: it starts in its state.
+    const booting = options.boot && first.effects !== "still" && !options.reduced && first.mode !== "sleep" && !first.docked;
+    this.cur = { ...coreParams[booting ? "sleep" : first.mode] };
     this.toneCur = { ...coreTones[first.tone] };
     this.d3 = first.dim === "3d" ? 1 : 0;
     this.cyFrac = first.docked ? 0.5 : 0.4;
@@ -156,14 +216,142 @@ export class ParticleEngine {
   /** Running (not paused by a hidden tab). */
   get running(): boolean { return this.raf !== 0; }
 
+  /** Grows or shrinks the cloud to n particles, keeping the ones already drawn (the adaptive count never jumps). */
   private seed(n: number) {
-    const ps: Particle[] = [];
-    for (let i = 0; i < n; i++) {
+    if (n < this.ps.length) { this.ps.length = n; return; }
+    const ps: Particle[] = this.ps;
+    for (let i = ps.length; i < n; i++) {
       const g = (this.random() + this.random() + this.random() - 1.5) / 1.5;
       ps.push({ a: this.random() * Math.PI * 2, u: g, layer: i % 3, ph: this.random(), el: Math.asin(this.random() * 2 - 1),
-        dx: this.random(), dy: this.random(), dv: 0.5 + this.random(), star: this.random() < 0.03, x: Number.NaN, y: Number.NaN, tw: this.random() * 20 });
+        dx: this.random(), dy: this.random(), dv: 0.5 + this.random(), star: this.random() < 0.03, x: Number.NaN, y: Number.NaN, tw: this.random() * 20, fl: 0 });
     }
-    this.ps = ps;
+  }
+
+  /** The canvas over the whole page where borrowed particles fly (pointer-events none, transparent). */
+  attachSwarm(canvas: HTMLCanvasElement | null): void {
+    this.swarm = canvas;
+  }
+
+  /** A reproducible draw for the silhouette sampling (the seeded generator under the test hook). */
+  rand(): number { return this.random(); }
+
+  /**
+   * Lends particles from the core to draw a shape (viewport CSS pixels): they leave the core, fly with the house curve
+   * and hold the shape until release() sends them home. At most 40% of the core flies at once (borrowShare); a shape
+   * that finds no budget resolves at once with size 0, and the caller simply shows the element.
+   */
+  materialize(targets: readonly ViewPoint[], { delay = 0, duration = 560 } = {}): Materialization {
+    const free = this.ps.map((p, index) => p.fl ? -1 : index).filter((index) => index >= 0);
+    const budget = Math.max(0, Math.floor(this.ps.length * 0.4) - (this.ps.length - free.length));
+    const n = Math.min(targets.length, budget, free.length);
+    if (!n || !this.swarm) return { settled: Promise.resolve(), release: () => {}, size: 0 };
+    // A spread of the cloud, not its first n: every layer and brightness lends some.
+    for (let i = free.length - 1; i > 0; i--) { const j = Math.floor(this.random() * (i + 1)); [free[i], free[j]] = [free[j]!, free[i]!]; }
+    const indices = free.slice(0, n);
+    const id = ++this.flightId;
+    let settle = () => {};
+    const settled = new Promise<void>((resolve) => { settle = resolve; });
+    const home = this.homes();
+    const flight: Flight = { id, indices, targets: targets.slice(0, n), from: indices.map((index) => home(this.ps[index]!)),
+      delays: indices.map(() => delay + this.random() * swarmTiming.scatter), start: this.clock, duration, phase: "in", settle };
+    for (const index of indices) this.ps[index]!.fl = id;
+    this.flights.push(flight);
+    if (!this.running && !this.manual) this.resume();
+    return { settled, size: n, release: () => this.sendHome(flight) };
+  }
+
+  /**
+   * The inverse (closing): particles appear on the shape and fly back into the core. The element is already gone.
+   */
+  dematerialize(targets: readonly ViewPoint[]): void {
+    const shape = this.materialize(targets, { duration: 1 });
+    if (!shape.size) return;
+    const flight = this.flights[this.flights.length - 1]!;
+    flight.from = flight.targets.slice();
+    flight.delays = flight.delays.map(() => this.random() * swarmTiming.scatter);
+    this.sendHome(flight);
+  }
+
+  /** Driven by the test hook: frames come from step(), never from requestAnimationFrame. */
+  private manual = false;
+  useManualClock(): void { this.manual = true; }
+
+  private sendHome(flight: Flight) {
+    if (flight.phase === "out" || !this.flights.includes(flight)) return;
+    // From wherever each particle is now (still flying in, or holding the shape).
+    flight.from = flight.indices.map((_, i) => this.flightPoint(flight, i));
+    flight.delays = flight.delays.map(() => this.random() * swarmTiming.scatter * 0.6);
+    flight.phase = "out";
+    flight.start = this.clock;
+    flight.duration = swarmTiming.back;
+    flight.settle();
+  }
+
+  /** Where a home particle shows on the page (the core's canvas may be the small orb in a corner). */
+  private homes(): (p: Particle) => ViewPoint {
+    const rect = this.canvas.getBoundingClientRect();
+    const dpr = this.dpr();
+    const cx = rect.left + rect.width / 2, cy = rect.top + rect.height * this.cyFrac;
+    return (p) => Number.isNaN(p.x) ? { x: cx, y: cy } : { x: rect.left + p.x / dpr, y: rect.top + p.y / dpr };
+  }
+
+  private flightPoint(flight: Flight, i: number, home?: ViewPoint): ViewPoint {
+    const from = flight.from[i]!;
+    const to = flight.phase === "out" ? home ?? from : flight.targets[i]!;
+    if (flight.phase === "hold") {
+      const shimmer = 0.6 * Math.sin(this.clock / 180 + i);
+      return { x: to.x + shimmer, y: to.y + shimmer * 0.5 };
+    }
+    const progress = houseEase(Math.max(0, Math.min(1, (this.clock - flight.start - flight.delays[i]!) / flight.duration)));
+    // A slight arc, so the cloud sweeps instead of sliding in straight lines.
+    const bend = Math.sin(Math.PI * progress) * 0.08;
+    const dx = to.x - from.x, dy = to.y - from.y;
+    return { x: from.x + dx * progress - dy * bend, y: from.y + dy * progress + dx * bend };
+  }
+
+  /** Advances the flights and draws them on the page canvas; returns home the particles that arrived. */
+  private drawFlights(alphaOf: (p: Particle) => number, size: number) {
+    const swarm = this.swarm;
+    if (!swarm) return;
+    if (!this.flights.length) {
+      if (this.swarmDrawn) { swarm.getContext("2d")?.clearRect(0, 0, swarm.width, swarm.height); this.swarmDrawn = false; }
+      return;
+    }
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    const w = Math.round(swarm.clientWidth * dpr), h = Math.round(swarm.clientHeight * dpr);
+    if (!w || !h) return;
+    if (swarm.width !== w || swarm.height !== h) { swarm.width = w; swarm.height = h; }
+    const ctx = swarm.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "lighter";
+    this.swarmDrawn = true;
+    const home = this.homes();
+    for (const flight of this.flights) {
+      const elapsed = this.clock - flight.start;
+      const last = Math.max(...flight.delays) + flight.duration;
+      if (flight.phase === "in" && elapsed >= last) { flight.phase = "hold"; flight.settle(); }
+      flight.indices.forEach((index, i) => {
+        const p = this.ps[index];
+        if (!p) return;
+        const at = this.flightPoint(flight, i, flight.phase === "out" ? home(p) : undefined);
+        // Brighter on the shape than in the cloud; a particle on its way home fades back to the core's level.
+        const leg = Math.max(0, Math.min(1, (elapsed - flight.delays[i]!) / flight.duration));
+        const lift = flight.phase === "out" ? 1 - leg * 0.55 : flight.phase === "hold" ? 1 : 0.55 + leg * 0.45;
+        // On the shape a particle is a clear dot whatever the core's state (a dim, sleeping core still draws a legible
+        // outline); in flight and on the way home it is closer to the core's own brightness.
+        const alpha = Math.min(1, (0.55 + 0.45 * p.ph) * Math.max(0.6, alphaOf(p)) * lift + 0.15);
+        ctx.fillStyle = ink(alpha.toFixed(3));
+        const s = size * dpr * (1 + 0.6 * p.ph) * (flight.phase === "hold" ? 1.15 : 1);
+        ctx.fillRect(at.x * dpr - s / 2, at.y * dpr - s / 2, s, s);
+      });
+      if (flight.phase === "out" && elapsed >= last) {
+        for (const index of flight.indices) { const p = this.ps[index]; if (p && p.fl === flight.id) p.fl = 0; }
+        flight.done = true;
+      }
+    }
+    this.flights = this.flights.filter((flight) => !flight.done);
+    ctx.globalCompositeOperation = "source-over";
   }
 
   frame(now: number): void {
@@ -172,15 +360,35 @@ export class ParticleEngine {
     // A frame's timestamp may come before the time read when the loop resumed: time never runs backwards here,
     // which would push the parameters past their targets (down to a negative radius).
     let dt = Math.max(0, Math.min(0.05, (now - this.last) / 1000));
+    this.clock += dt * 1000;
     this.last = now;
     this.frames++;
-    if (now - this.fpsAt >= 1000) { this.fps = Math.round(this.frames * 1000 / (now - this.fpsAt || 1)); this.frames = 0; this.fpsAt = now; }
-    const speed = this.options.reduced ? 0.35 : 1;
+    if (now - this.fpsAt >= 1000) {
+      this.fps = Math.round(this.frames * 1000 / (now - this.fpsAt || 1));
+      this.frames = 0;
+      this.fpsAt = now;
+      // The adaptive count (phase 5): only on the real clock, and never while particles are lent out.
+      if (this.options.adaptive && !this.manual && this.fps > 0) this.adaptive.sample(this.fps);
+    }
+    if (input.count !== this.askedCount) { this.askedCount = input.count; this.adaptive.reset(input.count); }
+    const effects = input.effects ?? "full";
+    const still = effects === "still";
+    const speed = still ? 0 : this.options.reduced || effects === "reduced" ? 0.35 : 1;
     dt *= speed;
     this.t += dt;
     const t = this.t;
-    const count = Math.max(100, Math.min(6000, input.count));
-    if (this.ps.length !== count) this.seed(count);
+    const count = Math.max(100, Math.min(6000, Math.min(input.count, this.adaptive.count)));
+    if (this.ps.length !== count && !this.flights.length) this.seed(count);
+    // Covered by an opaque sheet: nothing to draw unless particles are flying over it.
+    if (input.covered && !this.flights.length) return;
+    // Still: one image per state. A change of state, tone, shape or size draws a few frames (the trail needs them to
+    // settle), then nothing moves until the next change.
+    if (still) {
+      const key = [input.mode, input.tone, input.dim, input.docked, canvas.clientWidth, canvas.clientHeight, this.ps.length].join(":");
+      if (key !== this.stillKey) { this.stillKey = key; this.stillFrames = 24; }
+      if (this.stillFrames <= 0 && !this.flights.length) return;
+      this.stillFrames--;
+    } else this.stillKey = "";
 
     const dpr = this.dpr();
     const cw = canvas.clientWidth, ch = canvas.clientHeight;
@@ -199,10 +407,14 @@ export class ParticleEngine {
       // A sound that fails (no Web Audio, a partial implementation) never stops the animation.
       try { this.options.onMode?.(from, input.mode); } catch { /* Silent. */ }
     }
-    const target = coreParams[this.mode];
+    // Docked (92 px in the Workspace corner, 40 px on a phone), the off core's small quiet ring shrinks to a few dim
+    // pixels. There it becomes a thin ring, wider and brighter, still turning slowly: discreet but clearly visible.
+    const target = input.docked && this.mode === "off" ? dockedOff : coreParams[this.mode];
     const slow = Math.max(speed, 0.01);
-    const k = 1 - Math.exp(-dt * 2.6 / slow);
-    const kd = 1 - Math.exp(-dt * 1.3 / slow);
+    // Still jumps straight to the state's shape; otherwise the parameters ease toward it.
+    const k = still ? 1 : 1 - Math.exp(-dt * 2.6 / slow);
+    // The dust settles slowly on the full screen; in the docked orb it would leave a dim smudge for seconds.
+    const kd = still || input.docked ? k : 1 - Math.exp(-dt * 1.3 / slow);
     for (const key of Object.keys(target) as (keyof Params)[]) this.cur[key] += (target[key] - this.cur[key]) * (key === "dust" ? kd : k);
     const cur = this.cur;
     this.d3 += ((input.dim === "3d" ? 1 : 0) - this.d3) * kd;
@@ -218,7 +430,7 @@ export class ParticleEngine {
     const ta = this.ta;
 
     // The real level, only where the prototype simulated one: listening and speaking.
-    const heard = this.mode === "listen" || this.mode === "speak" || this.mode === "sleep" ? Math.max(0, Math.min(1, input.level())) : 0;
+    const heard = !still && (this.mode === "listen" || this.mode === "speak" || this.mode === "sleep") ? Math.max(0, Math.min(1, input.level())) : 0;
     const raw = this.mode === "speak" ? speechLevel(heard) : this.mode === "sleep" ? heard * 0.3 : heard;
     this.level += (raw * tc.amp - this.level) * (1 - Math.exp(-dt * 14));
     const lev = this.level;
@@ -269,7 +481,7 @@ export class ParticleEngine {
     }
 
     ctx.globalCompositeOperation = "lighter";
-    const follow = 1 - Math.exp(-dt * 9 / slow);
+    const follow = still ? 1 : 1 - Math.exp(-dt * 9 / slow);
     const breathe = cur.breathe * Math.sin(t * 1.6);
     const size = cur.size * dpr;
     const dust = cur.dust;
@@ -293,7 +505,7 @@ export class ParticleEngine {
         r *= 1 + cur.burst * 0.6 * out;
         glow = 1 - cur.burst * 0.45 * out;
       }
-      if (cur.jitter > 0.001) {
+      if (cur.jitter > 0.001 && !still) {
         r += base * cur.jitter * 0.1 * (this.random() - 0.5) * 2;
         ang += cur.jitter * 0.06 * (this.random() - 0.5);
       }
@@ -346,13 +558,14 @@ export class ParticleEngine {
       if (cur.jitter > 0.001) alpha *= 1 - cur.jitter * 0.45 * this.random();
       if (p.star) alpha = Math.min(1, alpha * 1.6 + 0.15 * (0.5 + 0.5 * Math.sin(t * 3 + p.tw)));
       alpha *= 0.82;
-      if (alpha <= 0.01) continue;
+      if (alpha <= 0.01 || p.fl) continue;
       ctx.fillStyle = ink(Math.min(1, alpha).toFixed(3));
       let s = size * (0.6 + 0.6 * p.ph) * (d3 > 0.001 ? (0.55 + 0.6 * depth) * f : 1);
       if (p.star) s *= 1.9;
       ctx.fillRect(p.x - s / 2, p.y - s / 2, s, s);
     }
     ctx.globalCompositeOperation = "source-over";
+    this.drawFlights((p) => cur.bright * (0.35 + 0.65 * p.ph), Math.max(1.6, cur.size));
   }
 }
 

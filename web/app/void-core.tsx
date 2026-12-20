@@ -2,7 +2,8 @@
 
 import { useEffect, useRef } from "react";
 import { audioEngine } from "./audio-engine";
-import { chime, coreModes, ParticleEngine, seededRandom, type CoreDim, type CoreMode, type CoreTone } from "./particle-core";
+import { setSwarmEngine } from "./materialize";
+import { chime, coreModes, ParticleEngine, seededRandom, type CoreDim, type CoreEffects, type CoreMode, type CoreTone } from "./particle-core";
 
 /**
  * The screenshot hook (tests only): a browser test that defines `window.__VOID_CORE_TEST__ = { seed }` before the page
@@ -11,7 +12,7 @@ import { chime, coreModes, ParticleEngine, seededRandom, type CoreDim, type Core
  */
 interface CoreTestHook { seed: number }
 declare global {
-  interface Window { __VOID_CORE_TEST__?: CoreTestHook; __voidCore?: { step: (frames?: number) => void } }
+  interface Window { __VOID_CORE_TEST__?: CoreTestHook; __voidCore?: { step: (frames?: number) => void; materializing: () => number } }
 }
 
 export interface VoidCoreProps {
@@ -29,19 +30,28 @@ export interface VoidCoreProps {
   /** Each increase makes the particles shiver once (the clean screen's feedback). */
   tremor?: number;
   count?: number;
+  /** Efeitos (Aparência): full, reduced (0.35x) or still (one frame per state). */
+  effects?: CoreEffects;
+  /** An opaque sheet covers the whole screen (a phone): the core rests unless particles are flying. */
+  covered?: boolean;
+  /** Boot (phase 5): the sleeping dust condenses into the current state when the core mounts (login, reload). */
+  boot?: boolean;
 }
 
 /**
  * The particle core (docs/design/void-particles-prototype.html). One instance for the whole page, so the particles
  * carry over between Focus and Workspace: it grows to fill Focus and shrinks into a corner orb in Workspace.
  */
-export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, tremor = 0, count = 1600 }: VoidCoreProps) {
+export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, tremor = 0, count = 1600, effects = "full", covered = false,
+  boot = false }: VoidCoreProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const swarm = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<ParticleEngine | null>(null);
   const shown = useRef(tremor);
   const host = useRef<HTMLDivElement>(null);
-  const latest = useRef({ mode, tone, dim, docked, level, sound, count });
-  latest.current = { mode, tone, dim, docked, level, sound, count };
+  const latest = useRef({ mode, tone, dim, docked, level, sound, count, effects, covered });
+  latest.current = { mode, tone, dim, docked, level, sound, count, effects, covered };
+  const booting = useRef(boot);
 
   useEffect(() => {
     const element = canvas.current;
@@ -55,7 +65,8 @@ export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, trem
     window.addEventListener("pointerdown", unlock, true);
     window.addEventListener("keydown", unlock, true);
     const hook = window.__VOID_CORE_TEST__;
-    const engine = new ParticleEngine(element, () => latest.current, { reduced, ...(hook ? { random: seededRandom(hook.seed) } : {}), onMode: (from, to) => {
+    const engine = new ParticleEngine(element, () => latest.current, { reduced, boot: booting.current, adaptive: !hook,
+      ...(hook ? { random: seededRandom(hook.seed) } : {}), onMode: (from, to) => {
       const audio = latest.current.sound ? audioEngine.running : undefined;
       if (!audio) return;
       // Resting is asleep or off: waking from either chimes up, going back to either chimes down.
@@ -64,9 +75,13 @@ export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, trem
       else if (!resting(from) && resting(to)) chime(audio, false);
     } });
     engineRef.current = engine;
+    engine.attachSwarm(swarm.current);
+    setSwarmEngine(engine);
     if (hook) {
       let now = 0;
-      window.__voidCore = { step: (frames = 1) => { for (let i = 0; i < frames; i++) engine.frame(now += 1000 / 60); } };
+      engine.useManualClock();
+      window.__voidCore = { step: (frames = 1) => { for (let i = 0; i < frames; i++) engine.frame(now += 1000 / 60); },
+        materializing: () => engine.materializing };
     } else engine.start();
     // For the browser scenarios and the performance check: the frame rate and whether the loop runs.
     const report = setInterval(() => {
@@ -74,10 +89,13 @@ export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, trem
       host.current.dataset.fps = String(engine.fps);
       host.current.dataset.running = engine.running ? "true" : "false";
       host.current.dataset.tremors = String(engine.tremors);
+      host.current.dataset.count = String(engine.count);
     }, 500);
     return () => {
       clearInterval(report);
       engine.stop();
+      engine.attachSwarm(null);
+      setSwarmEngine(null);
       engineRef.current = null;
       if (hook) delete window.__voidCore;
       window.removeEventListener("pointerdown", unlock, true);
@@ -90,9 +108,12 @@ export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, trem
     shown.current = tremor;
   }, [tremor]);
 
-  return <div ref={host} className="void-core" data-mode={mode} data-tone={tone} data-dim={dim} data-docked={docked ? "true" : "false"}>
+  return <><div ref={host} className="void-core" data-mode={mode} data-tone={tone} data-dim={dim} data-docked={docked ? "true" : "false"}
+    data-effects={effects}>
     <canvas ref={canvas} aria-hidden="true"/>
     {docked && <button type="button" className="core-orb" onClick={onUndock}
       aria-label={"VOID · " + coreModes[mode].label + ". Voltar ao modo foco"} title={"VOID · " + coreModes[mode].label}/>}
-  </div>;
+  </div>
+  {/* Where borrowed particles fly (materialization): over the windows, transparent, never in the way of a click. */}
+  <canvas ref={swarm} className="void-swarm" aria-hidden="true"/></>;
 }

@@ -272,6 +272,47 @@ export function particleTests(test, open, assert, captures) {
     await capture(page, "clean-phone");
   });
 
+  test("clean screen · the docked orb with the microphone off is a thin ring, discreet but clearly visible and turning (desktop and phone)", { timeout: 40_000 }, async (t) => {
+    const page = await open(t, { width: 1440, height: 900 }, async (page) => {
+      await sessions(page);
+      await page.addInitScript(stubs);
+    });
+    await push(page, []);
+    await page.getByRole("button", { name: "Abrir workspace" }).click();
+    await page.waitForFunction(() => document.querySelector(".void-core")?.dataset.docked === "true");
+    assert.equal(await coreMode(page), "off");
+    // Bright pixels (over 140) of the orb, and how many of them sit on a ring away from the center.
+    const ring = async () => {
+      const box = await core(page).boundingBox();
+      const clip = { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) };
+      const { data, info } = await sharp(await page.screenshot({ clip })).raw().toBuffer({ resolveWithObject: true });
+      let bright = 0, outer = 0;
+      for (let y = 0; y < info.height; y++) for (let x = 0; x < info.width; x++) {
+        const i = (y * info.width + x) * info.channels;
+        if (Math.max(data[i], data[i + 1], data[i + 2]) <= 140) continue;
+        bright++;
+        if (Math.hypot(x - info.width / 2, y - info.height / 2) > info.width * 0.22) outer++;
+      }
+      return { bright, outer, side: clip.width };
+    };
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport);
+      await page.waitForFunction(() => document.querySelector(".void-core").getBoundingClientRect().width < 120);
+      await page.waitForTimeout(2_000);
+      const seen = await ring();
+      // Up to 0.4.11 the 92 px orb drew the off core as a 16 px dot at 0.42 brightness, nearly lost on the black.
+      const least = seen.side > 60 ? 300 : 60;
+      assert.ok(seen.bright >= least, `docked and off at ${viewport.width} px: ${JSON.stringify(seen)}`);
+      assert.ok(seen.outer >= seen.bright * 0.8, `a ring, not a dot in the middle: ${JSON.stringify(seen)}`);
+      const box = await core(page).boundingBox();
+      const shot = () => page.screenshot({ clip: { x: box.x, y: box.y, width: box.width, height: box.height } });
+      const a = await shot();
+      await page.waitForTimeout(600);
+      assert.ok(!a.equals(await shot()), `docked and off at ${viewport.width} px: it turns`);
+      if (viewport.width > 600) await capture(page, "workspace-orb-off");
+    }
+  });
+
   test("particle core · the tone of the reply reaches the core; 2D is the default and 3D is a setting", { timeout: 30_000 }, async (t) => {
     const page = await open(t, { width: 1280, height: 800 }, async (page) => {
       await sessions(page);
