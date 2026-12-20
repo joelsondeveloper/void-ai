@@ -5,7 +5,7 @@
 Quando o modelo pago falhava ou a cota acabava, quase nada respondia no lugar dele.
 
 - **Causa:** a NVIDIA derrubou o Nemotron 3 Ultra grátis (http 400 para qualquer pedido), e o Particle e o Dots saíram do catálogo grátis. Conversa, memória, código e juiz dependiam deles.
-- **Reservas novas, medidas hoje:** Super VL em todos os papéis e Lightning em seguida. O Ultra fica por último, para quando voltar.
+- **Reservas novas, medidas hoje:** Super VL em todos os papéis e, fora a memória e a criação de componentes, Lightning em seguida. O Ultra fica por último, para quando voltar.
 - **Memória sem Lightning:** na medição ele gravou como fato que o usuário é administrador, lido num e-mail colado. A memória usa pago → Super VL → Ultra; se nenhum responde, o turno não grava nada e segue normal.
 - **Criar componente sem reserva grátis:** se o modelo pago falha, o VOID abre uma visualização do catálogo (desenhada pelo Super VL) e avisa que a versão interativa não saiu.
 - **Um modelo recusado pelo provedor não encerra mais a tentativa:** o VOID passa para a próxima reserva.
