@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.8 — As reservas grátis voltam a responder (2026-12-19)
+
+Quando o modelo pago falhava ou a cota acabava, quase nada respondia no lugar dele.
+
+- **Causa:** a NVIDIA derrubou o Nemotron 3 Ultra grátis (http 400 para qualquer pedido), e o Particle e o Dots saíram do catálogo grátis. Conversa, memória, código e juiz dependiam deles.
+- **Reservas novas, medidas hoje:** Super VL em todos os papéis e Lightning em seguida. O Ultra fica por último, para quando voltar.
+- **Um modelo recusado pelo provedor não encerra mais a tentativa:** o VOID passa para a próxima reserva.
+- **Memória, resumo de sessão e telas geradas ganham reserva.** Antes, por terem teto de saída, ficavam sem nenhuma.
+- **O que continua fraco sem o modelo pago:** criar componente (o Super VL estourou o tempo em 4 de 7 testes) e, quando só o Lightning responde, memória e resumo (80 e 60 de 100).
+- **Testes:** com o modelo pago falhando e a primeira reserva recusada, a conversa e a memória ainda respondem.
+
+Medição e limites em [docs/model-roles-eval.md](docs/model-roles-eval.md#reservas-gratuitas-19-de-dezembro-de-2026).
+
 ## 0.4.7 — Correção: o chat volta a responder com um PC pareado (2026-12-19)
 
 Na 0.4.5, com um PC pareado, toda mensagem terminava em "O servidor não conseguiu concluir a solicitação".

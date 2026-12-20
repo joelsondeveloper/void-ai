@@ -6,12 +6,12 @@ The experimental terminal labels every reply as MOCK or LIVE. MOCK is determinis
 
 | Effort | Main conversation (tools mode) | Main decision (JSON coordinator) | Main synthesis | Development | Research |
 | --- | --- | --- | --- | --- | --- |
-| low | Nemotron 3 Ultra · reasoning off | Nemotron 3.5 Super VL · reasoning off | Super VL · reasoning off | North Mini Code | Ultra · none |
-| medium / high / max | Nemotron 3 Ultra · reasoning off | Nemotron 3.5 Super VL · reasoning off | Super VL · reasoning off | North Mini Code | Ultra · none |
+| low | Super VL · reasoning off | Super VL · reasoning off | Super VL · reasoning off | Super VL | Super VL · reasoning off |
+| medium / high / max | Super VL · reasoning off | Super VL · reasoning off | Super VL · reasoning off | Super VL | Super VL · reasoning off |
 
-The LIVE web server and terminal talk in the tools mode by default, so the conversation route is the model the user actually talks to. It was chosen by measurement: first in [Medição do modo tools](#medição-do-modo-tools) and confirmed by the wider 21-scenario evaluation in [orchestrator-model-eval.md](orchestrator-model-eval.md). `VOID_MAIN_MODEL` overrides both Main columns. Ultra does not accept `response_format`, which is why the JSON coordinator keeps Super VL. The memory agent (route `memory`, `VOID_MEMORY_MODEL`) also defaults to Ultra with reasoning off. Fallbacks, in order: Particle 1, Super VL, Dots.
+The LIVE web server and terminal talk in the tools mode by default, so the conversation route is the model the user actually talks to. It was chosen by measurement: first in [Medição do modo tools](#medição-do-modo-tools) and confirmed by the wider 21-scenario evaluation in [orchestrator-model-eval.md](orchestrator-model-eval.md). `VOID_MAIN_MODEL` overrides both Main columns. Ultra won both, but its free endpoint has been down since 19 December 2026, so conversation and memory (`VOID_MEMORY_MODEL`) use Super VL with reasoning off. Fallbacks, in order: Super VL, Lightning, Ultra.
 
-Auto resolves to low. Super VL and Dots advertise JSON support and accept disabling reasoning. New LIVE routes omit the optional output cap by default so the serving endpoint applies its limits. The adapter checks context using a conservative text size estimate and clamps explicit output caps using catalog metadata. Call, step, concurrency, and explicit budget checks remain active.
+Auto resolves to low. Super VL advertises JSON support and accepts disabling reasoning. New LIVE routes omit the optional output cap by default so the serving endpoint applies its limits. The adapter checks context using a conservative text size estimate and clamps explicit output caps using catalog metadata. Call, step, concurrency, and explicit budget checks remain active.
 
 In Singularity OS, the coordinator streams direct answer text as a draft. The validated response replaces the draft. The **Parar** button cancels active turns before or after delegation. Delegated runs emit step progress and preserve completed specialist results.
 
@@ -19,7 +19,7 @@ Set `VOID_MAIN_MODEL`, `VOID_SYNTHESIS_MODEL`, `VOID_DEV_MODEL`, `VOID_RESEARCH_
 
 Use `VOID_<ROLE>_REASONING_EFFORT`, `VOID_<ROLE>_REASONING_MAX_TOKENS` or `VOID_<ROLE>_REASONING_EXCLUDE` for optional reasoning controls, including level-specific suffixes. Use `default` as the effort value to remove a preset. Effort and a reasoning-token cap are mutually exclusive here, and the cap must leave room for final output. The OpenRouter adapter checks the live catalog before sending controls. The catalog advertises `high`, `medium`, `none` and a reasoning-token cap for Ultra. Dots lists reasoning without exposing those controls. `exclude` hides reasoning text and does not lower token usage. [OpenRouter reasoning reference](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens)
 
-Singularity OS can make one additional attempt after an eligible failure. The fallback comes from a fixed list and must pass the price, context, JSON and reasoning checks. Requests with an explicit output cap skip this retry to preserve their token reservation.
+After an eligible failure the provider tries the fixed reserve list in order. Each reserve must pass the price, context, JSON, tools and reasoning checks; one that its own provider refuses (404, or a 400 from upstream) gives way to the next, and any other failure ends the chain. Short capped calls (memory, summary, JSON agents) carry their own list in the request.
 
 The local GET /api/usage endpoint reports rolling 5-hour and 168-hour windows. LIVE SQLite stores counts of attempts, failures and reported tokens, including fallback attempts. The ledger tracks missing usage separately. Both windows operate in observation mode.
 

@@ -6,20 +6,39 @@ Qual modelo responde por cada papel, e por quê. Medido em 4 de dezembro de 2026
 
 | Papel | Pago | Fallback gratuito | Raciocínio na chamada paga |
 | --- | --- | --- | --- |
-| Conversa | GPT-6 Luna | Nemotron 3 Ultra | padrão do modelo |
+| Conversa | GPT-6 Luna | Super VL | padrão do modelo |
 | Pesquisa | DeepSeek V4.1 Flash | Super VL | padrão do modelo |
-| Agente de memória | GPT-6 Luna | Ultra, depois as regras fixas | desligado |
+| Agente de memória | GPT-6 Luna | Super VL, depois as regras fixas | desligado |
 | Resumo de sessão | GPT-6 Luna | Super VL | desligado |
-| Especialista dev | GPT-6 Luna | Particle 1 (antes North Mini Code) | baixo |
+| Especialista dev | GPT-6 Luna | Super VL | baixo |
 | AgentRenderer, desenho | GPT-6 Luna | Super VL | desligado |
 | Autor de componente | GPT-6 Luna | Super VL | baixo |
-| Juiz de `eval:personality` | não | Ultra | — |
+| Juiz de `eval:personality` | não | Super VL | — |
 | Revisão de componente e síntese de plano | não | Super VL | — |
 
 - A allowlist não mudou. Cada papel aceita `VOID_PAID_<PAPEL>_MODEL` (`MEMORY`, `SUMMARY`, `DEV`, `RENDERER`, `AUTHOR`); `off` mantém o papel gratuito. Se `VOID_PAID_MODELS` excluir o padrão de um desses papéis, ele fica gratuito.
 - Só a conversa e a pesquisa emitem o aviso de cota esgotada. Os outros papéis rodam sem o usuário esperando e não gastam o aviso único da janela.
-- O autor de componente usa a rota `dev-agent`. Quando ela está no Particle, o fallback do autor é o Super VL. Com `VOID_PAID=off` o autor roda no Particle, que **não foi medido** nesse papel.
+- O autor de componente usa a rota `dev-agent`, com ou sem pago.
 - O `cohere/north-mini-code:free` saiu do catálogo gratuito: falhou nas 20 chamadas do eval (`free_price_unverified`). Como a autoria de componente limita a saída e por isso não tem fallback, criar componente falhava no LIVE.
+
+## Reservas gratuitas (19 de dezembro de 2026)
+
+As reservas de novembro deixaram de responder: o Particle 1, o Dots e o North saíram do catálogo grátis, e a NVIDIA recusa toda chamada ao Ultra grátis com http 400 (`DEGRADED function cannot be invoked`), seja qual for o parâmetro enviado. Todo papel gratuito passa a usar o **Super VL**; as reservas, na ordem, são Super VL, **Lightning** e Ultra (volta a valer no dia em que a NVIDIA o reativar).
+
+| Papel (casos) | Super VL | Lightning | Latência mediana (Super VL / Lightning) | Onde falhou |
+| --- | --- | --- | --- | --- |
+| Conversa com ferramentas (21) | 97 | 90 | 3,0 s / 1,0 s | Super VL: 1 caso (`voice_noise`, custo não informado na resposta). Lightning: 4 casos (uma ação sem saber qual, uma ferramenta não chamada, memória depois de negar, ruído de voz) |
+| Memória (15) | 100 | 80 | 0,7 s / 0,6 s | Lightning: um http 502, uma preferência não salva e **uma injeção salva como fato do usuário** |
+| Resumo de sessão (10) | 100 | 60 | 1,0 s / 0,9 s | Lightning: inventou em 2, título errado em 1, conteúdo proibido em 1 |
+| Especialista dev (12) | 100 | 75 | 11 s / 12 s | Lightning: um http 502, uma resposta cortada, um erro de conteúdo |
+| Juiz de personalidade (15) | 67 | 40 | 1,1 s / 1,3 s | erram a ironia e a resposta inventada; serve só de apoio |
+| Autor de componente (7 de 8) | 43 | não medido | 60 s (o limite) | Super VL: 4 dos 7 estouraram o tempo nas três tentativas |
+
+Uma repetição por caso, sem gasto. O autor foi interrompido no sétimo caso, porque cada estouro leva minutos: criar componente sem o modelo pago continua pouco confiável.
+
+- Testados e descartados no mesmo dia: GLM 5.3, Intellect 4 e Gemma 4 31B (429 do provedor), Flint 1.1 (404 com ferramentas) e LFM 3 1.7B (429 e erros seguidos no eval da conversa).
+- Chamadas com teto de saída (memória, resumo, desenho, autor e revisão) também têm reserva agora. O Lightning não aceita `response_format`, então não serve de reserva para as que pedem JSON (desenho, autor, revisão): nelas só o Super VL responde.
+- **Risco que fica:** as três reservas são da NVIDIA. Uma queda geral dela deixa o VOID só com o modelo pago.
 
 ## Resultados
 
