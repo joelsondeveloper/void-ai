@@ -125,6 +125,7 @@ export class DesktopStore {
       CREATE TABLE IF NOT EXISTS desktop_pending (
         session_id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS desktop_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL) STRICT;
     `);
       const columns = raw.prepare("PRAGMA table_info(desktop_actions)").all().map((column) => String(column.name));
       if (!columns.includes("confirm_until")) raw.exec("ALTER TABLE desktop_actions ADD COLUMN confirm_until INTEGER");
@@ -397,6 +398,28 @@ export class DesktopStore {
     const { changes } = await this.db.run("DELETE FROM desktop_links WHERE name = ?", [bareName(name)]);
     if (changes) await this.log("link_removed", { detail: bareName(name) });
     return changes > 0;
+  }
+
+  // --- Settings kept on the server (the Spotify switch, its sealed token, the open OAuth state)
+
+  async setting(key: string): Promise<string | undefined> {
+    const row = await this.db.get("SELECT value FROM desktop_settings WHERE key = ?", [key]);
+    return row ? String(row.value) : undefined;
+  }
+
+  async setSetting(key: string, value: string | undefined): Promise<void> {
+    if (value === undefined) await this.db.run("DELETE FROM desktop_settings WHERE key = ?", [key]);
+    else await this.db.run(`INSERT INTO desktop_settings (key, value, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, [key, value, this.now()]);
+  }
+
+  /** Reads and deletes in one step: a one-time value (the OAuth state) cannot be used twice. */
+  async takeSetting(key: string): Promise<string | undefined> {
+    return this.db.transaction("desktop:setting:" + key, async (tx) => {
+      const row = await tx.get("SELECT value FROM desktop_settings WHERE key = ?", [key]);
+      if (row) await tx.run("DELETE FROM desktop_settings WHERE key = ?", [key]);
+      return row ? String(row.value) : undefined;
+    });
   }
 
   // --- Routines

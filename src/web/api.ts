@@ -777,6 +777,42 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     return missing();
   }
 
+  /**
+   * /api/spotify: the switch, the connection and its callback (src/desktop/spotifyApi.ts). Absent without Spotify's
+   * variables. The callback comes back from accounts.spotify.com, so the session cookie (SameSite=Strict) does not
+   * come with it: the single-use state, created by a signed-in request, is what proves it.
+   */
+  async function spotifyRoute(request: Request, method: string, part: string | undefined, extra: string | undefined,
+    url: URL, host: string): Promise<Response> {
+    const spotify = runtime.desktop.spotify;
+    if (!spotify || extra !== undefined) missing();
+    const status = async () => json(200, { enabled: await spotify.enabled(), connected: await spotify.connected() });
+    const redirect = (location: string) => new Response(null, { status: 302,
+      headers: { Location: location, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
+    if (part === undefined && method === "GET") return status();
+    if (part === undefined && method === "POST") {
+      const data = await body(request, 256);
+      if (typeof data.enabled !== "boolean" || Object.keys(data).length !== 1) invalid();
+      await spotify.setEnabled(data.enabled);
+      return status();
+    }
+    if (part === undefined && method === "DELETE") {
+      await spotify.disconnect();
+      return status();
+    }
+    if (part === "connect" && method === "GET") {
+      if (!await spotify.enabled()) conflict("O Spotify está desligado em Avançado.");
+      // The address registered in Spotify's dashboard: the host itself, or the loopback IP locally ("localhost" is refused there).
+      const callback = hosted ? `https://${host}/api/spotify/callback` : `http://127.0.0.1:${options.port?.() ?? ""}/api/spotify/callback`;
+      return redirect(await spotify.authorizeUrl(callback));
+    }
+    if (part === "callback" && method === "GET") {
+      const result = await spotify.finish(url.searchParams.get("code"), url.searchParams.get("state"));
+      return redirect("/?spotify=" + result);
+    }
+    return missing();
+  }
+
   async function route(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const host = request.headers.get("host") ?? url.host;
@@ -795,7 +831,8 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     // Everything needs the session, also what does not exist, except signing in, the health check and the
     // scheduler, which has its own secret.
     const open = (resource === "health" && sessionId === undefined) || (resource === "cron" && sessionId === "purge") ||
-      (resource === "auth" && sessionId === "login" && subresource === undefined) || link;
+      (resource === "auth" && sessionId === "login" && subresource === undefined) || link ||
+      (resource === "spotify" && sessionId === "callback" && subresource === undefined && method === "GET");
     if (auth && !open) {
       if (!auth.configured) unprotected();
       if (!await auth.authenticated(request)) throw new HttpError(401, "unauthenticated", "Entre com a sua senha.");
@@ -803,7 +840,8 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     if (api !== "api" || extra.length) missing();
     if (method === "DELETE" && resource !== "memory" && resource !== "research" &&
         !(resource === "sessions" && sessionId && subresource === undefined) &&
-        !(resource === "desktop" && sessionId === "devices" && subresource && id === undefined)) {
+        !(resource === "desktop" && sessionId === "devices" && subresource && id === undefined) &&
+        !(resource === "spotify" && sessionId === undefined)) {
       throw new HttpError(405, "method_not_allowed", "Método indisponível.");
     }
     if (resource === "health" && sessionId === undefined && method === "GET") {
@@ -815,6 +853,8 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       if (!bearer(request, options.cronSecret)) throw new HttpError(401, "unauthorized", "Segredo do agendador ausente ou inválido.");
       return json(200, { ok: true, research: await research.purgeExpired(),
         state: await state.sweep() + await runtime.auth.sweep() + await runtime.desktop.store.sweep() });
+    } else if (resource === "spotify") {
+      return spotifyRoute(request, method, sessionId, subresource, url, host);
     } else if (resource === "desktop") {
       if (link) return desktopLink(request, subresource, id);
       return desktopOwner(request, method, sessionId, subresource, id);
