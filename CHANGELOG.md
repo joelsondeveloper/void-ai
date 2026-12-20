@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.7 — Correção: o chat volta a responder com um PC pareado (2026-12-19)
+
+Na 0.4.5, com um PC pareado, toda mensagem terminava em "O servidor não conseguiu concluir a solicitação".
+
+- **Causa:** a lista de apelidos e pastas do PC era ordenada por `rowid`, coluna que o SQLite tem em toda tabela, mas que faltava nas duas tabelas novas do Postgres. A consulta roda em todo turno com PC pareado. Agora a ordem usa a data de criação; não há migração.
+- **O PC não derruba mais a conversa.** Se os dados do PC não puderem ser lidos, o turno segue sem as ações dele e o log diz por quê.
+- **O log mostra a causa.** Uma falha de turno registra nome, mensagem e código do erro; quando é do provedor do modelo, também o status e a explicação dele. Chaves, tokens, senhas e e-mails são apagados da linha. A tela continua com a mensagem genérica.
+- **Testes:** os do serviço do PC passam a rodar também no Postgres, onde o erro aparecia, e um teste confere o esquema de cada ferramenta.
+
 ## 0.4.6 — Renderer v2: peças, não estilo (2026-12-19)
 
 Fase 4 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md)): o renderer deixa de escrever estilo e passa a montar peças do kit HUD. Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#renderer-v2-046).

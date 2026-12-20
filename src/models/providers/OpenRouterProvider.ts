@@ -32,6 +32,8 @@ const transportCodes = new Set([
 
 export class OpenRouterError extends ExecutionError {
   override readonly name = "OpenRouterError";
+  /** The provider's own words about the refusal, for the server log only (redacted there): never in `failure`. */
+  providerMessage?: string;
 
   constructor(readonly category: Failure, message: string) {
     super({ category, message, retryable: category === "transport" });
@@ -135,6 +137,15 @@ function collectApiError(value: unknown, diagnostic: OpenRouterDiagnostic): stri
   return details.join(", ") || "API error without a recognized code";
 }
 
+/** Keeps the message OpenRouter sent and the upstream provider's (metadata.raw), which says what a 400 refused. */
+function withProviderMessage(error: OpenRouterError, apiError: unknown): OpenRouterError {
+  if (!isRecord(apiError)) return error;
+  const raw = isRecord(apiError.metadata) ? apiError.metadata.raw : undefined;
+  const text = [apiError.message, raw].filter((part): part is string => typeof part === "string").join(" | ").slice(0, 600);
+  if (text) error.providerMessage = text;
+  return error;
+}
+
 /** Providers whose prompt cache needs an explicit cache_control breakpoint (OpenRouter prompt caching). */
 const explicitCache = (model: string) => model.startsWith("anthropic/");
 
@@ -194,13 +205,13 @@ function parseCompletion(data: unknown, response: Response, diagnostic: OpenRout
       diagnostic.requestedModel, diagnostic.returnedModel, body?.provider);
   }
   if (!response.ok) {
-    throw new OpenRouterError("http", `OpenRouter HTTP ${response.status} (${errorDetail ?? "no structured API error"}).`);
+    throw withProviderMessage(new OpenRouterError("http", `OpenRouter HTTP ${response.status} (${errorDetail ?? "no structured API error"}).`), apiError);
   }
   if (reason === "length" || diagnostic.apiErrorType === "max_tokens_exceeded") {
     throw new OpenRouterError("incomplete", "OpenRouter generation incomplete: output token limit reached.");
   }
   if (errorDetail !== undefined || reason === "error") {
-    throw new OpenRouterError("api", `OpenRouter generation failed (${errorDetail ?? "finish_reason=error"}).`);
+    throw withProviderMessage(new OpenRouterError("api", `OpenRouter generation failed (${errorDetail ?? "finish_reason=error"}).`), apiError);
   }
   if (!body || typeof body.model !== "string" || !body.model.trim() || !Array.isArray(body.choices)) {
     throw new OpenRouterError("invalid_response", "Invalid OpenRouter response: expected a model and choices array.");

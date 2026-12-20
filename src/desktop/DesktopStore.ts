@@ -349,9 +349,9 @@ export class DesktopStore {
 
   /** The user's own words: aliases, registered folders and routine names. */
   async aliasBook(): Promise<AliasBook> {
-    const apps = Object.fromEntries((await this.db.all("SELECT alias, target FROM desktop_aliases ORDER BY rowid"))
+    const apps = Object.fromEntries((await this.db.all("SELECT alias, target FROM desktop_aliases ORDER BY created_at, alias"))
       .map((row) => [String(row.alias), String(row.target)]));
-    const folders = (await this.db.all("SELECT name FROM desktop_folders ORDER BY rowid")).map((row) => String(row.name));
+    const folders = (await this.db.all("SELECT name FROM desktop_folders ORDER BY created_at, name")).map((row) => String(row.name));
     const routines = (await this.db.all("SELECT name FROM desktop_routines ORDER BY rowid")).map((row) => String(row.name));
     return { apps, folders, routines };
   }

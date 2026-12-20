@@ -1,5 +1,6 @@
 import type { LoopTool } from "../conversation/toolLoop.js";
 import { ToolInputError } from "../conversation/toolLoop.js";
+import { cause } from "../web/logCause.js";
 import { type AliasBook, bareName } from "./aliases.js";
 import { type ActionSpec, actionSpec, catalog, groundedIn, validateAction } from "./catalog.js";
 import type { Device, DesktopStore, QueuedAction } from "./DesktopStore.js";
@@ -170,6 +171,18 @@ export class DesktopService {
       }
       default:
         return this.request(command.name, command.params, turn, "command");
+    }
+  }
+
+  /**
+   * The tools this turn offers: none without a paired PC. The PC is an extra, so when its data cannot be read the
+   * conversation goes on without it, and the log says why (a query of ours once failed every turn on Postgres).
+   */
+  async offeredTools(turn: DesktopTurn): Promise<LoopTool[]> {
+    try { return await this.hasDevice() ? await this.tools(turn) : []; }
+    catch (error) {
+      console.error(`VOID desktop: ações do PC indisponíveis neste turno: ${cause(error)}`);
+      return [];
     }
   }
 

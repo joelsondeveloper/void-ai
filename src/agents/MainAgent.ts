@@ -143,6 +143,8 @@ export interface MainAgentOptions {
   /** Clock for reuse and age notices, and the date and time the conversation prompt carries (tests). */
   now?: () => number;
   formatProgress?: (event: ProgressEvent, fallback: string) => string;
+  /** The exception that ended a turn. The user gets a generic failure; whoever runs the server gets the cause. */
+  onTurnFailure?: (error: unknown) => void;
   onCommunicationIssue?: (kind: "subscriber" | "progress" | "synthesis" | "history" | "memory", executionId?: string) => void | Promise<void>;
 }
 
@@ -1081,9 +1083,15 @@ export class MainAgent {
       return await this.finish(sessionId, checkpoint, emit, answer, synthesisNote);
     } catch (error) {
       const failure = describeFailure(error);
+      this.turnFailed(error, failure);
       emit({ type: "error", text: failure.message, executionId, failure });
       return { kind: "error" };
     }
+  }
+
+  private turnFailed(error: unknown, failure: ExecutionFailure): void {
+    if (failure.category === "cancelled") return;
+    try { this.options.onTurnFailure?.(error); } catch { /* Reporting a failure never causes another one. */ }
   }
 
   private async finish(sessionId: string, checkpoint: ExecutionCheckpoint, emit: Emit,
@@ -1228,6 +1236,7 @@ export class MainAgent {
       return await action(emit);
     } catch (error) {
       const failure = describeFailure(error, signal);
+      this.turnFailed(error, failure);
       emit({ type: "error", text: failure.message, failure, ...(executionId ? { executionId } : {}) });
       return { kind: "error" };
     } finally {
