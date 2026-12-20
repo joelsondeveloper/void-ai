@@ -10,6 +10,8 @@ O coordenador JSON (rota `decision`) e a síntese continuam no Super VL. O Ultra
 
 `VOID_MAIN_MODEL` continua valendo para a conversa e o coordenador, e `VOID_MEMORY_MODEL` para o agente de memória. Nenhum modelo pago.
 
+> **Atualização de 19/12/2026 (0.4.10):** o Ultra grátis está fora do ar e o Particle e o Dots saíram do catálogo grátis. Conversa e memória usam o Super VL; veja [model-roles-eval.md](model-roles-eval.md#reservas-gratuitas-19-de-dezembro-de-2026).
+
 ## Candidatos
 
 Todo modelo do catálogo que atende os quatro critérios:

@@ -614,6 +614,11 @@ test("web pauses cooperatively and resumes without extending a limit", { timeout
   assert.deepEqual(final.executions[0]?.limits, paused.limits);
 });
 
+/** The memory agent's own call after an answered turn, which shares the conversation's free model: nothing to keep. */
+const memoryReply = (body: { model: string; messages: { content: string }[] }) => body.messages[0]?.content.startsWith("VOID_MEMORY")
+  ? Response.json({ model: body.model, choices: [{ finish_reason: "stop", message: { content: "[]" } }], usage: { prompt_tokens: 5, completion_tokens: 1 } })
+  : undefined;
+
 test("web LIVE preserves safe failure details and accepts a later send after transport failure", { timeout: 10_000 }, async (t) => {
   const model = liveModelRoutes("medium").decision.model;
   const pricing = { prompt: "0", completion: "0", request: "0" };
@@ -635,7 +640,10 @@ test("web LIVE preserves safe failure details and accepts a later send after tra
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     if (url.endsWith("/models")) return Response.json({ data: [{ id: model, pricing, supported_parameters: ["response_format", "reasoning"], reasoning: { mandatory: false } }] });
     assert.equal(url, "https://openrouter.ai/api/v1/chat/completions");
-    requests.push(JSON.parse(String(init.body)));
+    const body = JSON.parse(String(init.body));
+    const memory = memoryReply(body);
+    if (memory) return memory;
+    requests.push(body);
     const next = results.shift();
     assert.ok(next);
     return next();
@@ -668,7 +676,7 @@ test("web LIVE preserves safe failure details and accepts a later send after tra
 
 test("LIVE streams direct text, falls back only to a verified JSON model and cancels the upstream", { timeout: 10_000 }, async (t) => {
   const primary = liveModelRoutes("low", {}).decision.model;
-  const fallback = freeModelIds.dots;
+  const fallback = freeModelIds.lightning;
   const attempts: string[] = [];
   const pricing = { prompt: "0", completion: "0" };
   let finish = () => {};
@@ -680,6 +688,8 @@ test("LIVE streams direct text, falls back only to a verified JSON model and can
       context_length: 100_000, top_provider: { max_completion_tokens: 90_000 },
     })) });
     const request = JSON.parse(String(init.body));
+    const memory = memoryReply(request);
+    if (memory) return memory;
     attempts.push(request.model);
     assert.equal(request.max_tokens, undefined);
     assert.equal(request.stream, true);
@@ -742,7 +752,7 @@ test("LIVE streams direct text, falls back only to a verified JSON model and can
   const usage = await (await api.get("/api/usage")).json();
   assert.equal(usage.mode, "observe");
   assert.deepEqual(usage.windows.map(({ hours, attempts, failed, unknownUsage, outputTokens }: import("../src/web/contracts.js").UsageWindow) =>
-    [hours, attempts, failed, unknownUsage, outputTokens]), [[5, 4, 3, 3, 12], [168, 4, 3, 3, 12]]);
+    [hours, attempts, failed, unknownUsage, outputTokens]), [[5, 5, 3, 3, 13], [168, 5, 3, 3, 13]]);
 });
 
 for (const effort of ["auto", "medium"] as const) {

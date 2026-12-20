@@ -1,3 +1,4 @@
+import { cappedFallbacks } from "../models/modelSelection.js";
 import type { ModelRouter } from "../models/ModelRouter.js";
 import type { AgentContext } from "../types/context.js";
 import type { AgentGeneration } from "../runtime/AgentOperation.js";
@@ -70,6 +71,7 @@ export async function generateAgentJson(
   const response = await router.generate(route.providerId, {
     model: route.model, responseFormat: "json_object", maxOutputTokens: route.maxOutputTokens ?? maxOutputTokens,
     ...(route.reasoning ? { reasoning: route.reasoning } : {}),
+    ...cappedFallbacks(route),
     ...(route.temperature === undefined ? {} : { temperature: route.temperature }),
     messages: [{ role: "system", content: instructions }, { role: "user", content: prompt }],
     signal: context.signal,

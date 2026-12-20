@@ -16,7 +16,7 @@ import { ModelRouter } from "../models/ModelRouter.js";
 import { freeFallbackModels, liveModelRoutes } from "../models/modelSelection.js";
 import { OpenRouterFreeCatalog } from "../models/providers/OpenRouterFreeCatalog.js";
 import { OpenRouterProvider, type OpenRouterDiagnostic } from "../models/providers/OpenRouterProvider.js";
-import { PaidRoutingProvider } from "../models/providers/PaidRoutingProvider.js";
+import { PaidRoutingProvider, withoutFreeAuthor } from "../models/providers/PaidRoutingProvider.js";
 import { keyCreditReader, PaidBudget, type KeyCredit } from "../models/paidBudget.js";
 import { paidModelConfig, type PaidModelConfig } from "../models/paidModels.js";
 import { AgentRegistry } from "../runtime/AgentRegistry.js";
@@ -107,9 +107,10 @@ export function createWebRuntime(options: {
       void providerUsage.openRouter(event);
       try { recordPaid(event); } catch { console.warn("VOID web: falha ao gravar o custo de uma chamada paga."); }
     }, new OpenRouterFreeCatalog(), freeFallbackModels) : undefined;
-  const live = openRouter && paidBudget && paidConfig
-    ? new PaidRoutingProvider(openRouter, paidBudget, paidConfig, (text, trace) => { quotaNotices.set(trace.executionId, text); })
-    : openRouter;
+  const free = openRouter && withoutFreeAuthor(openRouter);
+  const live = free && paidBudget && paidConfig
+    ? new PaidRoutingProvider(free, paidBudget, paidConfig, (text, trace) => { quotaNotices.set(trace.executionId, text); })
+    : free;
   const provider = options.live ? live : local;
   const routes = (effort: ExplicitEffort): ModelRoutes => {
     const definitions = registry.list().map(({ definition }) => definition);

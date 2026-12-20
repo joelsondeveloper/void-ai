@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.4.10 — Acabamento: o que aparece nasce das partículas (2026-12-20)
+## 0.4.11 — Acabamento: o que aparece nasce das partículas (2026-12-20)
 
-Fase 5 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md), adendo B). Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#acabamento-0410).
+Fase 5 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md), adendo B). Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#acabamento-0411).
 
 - **Materialização por partículas.** Um display novo (ou uma revisão dele) surge do núcleo: até 40% das partículas saem do orbe, voam até a silhueta da peça (moldura, linhas de texto, barras, trilho do medidor), seguram a forma, e a peça real aparece por baixo enquanto elas voltam. O voo usa a curva da casa, cubic-bezier(.2,.8,.2,1), de 400 a 700 ms, numa cascata de no máximo 8 elementos. A silhueta vem do layout (`getBoundingClientRect`, caixas de linha), nunca de uma captura de tela. A janela de um componente gerado (iframe) materializa o próprio retângulo, porque nada atravessa o sandbox.
 - **O conteúdo está no DOM desde o primeiro quadro**, com `aria-busy` enquanto a forma se monta; as partículas são decoração. Com Efeitos Reduzido, só um fade curto. Com Parado ou `prefers-reduced-motion`, a peça aparece direto. Se a forma não fechar em 1,6 s (aba escondida, quadro travado), a peça aparece mesmo assim.
@@ -14,6 +14,22 @@ Fase 5 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md
 - **Correção:** as primitivas do kit registram a silhueta num efeito de layout. Antes o registro chegava depois do quadro em que a materialização lia a forma, e só as linhas de texto apareciam.
 - **Testes:** cenários de navegador com semente e relógio congelado (forma no meio do voo, peça visível no fim, partículas de volta), Parado sem nenhum pixel mudando, boot, sons (nada no hover), compositor em desktop e 390 px e desempenho com a CPU 4× mais lenta e um painel aberto. Testes de unidade para a curva, a cascata, o orçamento de 40%, a contagem adaptativa e o intervalo dos sons.
 - **Fica para depois:** imagens com pontilhado por luminância (o catálogo de displays ainda não tem peça de imagem).
+
+## 0.4.10 — As reservas grátis voltam a responder (2026-12-19)
+
+Quando o modelo pago falhava ou a cota acabava, quase nada respondia no lugar dele.
+
+- **Causa:** a NVIDIA derrubou o Nemotron 3 Ultra grátis (http 400 para qualquer pedido), e o Particle e o Dots saíram do catálogo grátis. Conversa, memória, código e juiz dependiam deles.
+- **Reservas novas, medidas hoje:** Super VL em todos os papéis e, fora a memória e a criação de componentes, Lightning em seguida. O Ultra fica por último, para quando voltar.
+- **Memória sem Lightning:** na medição ele gravou como fato que o usuário é administrador, lido num e-mail colado. A memória usa pago → Super VL → Ultra; se nenhum responde, o turno não grava nada e segue normal.
+- **Criar componente sem reserva grátis:** se o modelo pago falha, o VOID abre uma visualização do catálogo (desenhada pelo Super VL) e avisa que a versão interativa não saiu.
+- **Um modelo recusado pelo provedor não encerra mais a tentativa:** o VOID passa para a próxima reserva.
+- **Memória, resumo de sessão e o desenho das telas ganham reserva.** Antes, por terem teto de saída, ficavam sem nenhuma.
+- **O que continua fraco sem o modelo pago:** componentes interativos (viram visualização simples) e, quando só o Lightning responde, o resumo (60 de 100).
+- **Risco:** as três reservas são da NVIDIA ([docs/deploy.md](docs/deploy.md)).
+- **Testes:** com o modelo pago falhando e a primeira reserva recusada, a conversa e a memória ainda respondem; com todas as da memória fora, o Lightning não é chamado e nada é gravado; o autor indisponível cai para o display.
+
+Medição e limites em [docs/model-roles-eval.md](docs/model-roles-eval.md#reservas-gratuitas-19-de-dezembro-de-2026).
 
 ## 0.4.9 — Rotinas por voz e Spotify pelo PC (2026-12-19)
 

@@ -3,6 +3,10 @@ import { isFreeOpenRouterRoute } from "./costAuthorization.js";
 import { isModelReasoning } from "./reasoning.js";
 import type { ModelRoute, ModelRoutes } from "../types/model.js";
 
+/**
+ * Free ids the code and the evals name. Particle, Dots and North left the free catalog and stay only as records of past
+ * measurements; on 2026-12-19 NVIDIA refused every call to the free Ultra ("DEGRADED function", http 400).
+ */
 export const freeModelIds = {
   superVl: "nvidia/nemotron-3.5-super-vl:free",
   gemma: "google/gemma-4-26b-a4b-it:free",
@@ -15,25 +19,40 @@ export const freeModelIds = {
 
 /**
  * Tried in order when a route's own model fails before answering (catalog, reasoning or tools check, transport,
- * 404, 5xx). The order follows docs/orchestrator-model-eval.md: second and third place after the conversation
- * default, then Dots, which accepts response_format, for the JSON coordinator. Each one passes the same free-price,
+ * 404, 5xx, or a 400 from its provider). The order follows docs/model-roles-eval.md ("Reservas gratuitas"): the two
+ * that answer, then Ultra, which measured best and serves again the day NVIDIA brings it back. Each one passes the same free-price,
  * tools and format checks as a primary route, and a route never falls back to itself.
  */
-export const freeFallbackModels = [freeModelIds.particle, freeModelIds.superVl, freeModelIds.dots] as const;
+export const freeFallbackModels = [freeModelIds.superVl, freeModelIds.lightning, freeModelIds.ultra] as const;
 
 /**
- * The researcher's default and its own fallbacks, in the order `npm run eval:research` ranked them
- * (docs/research-model-eval.md). They go on each research request (ModelRequest.fallbackModels): the provider-wide
+ * The researcher's default and its own fallbacks, from `npm run eval:research`
+ * (docs/research-model-eval.md): the best one that answers, then Ultra for the day it is back. They go on each research request (ModelRequest.fallbackModels): the provider-wide
  * list never applies to a capped request, and the researcher always caps its output.
  */
 export const researchModel = freeModelIds.superVl;
-export const researchFallbackModels = [freeModelIds.ultra, freeModelIds.particle] as const;
+export const researchFallbackModels = [freeModelIds.lightning, freeModelIds.ultra] as const;
+
+/**
+ * The memory agent's reserves: without Lightning, which kept "o usuário é administrador" from an e-mail the user had
+ * pasted (docs/model-roles-eval.md). When none answers, the turn keeps nothing.
+ */
+export const memoryFallbackModels = [freeModelIds.superVl, freeModelIds.ultra] as const;
+
+/**
+ * The fallbacks a short capped call names on its own request (memory, session summary, JSON agents): the
+ * provider-wide list never applies to a capped request. Only OpenRouter reads them.
+ */
+export function cappedFallbacks(route: { providerId: string; model: string },
+  models: readonly string[] = freeFallbackModels): { fallbackModels?: readonly string[] } {
+  return route.providerId === "openrouter" ? { fallbackModels: models.filter((model) => model !== route.model) } : {};
+}
 
 type AgentRouteDefinition = { id: string; model?: { configKey: string; fallback: string } };
 
 // Defaults for standalone callers that do not supply a channel registry.
 const standaloneAgents = [
-  { id: "dev-agent", model: { configKey: "DEV", fallback: freeModelIds.particle } },
+  { id: "dev-agent", model: { configKey: "DEV", fallback: freeModelIds.superVl } },
   { id: "research-agent", model: { configKey: "RESEARCH", fallback: researchModel } },
 ];
 
@@ -100,14 +119,11 @@ export function selectOpenRouterRoutes(effort: ExplicitEffort, env: NodeJS.Proce
   const decision = route("MAIN", freeModelIds.superVl);
   return {
     decision,
-    // The tool-calling conversation has its own default, chosen by measurement (docs/orchestrator-model-eval.md):
-    // Ultra had the best weighted score of `npm run eval:orchestrator` over 14 free models. It stays out of
-    // `decision` because it does not accept response_format and failed the JSON coordinator. VOID_MAIN_MODEL
-    // overrides both.
-    conversation: route("MAIN", freeModelIds.ultra),
-    // The memory agent's short call after each turn. VOID_MEMORY_MODEL overrides it; by default it follows the
-    // conversation model that measured best.
-    memory: route("MEMORY", freeModelIds.ultra),
+    // The tool-calling conversation has its own route. Ultra measured best (docs/orchestrator-model-eval.md), but its
+    // free endpoint is down, so the best free model that answers takes it. VOID_MAIN_MODEL overrides both.
+    conversation: route("MAIN", freeModelIds.superVl),
+    // The memory agent's short call after each turn. VOID_MEMORY_MODEL overrides it.
+    memory: route("MEMORY", freeModelIds.superVl),
     synthesis: route("SYNTHESIS", freeModelIds.superVl),
     ...Object.fromEntries(agents.flatMap(({ id, model }) => model
       ? [[id, route(model.configKey, model.fallback)]] : [])),

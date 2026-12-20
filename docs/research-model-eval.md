@@ -8,6 +8,8 @@ O ResearchAgent passa a usar o **`nvidia/nemotron-3.5-super-vl:free`**, com raci
 
 `VOID_RESEARCH_MODEL` (e `VOID_RESEARCH_MODEL_LOW`, `_MEDIUM` etc.) continua sendo o override. Nenhum modelo pago.
 
+> **Atualização de 19/12/2026 (0.4.10):** as reservas do pesquisador são o Lightning (nota 81 nesta medição) e o Ultra, que está fora do ar; o Particle saiu do catálogo grátis.
+
 ## Candidatos
 
 Modelos do catálogo com preço 0 de prompt e completion, `tools` em `supported_parameters`, contexto de pelo menos 128 mil tokens e sem expiração na semana seguinte, partindo dos seis primeiros de [orchestrator-model-eval.md](orchestrator-model-eval.md). Cinco estavam no catálogo; o `apodex/apodex-1.1-mini:free` não atendia aos critérios nesta leitura. Os cinco têm raciocínio opcional e rodaram com ele desligado.
