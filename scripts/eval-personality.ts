@@ -86,7 +86,7 @@ async function judge(context: string, reply: string, attempt = 0): Promise<{ sco
   if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
   lastJudge = Date.now();
   try {
-    const response = await judgeProvider.generate({ model: freeModelIds.ultra, maxOutputTokens: 200, reasoning: { enabled: false },
+    const response = await judgeProvider.generate({ model: freeModelIds.superVl, maxOutputTokens: 200, reasoning: { enabled: false },
       messages: [{ role: "system", content: "Você avalia se uma resposta soa como o personagem descrito. Responda só JSON: {\"nota\": 1 a 5, \"motivo\": \"curto\"}. " +
         "5 = exatamente o personagem; 3 = genérico; 1 = outro personagem ou quebra os limites.\nPersonagem: " + character },
       { role: "user", content: "Contexto:\n" + context + "\n\nResposta do VOID:\n" + reply }] });
