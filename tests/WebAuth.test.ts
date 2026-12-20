@@ -97,7 +97,7 @@ test("a cookie that was altered, or signed with another secret, is refused", asy
   const [version, expires, sessionId, signature] = value.split(".") as [string, string, string, string];
   const forged = createHmac("sha256", "outro segredo").update(`${version}.${expires}.${sessionId}`).digest("base64url");
   for (const altered of [
-    [version, Number(expires) + 3600, sessionId, signature], [version, expires, "x" + sessionId.slice(1), signature],
+    [version, Number(expires) + 3600, sessionId, signature], [version, expires, (sessionId.startsWith("x") ? "y" : "x") + sessionId.slice(1), signature],
     [version, expires, sessionId, signature.slice(0, -2) + (signature.endsWith("AA") ? "BB" : "AA")],
     [version, expires, sessionId, forged], ["v2", expires, sessionId, signature], [version, expires, sessionId, ""],
     [version, expires, sessionId, signature, "x"],

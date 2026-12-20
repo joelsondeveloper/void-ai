@@ -4,9 +4,11 @@ import { cause } from "../web/logCause.js";
 import { type AliasBook, bareName } from "./aliases.js";
 import { type ActionSpec, actionSpec, catalog, groundedIn, validateAction } from "./catalog.js";
 import type { Device, DesktopStore, QueuedAction } from "./DesktopStore.js";
-import { desktopLimits } from "./DesktopStore.js";
+import { desktopLimits, type Pending, type Routine, type RoutineStep } from "./DesktopStore.js";
 import { desktopCommand } from "./intents.js";
 import type { Push } from "./push.js";
+import { asksToAdd, asksToRun, matchingSteps, plainName, type RoutineCommand, routineCommand, routineSaid, splitSteps, stepsOf, stepsText,
+  stepSummary, unsaid } from "./routines.js";
 
 /** What a desktop action needs to know about the turn that asks for it. */
 export interface DesktopTurn {
@@ -22,11 +24,19 @@ export interface DesktopOptions {
   /** How long the turn waits for the Link to report back before answering. */
   waitMs?: number;
   pollMs?: number;
+  /** In a routine, the wait between opening something and acting on it. */
+  settleMs?: number;
   sleep?: (ms: number) => Promise<void>;
 }
 
 /** Actions that take an app name: the user's own alias is resolved here, before the Link sees it. */
 const appActions = new Set(["app.open", "app.focus", "app.close"]);
+/** Steps that put a window on the screen, and steps that act on the window in front. */
+const opens = /^(?:app\.open|app\.focus|web\.|folder\.open|spotify\.)/;
+const actsOnWindow = /^(?:window\.|keyboard\.|media\.|app\.focus)/;
+const noExternal = "Não executo ações no PC a partir de conteúdo de pesquisa, de páginas ou da área de transferência. Peça a ação diretamente.";
+const onlyYourWords = "Só executo no PC o que você pediu com as suas palavras neste turno. Diga o que quer fazer.";
+const linkHelp = "Para salvar, diga \"salva a playlist foco com o link …\" e cole o link completo (open.spotify.com/playlist/…). O link curto (spotify.link) não serve.";
 
 /**
  * The DesktopAgent of the VOID: validates against the catalog, checks where the request came from, asks for
@@ -35,11 +45,13 @@ const appActions = new Set(["app.open", "app.focus", "app.close"]);
 export class DesktopService {
   private readonly waitMs: number;
   private readonly pollMs: number;
+  private readonly settleMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(readonly store: DesktopStore, readonly push: Push, options: DesktopOptions = {}) {
     this.waitMs = options.waitMs ?? desktopLimits.privateMs;
     this.pollMs = options.pollMs ?? 250;
+    this.settleMs = options.settleMs ?? 2_500;
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => { setTimeout(resolve, ms); }));
   }
 
@@ -58,6 +70,15 @@ export class DesktopService {
     return { ...params, name: aliases.apps[bare] ?? (bare || params.name) };
   }
 
+  private noLink(name: string): string { return `Não há link salvo com o nome "${name}". ${linkHelp}`; }
+
+  /** The parameters as the Link gets them. Only here does a saved Spotify link join them, whatever the model sent. */
+  private async ready(spec: ActionSpec, params: Record<string, unknown>, aliases: AliasBook): Promise<Record<string, unknown> | undefined> {
+    if (spec.name !== "spotify.play") return this.resolveNames(spec, params, aliases);
+    const uri = await this.store.link(String(params.name));
+    return uri ? { name: params.name, uri } : undefined;
+  }
+
   /** Validates, checks the origin, asks or queues, wakes and waits. Returns the sentence the VOID says. */
   async request(name: string, params: unknown, turn: DesktopTurn, origin: "command" | "model"): Promise<string> {
     const checked = validateAction(name, params);
@@ -70,16 +91,17 @@ export class DesktopService {
     if (origin === "model") {
       if (turn.untrusted?.()) {
         await this.store.log("refused", { name: spec.name, detail: "conteúdo externo no turno" });
-        return "Não executo ações no PC a partir de conteúdo de pesquisa, de páginas ou da área de transferência. Peça a ação diretamente.";
+        return noExternal;
       }
       const grounded = groundedIn(spec, checked.params, turn.message, aliases);
       const ok = grounded === "result" ? (await this.store.listedFileIds(turn.sessionId)).has(String(checked.params.id)) : grounded;
       if (!ok) {
         await this.store.log("refused", { name: spec.name, detail: "fora do pedido do usuário" });
-        return "Só executo no PC o que você pediu com as suas palavras neste turno. Diga o que quer fazer.";
+        return onlyYourWords;
       }
     }
-    const queuedParams = this.resolveNames(spec, checked.params, aliases);
+    const queuedParams = await this.ready(spec, checked.params, aliases);
+    if (!queuedParams) return this.noLink(String(checked.params.name));
     const device = await this.target(spec.capability);
     if (!device) return "Nenhum PC pareado. Diga \"pareia o PC\" para gerar um código.";
     const awaiting = checked.risk === "confirma";
@@ -87,6 +109,8 @@ export class DesktopService {
       sessionId: turn.sessionId, ...(turn.turnId ? { turnId: turn.turnId } : {}), awaiting });
     if ("refused" in queued) return this.refusal(queued.refused);
     if (awaiting) {
+      // One open question at a time: "sim" answers the last thing asked.
+      await this.store.dropQuestion(turn.sessionId);
       return `Confirma ${spec.summary(queuedParams)} no ${device.name}? Diga "sim" em até ${desktopLimits.confirmMs / 1000} s.`;
     }
     return this.dispatch(queued, device, spec);
@@ -129,8 +153,15 @@ export class DesktopService {
 
   /** A plain command of the user, run before the model. Undefined: not a desktop command, or nothing to run it on. */
   async command(turn: DesktopTurn): Promise<string | undefined> {
+    const own = routineCommand(turn.message);
+    // A pasted Spotify link is kept even before a PC is paired: it must not go on to a model.
+    if (own?.kind === "link" || own?.kind === "linkHelp") return this.linkCommand(own);
+    if (own && await this.hasDevice()) {
+      const answer = await this.routineReply(own, turn);
+      if (answer !== undefined) return answer;
+    }
     const command = desktopCommand(turn.message);
-    if (!command) return undefined;
+    if (!command) return await this.hasDevice() ? this.runByName(turn) : undefined;
     if (command.kind === "pair") {
       const { code } = await this.store.createPairingCode();
       return `Código de pareamento: ${code.slice(0, 3)} ${code.slice(3)}. Vale por ${desktopLimits.pairingMs / 60_000} minutos e uma vez só. ` +
@@ -140,6 +171,8 @@ export class DesktopService {
     switch (command.kind) {
       case "answer": {
         // "sim" means something only while this session has a question pending; otherwise it is conversation.
+        const question = await this.store.takeQuestion(turn.sessionId);
+        if (question) return this.settle(question, command.yes, turn);
         const pending = await this.store.pendingConfirmation(turn.sessionId);
         if (!pending) return undefined;
         const spec = actionSpec(pending.name);
@@ -169,9 +202,243 @@ export class DesktopService {
         const folders = book.folders.length ? ` Pastas cadastradas: ${book.folders.join(", ")}.` : "";
         return (list.length ? `Apelidos: ${list.join("; ")}.` : "Nenhum apelido salvo ainda.") + folders;
       }
+      case "play": {
+        if (await this.store.link(command.name)) return this.request("spotify.play", { name: bareName(command.name) }, turn, "command");
+        if (command.spotify) return this.request("spotify.search", { query: command.name }, turn, "command");
+        return command.saved ? this.noLink(bareName(command.name)) : undefined;
+      }
       default:
         return this.request(command.name, command.params, turn, "command");
     }
+  }
+
+  // --- Saved links and routines (docs/research/desktop-agent.md, sections 3 and 4)
+
+  private async linkCommand(command: RoutineCommand & { kind: "link" | "linkHelp" }): Promise<string> {
+    if (command.kind === "linkHelp") return linkHelp;
+    return await this.store.setLink(command.name, command.uri) === "full" ? `Já há ${desktopLimits.aliases} links salvos. Apague algum antes.`
+      : `Salvei "${command.name}". Diga "toca ${command.name}" para abrir no Spotify.`;
+  }
+
+  /** The whole message is the name of a routine ("modo trabalho"). One word alone is too easy to say by accident. */
+  private async runByName(turn: DesktopTurn): Promise<string | undefined> {
+    const name = turn.message.replace(/^\s*(?:ei\s+|ok\s+)?void[,!.]?\s+/i, "").replace(/[.!\s]+$/, "");
+    if (name.length > 45 || !/\s/.test(name.trim()) || name.includes("?")) return undefined;
+    const routine = await this.store.routine(name);
+    return routine && this.runRoutine(routine, turn);
+  }
+
+  private async routineReply(command: RoutineCommand, turn: DesktopTurn): Promise<string | undefined> {
+    const missing = (name: string) => `Não há a rotina "${name}". Diga "minhas rotinas" para ver as salvas.`;
+    switch (command.kind) {
+      case "link": case "linkHelp": return this.linkCommand(command);
+      case "links": {
+        const names = (await this.store.aliasBook()).links ?? [];
+        return names.length ? `Links do Spotify salvos: ${names.join(", ")}.` : `Nenhum link do Spotify salvo. ${linkHelp}`;
+      }
+      case "unlink":
+        return await this.store.removeLink(command.name) ? `Apaguei o link "${bareName(command.name)}".` : `Não há link salvo com o nome "${bareName(command.name)}".`;
+      case "list": {
+        const all = await this.store.routines();
+        return all.length ? `Suas rotinas: ${all.map(({ name, steps }) => `${name} (${steps.length} ${steps.length === 1 ? "passo" : "passos"})`).join(", ")}.`
+          : "Nenhuma rotina salva. Diga, por exemplo: \"cria a rotina modo trabalho: abre o VS Code e abre o github\".";
+      }
+      case "show": {
+        const routine = await this.store.routine(command.name);
+        if (!routine) return missing(command.name);
+        const aliases = routine.aliases.length ? ` Apelidos: ${routine.aliases.join(", ")}.` : "";
+        return `Rotina "${routine.name}": ${stepsText(routine.steps)}.${aliases}`;
+      }
+      case "create": {
+        const parsed = stepsOf(command.steps, await this.store.aliasBook());
+        // A phrase the host cannot read goes to the model, which has pc_routine_save and the same checks.
+        if ("reason" in parsed) return parsed.unknown ? undefined : parsed.reason;
+        return this.draft(command.name, parsed.steps, turn, false);
+      }
+      case "add": {
+        const routine = await this.store.routine(command.name);
+        if (!routine) return missing(command.name);
+        const parsed = stepsOf(splitSteps(command.step), await this.store.aliasBook());
+        if ("reason" in parsed) return parsed.unknown ? undefined : parsed.reason;
+        return this.draft(routine.name, parsed.steps, turn, true);
+      }
+      case "drop": {
+        for (const { what, name } of command.splits) {
+          const routine = await this.store.routine(name);
+          if (!routine) continue;
+          const found = matchingSteps(routine.steps, what, await this.store.aliasBook());
+          if (!found.length) return `A rotina "${routine.name}" não tem esse passo. Ela faz: ${stepsText(routine.steps)}.`;
+          if (found.length > 1) return `Mais de um passo combina com isso: ${found.map((index) => stepSummary(routine.steps[index]!)).join("; ")}. Diga qual.`;
+          if (routine.steps.length === 1) return `Esse é o único passo. Para apagar tudo, diga "apaga a rotina ${routine.name}".`;
+          const steps = routine.steps.filter((_, index) => index !== found[0]);
+          if (await this.store.saveRoutine({ id: routine.id, name: routine.name, steps }) !== "saved") return missing(routine.name);
+          return `Tirei "${stepSummary(routine.steps[found[0]!]!)}". Agora a rotina "${routine.name}" faz: ${stepsText(steps)}.`;
+        }
+        return undefined;
+      }
+      case "rename": {
+        const routine = await this.store.routine(command.name);
+        if (!routine) return missing(command.name);
+        const to = plainName(command.to);
+        if (!to || desktopCommand(to)) return "Esse nome não serve para uma rotina. Use palavras simples, como \"modo foco\".";
+        const other = await this.store.routine(to);
+        if (other && other.id !== routine.id) return `Já existe a rotina "${other.name}".`;
+        await this.store.renameRoutine(routine.id, to);
+        return `A rotina "${routine.name}" agora se chama "${to}".`;
+      }
+      case "nickname": {
+        const routine = await this.store.routine(command.name);
+        if (!routine) return missing(command.name);
+        const alias = plainName(command.alias);
+        if (!alias || desktopCommand(alias)) return "Esse apelido não serve para uma rotina.";
+        const other = await this.store.routine(alias);
+        if (other) return other.id === routine.id ? `A rotina "${routine.name}" já atende por "${alias}".` : `Já existe a rotina "${other.name}".`;
+        if (routine.aliases.length >= 5) return "Uma rotina tem no máximo 5 apelidos.";
+        await this.store.setRoutineAliases(routine.id, [...routine.aliases, alias]);
+        return `Anotado: "${alias}" também roda a rotina "${routine.name}".`;
+      }
+      case "delete": {
+        const routine = await this.store.routine(command.name);
+        if (!routine) return missing(command.name);
+        await this.store.ask(turn.sessionId, { kind: "delete", id: routine.id, name: routine.name });
+        return `Confirma apagar a rotina "${routine.name}"? Não dá para desfazer. Diga "sim" em até ${desktopLimits.confirmMs / 1000} s.`;
+      }
+      case "run": {
+        const routine = await this.store.routine(command.name);
+        // "ativa o link", "roda o chrome": without a routine of that name, the other commands get their turn.
+        return routine ? this.runRoutine(routine, turn) : command.explicit ? missing(command.name) : undefined;
+      }
+    }
+  }
+
+  /** Reads the routine back and waits for "sim". Nothing is stored before that. */
+  private async draft(rawName: string, steps: RoutineStep[], turn: DesktopTurn, adding: boolean): Promise<string> {
+    const name = plainName(rawName);
+    if (!name || desktopCommand(name)) return "Esse nome não serve para uma rotina. Use palavras simples, como \"modo trabalho\".";
+    const existing = await this.store.routine(name);
+    if (adding && !existing) return `Não há a rotina "${name}".`;
+    if (!adding && existing) return `Já existe a rotina "${existing.name}". Diga "adiciona … na rotina ${existing.name}" ou apague-a antes.`;
+    const all = existing ? [...existing.steps, ...steps] : steps;
+    if (all.length > desktopLimits.routineSteps) return `Uma rotina tem no máximo ${desktopLimits.routineSteps} passos.`;
+    const title = existing?.name ?? name;
+    await this.store.ask(turn.sessionId, { kind: "save", routine: { ...(existing ? { id: existing.id } : {}), name: title, steps: all } });
+    const asks = all.filter((step) => { const checked = validateAction(step.action, step.params); return checked.ok && checked.risk === "confirma"; });
+    return `Rotina "${title}": ${stepsText(all)}.` + (asks.length ? ` Ao rodar, vou pedir confirmação para ${asks.map(stepSummary).join(" e ")}.` : "") +
+      ` Salvo assim? Diga "sim" em até ${desktopLimits.draftMs / 60_000} minutos.`;
+  }
+
+  /** The user's answer to a question of the host. */
+  private async settle(question: Pending, yes: boolean, turn: DesktopTurn): Promise<string> {
+    if (question.kind === "save") {
+      const { routine } = question;
+      if (!yes) return `Certo, não salvei a rotina "${routine.name}".`;
+      const saved = await this.store.saveRoutine(routine);
+      if (saved === "full") return `Já há ${desktopLimits.routines} rotinas. Apague alguma antes.`;
+      if (saved === "taken") return `Já existe uma rotina "${routine.name}".`;
+      return saved === "gone" ? `A rotina "${routine.name}" foi apagada enquanto isso.` : `Rotina "${routine.name}" salva. Diga "roda a rotina ${routine.name}".`;
+    }
+    if (question.kind === "delete") {
+      if (!yes) return `Certo, a rotina "${question.name}" continua salva.`;
+      return await this.store.deleteRoutine(question.id, question.name) ? `Rotina "${question.name}" apagada.` : `A rotina "${question.name}" já não existia.`;
+    }
+    if (!yes) return `Parei a rotina "${question.name}" antes de ${stepSummary(question.steps[question.next]!)}.`;
+    return this.runSteps(question, turn, true);
+  }
+
+  private async runRoutine(routine: Routine, turn: DesktopTurn): Promise<string> {
+    await this.store.log("routine_run", { name: routine.name });
+    return this.runSteps({ kind: "run", name: routine.name, steps: routine.steps, next: 0, done: 0, failed: [] }, turn, false);
+  }
+
+  /**
+   * The steps in order. A failed one does not stop the others; a step that asks first stops here until "sim", and a
+   * PC that does not answer ends the routine, with the unread step withdrawn so it cannot run later.
+   */
+  private async runSteps(state: Pending & { kind: "run" }, turn: DesktopTurn, confirmed: boolean): Promise<string> {
+    const { name, steps } = state;
+    const failed = [...state.failed];
+    let done = state.done;
+    const report = (end = "") => `Rotina "${name}": ${done} de ${steps.length} ${steps.length === 1 ? "passo feito" : "passos feitos"}.` +
+      (failed.length ? ` Falhou: ${failed.join("; ")}.` : "") + end;
+    const aliases = await this.store.aliasBook();
+    for (let index = state.next; index < steps.length; index++) {
+      const step = steps[index]!;
+      const checked = validateAction(step.action, step.params);
+      if (!checked.ok) { failed.push(`${step.action} (${checked.reason})`); continue; }
+      const { spec } = checked;
+      if (checked.risk === "confirma" && !(confirmed && index === state.next)) {
+        await this.store.ask(turn.sessionId, { kind: "run", name, steps, next: index, done, failed });
+        return report(` Confirma ${stepSummary(step)}? Diga "sim" em até ${desktopLimits.confirmMs / 1000} s.`);
+      }
+      const previous = steps[index - 1];
+      if (previous && index > state.next && opens.test(previous.action) && actsOnWindow.test(step.action)) await this.sleep(this.settleMs);
+      const params = await this.ready(spec, checked.params, aliases);
+      if (!params) { failed.push(`${stepSummary(step)} (o link não está mais salvo)`); continue; }
+      const device = await this.target(spec.capability);
+      if (!device) return report(" " + this.refusal("unknown_device"));
+      const queued = await this.store.enqueue({ deviceId: device.id, name: spec.name, params, risk: checked.risk,
+        sessionId: turn.sessionId, ...(turn.turnId ? { turnId: turn.turnId } : {}) });
+      if ("refused" in queued) return report(" " + this.refusal(queued.refused));
+      await this.push.wake(device.channel);
+      const final = await this.wait(queued);
+      if (final.status === "failed") failed.push(`${stepSummary(step)} (${final.result?.detail ?? "erro desconhecido"})`);
+      else if (final.status === "done" || final.status === "claimed" || (final.status === "queued" && !await this.store.withdraw(queued.id))) done++;
+      else return report(` Parei: o ${device.name} não respondeu. Confira se o Void Link está aberto.`);
+    }
+    return report(steps.some(({ action }) => action === "spotify.play") ? " No Spotify, é só dar o play." : "");
+  }
+
+  /** Routines as tools, for phrases the host cannot read alone. Same rules: only what the user said, and "sim" to save. */
+  private routineTools(turn: DesktopTurn, routines: readonly Routine[]): LoopTool[] {
+    const refuse = async (name: string, reason: string, answer: string) => {
+      await this.store.log("refused", { name, detail: reason });
+      return answer;
+    };
+    const text = { type: "string" } as const;
+    const object = (properties: Record<string, unknown>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
+    const read = (args: unknown, key: string, max: number) => {
+      const value = (args as Record<string, unknown> | null)?.[key];
+      if (typeof value !== "string" || !value.trim() || value.length > max) throw new ToolInputError(`Informe ${key}.`);
+      return value.trim();
+    };
+    const known = routines.slice(0, 20).map(({ name }) => `"${name}"`).join(", ");
+    return [{
+      label: "Void Link", status: "Montando a rotina…",
+      spec: {
+        name: "pc_routine_save",
+        description: "Monta uma rotina do PC que o usuário ditou neste turno, ou acrescenta passos a uma que já existe quando ele pede isso. " +
+          "Não salva: lê de volta e pergunta; repasse a pergunta ao usuário inteira. Só os passos que ele disse, na ordem dele. " +
+          "Cada passo é uma linha curta: \"abre o visual studio code\", \"abre github.com\", \"pesquisa lofi no youtube\", \"volume 30\", " +
+          "\"toca foco\" (link salvo), \"busca jazz no spotify\", \"minimiza tudo\".",
+        parameters: object({ name: { ...text, description: "O nome que o usuário deu." }, steps: { ...text, description: "Um passo por linha." } }),
+      },
+      run: async (args) => {
+        const name = read(args, "name", 60), lines = read(args, "steps", 1_500);
+        if (turn.untrusted?.()) return refuse("routine.save", "conteúdo externo no turno", noExternal);
+        const book = await this.store.aliasBook();
+        const parsed = stepsOf(lines.split(/\n+/).flatMap((line) => splitSteps(line)), book);
+        if ("reason" in parsed) throw new ToolInputError(parsed.reason);
+        if (!routineSaid({ id: "", name, aliases: [], steps: [] }, turn.message) || unsaid(parsed.steps, turn.message, book).length) {
+          return refuse("routine.save", "fora do pedido do usuário", onlyYourWords);
+        }
+        return this.draft(name, parsed.steps, turn, !!await this.store.routine(name) && asksToAdd(turn.message));
+      },
+    }, {
+      label: "Void Link", status: "Rodando a rotina…",
+      spec: {
+        name: "pc_routine_run",
+        description: "Roda uma rotina salva do PC, só quando o usuário pede isso pelo nome neste turno." + (known ? ` Rotinas: ${known}.` : " Nenhuma salva ainda."),
+        parameters: object({ name: text }),
+      },
+      run: async (args) => {
+        const name = read(args, "name", 60);
+        if (turn.untrusted?.()) return refuse("routine.run", "conteúdo externo no turno", noExternal);
+        const routine = await this.store.routine(name);
+        if (!routine) return `Não há a rotina "${name.slice(0, 40)}".`;
+        if (!routineSaid(routine, turn.message) || !asksToRun(turn.message)) return refuse("routine.run", "fora do pedido do usuário", onlyYourWords);
+        return this.runRoutine(routine, turn);
+      },
+    }];
   }
 
   /**
@@ -193,13 +460,15 @@ export class DesktopService {
     const turn: DesktopTurn = { ...asked, untrusted: () => tainted || !!asked.untrusted?.() };
     const book = await this.store.aliasBook();
     const own = Object.entries(book.apps).slice(0, 20).map(([alias, target]) => `"${alias}" = ${target}`).join(", ");
-    return catalog.map((spec): LoopTool => ({
+    const links = (book.links ?? []).slice(0, 30).join(", ");
+    return [...this.routineTools(turn, await this.store.routines()), ...catalog.map((spec): LoopTool => ({
       label: "Void Link",
       status: "Falando com o PC…",
       spec: {
         name: "pc_" + spec.name.replace(/[^a-zA-Z0-9]/g, "_"),
         description: `No PC do usuário (Void Link): ${spec.description}` +
           (appActions.has(spec.name) && own ? ` Apelidos do usuário: ${own}.` : "") +
+          (spec.name === "spotify.play" ? links ? ` Nomes salvos: ${links}.` : " Nenhum salvo ainda." : "") +
           (spec.name === "folder.open" && book.folders.length ? ` Pastas cadastradas: ${book.folders.join(", ")}.` : "") +
           " Use só quando o usuário pedir isso com as palavras dele neste turno.",
         parameters: spec.parameters,
@@ -211,6 +480,6 @@ export class DesktopService {
         if (spec.privateResult) tainted = true;
         return answer;
       },
-    }));
+    }))];
   }
 }

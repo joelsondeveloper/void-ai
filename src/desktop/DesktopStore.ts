@@ -23,7 +23,11 @@ export const desktopLimits = {
   confirmMs: 60_000,
   /** A private result (clipboard) is only stored while the turn still waits for it. */
   privateMs: 8_000,
-  /** Aliases one user may keep. */
+  /** A routine read back to the user waits this long for "sim". */
+  draftMs: 180_000,
+  /** Routines one user may keep, and steps in each. */
+  routines: 50, routineSteps: 10,
+  /** Aliases one user may keep (and saved links). */
   aliases: 100,
   /** Longest result kept (lists, status); the log keeps less. */
   resultChars: 2_000,
@@ -44,6 +48,17 @@ export interface QueuedAction {
   createdAt: number; expiresAt: number; result: { ok: boolean; detail: string } | null;
   sessionId: string | null; confirmUntil: number | null;
 }
+
+/** One step of a routine: an action of the catalog with its validated parameters. */
+export interface RoutineStep { action: string; params: Record<string, unknown> }
+export interface Routine { id: string; name: string; aliases: string[]; steps: RoutineStep[] }
+
+/** A question of the host waiting for the user's "sim" that is not a queued action. */
+export type Pending =
+  | { kind: "save"; routine: { id?: string; name: string; steps: RoutineStep[] } }
+  | { kind: "delete"; id: string; name: string }
+  /** A routine stopped at a step that asks first; `failed` and `done` are what already happened. */
+  | { kind: "run"; name: string; steps: RoutineStep[]; next: number; done: number; failed: string[] };
 
 export interface LogEntry { at: number; deviceId: string | null; actionId: string | null; event: string; name: string | null; detail: string | null }
 
@@ -106,6 +121,10 @@ export class DesktopStore {
       CREATE INDEX IF NOT EXISTS desktop_log_at ON desktop_log (at);
       CREATE TABLE IF NOT EXISTS desktop_aliases (alias TEXT PRIMARY KEY, target TEXT NOT NULL, created_at INTEGER NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS desktop_folders (name TEXT PRIMARY KEY, device_id TEXT NOT NULL, created_at INTEGER NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS desktop_links (name TEXT PRIMARY KEY, uri TEXT NOT NULL, created_at INTEGER NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS desktop_pending (
+        session_id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+      ) STRICT;
     `);
       const columns = raw.prepare("PRAGMA table_info(desktop_actions)").all().map((column) => String(column.name));
       if (!columns.includes("confirm_until")) raw.exec("ALTER TABLE desktop_actions ADD COLUMN confirm_until INTEGER");
@@ -353,7 +372,110 @@ export class DesktopStore {
       .map((row) => [String(row.alias), String(row.target)]));
     const folders = (await this.db.all("SELECT name FROM desktop_folders ORDER BY created_at, name")).map((row) => String(row.name));
     const routines = (await this.db.all("SELECT name FROM desktop_routines ORDER BY rowid")).map((row) => String(row.name));
-    return { apps, folders, routines };
+    const links = (await this.db.all("SELECT name FROM desktop_links ORDER BY created_at, name")).map((row) => String(row.name));
+    return { apps, folders, routines, links };
+  }
+
+  // --- Saved links (the link itself is never logged)
+
+  async setLink(name: string, uri: string): Promise<"saved" | "full"> {
+    const key = bareName(name);
+    const count = await this.db.get("SELECT COUNT(*) AS n FROM desktop_links WHERE name <> ?", [key]);
+    if (Number(count?.n ?? 0) >= desktopLimits.aliases) return "full";
+    await this.db.run(`INSERT INTO desktop_links (name, uri, created_at) VALUES (?, ?, ?)
+      ON CONFLICT (name) DO UPDATE SET uri = excluded.uri`, [key, uri, this.now()]);
+    await this.log("link_saved", { detail: key });
+    return "saved";
+  }
+
+  async link(name: string): Promise<string | undefined> {
+    const row = await this.db.get("SELECT uri FROM desktop_links WHERE name = ?", [bareName(name)]);
+    return row ? String(row.uri) : undefined;
+  }
+
+  async removeLink(name: string): Promise<boolean> {
+    const { changes } = await this.db.run("DELETE FROM desktop_links WHERE name = ?", [bareName(name)]);
+    if (changes) await this.log("link_removed", { detail: bareName(name) });
+    return changes > 0;
+  }
+
+  // --- Routines
+
+  async routines(): Promise<Routine[]> {
+    return (await this.db.all("SELECT id, name, aliases, steps FROM desktop_routines ORDER BY rowid")).map((row) => ({
+      id: String(row.id), name: String(row.name), aliases: parseJson<string[]>(row.aliases, []), steps: parseJson<RoutineStep[]>(row.steps, []),
+    }));
+  }
+
+  /** By its name or one of its aliases, however the user wrote it. */
+  async routine(name: string): Promise<Routine | undefined> {
+    const key = bareName(name);
+    return (await this.routines()).find((routine) => [routine.name, ...routine.aliases].some((known) => bareName(known) === key));
+  }
+
+  /** Creates a routine, or replaces the steps of the one with this id. "taken": another one has the name. */
+  async saveRoutine(input: { id?: string; name: string; steps: RoutineStep[] }): Promise<"saved" | "full" | "taken" | "gone"> {
+    const now = this.now();
+    const saved = await this.db.transaction("desktop:routines", async (tx) => {
+      if (input.id) {
+        const { changes } = await tx.run("UPDATE desktop_routines SET steps = ?, updated_at = ? WHERE id = ?", [JSON.stringify(input.steps), now, input.id]);
+        return changes ? "saved" as const : "gone" as const;
+      }
+      const rows = await tx.all("SELECT name, aliases FROM desktop_routines");
+      if (rows.length >= desktopLimits.routines) return "full" as const;
+      const key = bareName(input.name);
+      if (rows.some((row) => [String(row.name), ...parseJson<string[]>(row.aliases, [])].some((known) => bareName(known) === key))) return "taken" as const;
+      await tx.run("INSERT INTO desktop_routines (id, name, aliases, steps, created_at, updated_at) VALUES (?, ?, '[]', ?, ?, ?)",
+        [randomUUID(), input.name, JSON.stringify(input.steps), now, now]);
+      return "saved" as const;
+    });
+    if (saved === "saved") await this.log("routine_saved", { name: input.name, detail: input.steps.map(({ action: step }) => step).join(", ") });
+    return saved;
+  }
+
+  async renameRoutine(id: string, name: string): Promise<boolean> {
+    const { changes } = await this.db.run("UPDATE desktop_routines SET name = ?, updated_at = ? WHERE id = ?", [name, this.now(), id]);
+    if (changes) await this.log("routine_renamed", { name });
+    return changes > 0;
+  }
+
+  async setRoutineAliases(id: string, aliases: string[]): Promise<void> {
+    await this.db.run("UPDATE desktop_routines SET aliases = ?, updated_at = ? WHERE id = ?", [JSON.stringify(aliases), this.now(), id]);
+  }
+
+  async deleteRoutine(id: string, name: string): Promise<boolean> {
+    const { changes } = await this.db.run("DELETE FROM desktop_routines WHERE id = ?", [id]);
+    if (changes) await this.log("routine_deleted", { name });
+    return changes > 0;
+  }
+
+  // --- The open question of a session: one at a time, so "sim" always answers the last thing asked
+
+  async ask(sessionId: string, pending: Pending): Promise<void> {
+    const now = this.now();
+    await this.db.run("UPDATE desktop_actions SET status = 'refused', finished_at = ? WHERE session_id = ? AND status = 'awaiting'", [now, sessionId]);
+    await this.db.run(`INSERT INTO desktop_pending (session_id, kind, payload, created_at, expires_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (session_id) DO UPDATE SET kind = excluded.kind, payload = excluded.payload, created_at = excluded.created_at, expires_at = excluded.expires_at`,
+      [sessionId, pending.kind, JSON.stringify(pending), now, now + (pending.kind === "save" ? desktopLimits.draftMs : desktopLimits.confirmMs)]);
+  }
+
+  async dropQuestion(sessionId: string): Promise<void> {
+    await this.db.run("DELETE FROM desktop_pending WHERE session_id = ?", [sessionId]);
+  }
+
+  /** Takes the session's open question, once: a second "sim" finds nothing. */
+  async takeQuestion(sessionId: string): Promise<Pending | undefined> {
+    const row = await this.db.get("SELECT payload, created_at FROM desktop_pending WHERE session_id = ? AND expires_at > ?", [sessionId, this.now()]);
+    if (!row) return undefined;
+    const { changes } = await this.db.run("DELETE FROM desktop_pending WHERE session_id = ? AND payload = ?", [sessionId, String(row.payload)]);
+    return changes ? parseJson<Pending | undefined>(row.payload, undefined) : undefined;
+  }
+
+  /** An action the Link never picked up is withdrawn, so it cannot run after the routine gave up. False: it was picked up. */
+  async withdraw(actionId: string): Promise<boolean> {
+    const { changes } = await this.db.run("UPDATE desktop_actions SET status = 'refused', finished_at = ? WHERE id = ? AND status = 'queued'", [this.now(), actionId]);
+    if (changes) await this.log("withdrawn", { actionId });
+    return changes > 0;
   }
 
   async setAlias(alias: string, target: string): Promise<"saved" | "full"> {
@@ -376,6 +498,7 @@ export class DesktopStore {
   async sweep(): Promise<number> {
     const now = this.now();
     const expired = await this.expire();
+    await this.db.run("DELETE FROM desktop_pending WHERE expires_at <= ?", [now]);
     const codes = await this.db.run("DELETE FROM desktop_pairing WHERE expires_at <= ?", [now]);
     const actions = await this.db.run("DELETE FROM desktop_actions WHERE created_at <= ?", [now - desktopLimits.keepMs]);
     const log = await this.db.run("DELETE FROM desktop_log WHERE at <= ?", [now - desktopLimits.keepMs]);
