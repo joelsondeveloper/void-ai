@@ -6,6 +6,7 @@
  * Each action also says when a request is grounded in the user's own words (section 5.3): the model may propose an
  * action only when the user's message of this turn points at it.
  */
+import { spotifyUri } from "./spotify.js";
 import { type AliasBook, appMentioned, emptyAliases, fold, hasPhrase, knownFolders, mentions, words } from "./aliases.js";
 
 /** livre: runs at once. confirma: asks "sim" first. Blocked actions simply do not exist here. */
@@ -163,6 +164,26 @@ export const catalog: readonly ActionSpec[] = [
   { name: "app.close", description: "Fecha um aplicativo normalmente (como clicar no X; nunca força). Pede confirmação.",
     risk: "confirma", capability: "apps", parameters: object(appField), validate: appParse,
     grounded: (p, c) => appGround(p, c) && /\b(fech|encerr|sai[ar]?\b|feche)/.test(fold(c.message)), summary: (p) => `fechar ${p.name}` },
+  // --- Spotify: only opens the app. Nothing is read from it (docs/research/desktop-agent.md, section 3).
+  { name: "spotify.open", description: "Abre o aplicativo do Spotify.", risk: "livre", capability: "apps", parameters: object(), validate: none,
+    grounded: cue(/\bspotify\b/), summary: () => "abrir o Spotify" },
+  { name: "spotify.search", description: "Abre o Spotify já na busca por uma música, artista, álbum ou playlist. Só abre a busca: o usuário escolhe e dá o play.",
+    risk: "livre", capability: "apps", parameters: object({ query: { type: "string", maxLength: limits.query } }),
+    validate: fields({ query: (v) => safeText(v, limits.query)?.replace(/\s+/g, " ").trim() || undefined }, { query: "Busca inválida." }),
+    grounded: (p, { message }) => mentions(String(p.query), new Set(words(message))) &&
+      /\b(spotify|toca|tocar|toque|ouvir|escutar|musicas?|playlists?|album|disco|artista|banda)\b/.test(fold(message)),
+    summary: (p) => `buscar "${p.query}" no Spotify` },
+  { name: "spotify.play", description: "Abre no Spotify uma playlist, álbum ou música que o usuário salvou com um nome. Só abre: o usuário dá o play.",
+    risk: "livre", capability: "apps", parameters: object({ name: { type: "string", maxLength: limits.appName, description: "O nome com que o usuário salvou o link." } }),
+    // The VOID adds the saved link before queueing (DesktopService); the model never sees or sends one.
+    validate: (params) => {
+      const { uri, ...rest } = isRecord(params) ? params : {} as Params;
+      const checked = fields({ name: safeAppName }, { name: "Nome inválido." })(rest);
+      if (!checked.ok || uri === undefined) return checked;
+      const link = spotifyUri(uri);
+      return link ? { ok: true, params: { ...checked.params, uri: link } } : { ok: false, reason: "Link do Spotify inválido." };
+    },
+    grounded: (p, { message }) => hasPhrase(message, String(p.name)), summary: (p) => `abrir "${p.name}" no Spotify` },
   // --- Windows
   { name: "window.minimizeAll", description: "Minimiza todas as janelas (mostra a área de trabalho).", risk: "livre", capability: "windows",
     parameters: object(), validate: none, grounded: cue(/minimiz|\barea de trabalho\b|\besconde (tudo|as janelas)\b/),

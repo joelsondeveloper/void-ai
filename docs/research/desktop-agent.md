@@ -63,9 +63,20 @@ Fora da v1 (bloqueado): comando de terminal livre, instalar ou desinstalar progr
 
 ## 3. Spotify
 
-- **Com Spotify Premium**: Web API com OAuth (PKCE) da conta do usuário. Buscar (`search`), tocar no dispositivo "este PC" (`start playback`), saber o que toca, curtir. Abrir o app primeiro se o dispositivo não aparecer.
-- **Sem Premium**: o controle de reprodução da Web API não está disponível. Plano B: buscar pela Web API (credenciais do app) e abrir a URI `spotify:` no app desktop + tecla de mídia, se isso tocar de forma confiável. Senão, só abrir a busca no app.
-- Confirmar na documentação oficial atual da Spotify (escopos, exigência de Premium, limites, políticas de uso) antes de codar. Segredos só na Vercel.
+**Decisão de 19/12/2026: sem Web API.** O desenho original (OAuth, busca, play no dispositivo, curtir) foi descartado antes de qualquer código. A [Developer Policy da Spotify](https://developer.spotify.com/policy) (versão publicada, com vigência em 7/1/2027) proíbe justamente o que o VOID é:
+
+- "Do not create an agent or assistant (including any AI agent or AI assistant)" que deixe o usuário controlar o Spotify com a voz;
+- passar conteúdo do Spotify a um modelo de IA, o que os [termos](https://developer.spotify.com/terms) também vetam.
+
+O que existe no lugar, só pelo Void Link, sem conta, chave ou app da Spotify:
+
+- `spotify.open` abre o aplicativo; `spotify.search(query)` abre o aplicativo na busca (`spotify:search:…`).
+- `spotify.play(name)` abre um link que o usuário salvou com um nome: "salva a playlist foco com o link …" e depois "toca foco".
+- As teclas de mídia da seção 2 continuam valendo para o que estiver tocando, em qualquer programa.
+
+**Abrir não toca.** Teste no PC em 19/12/2026 (Windows 11, Spotify aberto e pausado): 12 s depois de abrir uma playlist pela URI, o Windows ainda informava o Spotify em pausa. Mandar o play pela sessão de mídia do Windows também não serve: testado no mesmo dia, ele retoma a música que estava pausada antes, não a playlist aberta. Por isso o Link só abre e avisa, e o usuário dá o play. Cliques na interface do Spotify não são automatizados.
+
+Limites que o código mantém: nada lê dados do Spotify (faixa atual, fila, biblioteca, se está tocando), e nenhum link do Spotify chega a um modelo; `ModelRouter` troca cada um por "(link do Spotify)" em toda mensagem. O modelo só vê os nomes que o usuário deu.
 
 ## 4. Rotinas criadas falando
 

@@ -14,9 +14,11 @@ export type DesktopCommand =
   /** "sim" / "não": only meaningful while a confirmation is pending. */
   | { kind: "answer"; yes: boolean }
   | { kind: "alias"; alias: string; target: string } | { kind: "unalias"; alias: string } | { kind: "aliases" }
+  /** "toca foco": a saved Spotify link, or a search when Spotify was named. */
+  | { kind: "play"; name: string; spotify: boolean; saved: boolean }
   | { kind: "action"; name: string; params: Record<string, unknown> };
 
-function clean(message: string): string {
+export function clean(message: string): string {
   return fold(message).replace(/\s+/g, " ").trim()
     .replace(/^(?:ei\s+|ok\s+)?void[,!.]?\s+/, "").replace(/^(?:por favor|pfv|pf)[,]?\s+/, "")
     .replace(/[,]?\s+(?:por favor|pfv|pf)(?=[\s.!?]*$)/, "").replace(/[\s.!]+$/, "")
@@ -62,6 +64,8 @@ const fixed: readonly [RegExp, DesktopCommand][] = [
   [/^(?:o que (?:eu\s+)?copiei|(?:le|ler|leia) a area de transferencia|o que tem na area de transferencia)\??$/, action("clipboard.read")],
 ];
 
+const searchSpotify = /^(?:pesquisa|procura|busca|pesquisar|procurar|buscar)\s+(?:(?:no|in)\s+spotify\s+(?:por\s+)?(.+)|(?:por\s+)?(.+?)\s+no\s+spotify)$/;
+const play = /^(toca|tocar|toque|ouvir|bota|poe|coloca|abre|abrir|abra)\s+(?:(?:a|o|as|os|minha|meu)\s+)*(?:(playlist|album|disco|musica|artista|podcast)\s+)?(?:(?:de|do|da)\s+)?(.+?)(\s+no\s+spotify)?$/;
 const open = /^(?:abr[aei]r?|abrir|inici[ae]r?|execut[ae]r?|rod[ae]r?)\s+(?:(?:o|a|os|as|meu|minha|meus|minhas)\s+)?(?:(site|pagina|app|aplicativo|programa|pasta)\s+(?:(?:do|da|de|dos)\s+)?)?(.+?)(?:\s+(?:no|do)\s+(?:meu\s+)?(?:pc|computador|notebook))?$/;
 const search = /^(?:pesquisa|procura|busca|pesquisar|procurar|buscar)\s+(?:no|na|nas|em)\s+(google|youtube|maps|mapa|mapas|imagens)\s+(?:por\s+|sobre\s+)?(.+)$/;
 const searchAfter = /^(?:pesquisa|procura|busca|pesquisar|procurar|buscar)\s+(?:por\s+)?(.+?)\s+(?:no|na|nas)\s+(google|youtube|maps|mapa|imagens)$/;
@@ -107,14 +111,30 @@ export function desktopCommand(message: string): DesktopCommand | undefined {
   if (found) return action("web.search", { where: siteOf(found[1]!), query: found[2]!.trim() });
   const after = searchAfter.exec(text);
   if (after) return action("web.search", { where: siteOf(after[2]!), query: after[1]!.trim() });
+  const music = searchSpotify.exec(text);
+  if (music) return action("spotify.search", { query: (music[1] ?? music[2])!.trim() });
+  const song = play.exec(text);
+  if (song) {
+    const [, verb, noun, name, spotify] = song as unknown as [string, string, string | undefined, string, string | undefined];
+    const saved = noun === "playlist";
+    // "abre o chrome" and "coloca o volume…" are not music; "toca foco" and "abre a playlist foco" are.
+    if (spotify || saved || noun === "album" || noun === "disco" || /^(?:toca|tocar|toque|ouvir)$/.test(verb)) return { kind: "play", name: name.trim(), spotify: !!spotify, saved };
+  }
   const closing = close.exec(text);
   if (closing && closing[1]!.split(" ").length <= 4) return action("app.close", { name: closing[1]!.trim() });
+  // "abre o chrome no github": a page, not an app called "chrome no github".
+  const page = /^abr(?:e|a|ir)\s+(?:o\s+)?(?:chrome|google chrome|navegador|edge|firefox|brave)\s+(?:no|na|em)\s+(?:o\s+|a\s+)?(?:site\s+(?:do\s+|da\s+)?)?(.+)$/.exec(text);
+  if (page) {
+    const url = knownSites[page[1]!] ?? (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/\S*)?$/.test(page[1]!) ? page[1]! : undefined);
+    return url ? action("web.open", { url }) : undefined;
+  }
   const match = open.exec(text);
   if (!match) return undefined;
   const [, noun, rawTarget = ""] = match;
   const target = rawTarget.trim();
   if (!target || target.split(" ").length > 4 || /^(?:nao|isso|isto|aquilo|ele|ela)$/.test(target)) return undefined;
   if (noun === "pasta" || (!noun && target in knownFolders)) return action("folder.open", { name: target });
+  if (target === "spotify") return action("spotify.open");
   const site = knownSites[target];
   if (site && noun !== "app" && noun !== "aplicativo" && noun !== "programa") return action("web.open", { url: site });
   if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/\S*)?$/.test(target)) return action("web.open", { url: target });

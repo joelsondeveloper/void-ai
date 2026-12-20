@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.4.8 — Acabamento: o que aparece nasce das partículas (2026-12-20)
+## 0.4.10 — Acabamento: o que aparece nasce das partículas (2026-12-20)
 
-Fase 5 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md), adendo B). Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#acabamento-048).
+Fase 5 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md), adendo B). Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#acabamento-0410).
 
 - **Materialização por partículas.** Um display novo (ou uma revisão dele) surge do núcleo: até 40% das partículas saem do orbe, voam até a silhueta da peça (moldura, linhas de texto, barras, trilho do medidor), seguram a forma, e a peça real aparece por baixo enquanto elas voltam. O voo usa a curva da casa, cubic-bezier(.2,.8,.2,1), de 400 a 700 ms, numa cascata de no máximo 8 elementos. A silhueta vem do layout (`getBoundingClientRect`, caixas de linha), nunca de uma captura de tela. A janela de um componente gerado (iframe) materializa o próprio retângulo, porque nada atravessa o sandbox.
 - **O conteúdo está no DOM desde o primeiro quadro**, com `aria-busy` enquanto a forma se monta; as partículas são decoração. Com Efeitos Reduzido, só um fade curto. Com Parado ou `prefers-reduced-motion`, a peça aparece direto. Se a forma não fechar em 1,6 s (aba escondida, quadro travado), a peça aparece mesmo assim.
@@ -14,6 +14,18 @@ Fase 5 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md
 - **Correção:** as primitivas do kit registram a silhueta num efeito de layout. Antes o registro chegava depois do quadro em que a materialização lia a forma, e só as linhas de texto apareciam.
 - **Testes:** cenários de navegador com semente e relógio congelado (forma no meio do voo, peça visível no fim, partículas de volta), Parado sem nenhum pixel mudando, boot, sons (nada no hover), compositor em desktop e 390 px e desempenho com a CPU 4× mais lenta e um painel aberto. Testes de unidade para a curva, a cascata, o orçamento de 40%, a contagem adaptativa e o intervalo dos sons.
 - **Fica para depois:** imagens com pontilhado por luminância (o catálogo de displays ainda não tem peça de imagem).
+
+## 0.4.9 — Rotinas por voz e Spotify pelo PC (2026-12-19)
+
+Etapa 4 do DesktopAgent ([docs/desktop-link.md](docs/desktop-link.md)). Atualize e reinicie o Void Link no PC: o antigo recusa as ações do Spotify.
+
+- **Rotinas.** "Cria a rotina modo trabalho: abre o VS Code, abre o chrome no github e toca foco." O VOID lê de volta e só salva com o seu "sim". Dá para rodar, ver, editar, apelidar, renomear e apagar falando.
+- **Só o que você disse.** Cada passo é uma ação do catálogo, presente na sua mensagem; texto de página, nota ou área de transferência não cria nem roda rotina. Passos que confirmam perguntam de novo a cada vez.
+- **Spotify sem Web API.** A política da Spotify proíbe assistentes por voz e o envio do conteúdo dela a modelos de IA. O VOID só abre o aplicativo, uma busca ou um link que você salvou com um nome ("salva a playlist foco com o link …", "toca foco"). Abrir não dá o play: um play automático retomaria a música pausada antes, não a playlist aberta.
+- **Links do Spotify não chegam a nenhum modelo:** são trocados por "(link do Spotify)" antes de cada chamada.
+- "Abre o chrome no github" agora abre a página; antes procurava um aplicativo com esse nome.
+- **Banco:** migração 007 (links salvos e perguntas pendentes).
+- **Teste de cookie** (`tests/WebAuth.test.ts`): falhava 1 vez em 64, quando a alteração simulada não mudava nada.
 
 ## 0.4.7 — Correção: o chat volta a responder com um PC pareado (2026-12-19)
 
