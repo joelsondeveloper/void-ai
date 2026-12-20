@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { AgentRenderer, rendererInstructions } from "../src/agents/AgentRenderer.js";
+import { authorUnavailable } from "../src/models/providers/PaidRoutingProvider.js";
+import { ExecutionError } from "../src/types/failure.js";
 import type { ModelRouter } from "../src/models/ModelRouter.js";
 import type { ModelRequest } from "../src/types/model.js";
 import { ComponentRegistry } from "../src/web/ComponentRegistry.js";
@@ -134,7 +136,7 @@ test("the fallbacks and the form message", () => {
 
 // ---------- the renderer ----------
 
-function renderer(replies: string[]) {
+function renderer(replies: string[], options: { permissions?: string[]; invoke?: () => Promise<never> } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "void-display-"));
   const components = new ComponentRegistry(join(directory, "c.sqlite"));
   const requests: ModelRequest[] = [];
@@ -148,12 +150,42 @@ function renderer(replies: string[]) {
   let handler: ((input: unknown, context: unknown) => Promise<{ response: string; action?: { type: string; schema?: Display } }>) | undefined;
   agent.register({ registerOperation: (_operation: unknown, _callers: unknown, run: never) => { handler = run; } } as never);
   const context = { executionId: "e", sessionId: "s", taskId: "t", signal: new AbortController().signal, budgetLimit: 0, metadata: {},
-    permissions: new Set(["ui-render"]), invoke: async () => { throw new Error("no author"); } };
+    permissions: new Set(options.permissions ?? ["ui-render"]), invoke: options.invoke ?? (async () => { throw new Error("no author"); }) };
   const render = (input: Record<string, unknown>) => handler!({ sessionId: "s", ...input }, context);
   return { render, requests, components, close: async () => { await components.close(); rmSync(directory, { recursive: true, force: true }); } };
 }
 
 const decision = (schema: unknown, key = "painel") => JSON.stringify({ kind: "display", key, schema });
+
+test("when no model can write the component, the renderer falls back to a catalog display on the free route", async (t) => {
+  const display = { version: 2, title: "Cronômetro", root: "a", elements: { a: { type: "Stat", props: { label: "Tempo", value: "00:00" } } } };
+  let authors = 0;
+  const { render, requests, components, close } = renderer([
+    JSON.stringify({ kind: "author", key: "cronometro", brief: "Cronômetro com iniciar e parar.", review: false }),
+    decision(display, "cronometro"),
+  ], { permissions: ["ui-render", "ui-author", "isolated-preview"], invoke: async () => { authors++;
+    throw new ExecutionError({ category: "api", code: authorUnavailable, retryable: false, message: "sem autor" }); } });
+  t.after(close);
+  const result = await render({ brief: "Crie um cronômetro" });
+  assert.equal(authors, 1, "the author was tried once, through the paid route");
+  assert.equal(requests.length, 2);
+  // Its own marker: never the paid renderer role, so it runs on Super VL (the renderer's free route).
+  assert.match(requests[1]!.messages[0]!.content, /^VOID_UI_DISPLAY\./);
+  assert.match(requests[1]!.messages.at(-1)!.content, /"canAuthor":false/);
+  assert.equal(result.action?.type, "update_panel");
+  assert.deepEqual(result.action?.schema, display);
+  assert.match(result.response, /visualização simples/);
+  assert.equal((await components.latest("s", "cronometro"))?.artifact.kind, "display");
+});
+
+test("any other author failure still fails the render: only the missing author takes the detour", async (t) => {
+  const { render, requests, close } = renderer([JSON.stringify({ kind: "author", key: "jogo", brief: "Jogo da velha.", review: false })],
+    { permissions: ["ui-render", "ui-author", "isolated-preview"], invoke: async () => {
+      throw new ExecutionError({ category: "invalid_response", code: "component_invalid", retryable: false, message: "inválido" }); } });
+  t.after(close);
+  await assert.rejects(render({ brief: "Crie um jogo da velha" }), /inválido/);
+  assert.equal(requests.length, 1);
+});
 
 test("the renderer repairs a broken display once, with the issue codes, and shows the repaired one", async (t) => {
   const broken = { version: 2, title: "Custos", root: "a", elements: { a: { type: "Stack", props: {}, children: ["b"] }, b: { type: "Gauge", props: { value: 3 } } } };

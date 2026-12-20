@@ -151,6 +151,27 @@ test("a request's own fallbacks apply even with an output cap, skip non-free ids
   assert.deepEqual(sent, ["vendor/second:free"]);
 });
 
+test("a model its provider refuses gives way to the next reserve; OpenRouter's own 400 does not", async (t) => {
+  const free = (id: string) => ({ id, pricing: { prompt: "0", completion: "0" }, context_length: 100_000, supported_parameters: ["tools"] });
+  const catalog = new OpenRouterFreeCatalog((async () => Response.json({ data: ["vendor/requested:free", "vendor/second:free", "vendor/third:free"].map(free) })) as typeof fetch);
+  let upstream = true;
+  const sent: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    const { model } = JSON.parse(String(init.body)) as { model: string };
+    sent.push(model);
+    if (model === "vendor/third:free") return Response.json(toolCompletion([call()]));
+    return Response.json({ error: { code: 400, message: "Provider returned error",
+      ...(upstream ? { metadata: { raw: "DEGRADED function cannot be invoked", provider_name: "Nvidia" } } : {}) } }, { status: 400 });
+  });
+  const provider = new OpenRouterProvider(key, undefined, catalog, ["vendor/second:free", "vendor/third:free"]);
+  assert.equal((await provider.generate(request)).toolCalls?.length, 1);
+  assert.deepEqual(sent, ["vendor/requested:free", "vendor/second:free", "vendor/third:free"]);
+  upstream = false;
+  sent.length = 0;
+  await assert.rejects(provider.generate(request), /HTTP 400/);
+  assert.deepEqual(sent, ["vendor/requested:free"]);
+});
+
 test("a free model that supports tools is called with required parameters", async (t) => {
   t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body));

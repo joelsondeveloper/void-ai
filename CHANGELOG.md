@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.10 — As reservas grátis voltam a responder (2026-12-19)
+
+Quando o modelo pago falhava ou a cota acabava, quase nada respondia no lugar dele.
+
+- **Causa:** a NVIDIA derrubou o Nemotron 3 Ultra grátis (http 400 para qualquer pedido), e o Particle e o Dots saíram do catálogo grátis. Conversa, memória, código e juiz dependiam deles.
+- **Reservas novas, medidas hoje:** Super VL em todos os papéis e, fora a memória e a criação de componentes, Lightning em seguida. O Ultra fica por último, para quando voltar.
+- **Memória sem Lightning:** na medição ele gravou como fato que o usuário é administrador, lido num e-mail colado. A memória usa pago → Super VL → Ultra; se nenhum responde, o turno não grava nada e segue normal.
+- **Criar componente sem reserva grátis:** se o modelo pago falha, o VOID abre uma visualização do catálogo (desenhada pelo Super VL) e avisa que a versão interativa não saiu.
+- **Um modelo recusado pelo provedor não encerra mais a tentativa:** o VOID passa para a próxima reserva.
+- **Memória, resumo de sessão e o desenho das telas ganham reserva.** Antes, por terem teto de saída, ficavam sem nenhuma.
+- **O que continua fraco sem o modelo pago:** componentes interativos (viram visualização simples) e, quando só o Lightning responde, o resumo (60 de 100).
+- **Risco:** as três reservas são da NVIDIA ([docs/deploy.md](docs/deploy.md)).
+- **Testes:** com o modelo pago falhando e a primeira reserva recusada, a conversa e a memória ainda respondem; com todas as da memória fora, o Lightning não é chamado e nada é gravado; o autor indisponível cai para o display.
+
+Medição e limites em [docs/model-roles-eval.md](docs/model-roles-eval.md#reservas-gratuitas-19-de-dezembro-de-2026).
+
 ## 0.4.9 — Rotinas por voz e Spotify pelo PC (2026-12-19)
 
 Etapa 4 do DesktopAgent ([docs/desktop-link.md](docs/desktop-link.md)). Atualize e reinicie o Void Link no PC: o antigo recusa as ações do Spotify.

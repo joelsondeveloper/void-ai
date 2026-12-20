@@ -34,6 +34,8 @@ export class OpenRouterError extends ExecutionError {
   override readonly name = "OpenRouterError";
   /** The provider's own words about the refusal, for the server log only (redacted there): never in `failure`. */
   providerMessage?: string;
+  /** A 400 that came from the upstream provider, not from OpenRouter: another model may still serve the request. */
+  upstreamRefusal?: boolean;
 
   constructor(readonly category: Failure, message: string) {
     super({ category, message, retryable: category === "transport" });
@@ -143,7 +145,17 @@ function withProviderMessage(error: OpenRouterError, apiError: unknown): OpenRou
   const raw = isRecord(apiError.metadata) ? apiError.metadata.raw : undefined;
   const text = [apiError.message, raw].filter((part): part is string => typeof part === "string").join(" | ").slice(0, 600);
   if (text) error.providerMessage = text;
+  if (isRecord(apiError.metadata) && typeof apiError.metadata.provider_name === "string") error.upstreamRefusal = true;
   return error;
+}
+
+/**
+ * The model cannot serve this request right now, whoever asks: it left the catalog (404) or its provider refuses it
+ * (NVIDIA answers 400 "DEGRADED function cannot be invoked" for a free model it took down).
+ */
+function modelUnavailable(error: unknown): boolean {
+  const { httpStatus } = describeFailure(error);
+  return httpStatus === 404 || (httpStatus === 400 && error instanceof OpenRouterError && error.upstreamRefusal === true);
 }
 
 /** Providers whose prompt cache needs an explicit cache_control breakpoint (OpenRouter prompt caching). */
@@ -284,7 +296,7 @@ export class OpenRouterProvider implements ModelProvider {
       const failure = describeFailure(error);
       const eligible = ["transport", "missing_content", "timeout"].includes(failure.category) ||
         ["free_price_unverified", "reasoning_unsupported", "tools_unsupported", "context_length_exceeded", "decision_json", "decision_schema"].includes(failure.code ?? "") ||
-        failure.httpStatus === 404 || (failure.httpStatus !== undefined && failure.httpStatus >= 500);
+        modelUnavailable(error) || (failure.httpStatus !== undefined && failure.httpStatus >= 500);
       // A request may name its own fallbacks (the researcher does, from its own measurement). Those apply even with an
       // output cap: the caller chose them for that cap. The provider-wide list keeps its old rule.
       const own = request.fallbackModels;
@@ -300,6 +312,8 @@ export class OpenRouterProvider implements ModelProvider {
           request.signal?.throwIfAborted();
           const failure = describeFailure(fallbackError);
           const preflight = ["free_price_unverified", "fallback_incompatible", "reasoning_unsupported", "tools_unsupported", "context_length_exceeded"];
+          // A reserve that is itself down gives way to the next one; any other failure ends the chain.
+          if (modelUnavailable(fallbackError)) continue;
           if (failure.httpStatus !== undefined || !preflight.includes(failure.code ?? "")) throw fallbackError;
         }
       }

@@ -1,5 +1,5 @@
+import { ExecutionError } from "../../types/failure.js";
 import { currentGenerationTrace, type GenerationTrace } from "../generationTrace.js";
-import { freeModelIds } from "../modelSelection.js";
 import type { PaidBudget, PaidRole } from "../paidBudget.js";
 import type { PaidModelConfig } from "../paidModels.js";
 import type { ModelProvider, ModelReasoning, ModelRequest, ModelResponse } from "../../types/model.js";
@@ -37,16 +37,25 @@ const paidReasoning: Partial<Record<PaidRole, ModelReasoning>> = {
   dev: { effort: "low" }, author: { effort: "low" },
 };
 
-/** The roles whose turn the user is waiting on: only they take the quota notice. */
-const announcing: ReadonlySet<PaidRole> = new Set<PaidRole>(["orchestrator", "research"]);
+/** No model may write the component: the renderer answers with a declarative display instead. */
+export const authorUnavailable = "author_unavailable";
 
 /**
- * The free request behind a paid role. The component author shares the dev route, whose free model (Particle) was
- * measured on code answers; for components the measured free one is Super VL. A route the user changed is kept.
+ * Component authoring has no free reserve: the free models time out or write broken code (docs/model-roles-eval.md).
+ * Wraps the free provider, so an author call that reaches it without a paid model is refused before any request.
  */
-function freeRequest(role: PaidRole, request: ModelRequest): ModelRequest {
-  return role === "author" && request.model === freeModelIds.particle ? { ...request, model: freeModelIds.superVl } : request;
+export function withoutFreeAuthor(inner: ModelProvider): ModelProvider {
+  return { id: inner.id, async generate(request) {
+    if (!request.paid && paidRole(currentGenerationTrace(), request) === "author") {
+      throw new ExecutionError({ category: "api", code: authorUnavailable, retryable: false, provider: inner.id,
+        message: "O modelo que escreve componentes não está disponível agora." });
+    }
+    return inner.generate(request);
+  } };
 }
+
+/** The roles whose turn the user is waiting on: only they take the quota notice. */
+const announcing: ReadonlySet<PaidRole> = new Set<PaidRole>(["orchestrator", "research"]);
 
 /**
  * Puts a paid model on the configured roles while the budget allows, and the free request
@@ -68,13 +77,12 @@ export class PaidRoutingProvider implements ModelProvider {
     const role = paidRole(trace, request);
     const model = role ? this.config.models[role] : undefined;
     if (!role || !model || !trace) return this.inner.generate(request);
-    const free = freeRequest(role, request);
     let decision: Awaited<ReturnType<PaidBudget["allow"]>>;
     try { decision = await this.budget.allow({ silent: !announcing.has(role) }); }
-    catch { return this.inner.generate(free); }
+    catch { return this.inner.generate(request); }
     if (!decision.allowed) {
       if (decision.notice) { try { this.onNotice(decision.notice, trace); } catch { /* The notice never breaks the turn. */ } }
-      return this.inner.generate(free);
+      return this.inner.generate(request);
     }
     const { fallbackModels: _free, reasoning: _reasoning, ...rest } = request;
     const reasoning = paidReasoning[role];
@@ -85,7 +93,7 @@ export class PaidRoutingProvider implements ModelProvider {
       request.signal?.throwIfAborted();
       // Partial text of the failed paid call is discarded before the free answer streams.
       request.onText?.("");
-      return this.inner.generate(free);
+      return this.inner.generate(request);
     }
   }
 }

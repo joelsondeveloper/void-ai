@@ -48,7 +48,7 @@ test("free routing follows each effort and auto resolves conservatively", () => 
     assert.equal(routes["research-agent"]?.model, freeModelIds.superVl);
     // The researcher runs with reasoning off, as eval:research measured it (docs/research-model-eval.md).
     assert.deepEqual(routes["research-agent"]?.reasoning, { enabled: false });
-    assert.equal(routes["dev-agent"]?.model, freeModelIds.particle);
+    assert.equal(routes["dev-agent"]?.model, freeModelIds.superVl);
     assert.equal(resolveEffort(level).limits.calls, calls);
   }
   const auto = liveModelRoutes(resolveEffort("auto").effort, {}).decision;
@@ -57,9 +57,9 @@ test("free routing follows each effort and auto resolves conservatively", () => 
   assert.equal(liveModelRoutes("low", { VOID_MAIN_REASONING_EFFORT_LOW: "default" }).decision.reasoning, undefined);
   assert.equal(liveModelRoutes("high", {}).decision.maxOutputTokens, undefined);
   // The tool-calling conversation has its own default, chosen by measurement (docs/model-routing.md), with reasoning
-  // off as measured. The JSON coordinator keeps its model: Ultra does not accept response_format.
+  // off as measured.
   for (const level of ["low", "medium", "high", "max"] as const) {
-    assert.deepEqual(liveModelRoutes(level, {}).conversation, { providerId: "openrouter", model: freeModelIds.ultra, reasoning: { enabled: false } });
+    assert.deepEqual(liveModelRoutes(level, {}).conversation, { providerId: "openrouter", model: freeModelIds.superVl, reasoning: { enabled: false } });
   }
   // VOID_MAIN_MODEL is the user's choice for the MainAgent and applies to both.
   const chosen = liveModelRoutes("low", { VOID_MAIN_MODEL: freeModelIds.north });
@@ -366,12 +366,11 @@ test("free catalog requires explicitly optional reasoning before disabling it", 
   }
 });
 
-test("the fallback order follows the orchestrator evaluation and holds only free models", () => {
-  // docs/orchestrator-model-eval.md: Ultra first (the conversation default), Particle second, Super VL third.
-  assert.deepEqual([...freeFallbackModels], [freeModelIds.particle, freeModelIds.superVl, freeModelIds.dots]);
+test("the fallback order holds the free models that answer, best first", () => {
+  assert.deepEqual([...freeFallbackModels], [freeModelIds.superVl, freeModelIds.lightning, freeModelIds.ultra]);
   assert.ok(freeFallbackModels.every((model) => model.endsWith(":free")));
-  assert.equal(liveModelRoutes("low", {}).conversation?.model, freeModelIds.ultra);
-  assert.deepEqual(liveModelRoutes("low", {}).memory, { providerId: "openrouter", model: freeModelIds.ultra, reasoning: { enabled: false } });
+  assert.equal(liveModelRoutes("low", {}).conversation?.model, freeModelIds.superVl);
+  assert.deepEqual(liveModelRoutes("low", {}).memory, { providerId: "openrouter", model: freeModelIds.superVl, reasoning: { enabled: false } });
   assert.equal(liveModelRoutes("low", { VOID_MEMORY_MODEL: freeModelIds.north }).memory?.model, freeModelIds.north);
   assert.throws(() => liveModelRoutes("low", { VOID_MEMORY_MODEL: "vendor/paid" }), /modelo :free/);
 });
