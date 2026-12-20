@@ -1,4 +1,4 @@
-import type { DisplaySchema } from "./ui-contracts.js";
+import type { DisplayInput } from "./ui-contracts.js";
 
 export const renderCapability = "ui-render";
 export const authorCapability = "ui-author";
@@ -7,7 +7,7 @@ export const previewPermission = "isolated-preview";
 export interface RenderRequest {
   brief: string;
   key?: string;
-  display?: DisplaySchema;
+  display?: DisplayInput;
   revise?: boolean;
 }
 

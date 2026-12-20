@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { upgradeLegacy, type LegacyDisplay } from "../src/web/display-catalog.js";
 import { createWebApi } from "../src/web/api.js";
 import { createVoiceService } from "../src/web/voice.js";
 import { voiceCaps } from "../src/web/provider-usage.js";
@@ -855,7 +856,8 @@ test("MainAgent validates display schemas and routes them through the registered
   const valid = message("Crie um cartão com o total de 12.");
   assert.equal((await api.post(path + "/messages", valid)).status, 202);
   const accepted = await api.waitFor(path, ({ active, turns }) => !active && turns.length === 2);
-  assert.deepEqual(accepted.ui, { turnId: valid.id, action: { type: "update_panel", panel: "display", schema } });
+  // The first schema is still accepted on the way in and leaves as DisplaySchema v2 (display-catalog.ts).
+  assert.deepEqual(accepted.ui, { turnId: valid.id, action: { type: "update_panel", panel: "display", schema: upgradeLegacy(schema as LegacyDisplay) } });
   assert.equal(calls, 2);
   const ordinary = message("Organize esses dados visualmente para mim.");
   assert.equal((await api.post(path + "/messages", ordinary)).status, 202);

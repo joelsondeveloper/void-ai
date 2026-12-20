@@ -15,6 +15,7 @@ import { controlPanelTests } from "./control-panel-scenarios.mjs";
 import { foundationTests } from "./foundation-scenarios.mjs";
 import { hudTests } from "./hud-scenarios.mjs";
 import { workspaceTests } from "./workspace-scenarios.mjs";
+import { displayTests } from "./display-scenarios.mjs";
 
 let server, generatedServer, generatedBase, liveServer, browser, directory, base;
 const captures = process.env.VOID_WEB_SCREENSHOTS;
@@ -327,6 +328,7 @@ foundationTests(test, open, assert, captures);
 hudTests(test, openGallery, assert, captures);
 controlPanelTests(test, open, assert, captures, command);
 workspaceTests(test, openWorkspace, assert, captures, command);
+displayTests(test, { open, assert, captures, command, enterWorkspace });
 voiceListeningTests(test, openWorkspace, assert);
 
 test("Focus · core only, the Control Panel as a side sheet, windows that move without dragging, and Workspace by command", { timeout: 50_000 }, async (t) => {
@@ -411,7 +413,7 @@ test("Focus · narrow viewport clamps the window and renders the validated displ
   ] }));
   const display = page.getByRole("dialog", { name: "Visualização" });
   await display.getByRole("table", { name: "Movimentos" }).waitFor();
-  await display.getByText("Variação").waitFor();
+  await display.locator("figcaption", { hasText: "Variação" }).waitFor();
   await display.getByText("Total").waitFor();
   await page.setViewportSize({ width: 320, height: 580 });
   await page.waitForFunction(() => {

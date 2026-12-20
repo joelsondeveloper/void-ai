@@ -3,9 +3,9 @@ import type { AgentTaskEvent } from "../runtime/AgentOperation.js";
 import { WriteTail, type Database, type Row, type StorageSource } from "../storage/database.js";
 import { openStore } from "../storage/sqlite.js";
 import { previewPermission, type ComponentDraft, type ComponentRef } from "./render-contracts.js";
-import type { DisplaySchema } from "./ui-contracts.js";
+import type { DisplayInput } from "./ui-contracts.js";
 
-type Artifact = { kind: "react"; draft: ComponentDraft } | { kind: "display"; schema: DisplaySchema };
+type Artifact = { kind: "react"; draft: ComponentDraft } | { kind: "display"; schema: DisplayInput };
 type Version = { ref: ComponentRef; artifact: Artifact };
 
 function hash(value: string) {
