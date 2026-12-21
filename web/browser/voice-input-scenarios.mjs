@@ -290,7 +290,10 @@ export function voiceInputTests(test, open, assert, command) {
     const manual = page.getByRole("button", { name: "Clique para falar" });
     const settings = page.getByRole("dialog", { name: "Painel de controle" });
     assert.equal(await manual.isDisabled(), true);
-    await page.getByRole("button", { name: "Configurar microfone" }).click();
+    // One action at rest (phase 5 of the Stark interface): the start button; the pack is installed from Settings.
+    await page.getByRole("button", { name: "Permitir microfone" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Configurar microfone" }).count(), 0);
+    await command(page, "abra configurações");
     const install = settings.getByRole("button", { name: "Instalar reconhecimento pt-BR" });
     await install.waitFor();
     assert.equal(await page.evaluate(() => window.micRequests), 0);
