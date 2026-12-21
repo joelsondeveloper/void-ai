@@ -58,6 +58,10 @@ jobs:
       - run: npm ci
       - run: npx playwright-core install --with-deps chromium
       - run: npm run build:web
+      - name: diagnose crash (temporary)
+        run: node --import tsx --test --test-concurrency=1 web/browser/auth.test.mjs 2>&1 | tail -150
+        env:
+          DEBUG: pw:browser
       - run: npm run test:web:browser
 
   # The deployment as the host builds it: Vercel's own builder, with the migrations on a throwaway Postgres. No account,
