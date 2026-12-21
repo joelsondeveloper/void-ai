@@ -89,7 +89,7 @@ const entered = (page) => page.getByRole("button", { name: "Abrir workspace" }).
 test("the password opens the console, which works under the pages' policy, and Sair closes it", { timeout: 90_000 }, async (t) => {
   const { context, page, response } = await open(t, { width: 1200, height: 800 });
   const headers = response.headers();
-  assert.match(headers["content-security-policy"], /script-src 'self' 'nonce-[^']+' 'strict-dynamic';/);
+  assert.match(headers["content-security-policy"], /script-src 'self' 'nonce-[^']+' 'strict-dynamic' 'wasm-unsafe-eval';/);
   assert.doesNotMatch(headers["content-security-policy"], /unsafe-(inline|eval)/);
   assert.match(headers["content-security-policy"], /frame-ancestors 'none'/);
   assert.equal(headers["referrer-policy"], "no-referrer");

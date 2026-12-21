@@ -1,9 +1,14 @@
 import { LevelMeter } from "./audio-engine.ts";
 import { PcmTap } from "./pcm-tap.ts";
 
-/** Asks for the microphone. On a phone, never while the browser's recognizer is listening (recognizer-turn.ts). */
-export const requestMicrophone = () =>
-  navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+/**
+ * Asks for the microphone. On a phone, never while the browser's recognizer is listening (recognizer-turn.ts).
+ * `echoAll` (voice plan, Phase 2): echoCancellation "all" removes everything the system plays, not only calls (Chrome
+ * 141+). As an ideal it never fails: an older browser reads it as true.
+ */
+export const requestMicrophone = (echoAll = false) =>
+  navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: echoAll ? { ideal: "all" } as unknown as boolean : true,
+    noiseSuppression: true, autoGainControl: true } });
 
 /** One open microphone: its track, its level, and what happens to it while it is open. */
 export class MicSession {

@@ -31,13 +31,17 @@ export type VoiceMetrics = {
   speechMs: number[]; silenceMs: number[];
   /** The PCM tap: sessions it opened in, failures, and the native rates seen. */
   tapOpened: number; tapFailed: number; tapRates: Record<string, number>;
+  /** Phase 2, the neural VAD: loads and failures, load time, ms per 32 ms frame (each noise window's median), and the
+   * speech segments it closed as real or as misfires. */
+  vadLoaded: number; vadFailed: number; vadLoadMs: number[]; vadFrameMs: number[]; vadReal: number; vadFalse: number;
   since: number;
 };
 
 export function emptyMetrics(now = Date.now()): VoiceMetrics {
   return { version: 1, turns: 0, afterSend: 0, premature: 0, bargeProvisional: 0, bargeConfirmed: 0, bargeUndone: 0,
     undoneReasons: {}, firstSound: [], floor: [], floorSpeaking: [], endings: {}, speechMs: [], silenceMs: [],
-    tapOpened: 0, tapFailed: 0, tapRates: {}, since: now };
+    tapOpened: 0, tapFailed: 0, tapRates: {}, vadLoaded: 0, vadFailed: 0, vadLoadMs: [], vadFrameMs: [], vadReal: 0, vadFalse: 0,
+    since: now };
 }
 
 const push = (list: number[], value: unknown) => {
@@ -59,13 +63,17 @@ export function foldMetric(metrics: VoiceMetrics, type: TraceType, data: TraceDa
     case "barge.desfeito": return { ...metrics, bargeUndone: metrics.bargeUndone + 1,
       undoneReasons: bump(metrics.undoneReasons, String(data.motivo ?? "?")) };
     case "tts.audio": return { ...metrics, firstSound: push(metrics.firstSound, data.desdeEnvioMs) };
-    case "ruido": return data.falando
-      ? { ...metrics, floorSpeaking: push(metrics.floorSpeaking, data.piso) }
-      : { ...metrics, floor: push(metrics.floor, data.piso) };
+    case "ruido": {
+      const next = { ...metrics, vadFrameMs: push(metrics.vadFrameMs, data.vadMs) };
+      return data.falando ? { ...next, floorSpeaking: push(metrics.floorSpeaking, data.piso) } : { ...next, floor: push(metrics.floor, data.piso) };
+    }
     case "turno.fim": return { ...metrics, endings: bump(metrics.endings, String(data.por ?? "?") + (data.forma ? "·" + data.forma : "")),
       speechMs: push(metrics.speechMs, data.falaMs), silenceMs: push(metrics.silenceMs, data.silencioMs) };
     case "pcm.aberto": return { ...metrics, tapOpened: metrics.tapOpened + 1, tapRates: bump(metrics.tapRates, String(data.taxa ?? "?")) };
     case "pcm.erro": return { ...metrics, tapFailed: metrics.tapFailed + 1 };
+    case "vad.carregado": return { ...metrics, vadLoaded: metrics.vadLoaded + 1, vadLoadMs: push(metrics.vadLoadMs, data.ms) };
+    case "vad.erro": return { ...metrics, vadFailed: metrics.vadFailed + 1 };
+    case "vad.fim": return data.real ? { ...metrics, vadReal: metrics.vadReal + 1 } : { ...metrics, vadFalse: metrics.vadFalse + 1 };
     default: return metrics;
   }
 }
@@ -99,6 +107,9 @@ export function describeMetrics(metrics: VoiceMetrics, now = Date.now()): string
     "Fim da frase: " + (endings || "—") + " · fala p50 " + ms(percentile(metrics.speechMs, 0.5)) + " · silêncio final p50 " + ms(percentile(metrics.silenceMs, 0.5)),
     "Captura PCM: " + metrics.tapOpened + " aberturas, " + metrics.tapFailed + " falhas"
       + (Object.keys(metrics.tapRates).length ? " · taxas " + Object.keys(metrics.tapRates).join(", ") + " Hz" : ""),
+    "VAD neural: " + metrics.vadLoaded + " cargas (p50 " + ms(percentile(metrics.vadLoadMs, 0.5)) + "), " + metrics.vadFailed + " falhas · "
+      + (percentile(metrics.vadFrameMs, 0.5)?.toFixed(2) ?? "—") + " ms por quadro (p95 " + (percentile(metrics.vadFrameMs, 0.95)?.toFixed(2) ?? "—")
+      + ") · falas " + metrics.vadReal + " reais, " + metrics.vadFalse + " curtas demais" + share(metrics.vadFalse, metrics.vadReal + metrics.vadFalse),
   ];
 }
 

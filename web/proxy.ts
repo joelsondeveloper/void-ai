@@ -11,7 +11,12 @@ export function proxy(request: NextRequest) {
   const policy = [
     "default-src 'self'",
     // Development only: React rebuilds server stacks with eval, and styles arrive as they are edited.
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ""}`,
+    // 'wasm-unsafe-eval' (voice plan, Phase 2): compiling WebAssembly, for the on-device VAD (onnxruntime-web). It does
+    // not allow eval or new Function; the modules still come only from this origin (connect-src). docs/deploy.md.
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'wasm-unsafe-eval'${dev ? " 'unsafe-eval'" : ""}`,
+    // Workers and worklets only from this origin or a blob it made ('strict-dynamic' alone would let a trusted script
+    // start one from anywhere).
+    "worker-src 'self' blob:",
     `style-src 'self' ${dev ? "'unsafe-inline'" : `'nonce-${nonce}'`}`,
     "img-src 'self' data: blob:",
     "font-src 'self'",

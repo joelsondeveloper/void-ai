@@ -78,8 +78,9 @@ test("stored totals: what was saved comes back; anything else starts over", () =
 
 test("the voice plan's flags are all off by default and only booleans are read", () => {
   assert.deepEqual(parseVoiceFlags(null), defaultVoiceFlags);
-  assert.deepEqual(defaultVoiceFlags, { pcm: false, micAberto: false, metricas: false });
-  assert.deepEqual(parseVoiceFlags(JSON.stringify({ pcm: true, micAberto: "yes", other: true })), { pcm: true, micAberto: false, metricas: false });
+  assert.deepEqual(defaultVoiceFlags, { pcm: false, micAberto: false, metricas: false, vad: false, bargeEstrito: false, ecoTotal: false });
+  assert.deepEqual(parseVoiceFlags(JSON.stringify({ pcm: true, micAberto: "yes", vad: 1, other: true })),
+    { ...defaultVoiceFlags, pcm: true });
   assert.deepEqual(parseVoiceFlags("{"), defaultVoiceFlags);
 });
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.15 — Escuta: VAD neural, eco e barge-in estrito (2026-12-21)
+
+Fase 2 da missão "ouvir só o dono", só com soluções gratuitas. Tudo novo fica atrás de três flags desligadas; o comportamento padrão não muda. Detalhes em [docs/voice.md](docs/voice.md#fase-2-vad-eco-e-barge-in-0415).
+
+- **VAD neural Silero no aparelho** (flag): o modelo Silero VAD v6 (MIT, 1,25 MB) roda em WebAssembly sobre a captura PCM do mesmo microfone. Fala passa a exigir o modelo e o volume; um ventilador alto não abre mais uma frase. Sobre a voz do VOID, abaixa em 80 ms quando o modelo ouve fala, devolve o volume na hora num disparo falso (tosse, porta) e só para quando a fala passa de 300 ms com palavras reais.
+- **Barge-in estrito** (flag): duas palavras que não sejam "tá", "ok", "uhum"…; piso de ruído congelado enquanto o VOID fala; sem barge-in por voz sobre a voz do sistema.
+- **Cancelar eco de todo o áudio do sistema** (flag): `echoCancellation: "all"` (Chrome 141+).
+- **Telemetria:** carga do modelo, ms por quadro, trechos de fala reais e curtos demais.
+- **CSP:** `'wasm-unsafe-eval'` (só compilar WebAssembly) e `worker-src 'self' blob:` (mais restrito que antes). Motivo e impacto em [docs/deploy.md](docs/deploy.md#política-de-conteúdo-csp).
+- **Licenças:** Silero VAD (MIT) e onnxruntime-web (MIT), conferidas nos repositórios oficiais; tabela em `web/public/models/LICENSES.md`.
+- **Testes do navegador:** 81 de 81 de novo (texto em tons de cinza no Edge e o teste do pacote de voz após a ação única), na PR #51.
+
 ## 0.4.14 — Escuta: a fundação para ouvir só o dono (2026-12-20)
 
 Fase 1 da missão "ouvir só o dono", só com soluções gratuitas ([docs/research/voice-owner.md](docs/research/voice-owner.md), adendo). Tudo novo fica atrás de flags desligadas; o comportamento padrão não muda. Detalhes em [docs/voice.md](docs/voice.md#fase-1-fundação-0414).

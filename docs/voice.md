@@ -57,8 +57,8 @@ Roteiro: as "Fases revisadas" do adendo de `docs/research/voice-owner.md`. Nada 
 
 | Fase | Entrega | Estado |
 |---|---|---|
-| 1 · Fundação | Linha de base, telemetria no `?debug=voz`, captura PCM 16 kHz em AudioWorklet sobre o único microfone, microfone aberto entre turnos (flag), CSP | **0.4.14**; a mudança de CSP espera aprovação |
-| 2 · VAD, eco e barge-in | Silero VAD (vad-web), `echoCancellation: "all"`, barge-in em dois estágios | depois da Fase 1 |
+| 1 · Fundação | Linha de base, telemetria no `?debug=voz`, captura PCM 16 kHz em AudioWorklet sobre o único microfone, microfone aberto entre turnos (flag) | **0.4.14** |
+| 2 · VAD, eco e barge-in | Silero VAD no aparelho, `echoCancellation: "all"`, barge-in em dois estágios estrito, CSP com WebAssembly | **0.4.15**, atrás de flags; calibração com os números reais |
 | 3 · Fim de turno grátis | Smart Turn no navegador; teste de `recognition.start(track)` | — |
 | 4 · Voz do dono | CAM++ no aparelho, consentimento, "Apagar minha voz" | — |
 | 5 · Wake word acústica | Hey Buddy ou equivalente aberto, treino no PC | — |
@@ -78,7 +78,23 @@ Roteiro: as "Fases revisadas" do adendo de `docs/research/voice-owner.md`. Nada 
   - **Fim da frase:** o que encerrou cada frase (pausa por formato completo/neutro/incompleto, ou o teto de 45 s), a fala e o silêncio final (`turno.fim` ganhou `forma` e `pausaMs`).
   - `mic.aberto` registra o que o navegador concedeu: `eco` (`echoCancellation`), `ruido`, `agc` e a taxa.
 - **Fixtures WAV** (`tests/fixtures/voice/`, geradas por `scripts/voice-fixtures.ts`, determinísticas): fala sintética (trem de pulsos por formantes de vogais, em sílabas), silêncio, ventilador, TV, eco da própria voz, hesitação "é... tipo..." e ventilador seguido de fala. Nenhuma voz de pessoa: o repositório vai ficar público. Servem ao medidor de volume e à captura PCM; o VAD neural da Fase 2 precisa de fala real e terá fixtures próprias de domínio público.
-- **CSP:** a captura PCM carrega com a política atual (`'strict-dynamic'` deixa um script confiável iniciar worklets e workers, inclusive de `blob:`). O que ela recusa é **WebAssembly**, de que dependem o Silero VAD e os modelos seguintes. Um teste de navegador fixa esse estado; ele muda quando `'wasm-unsafe-eval'` for aprovado.
+- **CSP:** a captura PCM carrega com a política atual (`'strict-dynamic'` deixa um script confiável iniciar worklets e workers, inclusive de `blob:`). O que ela recusava era **WebAssembly**, liberado na 0.4.15 (Fase 2, abaixo).
+
+### Fase 2: VAD, eco e barge-in (0.4.15)
+
+Três flags novas no mesmo painel, todas desligadas por padrão. Sem elas nada muda.
+
+- **VAD neural Silero** (`vad`): o Silero VAD v6 (16 kHz, opset 15, MIT, 1,25 MB em `web/public/models/`) roda no aparelho com o onnxruntime-web (WebAssembly, uma thread, sem worker) sobre os quadros da captura PCM, que a flag liga sozinha. O modelo carrega uma vez por página (`web/app/vad.ts`); a máquina de estados (`src/web/voice-vad.ts`) segue o algoritmo documentado do vad-web com os limiares do plano: entra em fala com probabilidade ≥ 0,55, sai depois de 700 ms abaixo de 0,40, e menos de 300 ms de fala é um disparo falso. Com a flag:
+  - fala precisa da probabilidade **e** do volume acima do piso do `NoiseGate` (0,55 para começar, 0,40 para continuar: uma sílaba fraca no meio da frase conta);
+  - sobre a voz do VOID, o primeiro estágio (abaixar a voz) dispara com 80 ms de fala do modelo, não com 280 ms de volume; um disparo falso (tosse, porta, < 300 ms) devolve o volume na hora (`barge.desfeito` motivo `vad: curta`); o segundo estágio (parar) exige que a fala tenha passado de 300 ms, além das palavras;
+  - se o modelo não carregar, o evento `vad.erro` registra e o volume decide sozinho, como antes.
+  - Não usamos o pacote `@ricky0123/vad-web`: ele abre a própria cadeia de áudio, e o `PcmTap` já entrega o quadro de 512 amostras a 16 kHz que o Silero pede. Um só `getUserMedia`, conferido em navegador real.
+- **Barge-in estrito** (`bargeEstrito`): para interromper, duas palavras que não sejam concordância ("tá", "ok", "sim", "uhum", "certo", "beleza"… lista em `src/web/voice-listening.ts`) e que não repitam o que o VOID diz; o piso de ruído fica congelado enquanto o VOID fala (o eco não sobe o limiar); sobre a voz do sistema (`speechSynthesis`, que não abaixa no meio da frase) a voz não interrompe, só o toque. A voz da ElevenLabs continua interrompível.
+- **Cancelar eco de todo o áudio** (`ecoTotal`): pede `echoCancellation: { ideal: "all" }` (Chrome 141+): o navegador tira do microfone tudo o que o sistema toca, não só chamadas. Como `ideal`, nunca falha; um navegador antigo lê como `true`. O `mic.aberto` mostra o que foi concedido (`eco=all` ou `eco=true`).
+- **Telemetria nova:** `vad.carregado` (tempo de carga, uma vez por página), `vad.erro`, `vad.fim` (cada trecho de fala: real ou curto demais, com a duração) e `vadMs` (ms por quadro, mediana da janela de 5 s) na linha do piso. O painel ganhou a linha "VAD neural".
+- **CSP** (detalhes e impacto em [deploy.md](deploy.md#política-de-conteúdo-csp)): `'wasm-unsafe-eval'` no `script-src` e `worker-src 'self' blob:`.
+- **Números nas fixtures** (Silero real em Node, `tests/voice-vad.test.ts`): silêncio p95 0,013, ventilador p95 0,045 (máx. 0,12, nunca fala), fala sintética p95 0,998. A fala sintética das fixtures basta para o Silero, então não precisamos de gravações de terceiros. TV e eco **são** fala para o VAD: quem os separa é o cancelamento de eco e, na Fase 4, a voz do dono. Em Edge, num PC: carga em ~1,4 s, ~1,4 ms por quadro de 32 ms (~4% de uma thread).
+- **Calibração pendente:** 0,55/0,40/300 ms/700 ms são o ponto de partida do plano. Ajusto com os números de uso real (`?debug=voz` → "Copiar tudo") antes de propor qualquer flag como padrão. Android segue no modo turno: sem captura própria, sem VAD.
 
 ## Máquina de estados da voz (`src/web/voice-state.ts`, 0.3.2)
 
