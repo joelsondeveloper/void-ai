@@ -90,7 +90,7 @@ test("the password opens the console, which works under the pages' policy, and S
   const { context, page, response } = await open(t, { width: 1200, height: 800 });
   const headers = response.headers();
   assert.match(headers["content-security-policy"], /script-src 'self' 'nonce-[^']+' 'strict-dynamic' 'wasm-unsafe-eval';/);
-  assert.doesNotMatch(headers["content-security-policy"], /unsafe-(inline|eval)/);
+  assert.doesNotMatch(headers["content-security-policy"], /'unsafe-(inline|eval)'/);
   assert.match(headers["content-security-policy"], /frame-ancestors 'none'/);
   assert.equal(headers["referrer-policy"], "no-referrer");
   assert.match(headers["permissions-policy"], /microphone=\(self\)/);
