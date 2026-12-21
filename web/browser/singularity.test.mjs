@@ -65,7 +65,9 @@ before(async () => {
   ({ server: generatedServer, base: generatedBase } = await startServer(join(directory, "generated.sqlite"), "MOCK", 5));
   const edge = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
   const executablePath = process.env.VOID_BROWSER_EXECUTABLE || (process.platform === "win32" && existsSync(edge) ? edge : undefined);
-  browser = await chromium.launch({ executablePath });
+  // Grayscale text antialiasing: on Windows ClearType paints colored subpixel fringes on text edges, which the
+  // "only grays" audits (maxChroma) would read as off-palette pixels. The palette rule itself stays exact.
+  browser = await chromium.launch({ executablePath, args: ["--disable-lcd-text"] });
 });
 
 after(async () => {
