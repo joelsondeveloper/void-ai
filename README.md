@@ -45,6 +45,7 @@ Build de produção local: `npm.cmd run build:web` e depois `npm.cmd run start:w
 | `CRON_SECRET`, `VOID_TURN_LIMIT_SECONDS` | hospedagem serverless ([docs/serverless.md](docs/serverless.md)) |
 | `VOID_AUTH`, `VOID_AUTH_PASSWORD_HASH`, `VOID_SESSION_SECRET` | login: obrigatório na hospedagem, opcional no local ([docs/auth.md](docs/auth.md)) |
 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `VOID_SPOTIFY_TOKEN_KEY` | Spotify por voz, **recurso pessoal** (veja abaixo) |
+| `FIREBASE_SERVICE_ACCOUNT` | acordar o Void Link do celular pelo Firebase ([docs/research/android-link.md](docs/research/android-link.md)) |
 
 ### Spotify (recurso pessoal)
 

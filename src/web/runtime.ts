@@ -42,6 +42,7 @@ import { DesktopStore } from "../desktop/DesktopStore.js";
 import { DesktopService, type DesktopOptions } from "../desktop/DesktopService.js";
 import { SpotifyApi, spotifyConfig, type SpotifyConfig, type SpotifyOptions } from "../desktop/spotifyApi.js";
 import { createPush, type Push } from "../desktop/push.js";
+import { createFcm, type Fcm } from "../desktop/fcm.js";
 
 export { mockProviderId } from "./demo-provider.js";
 
@@ -59,6 +60,8 @@ export function createWebRuntime(options: {
   periodicPurge?: boolean;
   /** The Void Link's wake signal. Defaults to Ably with ABLY_API_KEY (tests pass a fake). */
   push?: Push;
+  /** The wake signal of Android devices. Defaults to FCM with FIREBASE_SERVICE_ACCOUNT (tests pass a fake). */
+  fcm?: Fcm;
   desktopOptions?: DesktopOptions;
   /** Overrides Spotify's variables (tests, with a fake fetch). null turns it off. */
   spotify?: (SpotifyOptions & { config: SpotifyConfig }) | null;
@@ -168,7 +171,7 @@ export function createWebRuntime(options: {
   const spotifySettings = options.spotify === null ? undefined : options.spotify?.config ?? spotifyConfig(process.env);
   const spotify = spotifySettings && new SpotifyApi(spotifySettings, desktopStore, options.spotify ?? {});
   const desktop = new DesktopService(desktopStore, options.push ?? createPush(process.env.ABLY_API_KEY),
-    { ...options.desktopOptions, ...(spotify ? { spotify } : {}) });
+    { fcm: options.fcm ?? createFcm(process.env.FIREBASE_SERVICE_ACCOUNT), ...options.desktopOptions, ...(spotify ? { spotify } : {}) });
   const main = new MainAgent(router, registry, governance, conversations, {
     // The live server talks in free text with tool calling by default. VOID_CONVERSATION_MODE=decision restores the
     // strict-JSON coordinator. MOCK keeps the coordinator because its local provider only understands that format.

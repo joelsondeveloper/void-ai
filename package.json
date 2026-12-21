@@ -65,6 +65,7 @@
     "esbuild": "0.28.2",
     "next": "^16.4.5",
     "pg": "^8.23.1",
+    "qrcode-generator": "2.0.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-reconciler": "0.34.0"

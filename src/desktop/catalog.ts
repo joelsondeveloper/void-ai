@@ -44,6 +44,27 @@ export interface ActionSpec {
 export const capabilities = ["web", "apps", "windows", "files", "media", "system", "text"] as const;
 export type Capability = typeof capabilities[number];
 
+/**
+ * The platforms of the Void Link. The Windows Link runs the whole catalog; the Android app runs only the actions
+ * listed here (docs/research/android-link.md, section 3), whatever capabilities it declares.
+ */
+export const platforms = ["windows", "android"] as const;
+export type Platform = typeof platforms[number];
+export const androidCapabilities: readonly Capability[] = ["apps", "web", "media", "system", "text"];
+export const androidActions: ReadonlySet<string> = new Set(["app.open", "web.open", "web.search", "media.playPause", "media.next",
+  "media.previous", "volume.set", "volume.up", "volume.down", "volume.mute", "system.status", "clipboard.write"]);
+
+/** The capabilities a device of this platform may declare. */
+export function platformCapabilities(platform: string): readonly Capability[] {
+  return platform === "android" ? androidCapabilities : platform === "windows" ? capabilities : [];
+}
+
+/** Whether a device of this platform, with these capabilities, runs this action. */
+export function runsOn(spec: ActionSpec, device: { platform: string; capabilities: readonly string[] }): boolean {
+  if (!device.capabilities.includes(spec.capability)) return false;
+  return device.platform === "android" ? androidActions.has(spec.name) : device.platform === "windows";
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 

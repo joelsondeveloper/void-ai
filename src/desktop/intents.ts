@@ -10,7 +10,7 @@ import type { SearchSite } from "./catalog.js";
 export { fold };
 
 export type DesktopCommand =
-  | { kind: "pair" } | { kind: "pause" } | { kind: "resume" }
+  | { kind: "pair" } | { kind: "pairPhone" } | { kind: "pause" } | { kind: "resume" }
   /** "sim" / "não": only meaningful while a confirmation is pending. */
   | { kind: "answer"; yes: boolean }
   | { kind: "alias"; alias: string; target: string } | { kind: "unalias"; alias: string } | { kind: "aliases" }
@@ -37,6 +37,7 @@ const action = (name: string, params: Record<string, unknown> = {}): DesktopComm
 const pc = "(?:o\\s+|meu\\s+)?(?:pc|computador|notebook)";
 
 const fixed: readonly [RegExp, DesktopCommand][] = [
+  [/^(?:parear|pareia|pareie|parea|conectar|conecta|conecte|vincular|vincula|vincule)\s+(?:o\s+|meu\s+|um\s+)?(?:celular|telefone|android|smartphone)(?:\s+novo)?$/, { kind: "pairPhone" }],
   [/^(?:parear|pareia|pareie|parea|conectar|conecta|conecte|vincular|vincula|vincule)\s+(?:o\s+|meu\s+|um\s+)?(?:pc|computador|notebook|void link|link)(?:\s+novo)?$/, { kind: "pair" }],
   [/^(?:pausar|pausa|pause|desativar|desativa|desligar|desliga)\s+(?:o\s+)?(?:void\s+)?link$/, { kind: "pause" }],
   [/^(?:retomar|retoma|retome|despausar|despausa|reativar|reativa|religar|religa|ativar|ativa)\s+(?:o\s+)?(?:void\s+)?link$/, { kind: "resume" }],

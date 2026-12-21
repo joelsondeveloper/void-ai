@@ -14,6 +14,7 @@ import { ProviderPanel } from "./provider-panel";
 import { MemoryPanel } from "./memory-panel";
 import { ResearchPanel } from "./research-panel";
 import { SpotifySwitch } from "./spotify-switch";
+import { PhonePairing } from "./phone-pairing";
 import { browserVoice, finalReply, type VoiceController, type VoiceState } from "./voice-controller";
 import { probeVoice } from "./voice-probe";
 import { describeStep, voiceProfile } from "../../src/web/voice-profile";
@@ -985,6 +986,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const advancedTab = <HudStack gap={4}>
     <p className="hud-text hud-muted">Detalhes técnicos para quando algo não funciona. Nada aqui precisa ser mudado no uso normal.</p>
     <SpotifySwitch/>
+    <PhonePairing/>
     <HudDisclosure summary="Diagnóstico da escuta">
       <HudStack gap={3}>
         {inputState && <p className="hud-text">Último estado da permissão do microfone · {({ granted: "permitido", denied: "recusado", prompt: "aguarda confirmação", unknown: "desconhecido" })[inputState.permission]}.
