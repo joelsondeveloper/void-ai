@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.13 — Void Link no Android: o servidor (2026-12-20)
+
+Etapa 2 do Void Link para Android ([docs/research/android-link.md](docs/research/android-link.md#8-como-ficou-o-servidor-etapa-2-0413)). O app vem na próxima etapa; esta versão prepara o servidor.
+
+- **O celular entra no contrato de aparelhos:** plataforma `android`, mesma fila, confirmação, registro, pausa e expiração de 30 s do PC. Ele só recebe as ações que o app Android faz.
+- **Pareamento por QR:** Painel de controle → Avançado → Parear celular mostra um QR de uso único, válido por 5 minutos. O app lê uma vez e fica pareado até você revogar. O PC continua com o código de seis dígitos.
+- **Aviso pelo Firebase:** o servidor acorda o app com uma mensagem do FCM só de dados, sem conteúdo; o app busca a ação na API com o token dele. O token do Firebase é registrado e renovado pelo app, nunca vai ao log e some ao revogar.
+- **Qual aparelho age:** o aparelho de onde você fala, a não ser que a frase diga "no PC", "no celular" ou o nome do aparelho. Se o alvo está pausado ou não pode ser acordado, o VOID diz isso e oferece o outro, sem executar sozinho. Com dois celulares, ele pergunta qual.
+- **"pareia o celular"** por voz diz onde fica o QR.
+- **Configuração:** `FIREBASE_SERVICE_ACCOUNT` (Vercel, Sensitive) e migração 009.
+
 ## 0.4.12 — Acabamento: o que aparece nasce das partículas (2026-12-20)
 
 Fase 5 da interface Stark ([docs/research/stark-ui.md](docs/research/stark-ui.md), adendo B). Regras em [docs/design/linguagem-visual.md](docs/design/linguagem-visual.md#acabamento-0412).

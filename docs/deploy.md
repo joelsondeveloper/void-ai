@@ -102,6 +102,7 @@ Por isso o Link escuta um canal do **Ably** (plano grátis) e só chama a Vercel
 | `ABLY_API_KEY` | Vercel (Sensitive; Production e Preview) e `.env` local | publicar o sinal e assinar o token temporário do Link. Permissões da chave: só `publish` e `subscribe`. Sem ela, o Link fica no modo consulta |
 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | Vercel (Sensitive; só Production) e `.env` local | o app da Spotify no nível Personal. Redirect URIs cadastrados: `https://<produção>/api/spotify/callback` e `http://127.0.0.1:<porta>/api/spotify/callback`. Recurso pessoal ([research/desktop-agent.md](research/desktop-agent.md#3-spotify)) |
 | `VOID_SPOTIFY_TOKEN_KEY` | Vercel (Sensitive; só Production) e `.env` local | 32 bytes em base64 que cifram o refresh token no banco. Trocar a chave desconecta o Spotify (é só conectar de novo) |
+| `FIREBASE_SERVICE_ACCOUNT` | Vercel (Sensitive; só Production) e `.env` local | o JSON da conta de serviço do Firebase, em base64, só com o papel "Firebase Cloud Messaging API Admin". O servidor assina com ela o pedido ao FCM que acorda o app do celular (mensagem só de dados, sem conteúdo). O FCM é grátis. Sem ela, um celular pareado não é acordado e o VOID diz isso. O `google-services.json` do app fica fora do Git |
 
 ## Se algo cair
 
