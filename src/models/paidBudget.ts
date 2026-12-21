@@ -43,7 +43,8 @@ export interface PaidBudgetOptions {
   timeZone?: string;
 }
 
-export type PaidRole = "orchestrator" | "research" | "memory" | "summary" | "dev" | "renderer" | "author";
+/** narration: the spoken answer to a Void Link, routine or Spotify action (src/desktop/narration.ts), on the orchestrator's model. */
+export type PaidRole = "orchestrator" | "research" | "memory" | "summary" | "dev" | "renderer" | "author" | "narration";
 
 export interface WindowStatus {
   startedAt: number;

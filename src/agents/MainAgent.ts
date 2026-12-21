@@ -20,6 +20,7 @@ import { examplesBlock } from "../conversation/dialogExamples.js";
 import { asksForDetail, guardStyle, reminderLine, userNameFrom, type Drift, type StyleContext } from "../conversation/styleGuard.js";
 import { runToolLoop, writtenCallMessage, type LoopTool, type ToolLoopTurn } from "../conversation/toolLoop.js";
 import type { DesktopTurn } from "../desktop/DesktopService.js";
+import { narrate, narrationLimits, type Spoken } from "../desktop/narration.js";
 import { callBudget, describeMemoryCommit, memoryTools, operationTools, specialistTools, type CallBudget, type MemoryCommit,
   type MemoryTurn, type SpecialistRunner, type TurnAction } from "../conversation/voidTools.js";
 import type { ExecutionGovernance, PlanningUsage } from "../governance/ExecutionGovernance.js";
@@ -134,6 +135,10 @@ export interface MainAgentOptions {
    * the model, and the action catalog as tools of the "tools" mode. Actions only come from the user's own message.
    */
   desktop?: DesktopHooks;
+  /** Whether the model says the result of a Void Link, routine or Spotify action. Off (default): the fixed sentences. */
+  narrateActions?: boolean;
+  /** How long the spoken answer to an action may wait for the model before the fixed sentence (default 2.5 s). */
+  narrationTimeoutMs?: number;
   /**
    * The research vault. With it, every web research is stored, the conversation answers from a short summary, a
    * fixed sources line closes the reply, follow-ups ("mostra as fontes", "detalha", "como você pesquisou") are
@@ -159,7 +164,8 @@ function conversationMode(value: string | undefined): ConversationMode {
 }
 
 export interface DesktopHooks {
-  command(turn: DesktopTurn): Promise<string | undefined>;
+  /** A plain sentence is said as it is; a Spoken result with a fact is said by the model, with the sentence as its fallback. */
+  command(turn: DesktopTurn): Promise<string | Spoken | undefined>;
   tools(turn: DesktopTurn): Promise<LoopTool[]>;
 }
 
@@ -361,8 +367,10 @@ export class MainAgent {
       const candidate = this.options.tool && tools.length ? this.options.shortcut?.(message) : undefined;
       if (candidate && acceptsTool(candidate)) return this.runShortcut(input, message, candidate, limits, emit);
       // A plain PC command ("abre o bloco de notas") goes straight to the paired PC, before and instead of the model.
-      const desktopReply = await this.options.desktop?.command({ sessionId: input.sessionId, turnId: input.turnId, message, from: input.from });
-      if (desktopReply !== undefined) {
+      const desktopResult = await this.options.desktop?.command({ sessionId: input.sessionId, turnId: input.turnId, message, from: input.from });
+      if (desktopResult !== undefined) {
+        // The action already ran: only its sentence is left, and a failure here can only bring back the fixed one.
+        const desktopReply = typeof desktopResult === "string" ? desktopResult : await this.narrateAction(desktopResult, input, conversationRoute, effort);
         await this.conversations.recordDirect(input.sessionId, message, desktopReply, input.turnId);
         emit({ type: "final", text: desktopReply });
         return { kind: "direct" };
@@ -589,6 +597,25 @@ export class MainAgent {
    * The whole turn is the host's command. It is recorded the way a model-driven interface turn is: in the store, with
    * the interface mark, which keeps it out of the chat, the session title and the history sent to the model.
    */
+  /**
+   * The spoken answer to an action that already ran (src/desktop/narration.ts): one short call to the conversation's
+   * model, traced as the paid "narration" role so its cost counts in the quotas. The fixed sentence when it fails.
+   */
+  private async narrateAction(spoken: Spoken, input: MainRequest, route: ModelRoute, effort: ExplicitEffort): Promise<string> {
+    if (!spoken.fact || !this.options.narrateActions) return spoken.text;
+    const trace: GenerationTrace = { sessionId: input.sessionId, executionId: randomUUID(), effort, role: "narration" };
+    const outcome = await narrate(spoken, ({ system, fact, signal }) => withGenerationTrace(trace, async () => {
+      const response = await this.router.generate(route.providerId, {
+        model: route.model, maxOutputTokens: narrationLimits.maxOutputTokens, signal: AbortSignal.any([signal, input.context.signal]),
+        ...(route.temperature === undefined ? {} : { temperature: route.temperature }),
+        messages: [{ role: "system", content: system }, { role: "user", content: fact }],
+      });
+      return response.content;
+    }), this.persona?.chatStyle, this.options.narrationTimeoutMs);
+    if (outcome.source !== "model" && outcome.source !== "fixed") logGeneration("decision", { trace, narration: outcome.source });
+    return outcome.text;
+  }
+
   private async runShortcut(input: MainRequest, message: string, call: { name: string; arguments: unknown },
     limits: ExecutionLimits, emit: Emit): Promise<MainResult> {
     const { response, action } = await this.invokeShortcut(input, call, limits);

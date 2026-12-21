@@ -248,7 +248,8 @@ for (const backend of backends) test(`[${backend}] injections: nothing outside t
   assert.match(await run("o que tem nessa rotina teste"), /com as suas palavras/);
   assert.match(await run("roda a teste", true), /conteúdo de pesquisa/);
   assert.deepEqual(ran(), []);
-  assert.match(await run("bora, roda a teste"), /1 de 1 passo feito/);
+  // The model gets the routine's structured fact and says it in its own words.
+  assert.deepEqual(JSON.parse(await run("bora, roda a teste")), { action: "rodar a rotina \"teste\"", status: "feito", steps: { done: 1, total: 1 } });
   // A step altered in the database is checked again before it runs.
   const saved = (await store.routine("teste"))!;
   await store.saveRoutine({ id: saved.id, name: saved.name, steps: [{ action: "shell.run", params: { command: "del" } }, { action: "web.open", params: { url: "file:///c:/x" } }] });
