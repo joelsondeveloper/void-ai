@@ -62,6 +62,18 @@ Serve o link completo de playlist, álbum, música, artista ou podcast (`open.sp
 - Um passo que falha não impede os outros. Se o PC não responde, a rotina para e o passo parado é retirado da fila.
 - O VOID espera 2,5 s entre abrir algo e agir na janela.
 
+## A resposta falada
+
+A ação roda primeiro, sem esperar modelo nenhum. Depois o VOID diz o resultado com a voz dele, em uma ou duas frases, em vez da frase fixa ([src/desktop/narration.ts](../src/desktop/narration.ts)). Vale para o PC, o celular, as rotinas e o Spotify, inclusive nos atalhos ("abre o bloco de notas", "pausa o spotify"): eles continuam sendo o caminho rápido para executar, e só a resposta passa pelo modelo.
+
+- **O que o modelo recebe** é um JSON mínimo: `action` (em palavras fixas: "abrir bloco de notas", "rodar a rotina \"modo foco\""), `target` pelo tipo (`PC`, `celular` ou `outro aparelho`, nunca o nome), `status` (`feito`, `falhou`, `aguardando confirmação`, `pausado`, `offline`), `reason` em palavras simples e, às vezes, `note` (o que o Link disse, já limpo) e `steps` (feitos/total de uma rotina).
+- **O que nunca chega ao modelo:** o conteúdo da área de transferência, título, artista e nome de aparelho do Spotify (nem as palavras buscadas), caminhos de arquivo, links e tokens. As ações cuja resposta é o próprio dado (ler a área de transferência, listar apps, procurar arquivo, downloads, estado do PC) mantêm a frase fixa e não chamam modelo. Antes de sair, todo campo passa por `safeFact`, que apaga caminho, link, URI do Spotify, e-mail e qualquer coisa com cara de token. A resposta do modelo passa pelo mesmo filtro: se trouxer algo assim, vale a frase fixa.
+- **Confirmação.** O modelo pode redigir a pergunta ("Fecho o Chrome no PC?"), mas o servidor confere que ela cita a ação, o objeto (o app, a pasta) e o aparelho; se não citar, vale a pergunta fixa. Se ela não diz como responder, o servidor acrescenta `Diga "sim" em até 60 s.` O "sim" continua valendo só quando vem do usuário.
+- **Reserva.** Modelo que falha, demora mais de 2,5 s, escreve mais de três frases ou pergunta algo depois de um sucesso: vale a frase fixa. Com a cota paga esgotada, também: a fala das ações não cai para o modelo grátis. A ação nunca é desfeita nem repetida por causa da resposta.
+- **Pelas ferramentas da conversa** (`pc_*`, `pc_routine_run`, `spotify_control`), o resultado que o modelo recebe é o mesmo JSON, e ele responde com a voz dele. Dado, recusa e pergunta de confirmação continuam indo como frase.
+- **Custo.** Usa o modelo da conversa (GPT-6 Luna em produção) no papel pago `narration`, que entra nas cotas de sessão, semana e mês como os outros. O pedido tem uns 1.700 tokens de entrada (quase tudo a ficha da persona) e até 120 de saída; pelo custo medido do Luna em chamadas parecidas (memória e resumo, [model-roles-eval.md](model-roles-eval.md)), fica perto de US$ 0,0001 por resposta. O valor real, por resposta, aparece em Painel de controle → Uso, na linha "Fala das ações".
+- **Desligar:** `VOID_ACTION_NARRATION=off` volta às frases fixas; `VOID_PAID_NARRATION_MODEL` escolhe outro modelo da allowlist, ou `off` para usar a rota grátis. Sem modelo real (modo MOCK), as frases são as fixas.
+
 ## Segurança (seção 5 da especificação)
 
 - **Só catálogo, dos dois lados.** O mesmo `src/desktop/catalog.ts` valida na API, antes de enfileirar, e no Link, antes de executar. Endereços são só http/https, sem credenciais nem `file:`.

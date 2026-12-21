@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.17 — As ações respondem com a voz do VOID (2026-12-21)
+
+O resultado das ações do Void Link (PC e celular), das rotinas e do Spotify agora é dito pelo VOID, com a personalidade dele, em uma ou duas frases próprias para voz ([docs/desktop-link.md](docs/desktop-link.md#a-resposta-falada)).
+
+- **A ação vem primeiro:** os atalhos ("abre o bloco de notas", "pausa o spotify", "roda a rotina modo foco") executam sem esperar o modelo; só depois o resultado vai ao modelo da conversa, que responde.
+- **O modelo recebe só o essencial:** ação, tipo de aparelho (PC ou celular), status e o motivo da falha em palavras simples. Área de transferência, títulos, artistas e aparelhos do Spotify, caminhos de arquivo, links e tokens nunca chegam a ele; um filtro limpa o fato antes de sair e confere a resposta na volta.
+- **Confirmações redigidas pelo modelo, conferidas pelo servidor:** a pergunta tem que citar a ação e o aparelho, senão vale a fixa. O "sim" continua sendo só do usuário.
+- **Frase fixa como reserva:** se o modelo falhar, demorar mais de 2,5 s ou a cota paga acabar, o VOID diz a frase de antes. A ação nunca é desfeita nem repetida.
+- **Custo nas cotas de sempre:** papel pago próprio ("Fala das ações" no painel Uso, com o custo médio por resposta), no modelo do orquestrador. Estimativa: perto de US$ 0,0001 por resposta.
+- **As ferramentas da conversa** também passam a devolver ao modelo esse fato estruturado, no lugar da frase do servidor.
+
 ## 0.4.16 — Escuta: VAD neural, eco e barge-in estrito (2026-12-21)
 
 Fase 2 da missão "ouvir só o dono", só com soluções gratuitas. Tudo novo fica atrás de três flags desligadas; o comportamento padrão não muda. Detalhes em [docs/voice.md](docs/voice.md#fase-2-vad-eco-e-barge-in-0416).
