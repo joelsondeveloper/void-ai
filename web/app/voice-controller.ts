@@ -211,6 +211,9 @@ export class VoiceController {
     if (remote) remote.audio.volume = this.state.volume * this.gain;
   }
 
+  /** The voice playing can be lowered mid-sentence: ElevenLabs audio can, the system voice (speechSynthesis) cannot. */
+  duckable(): boolean { return !!this.active?.remote; }
+
   /** What VOID is saying now and the part before it: barge-in compares what the microphone hears with them (echo). */
   speaking(): string[] {
     const job = this.active;

@@ -11,6 +11,7 @@ import type { MainMessage } from "../src/agents/MainAgent.js";
 import { actionSpec, androidActions, androidOnly, catalog, duration, groundedIn, runsOn, secondsSaid, timesSaid, validateAction } from "../src/desktop/catalog.js";
 import type { WakeResult } from "../src/desktop/fcm.js";
 import { desktopCommand } from "../src/desktop/intents.js";
+import { factJson } from "../src/desktop/narration.js";
 import { createWebHandler } from "../src/web/api.js";
 import { createWebRuntime } from "../src/web/runtime.js";
 import { tempDirectory } from "./support/sqliteTemp.js";
@@ -86,6 +87,14 @@ test("plain phone commands the host reads alone", () => {
 
 // --- Through the API, with a simulated phone -------------------------------------------------------------------------
 
+/** What the simulated phone answers for some actions: the user's own text comes back in two of them. */
+const secret = "senha-do-banco-8812";
+const details: Record<string, string> = {
+  "system.status": "Bateria do celular em 80%, carregando, no Wi-Fi.",
+  "notify": `Notificação enviada: ${secret}.`,
+  "clipboard.write": `Copiei no celular: ${secret}.`,
+};
+
 function host(t: TestContext) {
   const ran: { name: string; params: Record<string, unknown> }[] = [];
   let phoneToken = "";
@@ -99,7 +108,7 @@ function host(t: TestContext) {
         const next = await (await link("next", phoneToken, { mode: "push" })).json() as { action: { id: string; name: string; params: Record<string, unknown> } | null };
         if (!next.action) return;
         ran.push({ name: next.action.name, params: next.action.params });
-        await link("result", phoneToken, { actionId: next.action.id, ok: true, detail: `Feito no celular: ${next.action.name}.` });
+        await link("result", phoneToken, { actionId: next.action.id, ok: true, detail: details[next.action.name] ?? `Feito no celular: ${next.action.name}.` });
       })(), 5);
       return "sent";
     } } });
@@ -188,4 +197,36 @@ test("with only a phone, a routine of PC steps says the phone does none of them"
   await runtime.desktop.store.saveRoutine({ name: "trabalho", steps: [{ action: "folder.open", params: { name: "downloads" } }] });
   assert.match(await say("roda a rotina trabalho", "phone"), /Nenhum PC pareado|não faz/);
   assert.equal(ran.length, 0);
+});
+
+test("the phone's actions report the structured fact the model says; the user's text and the clipboard never go in it", async (t) => {
+  const { runtime, pairPhone, pairPc } = host(t);
+  await pairPhone();
+  await pairPc();
+  const spoken = (message: string, from: "phone" | "computer" = "phone") => runtime.desktop.spokenCommand({ sessionId: "s", message, from });
+  const facts: [string, string][] = [
+    ["liga a lanterna", "ligar a lanterna"], ["apaga a lanterna", "desligar a lanterna"], ["alarme às 7 e meia", "criar um alarme para as 07:30"],
+    ["timer de 1 hora e meia", "começar um timer de 1 h e 30 min"], ["cadê meu celular", "tocar o celular"], ["pausa", "tocar ou pausar a música"],
+    ["próxima", "próxima faixa"], ["volume 30", "volume em 30"], ["aumenta o volume", "aumentar o volume"], ["muta", "alternar o mudo"],
+  ];
+  for (const [message, action] of facts) {
+    const answer = await spoken(message);
+    assert.deepEqual({ ...answer?.fact, note: undefined }, { action, target: "celular", status: "feito", note: undefined }, message);
+  }
+  // From the PC, "cadê meu celular" is still the phone's, and the fact says so.
+  assert.equal((await spoken("cadê meu celular", "computer"))?.fact?.target, "celular");
+  // The phone's status is said by the model from the battery and the network; the PC's stays the fixed answer.
+  const status = await spoken("como está o celular?");
+  assert.equal(status?.fact?.action, "ver a bateria e a rede");
+  assert.equal(status?.fact?.note, "Bateria do celular em 80%, carregando, no Wi-Fi.");
+  // A notification and a copied text: the tool result is the fact, without the user's text or the phone's detail.
+  const tools = await runtime.desktop.tools({ sessionId: "s", message: `manda uma notificação pro celular: ${secret}; copia no celular ${secret}` });
+  const run = (name: string, args: object) => tools.find(({ spec }) => spec.name === name)!.run(args, new AbortController().signal).then(String);
+  const notified = await run("pc_notify", { title: secret, text: secret });
+  assert.deepEqual(JSON.parse(notified), { action: "mostrar uma notificação", target: "celular", status: "feito" });
+  const copied = await run("pc_clipboard_write", { text: secret });
+  assert.ok(!copied.includes(secret), copied);
+  assert.ok(!factJson(JSON.parse(copied)).includes(secret));
+  // The phone that fails: the reason in plain words, no link.
+  assert.equal((await spoken("alarme às 25"))?.fact, undefined, "not a command: nothing ran");
 });

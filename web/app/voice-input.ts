@@ -4,6 +4,8 @@ import { maxMuteTurns, SyntheticLevel, withoutWakeWord } from "../../src/web/voi
 import { audioContextClass, audioEngine } from "./audio-engine.ts";
 import { MicSession, requestMicrophone } from "./mic-session.ts";
 import type { PcmTap } from "./pcm-tap.ts";
+import { loadSilero, VadRunner, type VadLoader } from "./vad.ts";
+import type { VadEvent } from "../../src/web/voice-vad.ts";
 import { defaultVoiceFlags, type VoiceFlags } from "../../src/web/voice-flags.ts";
 import { RecognizerTurn, type TurnOutcome } from "./recognizer-turn.ts";
 import { voiceTrace } from "./voice-recorder.ts";
@@ -57,7 +59,10 @@ const normalize = (text: string) => text.normalize("NFKC").toLocaleLowerCase("pt
 const bargeGuardMs = 700;
 /** Speech must last this long over the reply to interrupt it. */
 const bargeSustainMs = 280;
+/** With the VAD (Phase 2), two frames of speech over the reply duck it: the misfire check gives it back if it was short. */
+const vadBargeMs = 80;
 const frameMs = 40;
+const round2 = (value: number | undefined) => value === undefined ? undefined : Math.round(value * 100) / 100;
 /** How often the room's noise floor goes to the trace (Phase 1 telemetry), while a capture is open. */
 const noiseEveryMs = 5_000;
 /** Speech starting this soon after a message was sent is traced with the delay (premature cuts). */
@@ -154,6 +159,8 @@ export interface BargeVoice {
   duck(on: boolean): void;
   stop(): void;
   speaking(): string[];
+  /** The voice can be lowered mid-sentence (ElevenLabs audio); the system voice (speechSynthesis) cannot. */
+  duckable?(): boolean;
 }
 const silentVoice: BargeVoice = { duck() {}, stop() {}, speaking: () => [] };
 
@@ -199,6 +206,8 @@ type Capture = {
   heldFrames: number;
   /** Flag pcm: the 16 kHz frames of this same microphone (pcm-tap.ts). */
   tap?: PcmTap;
+  /** Flag vad: Silero on the tap's frames (vad.ts). Until it loads, or if it fails, the volume alone decides. */
+  vad?: VadRunner;
   /** The noise floor's trace window: since when, the RMS sum and count, the peak, and the PCM tap's RMS. */
   noise: { since: number; sum: number; count: number; peak: number; pcmSum: number; pcmCount: number };
 };
@@ -244,6 +253,8 @@ export class VoiceInput {
   private readonly synthetic = new SyntheticLevel();
   /** The voice plan's flags (src/web/voice-flags.ts): all off unless switched on in ?debug=voz. */
   private flags: VoiceFlags = defaultVoiceFlags;
+  /** The VAD's load was traced once on this page (the model is loaded once). */
+  private vadTraced = false;
   /** When the last message by voice was sent, until speech starts again: the premature-cut telemetry. */
   private lastSent = 0;
 
@@ -254,6 +265,8 @@ export class VoiceInput {
     private readonly authorizeHandsFree: () => void,
     /** VOID's voice, for barge-in: lowered while checking, stopped when the user really talks over it. */
     private readonly voice: BargeVoice = silentVoice,
+    /** Flag vad: where the model comes from (the tests pass a fake). */
+    private readonly vadLoader: VadLoader = loadSilero,
   ) {
     this.set({
       browserSupported: !!speech,
@@ -760,6 +773,7 @@ export class VoiceInput {
     clearTimeout(capture.readyTimer);
     clearTimeout(capture.endTimer);
     clearTimeout(capture.restartTimer);
+    capture.vad?.close();
     capture.mic.close();
     if (capture.tap) this.trace("pcm.fechado", { quadros: capture.tap.frames, segundos: Number((capture.tap.frames * 512 / 16_000).toFixed(1)) });
     this.trace("mic.fechado", { abertoMs: Math.round(performance.now() - capture.openedAt) });
@@ -792,7 +806,7 @@ export class VoiceInput {
     const requestedAt = performance.now();
     this.trace("mic.pedido");
     try {
-      stream = await requestMicrophone();
+      stream = await requestMicrophone(this.flags.ecoTotal);
     } catch (error) {
       this.trace("mic.erro", { codigo: error instanceof Error ? error.name : "desconhecido" });
       if (generation !== this.generation || !this.canOpen()) return;
@@ -851,7 +865,7 @@ export class VoiceInput {
       }
       capture.openedAt = capture.noise.since = performance.now();
       capture.timer = setInterval(() => this.sample(capture), frameMs);
-      if (this.flags.pcm) this.attachTap(capture, audio.context);
+      if (this.flags.pcm || this.flags.vad) this.attachTap(capture, audio.context);
       if (this.playback) this.monitor(capture);
       else this.recognize(capture);
     } catch {
@@ -893,8 +907,11 @@ export class VoiceInput {
   /** What was heard over the voice so far: words commit; anything else is kept as the reason for a later restore. */
   private checkBarge(capture: Capture) {
     const heard = [...capture.text, capture.partial].filter(Boolean).join(" ");
-    const verdict = bargeVerdict(heard, this.voice.speaking(), this.listening.wakeWords, this.listening.wakeMode);
-    if (verdict.commit) this.commitBarge(capture);
+    const verdict = bargeVerdict(heard, this.voice.speaking(), this.listening.wakeWords, this.listening.wakeMode,
+      this.flags.bargeEstrito ? 2 : 1);
+    // With the VAD, words commit only once the speech under them lasted minSpeechMs (a "real" start).
+    if (verdict.commit && capture.vad && !capture.vad.machine.real) { if (capture.barge) capture.barge.reason = "vad: fala curta"; }
+    else if (verdict.commit) this.commitBarge(capture);
     else if (capture.barge) capture.barge.reason = verdict.reason;
   }
 
@@ -1137,10 +1154,11 @@ export class VoiceInput {
     const now = performance.now();
     this.micLevel = { rms, at: now };
     capture.peak = Math.max(capture.peak, rms);
-    const loud = capture.gate.observe(rms, now - capture.openedAt);
+    // Strict barge-in: while VOID speaks the floor stays where the room put it; its own echo must not raise it.
+    const loud = capture.gate.observe(rms, now - capture.openedAt, this.flags.bargeEstrito && capture.monitoring);
     this.noteNoise(capture, rms, now);
     if (capture.held) {
-      capture.heldFrames = loud ? capture.heldFrames + 1 : 0;
+      capture.heldFrames = this.voiced(capture, loud, capture.heldFrames > 0) ? capture.heldFrames + 1 : 0;
       // The same three loud frames that start an utterance: the person went on talking after the message left.
       if (capture.heldFrames === 3) this.speechAfterSend(now);
       return;
@@ -1151,13 +1169,19 @@ export class VoiceInput {
         return;
       }
       if (now - capture.monitorStart < bargeGuardMs) { capture.bargeFrames = 0; return; }
-      // Over the reply, the bar is higher than for a quiet room: echo cancellation leaves some residue.
-      capture.bargeFrames = rms >= Math.max(capture.gate.threshold * 2, 0.025) ? capture.bargeFrames + 1 : 0;
-      if (capture.bargeFrames * frameMs >= bargeSustainMs) this.duck(capture);
+      // Strict barge-in: the system voice cannot be lowered mid-sentence, so over it the voice never interrupts.
+      if (this.flags.bargeEstrito && this.voice.duckable && !this.voice.duckable()) { capture.bargeFrames = 0; return; }
+      // Over the reply, the bar is higher than for a quiet room: echo cancellation leaves some residue. With the VAD,
+      // the model must also hear speech.
+      const over = rms >= Math.max(capture.gate.threshold * 2, 0.025);
+      capture.bargeFrames = (capture.vad ? over && capture.vad.machine.speaking : over) ? capture.bargeFrames + 1 : 0;
+      // The VAD makes the first stage fast (its start), because the second checks the speech lasted (real) and words.
+      if (capture.bargeFrames * frameMs >= (capture.vad ? vadBargeMs : bargeSustainMs)) this.duck(capture);
       return;
     }
-    capture.soundFrames = loud ? capture.soundFrames + 1 : 0;
-    if (loud && (capture.startedAt || capture.soundFrames >= 3)) {
+    const voiced = this.voiced(capture, loud, !!capture.startedAt);
+    capture.soundFrames = voiced ? capture.soundFrames + 1 : 0;
+    if (voiced && (capture.startedAt || capture.soundFrames >= 3)) {
       this.markStart(capture, now);
       capture.lastSound = now;
       capture.heardSound = true;
@@ -1253,7 +1277,8 @@ export class VoiceInput {
     const floor = capture.gate.noise;
     this.trace("ruido", { piso: floor === undefined ? undefined : Number(floor.toFixed(4)), limiar: Number(capture.gate.threshold.toFixed(4)),
       rms: Number((window.sum / window.count).toFixed(4)), pico: Number(window.peak.toFixed(4)),
-      pcm: window.pcmCount ? Number((window.pcmSum / window.pcmCount).toFixed(4)) : undefined, falando: capture.monitoring || undefined });
+      pcm: window.pcmCount ? Number((window.pcmSum / window.pcmCount).toFixed(4)) : undefined, falando: capture.monitoring || undefined,
+      vadMs: round2(capture.vad?.takeTimes()) });
     capture.noise = { since: now, sum: 0, count: 0, peak: 0, pcmSum: 0, pcmCount: 0 };
   }
 
@@ -1265,9 +1290,41 @@ export class VoiceInput {
       capture.tap = tap;
       tap.onFrame(({ rms }) => { capture.noise.pcmSum += rms; capture.noise.pcmCount++; });
       this.trace("pcm.aberto", { taxa: context.sampleRate, ms: Math.round(performance.now() - started) });
+      if (this.flags.vad) this.attachVad(capture, tap);
     }, (error: unknown) => {
       if (this.capture === capture) this.trace("pcm.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
     });
+  }
+
+  /** Flag vad: Silero on this capture's frames. The first load of the page is traced with its time; a failure is traced. */
+  private attachVad(capture: Capture, tap: PcmTap) {
+    this.vadLoader().then(({ vad, ms }) => {
+      if (this.capture !== capture || capture.vad) return;
+      if (!this.vadTraced) { this.vadTraced = true; this.trace("vad.carregado", { ms }); }
+      capture.vad = new VadRunner(vad, tap, (event) => this.vadEvent(capture, event));
+    }, (error: unknown) => {
+      if (this.capture === capture) this.trace("vad.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
+    });
+  }
+
+  /** What the VAD decided about a stretch of sound. Over VOID's voice, a misfire gives the volume back at once. */
+  private vadEvent(capture: Capture, event: VadEvent) {
+    if (this.capture !== capture) return;
+    if (event.type === "fim" || event.type === "falso") this.trace("vad.fim", { real: event.type === "fim", falaMs: event.falaMs });
+    if (!capture.barge) return;
+    if (event.type === "falso") this.restoreBarge(capture, "vad: curta");
+    else if (event.type === "real") this.checkBarge(capture);
+  }
+
+  /**
+   * Speech in this frame. Without the VAD, the volume above the floor. With it, also the model's probability: the
+   * positive threshold to start, the negative one to go on (hysteresis), so a quiet syllable inside a sentence counts.
+   */
+  private voiced(capture: Capture, loud: boolean, going: boolean) {
+    const vad = capture.vad;
+    if (!vad) return loud;
+    const { positive, negative } = vad.machine.options;
+    return loud && vad.machine.prob >= (going ? negative : positive);
   }
 
   /** Flag micAberto: VOID is working; the microphone stays open for the volume only. */

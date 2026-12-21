@@ -1,14 +1,38 @@
 # Changelog
 
-## 0.4.16 — Void Link no Android: o catálogo inteiro e as rotinas (2026-12-21)
+## 0.4.18 — Void Link no Android: o catálogo inteiro e as rotinas (2026-12-21)
 
-Etapa 4, a última, do Void Link para Android ([docs/research/android-link.md](docs/research/android-link.md#10-o-catálogo-inteiro-e-as-rotinas-etapa-4-0416)). Instale o APK novo: o app antigo continua funcionando, mas só com o que já fazia.
+Etapa 4, a última, do Void Link para Android ([docs/research/android-link.md](docs/research/android-link.md#10-o-catálogo-inteiro-e-as-rotinas-etapa-4-0418)). Instale o APK novo: o app antigo continua funcionando, mas só com o que já fazia.
 
 - **No celular, além de abrir apps e páginas:** tocar/pausar, próxima e anterior; volume (valor, mais, menos, mudo); estado da bateria e da rede; copiar um texto.
 - **Ações só do celular:** lanterna, alarme e timer pelo relógio do sistema, "cadê meu celular?" (toca alto por até 30 s, mesmo no silencioso, com botão Parar) e notificação com o texto que você ditar. Elas nunca vão para o PC: "cadê meu celular" dito no PC toca o celular.
 - **Comandos diretos:** "liga a lanterna", "alarme às 7 e meia", "alarme às 9 da noite", "timer de 5 minutos", "cadê meu celular", "como está o celular".
 - **Rotinas por aparelho:** a rotina roda num aparelho só, o de onde você fala ou o que você nomear. Os passos que ele não faz são pulados e ditos, com a oferta de rodar no outro. Uma rotina só de passos do PC, pedida do celular, vai para o PC como antes.
+- **Com a voz do VOID:** as ações novas registram o fato para o modelo dizer o resultado, como as da 0.4.17 (mesmas regras e mesma frase fixa de reserva). O texto da notificação, o rótulo do alarme e o que foi copiado nunca vão ao modelo. O estado do celular (bateria e rede) também é dito pelo modelo; o do PC continua com a frase fixa.
 - **App mais antigo:** o app avisa o servidor do que faz toda vez que abre. Enquanto o celular não tiver o app novo, o VOID diz "Atualize o app Void Link no celular".
+
+## 0.4.17 — As ações respondem com a voz do VOID (2026-12-21)
+
+O resultado das ações do Void Link (PC e celular), das rotinas e do Spotify agora é dito pelo VOID, com a personalidade dele, em uma ou duas frases próprias para voz ([docs/desktop-link.md](docs/desktop-link.md#a-resposta-falada)).
+
+- **A ação vem primeiro:** os atalhos ("abre o bloco de notas", "pausa o spotify", "roda a rotina modo foco") executam sem esperar o modelo; só depois o resultado vai ao modelo da conversa, que responde.
+- **O modelo recebe só o essencial:** ação, tipo de aparelho (PC ou celular), status e o motivo da falha em palavras simples. Área de transferência, títulos, artistas e aparelhos do Spotify, caminhos de arquivo, links e tokens nunca chegam a ele; um filtro limpa o fato antes de sair e confere a resposta na volta.
+- **Confirmações redigidas pelo modelo, conferidas pelo servidor:** a pergunta tem que citar a ação e o aparelho, senão vale a fixa. O "sim" continua sendo só do usuário.
+- **Frase fixa como reserva:** se o modelo falhar, demorar mais de 2,5 s ou a cota paga acabar, o VOID diz a frase de antes. A ação nunca é desfeita nem repetida.
+- **Custo nas cotas de sempre:** papel pago próprio ("Fala das ações" no painel Uso, com o custo médio por resposta), no modelo do orquestrador. Estimativa: perto de US$ 0,0001 por resposta.
+- **As ferramentas da conversa** também passam a devolver ao modelo esse fato estruturado, no lugar da frase do servidor.
+
+## 0.4.16 — Escuta: VAD neural, eco e barge-in estrito (2026-12-21)
+
+Fase 2 da missão "ouvir só o dono", só com soluções gratuitas. Tudo novo fica atrás de três flags desligadas; o comportamento padrão não muda. Detalhes em [docs/voice.md](docs/voice.md#fase-2-vad-eco-e-barge-in-0416).
+
+- **VAD neural Silero no aparelho** (flag): o modelo Silero VAD v6 (MIT, 1,25 MB) roda em WebAssembly sobre a captura PCM do mesmo microfone. Fala passa a exigir o modelo e o volume; um ventilador alto não abre mais uma frase. Sobre a voz do VOID, abaixa em 80 ms quando o modelo ouve fala, devolve o volume na hora num disparo falso (tosse, porta) e só para quando a fala passa de 300 ms com palavras reais.
+- **Barge-in estrito** (flag): duas palavras que não sejam "tá", "ok", "uhum"…; piso de ruído congelado enquanto o VOID fala; sem barge-in por voz sobre a voz do sistema.
+- **Cancelar eco de todo o áudio do sistema** (flag): `echoCancellation: "all"` (Chrome 141+).
+- **Telemetria:** carga do modelo, ms por quadro, trechos de fala reais e curtos demais.
+- **CSP:** `'wasm-unsafe-eval'` (só compilar WebAssembly) e `worker-src 'self' blob:` (mais restrito que antes). Motivo e impacto em [docs/deploy.md](docs/deploy.md#política-de-conteúdo-csp).
+- **Licenças:** Silero VAD (MIT) e onnxruntime-web (MIT), conferidas nos repositórios oficiais; tabela em `web/public/models/LICENSES.md`.
+- **Testes do navegador:** 81 de 81 de novo (texto em tons de cinza no Edge e o teste do pacote de voz após a ação única), na PR #51.
 
 ## 0.4.15 — Void Link no Android: o app (2026-12-21)
 

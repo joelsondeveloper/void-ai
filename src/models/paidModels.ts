@@ -66,6 +66,12 @@ export function paidModelConfig(env: NodeJS.ProcessEnv, allowlist: readonly stri
     if (!narrowed.includes(model)) throw new Error(`O modelo pago de ${role} não está na allowlist (src/models/paidModels.ts / VOID_PAID_MODELS).`);
     models[role] = model;
   }
+  // The spoken answer to an action uses the orchestrator's model (VOID_PAID_NARRATION_MODEL may pick another, or "off").
+  const narration = env.VOID_PAID_NARRATION_MODEL?.trim();
+  if (narration && narration.toLowerCase() !== "off") {
+    if (!narrowed.includes(narration)) throw new Error("O modelo pago de narration não está na allowlist (src/models/paidModels.ts / VOID_PAID_MODELS).");
+    models.narration = narration;
+  } else if (!narration && models.orchestrator) models.narration = models.orchestrator;
   for (const role of supportRoles) {
     const chosen = env[`VOID_PAID_${role.toUpperCase()}_MODEL`]?.trim();
     if (chosen?.toLowerCase() === "off") continue;

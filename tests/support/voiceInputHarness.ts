@@ -39,15 +39,32 @@ export async function until(condition: () => boolean, what: string, ms = 4_000) 
 }
 
 /** The real VoiceInput with real timers; only the browser audio APIs are replaced. */
-export function voiceInputHarness(t: TestContext, options: { listening?: Partial<ListeningConfig>; idleMs?: number; debug?: string[] } = {}) {
+export function voiceInputHarness(t: TestContext, options: {
+  listening?: Partial<ListeningConfig>; idleMs?: number; debug?: string[];
+  /** An AudioWorklet that the test feeds by hand (`frame()`), for the PCM tap and the VAD. */
+  worklet?: boolean;
+  /** The VAD model: the probability every frame gets (read when the frame is scored), or a load that fails. */
+  vad?: { prob: () => number } | "fail";
+  /** VOID's voice can be lowered (ElevenLabs) or not (the system voice). */
+  duckable?: () => boolean;
+} = {}) {
   RecognitionMock.current = null;
   RecognitionMock.starts = 0;
   RecognitionMock.startError = null;
   let level = 0;
   const document = { hidden: false };
   const track = Object.assign(new EventTarget(), { readyState: "live", stop() {} });
+  const ports: { onmessage: ((event: { data: unknown }) => void) | null }[] = [];
+  class WorkletNodeMock {
+    port = { onmessage: null as ((event: { data: unknown }) => void) | null, postMessage() {} };
+    constructor() { ports.push(this.port); }
+    disconnect() {}
+  }
+  const constraints: unknown[] = [];
   class AudioMock {
     state = "running";
+    sampleRate = 48_000;
+    audioWorklet = options.worklet ? { addModule: async () => {} } : undefined;
     async resume() {} async close() {}
     createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
     createAnalyser() { return { fftSize: 1024, getFloatTimeDomainData: (samples: Float32Array) => samples.fill(level) }; }
@@ -55,8 +72,12 @@ export function voiceInputHarness(t: TestContext, options: { listening?: Partial
   const values = {
     window: { isSecureContext: true, AudioContext: AudioMock }, document,
     navigator: { permissions: { query: async () => ({ state: "granted" }) },
-      mediaDevices: { getUserMedia: async () => ({ getAudioTracks: () => [track], getTracks: () => [track] }) } },
+      mediaDevices: { getUserMedia: async (asked: unknown) => {
+        constraints.push(asked);
+        return { getAudioTracks: () => [track], getTracks: () => [track] };
+      } } },
     AudioContext: AudioMock,
+    ...(options.worklet ? { AudioWorkletNode: WorkletNodeMock } : {}),
   };
   for (const [key, value] of Object.entries(values)) {
     const original = Object.getOwnPropertyDescriptor(globalThis, key);
@@ -73,8 +94,12 @@ export function voiceInputHarness(t: TestContext, options: { listening?: Partial
   let stops = 0;
   let state!: InputState;
   const voice = { duck: (on: boolean) => { ducks.push(on); }, stop: () => { stops++; },
-    speaking: () => ["Era uma vez um castelo muito antigo no alto da montanha."] };
-  const input = new VoiceInput(RecognitionMock, (next) => { state = next; }, (text) => { sent.push(text); }, () => {}, voice);
+    speaking: () => ["Era uma vez um castelo muito antigo no alto da montanha."],
+    ...(options.duckable ? { duckable: options.duckable } : {}) };
+  const vad = options.vad;
+  const loader = vad === "fail" ? () => Promise.reject(new Error("modelo 404"))
+    : vad ? async () => ({ vad: { probability: async () => vad.prob(), reset() {} }, ms: 42 }) : undefined;
+  const input = new VoiceInput(RecognitionMock, (next) => { state = next; }, (text) => { sent.push(text); }, () => {}, voice, loader);
   t.after(() => input.dispose());
   input.configureListening({ ...defaultListening(), bargeConfirmMs: 500, ...(options.debug ? { debug: true } : {}), ...options.listening });
   input.configure({ pauseMs: 300, idleMs: options.idleMs ?? 300_000 });
@@ -85,5 +110,10 @@ export function voiceInputHarness(t: TestContext, options: { listening?: Partial
     await sleep(600);
     return sent.length > before;
   }
-  return { input, ducks, sent, document, say, stops: () => stops, state: () => state, setLevel: (value: number) => { level = value; } };
+  /** One 32 ms frame of 16 kHz PCM from the worklet, to every tap open. */
+  const frame = () => {
+    for (const port of ports) port.onmessage?.({ data: { type: "frame", samples: new Float32Array(512).fill(level), rms: level, time: 0 } });
+  };
+  return { input, ducks, sent, document, say, stops: () => stops, state: () => state, setLevel: (value: number) => { level = value; },
+    frame, constraints };
 }

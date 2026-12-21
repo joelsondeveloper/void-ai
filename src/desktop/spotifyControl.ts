@@ -1,6 +1,7 @@
 import { ToolInputError, type LoopTool } from "../conversation/toolLoop.js";
 import { words } from "./aliases.js";
 import { clean } from "./intents.js";
+import { factJson, type NarratedFact, type NarratedTarget, type Spoken } from "./narration.js";
 import { type DeviceKind, type SpotifyApi, type SpotifyDevice, SpotifyError, type SpotifyKind } from "./spotifyApi.js";
 
 /**
@@ -115,50 +116,96 @@ async function pick(run: SpotifyRun, wanted?: DeviceKind): Promise<SpotifyDevice
   return undefined;
 }
 
-/** Runs one command and answers with a sentence of the server. Never throws: Spotify failing touches nothing else. */
-export async function runSpotify(run: SpotifyRun, command: SpotifyCommand): Promise<string> {
-  const { api } = run;
+/** Spotify's device by its kind only: its name never reaches a model. */
+const narratedTarget = (type: string): NarratedTarget =>
+  type.toLowerCase() === "computer" ? "PC" : type.toLowerCase() === "smartphone" ? "celular" : "outro aparelho";
+
+/** Plain reasons of the failures a model may say. The ones that send the user to the panel keep their fixed sentence. */
+function failureReason(error: unknown): string | undefined {
+  if (!(error instanceof SpotifyError)) return "o Spotify não respondeu agora";
+  switch (error.kind) {
+    case "rate": return `o Spotify pediu para esperar ${error.retryAfter ?? 1} segundos`;
+    case "quota": return "a cota do app no Spotify acabou por agora; o resto do VOID segue normal";
+    case "no_device": return "nenhum aparelho está com o Spotify aberto; é preciso abrir o Spotify no PC ou no celular";
+    case "failed": return "o Spotify não respondeu agora";
+    default: return undefined;
+  }
+}
+
+const spotifyAction: Record<string, string> = { play: "tocar no Spotify o que o usuário pediu", transfer: "passar o Spotify para outro aparelho",
+  pause: "pausar o Spotify", resume: "continuar a música no Spotify", next: "pular para a próxima faixa no Spotify",
+  previous: "voltar uma faixa no Spotify", volume: "mudar o volume do Spotify" };
+
+/**
+ * Runs one command and answers with a sentence of the server, and the fact a model may say instead: never a title,
+ * an artist or a device name of Spotify. Never throws: Spotify failing touches nothing else.
+ */
+export async function runSpotify(run: SpotifyRun, command: SpotifyCommand): Promise<Spoken> {
+  const action = spotifyAction[command.kind];
+  const done = (text: string, extra: Partial<NarratedFact> = {}): Spoken => ({ text, ...(action ? { fact: { action, status: "feito", ...extra } } : {}) });
+  const failed = (text: string, reason: string, extra: Partial<NarratedFact> = {}): Spoken =>
+    ({ text, ...(action ? { fact: { action, status: "falhou", reason, ...extra } } : {}) });
+  const fixed = (text: string): Spoken => ({ text });
   try {
+    return await spotifyAnswer(run, command, { done, failed, fixed });
+  } catch (error) {
+    const reason = failureReason(error);
+    return reason ? failed(failureText(error), reason) : fixed(failureText(error));
+  }
+}
+
+async function spotifyAnswer(run: SpotifyRun, command: SpotifyCommand, say: {
+  done: (text: string, extra?: Partial<NarratedFact>) => Spoken;
+  failed: (text: string, reason: string, extra?: Partial<NarratedFact>) => Spoken;
+  fixed: (text: string) => Spoken;
+}): Promise<Spoken> {
+  const { api } = run;
+  const { done, failed, fixed } = say;
+  {
     switch (command.kind) {
-      case "liked": return spotifyText.liked;
-      case "connect": return await api.connected() ? "O Spotify já está conectado." : spotifyText.connectHelp;
-      case "disconnect": return await api.disconnect()
+      case "liked": return fixed(spotifyText.liked);
+      case "connect": return fixed(await api.connected() ? "O Spotify já está conectado." : spotifyText.connectHelp);
+      case "disconnect": return fixed(await api.disconnect()
         ? "Desconectei o Spotify e apaguei o acesso guardado. Para voltar, conecte em Painel de controle → Avançado → Spotify."
-        : "O Spotify já estava desconectado.";
+        : "O Spotify já estava desconectado.");
       default: break;
     }
-    if (!await api.connected()) return spotifyText.notConnected;
+    if (!await api.connected()) return fixed(spotifyText.notConnected);
+    const noPhone = "Não achei o celular com o Spotify aberto. Abra o app nele e peça de novo.";
+    const phoneReason = "o celular não está com o Spotify aberto; é preciso abrir o app nele";
     switch (command.kind) {
       case "play": {
         const uri = await api.search(command.query, command.type);
-        if (!uri) return spotifyText.notFound;
+        if (!uri) return failed(spotifyText.notFound, "não achei isso no Spotify");
         const device = await pick(run, command.device);
-        if (!device) return command.device === "celular" ? "Não achei o celular com o Spotify aberto. Abra o app nele e peça de novo." : spotifyText.noDevice;
+        if (!device) return command.device === "celular" ? failed(noPhone, phoneReason, { target: "celular" }) : failed(spotifyText.noDevice, failureReason(new SpotifyError("no_device"))!);
         await api.play(uri, device.id);
-        return `Tocando agora ${placeOf(device.type)}.`;
+        return done(`Tocando agora ${placeOf(device.type)}.`, { target: narratedTarget(device.type) });
       }
       case "transfer": {
         const device = await pick(run, command.device);
-        if (!device) return command.device === "pc" ? spotifyText.noDevice : "Não achei o celular com o Spotify aberto. Abra o app nele e peça de novo.";
+        if (!device) return command.device === "pc" ? failed(spotifyText.noDevice, failureReason(new SpotifyError("no_device"))!, { target: "PC" })
+          : failed(noPhone, phoneReason, { target: "celular" });
         await api.transfer(device.id);
-        return `Passei o Spotify para ${command.device === "pc" ? "o PC" : "o celular"}.`;
+        return done(`Passei o Spotify para ${command.device === "pc" ? "o PC" : "o celular"}.`, { target: command.device === "pc" ? "PC" : "celular" });
       }
-      case "pause": await api.pause(); return "Pausei o Spotify.";
-      case "resume": await api.resume(); return "Continuei a música no Spotify.";
-      case "next": await api.next(); return "Próxima faixa.";
-      case "previous": await api.previous(); return "Voltei uma faixa.";
+      case "pause": await api.pause(); return done("Pausei o Spotify.");
+      case "resume": await api.resume(); return done("Continuei a música no Spotify.");
+      case "next": await api.next(); return done("Próxima faixa.");
+      case "previous": await api.previous(); return done("Voltei uma faixa.");
       case "volume": {
         const devices = await api.devices();
         const device = devices.find(({ active }) => active);
-        if (!device) return spotifyText.nothingPlaying;
-        if (!device.supportsVolume) return `O volume do Spotify não pode ser mudado ${placeOf(device.type)}.`;
+        if (!device) return failed(spotifyText.nothingPlaying, "nada está tocando no Spotify agora");
+        if (!device.supportsVolume) {
+          return failed(`O volume do Spotify não pode ser mudado ${placeOf(device.type)}.`, "esse aparelho não deixa mudar o volume pelo Spotify",
+            { target: narratedTarget(device.type) });
+        }
         const level = command.level ?? Math.min(100, Math.max(0, (device.volume ?? 50) + (command.step ?? 1) * 10));
         await api.volume(level, device.id);
-        return `Volume do Spotify em ${level}%.`;
+        return done(`Volume do Spotify em ${level}%.`, { target: narratedTarget(device.type), note: `volume em ${level} por cento` });
       }
     }
-  } catch (error) {
-    return failureText(error);
   }
 }
 
@@ -189,7 +236,7 @@ export function spotifyTool(run: SpotifyRun, message: string, untrusted: () => b
       name: "spotify_control",
       description: "Controla o Spotify do usuário (uso pessoal): tocar uma música, artista, álbum ou playlist que ele pediu, pausar, continuar, " +
         "próxima, anterior, volume do Spotify e passar para o PC ou o celular. Envie só a intenção, com as palavras do usuário. " +
-        "A resposta é a frase final: repita-a como está. Não toca as curtidas. Use só quando o usuário pedir isso neste turno.",
+        "A resposta é o resultado, às vezes em JSON (action, target, status, reason, note): diga-o ao usuário em uma ou duas frases. Não toca as curtidas. Use só quando o usuário pedir isso neste turno.",
       parameters: { type: "object", additionalProperties: false, required: ["action"], properties: {
         action: { type: "string", enum: [...actions] },
         query: { type: "string", description: "Para tocar: o que buscar, nas palavras do usuário." },
@@ -223,7 +270,8 @@ export function spotifyTool(run: SpotifyRun, message: string, untrusted: () => b
       } else {
         command = { kind: ({ pausar: "pause", continuar: "resume", proxima: "next", anterior: "previous" } as const)[action], explicit: true };
       }
-      return runSpotify(run, command);
+      const spoken = await runSpotify(run, command);
+      return spoken.fact ? factJson(spoken.fact) : spoken.text;
     },
   };
 }

@@ -24,6 +24,8 @@ dist/
 build/
 out/
 .next/
+# onnxruntime-web's WebAssembly, copied from node_modules at build time (scripts/vendor-ort.mjs)
+web/public/models/ort/
 .vercel/
 coverage/
 next-env.d.ts

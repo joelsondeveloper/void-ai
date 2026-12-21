@@ -91,13 +91,15 @@ test("a silent budget check leaves the once-per-window notice for the turn the u
 
 test("the chosen defaults: DeepSeek V4.1 Flash on the research, GPT-6 Luna on every other paid role, both allowlisted", () => {
   const luna = "openai/gpt-6-luna";
-  const support = { memory: luna, summary: luna, dev: luna, renderer: luna, author: luna };
+  const support = { memory: luna, summary: luna, dev: luna, renderer: luna, author: luna, narration: luna };
   assert.deepEqual(paidModelConfig({})?.models, { orchestrator: luna, research: "deepseek/deepseek-v4.1-flash", ...support });
   assert.deepEqual(paidModelConfig({ VOID_PAID_MODELS: luna, VOID_PAID_RESEARCH_MODEL: luna })?.models,
     { orchestrator: luna, research: luna, ...support });
   const narrow = "deepseek/deepseek-v4.1-flash";
   assert.deepEqual(paidModelConfig({ VOID_PAID_MODELS: narrow, VOID_PAID_ORCHESTRATOR_MODEL: narrow, VOID_PAID_MEMORY_MODEL: narrow })?.models,
-    { orchestrator: narrow, research: narrow, memory: narrow }, "a narrowed-away default leaves its role free");
+    { orchestrator: narrow, research: narrow, memory: narrow, narration: narrow }, "a narrowed-away default leaves its role free; narration follows the orchestrator");
+  assert.equal(paidModelConfig({ VOID_PAID_NARRATION_MODEL: "off" })?.models.narration, undefined);
+  assert.throws(() => paidModelConfig({ VOID_PAID_NARRATION_MODEL: "vendor/expensive" }), /allowlist/);
   assert.equal(paidModelConfig({ VOID_PAID_DEV_MODEL: "off" })?.models.dev, undefined);
   assert.throws(() => paidModelConfig({ VOID_PAID_AUTHOR_MODEL: "vendor/expensive" }), /allowlist/);
   assert.equal(paidModelConfig({ VOID_PAID: "off" }), undefined);
@@ -108,7 +110,7 @@ test("the allowlist is the only source of paid models; settings narrow it, never
   assert.equal(paidModelConfig({}, allow, {}), undefined, "no model chosen: off");
   assert.equal(paidModelConfig({ VOID_PAID: "off", VOID_PAID_ORCHESTRATOR_MODEL: paid }, allow), undefined);
   const config = paidModelConfig({ VOID_PAID_ORCHESTRATOR_MODEL: paid }, allow, {});
-  assert.deepEqual(paidModelConfig({ VOID_PAID_ORCHESTRATOR_MODEL: paid }, allow, {})?.models, { orchestrator: paid, research: paid },
+  assert.deepEqual(paidModelConfig({ VOID_PAID_ORCHESTRATOR_MODEL: paid }, allow, {})?.models, { orchestrator: paid, research: paid, narration: paid },
     "without a research default, research follows the orchestrator");
   assert.deepEqual(config?.maxPrice, { prompt: 0.5, completion: 4 });
   assert.equal(config?.monthlyCreditUsd, 10);

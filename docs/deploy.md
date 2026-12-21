@@ -104,6 +104,17 @@ Por isso o Link escuta um canal do **Ably** (plano grátis) e só chama a Vercel
 | `VOID_SPOTIFY_TOKEN_KEY` | Vercel (Sensitive; só Production) e `.env` local | 32 bytes em base64 que cifram o refresh token no banco. Trocar a chave desconecta o Spotify (é só conectar de novo) |
 | `FIREBASE_SERVICE_ACCOUNT` | Vercel (Sensitive; só Production) e `.env` local | o JSON da conta de serviço do Firebase, em base64, só com o papel "Firebase Cloud Messaging API Admin". O servidor assina com ela o pedido ao FCM que acorda o app do celular (mensagem só de dados, sem conteúdo). O FCM é grátis. Sem ela, um celular pareado não é acordado e o VOID diz isso. O `google-services.json` do app fica fora do Git |
 
+## Política de conteúdo (CSP)
+
+As páginas saem com uma CSP por pedido (`web/proxy.ts`): só rodam scripts e estilos com o nonce daquele pedido, e tudo o mais vem da própria origem. Duas diretivas entraram na 0.4.16, aprovadas para a Fase 2 da voz ([voice.md](voice.md)):
+
+| Diretiva | Por quê | Impacto na segurança |
+| --- | --- | --- |
+| `'wasm-unsafe-eval'` no `script-src` | o VAD Silero roda no aparelho com o onnxruntime-web, que é WebAssembly; sem ela o navegador recusa compilar o módulo (`CompileError`) | libera só a compilação de WebAssembly. `eval` e `new Function` continuam bloqueados. O `.wasm` vem da própria origem (`connect-src 'self'`): um invasor que já rodasse script na página poderia também compilar WebAssembly, mas isso pouco soma ao que ele já faria com JavaScript |
+| `worker-src 'self' blob:` | deixa explícito de onde vêm workers | aperta a regra: antes, sem a diretiva, os workers caíam no `'strict-dynamic'`, que aceita qualquer origem iniciada por script confiável |
+
+O AudioWorklet da captura (`/worklets/pcm-tap.js`) segue o `script-src`. O teste `web/browser/voice-pcm.test.mjs` fixa os dois estados: WebAssembly compila e um worker de `blob:` roda. O runtime do onnxruntime-web (`web/public/models/ort/`) é copiado do `node_modules` no build (`scripts/vendor-ort.mjs`) e não fica no Git; `scripts/check-vercel-output.mjs` confere que ele e o modelo vão na saída estática.
+
 ## Se algo cair
 
 | Sintoma | Onde olhar |

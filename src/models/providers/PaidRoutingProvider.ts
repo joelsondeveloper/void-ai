@@ -19,6 +19,7 @@ export function paidRole(trace: GenerationTrace | undefined, request?: Pick<Mode
     if (trace.role === "decision") return "orchestrator";
     if (trace.role === "memory") return "memory";
     if (trace.role === "summary") return "summary";
+    if (trace.role === "narration") return "narration";
     return undefined;
   }
   if (trace.role !== "specialist") return undefined;
@@ -33,9 +34,12 @@ export function paidRole(trace: GenerationTrace | undefined, request?: Pick<Mode
  * would eat the whole output cap, and low on code. The conversation and the research keep the model's own default.
  */
 const paidReasoning: Partial<Record<PaidRole, ModelReasoning>> = {
-  memory: { effort: "none" }, summary: { effort: "none" }, renderer: { effort: "none" },
+  memory: { effort: "none" }, summary: { effort: "none" }, renderer: { effort: "none" }, narration: { effort: "none" },
   dev: { effort: "low" }, author: { effort: "low" },
 };
+
+/** The narration of an action has no free reserve: the fixed sentence is its reserve. */
+export const narrationUnavailable = "narration_unavailable";
 
 /** No model may write the component: the renderer answers with a declarative display instead. */
 export const authorUnavailable = "author_unavailable";
@@ -77,10 +81,16 @@ export class PaidRoutingProvider implements ModelProvider {
     const role = paidRole(trace, request);
     const model = role ? this.config.models[role] : undefined;
     if (!role || !model || !trace) return this.inner.generate(request);
+    // The spoken answer to an action has a fixed sentence to fall back on: once the quota is out, or the paid call
+    // fails, it says that sentence instead of waiting on a free model.
+    const paidOnly = role === "narration";
+    const refuse = () => new ExecutionError({ category: "api", code: narrationUnavailable, retryable: false, provider: this.inner.id,
+      message: "A fala das ações usa a frase fixa agora." });
     let decision: Awaited<ReturnType<PaidBudget["allow"]>>;
     try { decision = await this.budget.allow({ silent: !announcing.has(role) }); }
-    catch { return this.inner.generate(request); }
+    catch { if (paidOnly) throw refuse(); return this.inner.generate(request); }
     if (!decision.allowed) {
+      if (paidOnly) throw refuse();
       if (decision.notice) { try { this.onNotice(decision.notice, trace); } catch { /* The notice never breaks the turn. */ } }
       return this.inner.generate(request);
     }
@@ -91,6 +101,7 @@ export class PaidRoutingProvider implements ModelProvider {
       return await this.inner.generate({ ...rest, model, ...(reasoning ? { reasoning } : {}), paid: { role, maxPrice: this.config.maxPrice } });
     } catch (error) {
       request.signal?.throwIfAborted();
+      if (paidOnly) throw error;
       // Partial text of the failed paid call is discarded before the free answer streams.
       request.onText?.("");
       return this.inner.generate(request);
