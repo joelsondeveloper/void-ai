@@ -43,6 +43,8 @@ export interface NarratedQuestion {
 /** A fixed sentence, and the fact it reports when the model may say it instead. */
 export interface Spoken {
   text: string;
+  /** What only the user sees (the clipboard): shown on the screen, never sent to a model nor kept in the conversation. */
+  shown?: string;
   fact?: NarratedFact;
   ask?: NarratedQuestion;
 }

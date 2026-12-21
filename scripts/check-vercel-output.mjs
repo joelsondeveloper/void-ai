@@ -29,6 +29,11 @@ if (existsSync(join(output, folder))) {
   console.log(`função /api: ${files.length} arquivos, ${settings.runtime}, maxDuration ${settings.maxDuration}`);
 }
 
+// Voice plan, Phase 2: the VAD's model and runtime are served by the app itself.
+for (const file of ["models/silero_vad_16k_op15.onnx", "models/ort/ort-wasm-simd-threaded.wasm", "models/ort/ort-wasm-simd-threaded.mjs"]) {
+  expect(existsSync(join(output, "static", file)), "falta o arquivo estático " + file);
+}
+
 if (failures.length) {
   console.error(failures.join("\n"));
   process.exit(1);

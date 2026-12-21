@@ -611,7 +611,8 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
           ...(message.type === "progress" && message.stepId ? { stepId: message.stepId } : {}),
           ...(message.type === "progress" && message.chatText ? { chatText: message.chatText } : {}),
           // Memory changes show up in the chat, under the turn that made them.
-          ...(message.type === "memory" || message.type === "quota" ? { chatText: message.text } : {}) });
+          // What only the user may see (the clipboard) too: a notice is never part of what a model reads.
+          ...(message.type === "memory" || message.type === "quota" || message.type === "shown" ? { chatText: message.text } : {}) });
       }
       notify(sessionId);
     };

@@ -11,7 +11,9 @@ export type TraceType = "toque" | "toque.interrompeu" | "sessao.inicio" | "sessa
   | `rec.${"inicio" | "onstart" | "audiostart" | "soundstart" | "speechstart" | "speechend" | "audioend" | "resultado" | "erro" | "fim" | "reinicio" | "abortado"}`
   | `teste.${string}`
   // Voice plan, Phase 1 (docs/research/voice-owner.md): numbers only, folded by voice-metrics.ts.
-  | "fala.inicio" | "ruido" | `barge.${"provisorio" | "confirmado" | "desfeito"}` | `pcm.${"aberto" | "erro" | "fechado"}`;
+  | "fala.inicio" | "ruido" | `barge.${"provisorio" | "confirmado" | "desfeito"}` | `pcm.${"aberto" | "erro" | "fechado"}`
+  // Phase 2: the neural VAD.
+  | `vad.${"carregado" | "erro" | "fim"}`;
 export type TraceEvent = { id: number; at: number; type: TraceType; data: TraceData };
 
 /** The recognizer's life, as counters: a phone that loses the microphone shows ends without results and no error. */

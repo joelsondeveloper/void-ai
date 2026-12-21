@@ -174,9 +174,13 @@ export class NoiseGate {
     return this.floor === undefined ? Math.min(fallback, adaptive) : adaptive;
   }
 
-  /** Feeds one frame's RMS level; true when it is louder than the background. */
-  observe(rms: number, elapsedMs: number): boolean {
+  /**
+   * Feeds one frame's RMS level; true when it is louder than the background. `frozen` (strict barge-in, while VOID
+   * speaks): once measured, the floor does not move, so VOID's own echo never raises it.
+   */
+  observe(rms: number, elapsedMs: number, frozen = false): boolean {
     const loud = rms >= this.threshold;
+    if (frozen && this.floor !== undefined) return loud;
     if (this.floor === undefined) {
       this.frames.push(rms);
       if (elapsedMs >= this.options.calibrationMs && this.frames.length >= 5) this.floor = percentile(this.frames, 0.3);
@@ -230,22 +234,34 @@ const fillers = new Set(["ah", "ahn", "aham", "eh", "hum", "hm", "hmm", "mm", "m
 /** At this share of the heard words found in what VOID is saying, what was heard is VOID's own voice coming back. */
 const echoShare = 0.6;
 
-export type BargeVerdict = { commit: true } | { commit: false; reason: "sem palavras" | "ruído" | "wake" | "eco" };
+/** Phase 2, strict barge-in: words that only say "I am listening" and never interrupt on their own (pt-BR, inferred). */
+const backchannels = new Set(["ta", "tá", "sim", "ok", "okay", "certo", "beleza", "entendi", "isso", "legal", "show", "uhum", "aham",
+  "hum", "ah", "ahn", "oi", "nossa", "verdade", "claro", "pois", "exato"]);
+
+export type BargeVerdict = { commit: true } | { commit: false; reason: "sem palavras" | "ruído" | "wake" | "eco" | "poucas palavras" };
 
 /**
  * Whether what the microphone heard over VOID's voice is the user talking to VOID (commit: stop the voice, the text is
  * the next message) or not: no words, only hesitations, only the wake word, or VOID's own voice heard back (echo).
  * `speaking`: the part VOID is saying now and the one before. Words are compared folded (no accents, no case).
  */
+/**
+ * Words over VOID's voice: commit (interrupt) or why not. `minWords` above 1 is the strict barge-in of Phase 2: that many
+ * words that are not a backchannel.
+ */
 export function bargeVerdict(heard: string, speaking: readonly string[], wakeWords: readonly string[] = defaultWakeWords,
-  mode: WakeMode = "anywhere"): BargeVerdict {
+  mode: WakeMode = "anywhere", minWords = 1): BargeVerdict {
   if (!phrase(heard).length) return { commit: false, reason: "sem palavras" };
   const wake = matchWake(heard, wakeWords, mode);
   const words = phrase(wake?.position === "start" ? wake.command : heard).filter((word) => word.length > 1 && !fillers.has(word));
   if (!words.length) return { commit: false, reason: wake?.position === "start" && !phrase(wake.command).length ? "wake" : "ruído" };
   const echo = new Set(speaking.flatMap(phrase));
   const repeated = words.filter((word) => echo.has(word)).length;
-  return repeated / words.length >= echoShare ? { commit: false, reason: "eco" } : { commit: true };
+  if (repeated / words.length >= echoShare) return { commit: false, reason: "eco" };
+  if (minWords > 1 && words.filter((word) => !backchannels.has(word) && !echo.has(word)).length < minWords) {
+    return { commit: false, reason: "poucas palavras" };
+  }
+  return { commit: true };
 }
 
 // ---------- configuration sent to the browser ----------

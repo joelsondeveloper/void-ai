@@ -21,6 +21,7 @@ import { asksForDetail, guardStyle, reminderLine, userNameFrom, type Drift, type
 import { runToolLoop, writtenCallMessage, type LoopTool, type ToolLoopTurn } from "../conversation/toolLoop.js";
 import type { DesktopTurn } from "../desktop/DesktopService.js";
 import { narrate, narrationLimits, type Spoken } from "../desktop/narration.js";
+import { withoutClipboard } from "../conversation/privateText.js";
 import { callBudget, describeMemoryCommit, memoryTools, operationTools, specialistTools, type CallBudget, type MemoryCommit,
   type MemoryTurn, type SpecialistRunner, type TurnAction } from "../conversation/voidTools.js";
 import type { ExecutionGovernance, PlanningUsage } from "../governance/ExecutionGovernance.js";
@@ -49,6 +50,8 @@ export type MainMessage =
   | { type: "generation_warning"; text: string; executionId?: undefined }
   /** What the turn changed in the persistent memory, so the user can see it and correct it. */
   | { type: "memory"; text: string; executionId?: undefined }
+  /** Shown only to the user, under the turn (what the clipboard holds): never sent to a model nor kept in the conversation. */
+  | { type: "shown"; text: string; executionId?: undefined }
   /** The paid quota ran out and the turn used the free models (told once per session or week). */
   | { type: "quota"; text: string; executionId?: undefined }
   | { type: "initial"; text: string; executionId: string; specialists: string[] }
@@ -370,6 +373,7 @@ export class MainAgent {
       const desktopResult = await this.options.desktop?.command({ sessionId: input.sessionId, turnId: input.turnId, message, from: input.from });
       if (desktopResult !== undefined) {
         // The action already ran: only its sentence is left, and a failure here can only bring back the fixed one.
+        if (typeof desktopResult !== "string" && desktopResult.shown !== undefined) emit({ type: "shown", text: desktopResult.shown });
         const desktopReply = typeof desktopResult === "string" ? desktopResult : await this.narrateAction(desktopResult, input, conversationRoute, effort);
         await this.conversations.recordDirect(input.sessionId, message, desktopReply, input.turnId);
         emit({ type: "final", text: desktopReply });
@@ -661,7 +665,7 @@ export class MainAgent {
     // Personality layers 2 to 4: the situation's examples and a specific reminder after the history, then the guards.
     // The whole conversation (history() keeps only the last turns): earlier replies, for the turn count and the name.
     let replies: string[] = [];
-    try { replies = (await this.conversations.turns?.(input.sessionId) ?? []).flatMap(({ id, response }) => typeof response === "string" && response && id !== input.turnId ? [response] : []); }
+    try { replies = (await this.conversations.turns?.(input.sessionId) ?? []).flatMap(({ id, response }) => typeof response === "string" && response && id !== input.turnId ? [withoutClipboard(response)] : []); }
     catch { this.issue("history"); }
     const turnNumber = replies.length + 1;
     let userName: string | undefined;
@@ -682,6 +686,8 @@ export class MainAgent {
 
     // Desktop actions refuse once text from outside the user entered the turn (a research, a stored note).
     const desktopTools = this.options.desktop ? await this.options.desktop.tools({ sessionId: input.sessionId, turnId: input.turnId, message, from: input.from,
+      // What the clipboard holds goes to the screen, never into the tool result the model reads.
+      show: (text) => { emit({ type: "shown", text }); },
       untrusted: () => research.length > 0 || usedNotes.length > 0 || opening.length > 0 }) : [];
     const runTool = this.options.tool;
     const componentGeneration = this.componentGeneration(routes, trace, limits, planning, 0, 0);

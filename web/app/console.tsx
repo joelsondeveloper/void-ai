@@ -519,6 +519,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       duck: (on) => voice.current?.duck(on),
       stop: () => voice.current?.stop(undefined, "interrupted"),
       speaking: () => voice.current?.speaking() ?? [],
+      duckable: () => voice.current?.duckable() ?? false,
     });
     input.current = controller;
     controller.configureFlags(flags);
