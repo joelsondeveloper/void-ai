@@ -1,0 +1,47 @@
+/**
+ * Void Link for Android, stage 3 (the app): what the app reads from the QR of the Painel de controle, and the name it
+ * sends. The QR must lead to the hosted VOID only, so a QR from elsewhere can never send the device token away. The
+ * native part (Kotlin) has its own tests (android-link/android/app/src/test); nothing here touches a phone.
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { ago, deviceName, parsePairingLink } from "../android-link/src/link.js";
+import { pairingLink } from "../src/desktop/pairingQr.js";
+
+const code = "a".repeat(10) + "B_c-" + "9".repeat(18);
+
+test("the app reads exactly the link the server puts in the QR", () => {
+  assert.deepEqual(parsePairingLink(pairingLink("https://void-ai-roan.vercel.app", code)), { server: "https://void-ai-roan.vercel.app", code });
+});
+
+test("anything else is refused before any request: another scheme, a short code, a server that is not plain https", () => {
+  const refused = [
+    "https://void.example/pair?code=" + code,
+    "voidlink://other?server=https%3A%2F%2Fvoid.example&code=" + code,
+    "voidlink://pair?server=https%3A%2F%2Fvoid.example&code=curto",
+    "voidlink://pair?server=http%3A%2F%2Fvoid.example&code=" + code,
+    "voidlink://pair?server=http%3A%2F%2F127.0.0.1%3A3030&code=" + code,
+    "voidlink://pair?server=https%3A%2F%2Fuser%3Apw%40void.example&code=" + code,
+    "voidlink://pair?server=https%3A%2F%2Fvoid.example%2Foutro&code=" + code,
+    "voidlink://pair?server=https%3A%2F%2Flocalhost&code=" + code,
+    "voidlink://pair?code=" + code,
+    "texto qualquer",
+  ];
+  for (const text of refused) assert.ok("error" in parsePairingLink(text), text);
+});
+
+test("the phone's name fits what the server accepts", () => {
+  assert.equal(deviceName("Pixel 9 Pro"), "Pixel 9 Pro");
+  assert.equal(deviceName("SM-S921B/DS (Galaxy)"), "SM-S921B DS Galaxy");
+  assert.equal(deviceName("   "), "Celular");
+  assert.match(deviceName("x".repeat(90)), /^x{60}$/);
+  assert.match(deviceName("Moto g٧ 5G"), /^[\p{L}\p{N} ._-]{1,60}$/u);
+});
+
+test("history times in words", () => {
+  const now = 1_800_000_000_000;
+  assert.equal(ago(now - 20_000, now), "agora");
+  assert.equal(ago(now - 5 * 60_000, now), "há 5 min");
+  assert.equal(ago(now - 2 * 3_600_000, now), "há 2 h");
+  assert.equal(ago(now - 26 * 3_600_000, now), "há 1 dia");
+});

@@ -58,7 +58,7 @@ Roteiro: as "Fases revisadas" do adendo de `docs/research/voice-owner.md`. Nada 
 | Fase | Entrega | Estado |
 |---|---|---|
 | 1 · Fundação | Linha de base, telemetria no `?debug=voz`, captura PCM 16 kHz em AudioWorklet sobre o único microfone, microfone aberto entre turnos (flag) | **0.4.14** |
-| 2 · VAD, eco e barge-in | Silero VAD no aparelho, `echoCancellation: "all"`, barge-in em dois estágios estrito, CSP com WebAssembly | **0.4.15**, atrás de flags; calibração com os números reais |
+| 2 · VAD, eco e barge-in | Silero VAD no aparelho, `echoCancellation: "all"`, barge-in em dois estágios estrito, CSP com WebAssembly | **0.4.16**, atrás de flags; calibração com os números reais |
 | 3 · Fim de turno grátis | Smart Turn no navegador; teste de `recognition.start(track)` | — |
 | 4 · Voz do dono | CAM++ no aparelho, consentimento, "Apagar minha voz" | — |
 | 5 · Wake word acústica | Hey Buddy ou equivalente aberto, treino no PC | — |
@@ -78,9 +78,9 @@ Roteiro: as "Fases revisadas" do adendo de `docs/research/voice-owner.md`. Nada 
   - **Fim da frase:** o que encerrou cada frase (pausa por formato completo/neutro/incompleto, ou o teto de 45 s), a fala e o silêncio final (`turno.fim` ganhou `forma` e `pausaMs`).
   - `mic.aberto` registra o que o navegador concedeu: `eco` (`echoCancellation`), `ruido`, `agc` e a taxa.
 - **Fixtures WAV** (`tests/fixtures/voice/`, geradas por `scripts/voice-fixtures.ts`, determinísticas): fala sintética (trem de pulsos por formantes de vogais, em sílabas), silêncio, ventilador, TV, eco da própria voz, hesitação "é... tipo..." e ventilador seguido de fala. Nenhuma voz de pessoa: o repositório vai ficar público. Servem ao medidor de volume e à captura PCM; o VAD neural da Fase 2 precisa de fala real e terá fixtures próprias de domínio público.
-- **CSP:** a captura PCM carrega com a política atual (`'strict-dynamic'` deixa um script confiável iniciar worklets e workers, inclusive de `blob:`). O que ela recusava era **WebAssembly**, liberado na 0.4.15 (Fase 2, abaixo).
+- **CSP:** a captura PCM carrega com a política atual (`'strict-dynamic'` deixa um script confiável iniciar worklets e workers, inclusive de `blob:`). O que ela recusava era **WebAssembly**, liberado na 0.4.16 (Fase 2, abaixo).
 
-### Fase 2: VAD, eco e barge-in (0.4.15)
+### Fase 2: VAD, eco e barge-in (0.4.16)
 
 Três flags novas no mesmo painel, todas desligadas por padrão. Sem elas nada muda.
 

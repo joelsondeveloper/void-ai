@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.4.15 — Escuta: VAD neural, eco e barge-in estrito (2026-12-21)
+## 0.4.16 — Escuta: VAD neural, eco e barge-in estrito (2026-12-21)
 
-Fase 2 da missão "ouvir só o dono", só com soluções gratuitas. Tudo novo fica atrás de três flags desligadas; o comportamento padrão não muda. Detalhes em [docs/voice.md](docs/voice.md#fase-2-vad-eco-e-barge-in-0415).
+Fase 2 da missão "ouvir só o dono", só com soluções gratuitas. Tudo novo fica atrás de três flags desligadas; o comportamento padrão não muda. Detalhes em [docs/voice.md](docs/voice.md#fase-2-vad-eco-e-barge-in-0416).
 
 - **VAD neural Silero no aparelho** (flag): o modelo Silero VAD v6 (MIT, 1,25 MB) roda em WebAssembly sobre a captura PCM do mesmo microfone. Fala passa a exigir o modelo e o volume; um ventilador alto não abre mais uma frase. Sobre a voz do VOID, abaixa em 80 ms quando o modelo ouve fala, devolve o volume na hora num disparo falso (tosse, porta) e só para quando a fala passa de 300 ms com palavras reais.
 - **Barge-in estrito** (flag): duas palavras que não sejam "tá", "ok", "uhum"…; piso de ruído congelado enquanto o VOID fala; sem barge-in por voz sobre a voz do sistema.
@@ -11,6 +11,17 @@ Fase 2 da missão "ouvir só o dono", só com soluções gratuitas. Tudo novo fi
 - **CSP:** `'wasm-unsafe-eval'` (só compilar WebAssembly) e `worker-src 'self' blob:` (mais restrito que antes). Motivo e impacto em [docs/deploy.md](docs/deploy.md#política-de-conteúdo-csp).
 - **Licenças:** Silero VAD (MIT) e onnxruntime-web (MIT), conferidas nos repositórios oficiais; tabela em `web/public/models/LICENSES.md`.
 - **Testes do navegador:** 81 de 81 de novo (texto em tons de cinza no Edge e o teste do pacote de voz após a ação única), na PR #51.
+
+## 0.4.15 — Void Link no Android: o app (2026-12-21)
+
+Etapa 3 do Void Link para Android ([docs/research/android-link.md](docs/research/android-link.md#9-como-ficou-o-app-etapa-3-0415)). O app fica em [android-link/](android-link/README.md) e é instalado pelo cabo; a Play Store está fora de escopo.
+
+- **Pareamento por QR, uma vez só:** o app lê o QR do Painel de controle e guarda o token do aparelho cifrado com uma chave do Android Keystore. O QR só é aceito se levar ao VOID na internet (https). Revogar o celular no VOID faz o app voltar à tela do QR.
+- **Funciona com o app fechado:** o aviso do Firebase acorda o app, que busca a ação no VOID, confere no próprio catálogo, executa e responde. Não fica nenhum serviço rodando.
+- **Primeiras ações:** abrir app pelo nome, abrir página e buscar (google, youtube, maps, imagens). O resto do catálogo vem na etapa 4.
+- **Abrir em segundo plano:** com "Exibir sobre outros apps" ligada, abre direto; sem ela, vira uma notificação "Toque para abrir…" e o VOID diz isso.
+- **Tela de status:** estado, aparelho, Pausar/Retomar, permissões que faltam, últimas ações e Esquecer pareamento.
+- **Testes sem aparelho:** o QR na suíte do CI e o catálogo do celular em JUnit.
 
 ## 0.4.14 — Escuta: a fundação para ouvir só o dono (2026-12-20)
 

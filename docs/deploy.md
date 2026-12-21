@@ -106,7 +106,7 @@ Por isso o Link escuta um canal do **Ably** (plano grátis) e só chama a Vercel
 
 ## Política de conteúdo (CSP)
 
-As páginas saem com uma CSP por pedido (`web/proxy.ts`): só rodam scripts e estilos com o nonce daquele pedido, e tudo o mais vem da própria origem. Duas diretivas entraram na 0.4.15, aprovadas para a Fase 2 da voz ([voice.md](voice.md)):
+As páginas saem com uma CSP por pedido (`web/proxy.ts`): só rodam scripts e estilos com o nonce daquele pedido, e tudo o mais vem da própria origem. Duas diretivas entraram na 0.4.16, aprovadas para a Fase 2 da voz ([voice.md](voice.md)):
 
 | Diretiva | Por quê | Impacto na segurança |
 | --- | --- | --- |

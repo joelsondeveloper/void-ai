@@ -1,0 +1,9 @@
+{
+  "appId": "com.voidai.link",
+  "appName": "Void Link",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  }
+}

@@ -1,0 +1,62 @@
+package com.voidai.link
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The phone's own check of what the server sends, and how it finds an app by name. No phone needed. */
+class CatalogTest {
+    @Test fun onlyTheCatalogRuns() {
+        assertEquals(Catalog.OpenApp("YouTube"), Catalog.check("app.open", mapOf("name" to " YouTube ")))
+        assertEquals(Catalog.OpenUrl("https://www.youtube.com/"), Catalog.check("web.open", mapOf("url" to "https://www.youtube.com/")))
+        assertEquals(Catalog.OpenUrl("https://github.com/joelsondeveloper"), Catalog.check("web.open", mapOf("url" to "github.com/joelsondeveloper")))
+        for ((name, params) in listOf(
+            "shell.run" to mapOf("command" to "rm -rf /"),
+            "keyboard.type" to mapOf("text" to "oi"),
+            "app.open" to mapOf("name" to "x", "extra" to 1),
+            "app.open" to mapOf("name" to "a\u0007b"),
+            "app.open" to mapOf("name" to "x".repeat(81)),
+            "web.open" to mapOf("url" to "javascript:alert(1)"),
+            "web.open" to mapOf("url" to "file:///sdcard/x"),
+            "web.open" to mapOf("url" to "intent://scan/#Intent;scheme=zxing;end"),
+            "web.open" to mapOf("url" to "https://user:senha@site.com"),
+            "web.open" to mapOf("url" to "https://intranet"),
+            "web.search" to mapOf("query" to "lofi", "where" to "bing"),
+        )) assertTrue("$name $params", Catalog.check(name, params) is Catalog.Refused)
+    }
+
+    @Test fun searchesAreTheSameUrlsAsOnThePc() {
+        assertEquals(Catalog.OpenUrl("https://www.youtube.com/results?search_query=lofi%20hip%20hop"),
+            Catalog.check("web.search", mapOf("query" to "lofi hip hop", "where" to "youtube")))
+        assertEquals(Catalog.OpenUrl("https://www.google.com/maps/search/?api=1&query=padaria%20perto"),
+            Catalog.check("web.search", mapOf("query" to "padaria perto", "where" to "maps")))
+        assertEquals(Catalog.OpenUrl("https://www.google.com/search?q=caf%C3%A9%20%26%20p%C3%A3o"),
+            Catalog.check("web.search", mapOf("query" to "café & pão", "where" to "google")))
+    }
+
+    @Test fun safeUrl() {
+        assertEquals("http://exemplo.com.br/a?b=1", Catalog.safeUrl("http://exemplo.com.br/a?b=1"))
+        assertNull(Catalog.safeUrl("\\\\servidor\\c$"))
+        assertNull(Catalog.safeUrl(""))
+    }
+
+    private val apps = listOf(
+        Catalog.App("YouTube", "com.google.android.youtube"), Catalog.App("YouTube Music", "com.google.android.apps.youtube.music"),
+        Catalog.App("Câmera", "com.android.camera"), Catalog.App("WhatsApp", "com.whatsapp"), Catalog.App("WhatsApp Business", "com.whatsapp.w4b"),
+        Catalog.App("Google Maps", "com.google.android.apps.maps"), Catalog.App("Spotify", "com.spotify.music"),
+    )
+
+    @Test fun findsTheAppTheUserNamed() {
+        assertEquals(Catalog.Found(apps[0]), Catalog.findApp("youtube", apps), "the exact name wins over YouTube Music")
+        assertEquals(Catalog.Found(apps[2]), Catalog.findApp("camera", apps), "accents do not matter")
+        assertEquals(Catalog.Found(apps[5]), Catalog.findApp("maps", apps))
+        assertEquals(Catalog.Found(apps[1]), Catalog.findApp("youtube music", apps))
+        assertEquals(Catalog.None, Catalog.findApp("telegram", apps))
+        assertEquals(Catalog.None, Catalog.findApp("  ", apps))
+        val two = listOf(Catalog.App("Notas", "a.notes"), Catalog.App("Notas", "b.notes"))
+        assertTrue("two apps with the same name: ask", Catalog.findApp("notas", two) is Catalog.Many)
+    }
+
+    private fun assertEquals(expected: Any, actual: Any, message: String) = org.junit.Assert.assertEquals(message, expected, actual)
+}
