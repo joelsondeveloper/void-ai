@@ -138,3 +138,35 @@ Os US$200 cobrem cerca de 22.000 minutos de Flux com keyterm (US$200 ÷ US$0,009
 A mudança de entendimento é que "ouvir só o Joelson" não é um recurso de IA que se pendura no fim da cadeia, e sim a consequência de o VOID enfim possuir o próprio áudio. Enquanto o navegador capturar a transcrição por um caminho e o VOID medir volume por outro, nem o VAD, nem o cancelamento de eco, nem a verificação de voz têm em que se apoiar. Com um dono só do microfone, as mesmas amostras servem ao VAD, ao barge-in, ao STT e ao verificador, e o Android, que hoje é o caso mais pobre, passa a receber tudo isso de uma vez.
 
 A segunda lição é de calibração, não de modelo. Os padrões permissivos do Silero, a regra de 800 ms, o filtro de eco de 60% e um eventual limiar de verificação "de fábrica" são todos escolhas de operação que só os seus números podem fixar. Por isso a primeira entrega útil é telemetria, e a métrica que governa o verificador é a taxa de vezes em que ele ignora o dono, não a de impostores barrados. Um filtro que às vezes deixa a TV passar é tolerável. Um assistente que às vezes finge não ouvir o dono é abandonado.
+
+---
+
+## Adendo (20/12/2026): decisão do Joelson — só soluções gratuitas
+
+Este adendo vale **acima** de qualquer trecho anterior que o contradiga. Nada pago, nem com crédito grátis: sem Deepgram, sem AssemblyAI, sem LiveKit Cloud, sem Picovoice.
+
+| Peça | Antes (relatório) | Agora (grátis) |
+|---|---|---|
+| Detector de voz | Silero via vad-web | **Igual** (confirmar licença MIT do modelo e do pacote) |
+| Eco | `echoCancellation: {ideal:"all"}` | **Igual** |
+| Ruído extra | RNNoise opcional | **Igual** (RNNoise/DeepFilterNet WASM com licença aberta, só se as métricas pedirem) |
+| Transcrição | Deepgram Flux | **Web Speech API** (grátis). No PC: preferir o pacote local pt-BR e, se o Chrome suportar, `recognition.start(track)` com a trilha do próprio VOID, para que eco/ruído/VAD valham também para o que vira texto (um único dono do microfone). Se `start(track)` não existir, usar a trilha própria só para VAD/verificação e deixar o reconhecimento como hoje, documentando a limitação |
+| Fim de turno | Flux (semântico) | **Smart Turn v3.x (Pipecat, BSD-2, ONNX ~8 MB) no navegador**, rodando sobre o áudio do PcmTap, combinado com os finais do Web Speech: o turno só fecha quando o Smart Turn diz "terminou" ou quando passa um teto de silêncio maior (ex.: 3 s). Hesitação e conectivos não cortam |
+| Voz do dono | WeSpeaker CAM++ | **Igual** (no aparelho, grátis) |
+| Wake word | LiveKit WakeWord ou Hey Buddy | **Hey Buddy (Apache-2.0)** ou outro treinador aberto, treinado no PC do Joelson com voz sintética pt-BR + negativos ("vou", "voz", "boi", "avoid"); se a qualidade não bastar, manter a wake word por texto com a confirmação pela voz do dono |
+| TTS | ElevenLabs | **Sem mudança** (já existente; fora do escopo) |
+
+### Consequências honestas
+
+- **Android continua limitado.** O reconhecimento do Android abre o próprio microfone e não aceita a trilha do VOID, então no celular não há VAD nem verificação de voz durante o reconhecimento. O celular segue em modo turno (toque = acordar, half-duplex). Opcional e experimental: transcrição no próprio aparelho com Whisper pequeno via Transformers.js/WebGPU, só se medir latência aceitável (meta: resposta em até 2 s para uma frase curta); senão, fica documentado como limitação.
+- **Precisão em pt-BR fica a do Web Speech** (boa no PC, variável com ruído). O ganho vem de não deixar ruído/eco/outras vozes chegarem ao reconhecimento e de não cortar no meio da ideia.
+- **Custo: zero.** Todos os modelos são auto-hospedados em `web/public/models/` (CSP `'self'`).
+
+### Fases revisadas
+
+1. Fundação (igual).
+2. VAD, eco e barge-in em dois estágios (igual).
+3. **Fim de turno grátis**: Smart Turn no navegador + teste de `recognition.start(track)` + reconhecimento usando a trilha única quando suportado. Critério: corte prematuro < 3% nas gravações do Joelson.
+4. Voz do dono (igual).
+5. Wake word acústica grátis (Hey Buddy ou equivalente aberto), com as três trancas.
+6. Opcionais (RNNoise; Whisper no Android experimental).
