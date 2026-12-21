@@ -6,13 +6,13 @@ import { api } from "./session";
 
 type Shown = { qr: string[]; expiresAt: number };
 
-/** The QR as one SVG path: black on white, as phone cameras read best, whatever the theme. */
+/** The QR as one SVG path in the inverted colors of the kit: dark modules on a light square, as cameras read best. */
 function QrCode({ rows }: { rows: readonly string[] }) {
   const size = rows.length + 8;
   const path = rows.flatMap((row, y) => [...row].map((cell, x) => cell === "1" ? `M${x + 4} ${y + 4}h1v1h-1z` : "")).join("");
   return <svg viewBox={`0 0 ${size} ${size}`} width={240} height={240} role="img" aria-label="QR de pareamento do celular" shapeRendering="crispEdges">
-    <rect width={size} height={size} fill="#fff"/>
-    <path d={path} fill="#000"/>
+    <rect width={size} height={size} style={{ fill: "var(--v-invert-bg)" }}/>
+    <path d={path} style={{ fill: "var(--v-invert-fg)" }}/>
   </svg>;
 }
 
