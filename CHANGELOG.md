@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.16 — As ações respondem com a voz do VOID (2026-12-21)
+## 0.4.17 — As ações respondem com a voz do VOID (2026-12-21)
 
 O resultado das ações do Void Link (PC e celular), das rotinas e do Spotify agora é dito pelo VOID, com a personalidade dele, em uma ou duas frases próprias para voz ([docs/desktop-link.md](docs/desktop-link.md#a-resposta-falada)).
 

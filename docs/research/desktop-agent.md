@@ -99,7 +99,7 @@ Limites que o código mantém: o caminho do Link não lê dados do Spotify, e ne
 - O orquestrador converte a fala numa lista ordenada de ações **do catálogo** (rotina nunca contém ação fora do catálogo). O VOID lê a rotina de volta e pede confirmação antes de salvar.
 - Guardadas no Postgres por usuário: nome, apelidos, passos, criada em. Comandos por voz: criar, mostrar, editar ("tira o Chrome da modo trabalho"), renomear, apagar (confirma), executar.
 - Na execução: passos em ordem, com pequena espera entre abrir app e agir nele; falha num passo não derruba os outros; o VOID resume o resultado em uma frase.
-- **Resposta falada (0.4.16):** o resultado de cada ação, rotina ou comando do Spotify volta ao orquestrador como um fato mínimo (ação, tipo de aparelho, status, motivo), e o modelo responde com a personalidade do VOID; a frase fixa é a reserva. Regras e filtro em [desktop-link.md](../desktop-link.md#a-resposta-falada).
+- **Resposta falada (0.4.17):** o resultado de cada ação, rotina ou comando do Spotify volta ao orquestrador como um fato mínimo (ação, tipo de aparelho, status, motivo), e o modelo responde com a personalidade do VOID; a frase fixa é a reserva. Regras e filtro em [desktop-link.md](../desktop-link.md#a-resposta-falada).
 
 ## 5. Segurança (obrigatório desde a v1)
 
