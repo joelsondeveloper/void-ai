@@ -8,7 +8,9 @@ import { desktopLimits, type Pending, type Routine, type RoutineStep } from "./D
 import { desktopCommand } from "./intents.js";
 import type { Fcm } from "./fcm.js";
 import type { Push } from "./push.js";
-import { type Choice, chooseDevice, noPc, offer, type Place, saidPlace } from "./targets.js";
+import { type Choice, chooseDevice, noPc, offer, type Place, placeOf, placeWord, saidPlace } from "./targets.js";
+import { actionWords, factJson, linkDetail, type NarratedFact, type NarratedQuestion, type NarratedTarget, plainReason, questionFor, speaksData,
+  type Spoken, targetOf } from "./narration.js";
 import type { SpotifyApi } from "./spotifyApi.js";
 import { forSpotify, runSpotify, spotifyCommand, spotifyTool, type SpotifyRun } from "./spotifyControl.js";
 import { asksToAdd, asksToRun, matchingSteps, plainName, type RoutineCommand, routineCommand, routineSaid, splitSteps, stepsOf, stepsText,
@@ -27,7 +29,29 @@ export interface DesktopTurn {
   /** A device the message named ("no PC", "no celular"); set by the host, which takes those words out of `message`. */
   place?: Place | undefined;
   deviceId?: string | undefined;
+  /**
+   * Receives the structured fact behind a sentence that may be narrated (src/desktop/narration.ts). The host says the
+   * model's sentence only when the fact belongs to the sentence it got back.
+   */
+  report?: ((spoken: Spoken) => void) | undefined;
 }
+
+/** The conversation's Void Link tools answer with the structured fact, which the model then says in its own voice. */
+const toolResultHint = " O resultado pode vir como JSON (action, target, status, reason, note): diga-o ao usuário em uma ou duas frases.";
+
+/**
+ * What a tool of the conversation returns: the structured fact when the sentence has one (the model says it), the
+ * sentence otherwise (data, refusals, a confirmation, which the model passes on whole).
+ */
+export function toolAnswer(text: string, spoken: Spoken | undefined): string {
+  return spoken && spoken.text === text && !spoken.ask && spoken.fact ? factJson(spoken.fact) : text;
+}
+
+/** The device by its kind, for a fact: never its name. */
+const kindOf = (device: Device): NarratedTarget => targetOf(placeOf(device));
+/** "you can ask on the PC", as a note of a fact. */
+const otherNote = (other?: Device) => other ? `dá para pedir de novo no ${placeWord(placeOf(other))}` : undefined;
+const confirmAnswer = `Diga "sim" em até ${desktopLimits.confirmMs / 1000} s.`;
 
 export interface DesktopOptions {
   /** How long the turn waits for the Link to report back before answering. */
@@ -76,19 +100,41 @@ export class DesktopService {
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => { setTimeout(resolve, ms); }));
   }
 
+  /** The sentence, after handing its fact to the turn's reporter. */
+  private say(turn: DesktopTurn, text: string, fact?: NarratedFact, ask?: NarratedQuestion): string {
+    if (fact) turn.report?.({ text, fact, ...(ask ? { ask } : {}) });
+    return text;
+  }
+
+  /** A plain command, with the fact the model may say instead of the fixed sentence. Undefined as in command(). */
+  async spokenCommand(asked: DesktopTurn): Promise<Spoken | undefined> {
+    let last: Spoken | undefined;
+    const text = await this.command({ ...asked, report: (spoken) => { last = spoken; } });
+    if (text === undefined) return undefined;
+    const reported = last as Spoken | undefined;
+    return reported && reported.text === text ? reported : { text };
+  }
+
   /**
    * The device that runs this action for this turn (src/desktop/targets.ts), or the sentence that says why none
    * does: the wanted one is paused, or an Android device that cannot be woken. Nothing runs on the other by itself.
    */
-  private async target(spec: ActionSpec, turn: DesktopTurn): Promise<Choice> {
+  private async target(spec: ActionSpec, turn: DesktopTurn, params: Record<string, unknown> = {}): Promise<Choice & { fact?: NarratedFact }> {
     const devices = await this.store.devices();
     const said = turn.place || turn.deviceId ? turn : saidPlace(turn.message, devices);
     const choice = chooseDevice(spec, devices, { place: said.place, deviceId: said.deviceId, from: turn.from });
     if ("reply" in choice) return choice;
     const { device, other } = choice;
-    if (device.linkPaused) return { reply: `O Void Link do ${device.name} está pausado.${offer(other)}` };
+    const action = actionWords(spec.name, params, spec.summary(params));
+    const note = otherNote(other);
+    if (device.linkPaused) {
+      return { reply: `O Void Link do ${device.name} está pausado.${offer(other)}`,
+        fact: { action, target: kindOf(device), status: "pausado", ...(note ? { note } : {}) } };
+    }
     if (device.platform === "android" && (!this.fcm.configured || !device.pushReady)) {
-      return { reply: `O ${device.name} ainda não pode receber pedidos: o app Void Link não registrou o aviso do Firebase. Abra o app no celular.${offer(other)}` };
+      return { reply: `O ${device.name} ainda não pode receber pedidos: o app Void Link não registrou o aviso do Firebase. Abra o app no celular.${offer(other)}`,
+        fact: { action, target: kindOf(device), status: "offline",
+          reason: "o app Void Link do celular ainda não registrou o aviso; é preciso abrir o app no celular", ...(note ? { note } : {}) } };
     }
     return choice;
   }
@@ -147,37 +193,67 @@ export class DesktopService {
     }
     const queuedParams = await this.ready(spec, checked.params, aliases);
     if (!queuedParams) return this.noLink(String(checked.params.name));
-    const choice = await this.target(spec, turn);
-    if ("reply" in choice) return choice.reply;
+    const choice = await this.target(spec, turn, queuedParams);
+    if ("reply" in choice) return this.say(turn, choice.reply, choice.fact);
     const { device, other } = choice;
     const awaiting = checked.risk === "confirma";
     const queued = await this.store.enqueue({ deviceId: device.id, name: spec.name, params: queuedParams, risk: checked.risk,
       sessionId: turn.sessionId, ...(turn.turnId ? { turnId: turn.turnId } : {}), awaiting });
-    if ("refused" in queued) return this.refusal(queued.refused);
+    const action = actionWords(spec.name, queuedParams, spec.summary(queuedParams));
+    if ("refused" in queued) return this.refusal(queued.refused, turn, { action, target: kindOf(device) });
     if (awaiting) {
       // One open question at a time: "sim" answers the last thing asked.
       await this.store.dropQuestion(turn.sessionId);
-      return `Confirma ${spec.summary(queuedParams)} no ${device.name}? Diga "sim" em até ${desktopLimits.confirmMs / 1000} s.`;
+      return this.say(turn, `Confirma ${spec.summary(queuedParams)} no ${device.name}? ${confirmAnswer}`,
+        { action, target: kindOf(device), status: "aguardando confirmação" }, questionFor(spec.name, queuedParams, kindOf(device), confirmAnswer));
     }
-    return this.dispatch(queued, device, spec, other);
+    return this.dispatch(queued, device, spec, turn, other);
   }
 
-  private refusal(reason: "paused" | "rate" | "unknown_device"): string {
-    if (reason === "paused") return "O Void Link está pausado. Diga \"retomar Link\" para voltar.";
-    if (reason === "rate") return "Muitas ações no PC em pouco tempo. Espere um minuto.";
+  private refusal(reason: "paused" | "rate" | "unknown_device", turn?: DesktopTurn, about?: Pick<NarratedFact, "action" | "target">): string {
+    if (reason === "paused") {
+      return this.say(turn ?? { sessionId: "", message: "" }, "O Void Link está pausado. Diga \"retomar Link\" para voltar.",
+        about && { ...about, status: "pausado", note: "o usuário retoma dizendo \"retomar Link\"" });
+    }
+    if (reason === "rate") {
+      return this.say(turn ?? { sessionId: "", message: "" }, "Muitas ações no PC em pouco tempo. Espere um minuto.",
+        about && { ...about, status: "falhou", reason: "muitas ações em pouco tempo; é preciso esperar um minuto" });
+    }
     return noPc;
   }
 
-  private async dispatch(queued: QueuedAction, device: Device, spec: ActionSpec, other?: Device): Promise<string> {
+  private async dispatch(queued: QueuedAction, device: Device, spec: ActionSpec, turn: DesktopTurn, other?: Device): Promise<string> {
     if (!await this.wake(device)) {
       // Not run later by surprise: the action is withdrawn at once.
       await this.store.withdraw(queued.id);
-      return `Não consegui avisar o ${device.name}. Confira a internet dele e abra o app Void Link.${offer(other)}`;
+      const note = otherNote(other);
+      return this.say(turn, `Não consegui avisar o ${device.name}. Confira a internet dele e abra o app Void Link.${offer(other)}`,
+        { action: actionWords(spec.name, queued.params, spec.summary(queued.params)), target: kindOf(device), status: "offline",
+          reason: "não consegui avisar o aparelho; é preciso conferir a internet dele e abrir o app Void Link", ...(note ? { note } : {}) });
     }
     const final = await this.wait(queued);
     // The clipboard is read once by this turn and then wiped from the database.
     const read = spec.privateResult ? await this.store.takeResult(queued.id, true) ?? final : final;
-    return this.outcome(read, device, spec, other);
+    const text = this.outcome(read, device, spec, other);
+    return this.say(turn, text, this.outcomeFact(read, device, spec, other));
+  }
+
+  /** The fact of a finished wait. None for answers that are the data itself, nor for a request still being worked on. */
+  private outcomeFact(action: QueuedAction, device: Device, spec: ActionSpec, other?: Device): NarratedFact | undefined {
+    const base = { action: actionWords(spec.name, action.params, spec.summary(action.params)), target: kindOf(device) };
+    const detail = linkDetail(spec.name, action.result?.detail);
+    switch (action.status) {
+      case "done": return speaksData.has(spec.name) ? undefined : { ...base, status: "feito", ...(detail ? { note: detail } : {}) };
+      case "failed": return speaksData.has(spec.name) && spec.privateResult ? undefined
+        : { ...base, status: "falhou", reason: linkDetail(spec.name, action.result?.detail) ? plainReason(action.result?.detail) : "erro desconhecido" };
+      case "refused": return { ...base, status: "falhou", reason: "o aparelho recusou o pedido" };
+      case "claimed": return undefined;
+      default: {
+        const note = otherNote(other);
+        return { ...base, status: "offline", reason: `o aparelho não respondeu; é preciso conferir se o Void Link está ${
+          device.platform === "android" ? "instalado e com internet" : "aberto"}`, ...(note ? { note } : {}) };
+      }
+    }
   }
 
   private async wait(queued: QueuedAction): Promise<QueuedAction> {
@@ -239,14 +315,15 @@ export class DesktopService {
         if (!command.yes) return `Certo, não vou ${spec.summary(answered.params)}.`;
         const device = await this.store.device(answered.deviceId);
         if (!device) return "Esse aparelho não está mais pareado.";
-        return this.dispatch(answered, device, spec);
+        return this.dispatch(answered, device, spec, turn);
       }
       case "pause":
         await this.store.setPaused(true);
-        return "Void Link pausado. Nenhuma ação vai para o PC até você dizer \"retomar Link\".";
+        return this.say(turn, "Void Link pausado. Nenhuma ação vai para o PC até você dizer \"retomar Link\".",
+          { action: "pausar o Void Link", status: "feito", note: "nenhuma ação vai aos aparelhos até o usuário dizer \"retomar Link\"" });
       case "resume":
         await this.store.setPaused(false);
-        return "Void Link retomado.";
+        return this.say(turn, "Void Link retomado.", { action: "retomar o Void Link", status: "feito" });
       case "alias": {
         const saved = await this.store.setAlias(command.alias, command.target);
         return saved === "full" ? `Já há ${desktopLimits.aliases} apelidos. Apague algum antes.`
@@ -282,7 +359,8 @@ export class DesktopService {
     return { api, sleep: this.sleep, ...(this.spotifySettleMs === undefined ? {} : { settleMs: this.spotifySettleMs }),
       openOnPc: async () => {
         const spec = actionSpec("spotify.open");
-        const onPc: DesktopTurn = { ...turn, place: "computer", deviceId: undefined };
+        // Opening Spotify is a step of the Spotify answer, not an answer of its own.
+        const onPc: DesktopTurn = { ...turn, place: "computer", deviceId: undefined, report: undefined };
         if (!spec || "reply" in await this.target(spec, onPc)) return false;
         await this.request("spotify.open", {}, onPc, "command");
         return true;
@@ -297,7 +375,8 @@ export class DesktopService {
     if (command.kind === "play" && await this.store.link(command.query)) return undefined;
     if (!await forSpotify(api, command)) return undefined;
     await this.store.log("spotify", { name: command.kind });
-    return runSpotify(this.spotifyRun(api, turn), command);
+    const spoken = await runSpotify(this.spotifyRun(api, turn), command);
+    return this.say(turn, spoken.text, spoken.fact);
   }
 
   private async spotifyTools(turn: DesktopTurn): Promise<LoopTool[]> {
@@ -430,11 +509,15 @@ export class DesktopService {
       const saved = await this.store.saveRoutine(routine);
       if (saved === "full") return `Já há ${desktopLimits.routines} rotinas. Apague alguma antes.`;
       if (saved === "taken") return `Já existe uma rotina "${routine.name}".`;
-      return saved === "gone" ? `A rotina "${routine.name}" foi apagada enquanto isso.` : `Rotina "${routine.name}" salva. Diga "roda a rotina ${routine.name}".`;
+      return saved === "gone" ? `A rotina "${routine.name}" foi apagada enquanto isso.`
+        : this.say(turn, `Rotina "${routine.name}" salva. Diga "roda a rotina ${routine.name}".`,
+          { action: `salvar a rotina "${routine.name}"`, status: "feito", note: `ela roda quando o usuário disser "roda a rotina ${routine.name}"` });
     }
     if (question.kind === "delete") {
       if (!yes) return `Certo, a rotina "${question.name}" continua salva.`;
-      return await this.store.deleteRoutine(question.id, question.name) ? `Rotina "${question.name}" apagada.` : `A rotina "${question.name}" já não existia.`;
+      return await this.store.deleteRoutine(question.id, question.name)
+        ? this.say(turn, `Rotina "${question.name}" apagada.`, { action: `apagar a rotina "${question.name}"`, status: "feito" })
+        : `A rotina "${question.name}" já não existia.`;
     }
     if (!yes) return `Parei a rotina "${question.name}" antes de ${stepSummary(question.steps[question.next]!)}.`;
     return this.runSteps(question, turn, true);
@@ -454,8 +537,16 @@ export class DesktopService {
     const failed = [...state.failed];
     let done = state.done;
     let music = "";
+    let playNote = false;
     const report = (end = "") => `Rotina "${name}": ${done} de ${steps.length} ${steps.length === 1 ? "passo feito" : "passos feitos"}.` +
       (failed.length ? ` Falhou: ${failed.join("; ")}.` : "") + music + end;
+    // The fact of the routine: counts, the failed steps in plain words, and why it stopped.
+    const fact = (status: NarratedFact["status"], extra: Partial<NarratedFact> = {}): NarratedFact => ({
+      action: `rodar a rotina "${name}"`, status, steps: { done, total: steps.length },
+      ...(failed.length ? { reason: `falhou: ${failed.map((item) => plainReason(item)).join("; ")}` } : {}),
+      ...(playNote ? { note: "a playlist abriu no Spotify; é só dar o play" } : {}), ...extra });
+    const end = (text: string, status: NarratedFact["status"], extra: Partial<NarratedFact> = {}, ask?: NarratedQuestion) =>
+      this.say(turn, text, fact(status, extra), ask);
     const aliases = await this.store.aliasBook();
     for (let index = state.next; index < steps.length; index++) {
       const step = steps[index]!;
@@ -464,31 +555,38 @@ export class DesktopService {
       const { spec } = checked;
       if (checked.risk === "confirma" && !(confirmed && index === state.next)) {
         await this.store.ask(turn.sessionId, { kind: "run", name, steps, next: index, done, failed });
-        return report(` Confirma ${stepSummary(step)}? Diga "sim" em até ${desktopLimits.confirmMs / 1000} s.`);
+        const action = actionWords(spec.name, checked.params, spec.summary(checked.params));
+        return end(report(` Confirma ${stepSummary(step)}? ${confirmAnswer}`), "aguardando confirmação",
+          { note: `o próximo passo, ${action}, espera a confirmação do usuário` }, questionFor(spec.name, checked.params, undefined, confirmAnswer));
       }
       const previous = steps[index - 1];
       if (previous && index > state.next && opens.test(previous.action) && actsOnWindow.test(step.action)) await this.sleep(this.settleMs);
       const params = await this.ready(spec, checked.params, aliases);
       if (!params) { failed.push(`${stepSummary(step)} (o link não está mais salvo)`); continue; }
-      const choice = await this.target(spec, turn);
-      if ("reply" in choice) return report(" " + choice.reply);
+      const choice = await this.target(spec, turn, params);
+      if ("reply" in choice) {
+        return choice.fact ? end(report(" " + choice.reply), choice.fact.status, choice.fact.target ? { target: choice.fact.target } : {}) : report(" " + choice.reply);
+      }
       const { device } = choice;
       const queued = await this.store.enqueue({ deviceId: device.id, name: spec.name, params, risk: checked.risk,
         sessionId: turn.sessionId, ...(turn.turnId ? { turnId: turn.turnId } : {}) });
-      if ("refused" in queued) return report(" " + this.refusal(queued.refused));
+      if ("refused" in queued) {
+        const text = report(" " + this.refusal(queued.refused));
+        return queued.refused === "paused" ? end(text, "pausado", { target: kindOf(device) }) : text;
+      }
       if (!await this.wake(device)) {
         await this.store.withdraw(queued.id);
-        return report(` Parei: não consegui avisar o ${device.name}.`);
+        return end(report(` Parei: não consegui avisar o ${device.name}.`), "offline", { target: kindOf(device) });
       }
       const final = await this.wait(queued);
       if (final.status === "failed") failed.push(`${stepSummary(step)} (${final.result?.detail ?? "erro desconhecido"})`);
       else if (final.status === "done" || final.status === "claimed" || (final.status === "queued" && !await this.store.withdraw(queued.id))) {
         done++;
         // The user still has to press play: "Abri a playlist foco, é só dar play."
-        if (step.action === "spotify.play" && final.result) music = " " + final.result.detail;
-      } else return report(` Parei: o ${device.name} não respondeu. Confira se o Void Link está aberto.`);
+        if (step.action === "spotify.play" && final.result) { music = " " + final.result.detail; playNote = true; }
+      } else return end(report(` Parei: o ${device.name} não respondeu. Confira se o Void Link está aberto.`), "offline", { target: kindOf(device) });
     }
-    return report();
+    return end(report(), failed.length ? "falhou" : "feito");
   }
 
   /** Routines as tools, for phrases the host cannot read alone. Same rules: only what the user said, and "sim" to save. */
@@ -539,7 +637,8 @@ export class DesktopService {
         const routine = await this.store.routine(name);
         if (!routine) return `Não há a rotina "${name.slice(0, 40)}".`;
         if (!routineSaid(routine, turn.message) || !asksToRun(turn.message)) return refuse("routine.run", "fora do pedido do usuário", onlyYourWords);
-        return this.runRoutine(routine, turn);
+        let spoken: Spoken | undefined;
+        return toolAnswer(await this.runRoutine(routine, { ...turn, report: (value) => { spoken = value; } }), spoken);
       },
     }];
   }
@@ -581,15 +680,16 @@ export class DesktopService {
           (appActions.has(spec.name) && own ? ` Apelidos do usuário: ${own}.` : "") +
           (spec.name === "spotify.play" ? links ? ` Nomes salvos: ${links}.` : " Nenhum salvo ainda." : "") +
           (spec.name === "folder.open" && book.folders.length ? ` Pastas cadastradas: ${book.folders.join(", ")}.` : "") +
-          " Use só quando o usuário pedir isso com as palavras dele neste turno.",
+          " Use só quando o usuário pedir isso com as palavras dele neste turno." + toolResultHint,
         parameters: spec.parameters,
       },
       run: async (args) => {
         const checked = spec.validate(args);
         if (!checked.ok) throw new ToolInputError(checked.reason);
-        const answer = await this.request(spec.name, checked.params, turn, "model");
+        let spoken: Spoken | undefined;
+        const answer = await this.request(spec.name, checked.params, { ...turn, report: (value) => { spoken = value; } }, "model");
         if (spec.privateResult) tainted = true;
-        return answer;
+        return toolAnswer(answer, spoken);
       },
     }))];
   }

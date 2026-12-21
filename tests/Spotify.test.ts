@@ -12,6 +12,9 @@ import { DesktopStore } from "../src/desktop/DesktopStore.js";
 import { boxKey, seal, unseal } from "../src/desktop/secretBox.js";
 import { SpotifyApi, spotifyConfig, SpotifyError, spotifyScopes } from "../src/desktop/spotifyApi.js";
 import { failureText, forSpotify, runSpotify, spotifyCommand, spotifyText, spotifyTool } from "../src/desktop/spotifyControl.js";
+
+/** The fixed sentence of a Spotify answer (the narrated fact is tested in tests/Narration.test.ts). */
+const spokenText = async (...args: Parameters<typeof runSpotify>) => (await runSpotify(...args)).text;
 import type { ModelProvider } from "../src/types/model.js";
 import { createWebHandler } from "../src/web/api.js";
 import { createWebRuntime } from "../src/web/runtime.js";
@@ -147,7 +150,7 @@ test("play: the best match's URI only; with no device open, the Link opens Spoti
   const { api, fake, run } = await connected(t);
   let opened = 0;
   fake.state.devices = [];
-  const reply = await runSpotify({ ...run, openOnPc: async () => { opened++; fake.state.devices = [pc]; return true; } },
+  const reply = await spokenText({ ...run, openOnPc: async () => { opened++; fake.state.devices = [pc]; return true; } },
     { kind: "play", query: "bohemian rhapsody" });
   assert.equal(reply, "Tocando agora no PC.");
   assert.equal(opened, 1);
@@ -162,31 +165,31 @@ test("play: the best match's URI only; with no device open, the Link opens Spoti
   // An album or playlist is a context.
   fake.state.devices = [phone];
   fake.state.next.push(Response.json({ playlists: { items: [null, { uri: playlist, name: secretTitle }] } }));
-  assert.equal(await runSpotify(run, { kind: "play", query: "lofi", type: "playlist" }), "Tocando agora no celular.");
+  assert.equal(await spokenText(run, { kind: "play", query: "lofi", type: "playlist" }), "Tocando agora no celular.");
   assert.deepEqual(JSON.parse(fake.api("/v1/me/player/play").at(-1)!.body), { context_uri: playlist });
   // Nothing found; no device and no PC paired.
   fake.state.next.push(Response.json({ tracks: { items: [] } }));
-  assert.equal(await runSpotify(run, { kind: "play", query: "xyzzy", type: "track" }), spotifyText.notFound);
+  assert.equal(await spokenText(run, { kind: "play", query: "xyzzy", type: "track" }), spotifyText.notFound);
   fake.state.devices = [];
-  assert.equal(await runSpotify(run, { kind: "play", query: "jazz" }), spotifyText.noDevice);
+  assert.equal(await spokenText(run, { kind: "play", query: "jazz" }), spotifyText.noDevice);
   assert.ok(await api.connected());
 });
 
 test("pause, resume, next, previous, volume and transfer answer with the server's sentence", async (t) => {
   const { fake, run } = await connected(t);
   fake.state.devices = [pc, phone];
-  assert.equal(await runSpotify(run, { kind: "pause", explicit: true }), "Pausei o Spotify.");
-  assert.equal(await runSpotify(run, { kind: "resume", explicit: true }), "Continuei a música no Spotify.");
-  assert.equal(await runSpotify(run, { kind: "next", explicit: true }), "Próxima faixa.");
-  assert.equal(await runSpotify(run, { kind: "previous", explicit: true }), "Voltei uma faixa.");
-  assert.equal(await runSpotify(run, { kind: "volume", level: 30 }), "Volume do Spotify em 30%.");
+  assert.equal(await spokenText(run, { kind: "pause", explicit: true }), "Pausei o Spotify.");
+  assert.equal(await spokenText(run, { kind: "resume", explicit: true }), "Continuei a música no Spotify.");
+  assert.equal(await spokenText(run, { kind: "next", explicit: true }), "Próxima faixa.");
+  assert.equal(await spokenText(run, { kind: "previous", explicit: true }), "Voltei uma faixa.");
+  assert.equal(await spokenText(run, { kind: "volume", level: 30 }), "Volume do Spotify em 30%.");
   assert.equal(fake.api("/v1/me/player/volume").at(-1)!.url.searchParams.get("device_id"), "aparelho-celular");
-  assert.equal(await runSpotify(run, { kind: "volume", step: -1 }), "Volume do Spotify em 60%.", "the active device was at 70");
-  assert.equal(await runSpotify(run, { kind: "transfer", device: "pc" }), "Passei o Spotify para o PC.");
+  assert.equal(await spokenText(run, { kind: "volume", step: -1 }), "Volume do Spotify em 60%.", "the active device was at 70");
+  assert.equal(await spokenText(run, { kind: "transfer", device: "pc" }), "Passei o Spotify para o PC.");
   assert.deepEqual(JSON.parse(fake.api("/v1/me/player").at(-1)!.body), { device_ids: ["aparelho-pc"], play: true });
   fake.state.devices = [pc];
-  assert.match(await runSpotify(run, { kind: "transfer", device: "celular" }), /Não achei o celular/);
-  assert.equal(await runSpotify(run, { kind: "liked" }), spotifyText.liked);
+  assert.match(await spokenText(run, { kind: "transfer", device: "celular" }), /Não achei o celular/);
+  assert.equal(await spokenText(run, { kind: "liked" }), spotifyText.liked);
   assert.equal(fake.api("/v1/me/tracks").length, 0, "the library is never read");
 });
 
@@ -194,17 +197,17 @@ test("429: a short Retry-After is waited out a few times; a long one and an exha
   const { fake, run, slept } = await connected(t);
   const limited = (seconds: number, body: object = {}) => Response.json(body, { status: 429, headers: { "Retry-After": String(seconds) } });
   fake.state.next.push(limited(2));
-  assert.equal(await runSpotify(run, { kind: "pause", explicit: true }), "Pausei o Spotify.");
+  assert.equal(await spokenText(run, { kind: "pause", explicit: true }), "Pausei o Spotify.");
   assert.deepEqual(slept, [2000]);
   fake.state.next.push(limited(30));
-  assert.equal(await runSpotify(run, { kind: "pause", explicit: true }), "O Spotify pediu para esperar 30 s. Tente de novo depois.");
+  assert.equal(await spokenText(run, { kind: "pause", explicit: true }), "O Spotify pediu para esperar 30 s. Tente de novo depois.");
   fake.state.next.push(limited(2, { error: { status: 429, reason: "QUOTA_EXCEEDED" } }));
-  assert.match(await runSpotify(run, { kind: "next", explicit: true }), /cota do app no Spotify acabou/);
+  assert.match(await spokenText(run, { kind: "next", explicit: true }), /cota do app no Spotify acabou/);
   assert.deepEqual(slept, [2000], "neither was waited out");
   for (let index = 0; index < 4; index++) fake.state.next.push(limited(1));
-  assert.match(await runSpotify(run, { kind: "next", explicit: true }), /esperar 1 s/, "at most three retries");
+  assert.match(await spokenText(run, { kind: "next", explicit: true }), /esperar 1 s/, "at most three retries");
   fake.state.next.push(Response.json({ error: { status: 403, reason: "PREMIUM_REQUIRED" } }, { status: 403 }));
-  assert.match(await runSpotify(run, { kind: "next", explicit: true }), /exige Premium/);
+  assert.match(await spokenText(run, { kind: "next", explicit: true }), /exige Premium/);
 });
 
 test("an expired access is refreshed once; a new refresh token replaces the old; a cut access deletes it and says so", async (t) => {
@@ -212,19 +215,19 @@ test("an expired access is refreshed once; a new refresh token replaces the old;
   const { store, api, fake, run } = await connected(t, fakeSpotify(), () => now);
   now += 2 * 3_600_000;
   fake.state.refreshGrant = "rotate";
-  assert.equal(await runSpotify(run, { kind: "next", explicit: true }), "Próxima faixa.");
+  assert.equal(await spokenText(run, { kind: "next", explicit: true }), "Próxima faixa.");
   assert.equal(unseal((await store.setting("spotify.token"))!, key), "refresh-2");
   // A 401 in the middle: one refresh, then the call again.
   fake.state.refreshGrant = "ok";
   fake.state.next.push(new Response(null, { status: 401 }));
-  assert.equal(await runSpotify(run, { kind: "previous", explicit: true }), "Voltei uma faixa.");
+  assert.equal(await spokenText(run, { kind: "previous", explicit: true }), "Voltei uma faixa.");
   assert.equal(fake.calls.filter(({ body }) => body.includes("refresh_token=refresh-2")).length, 1);
   now += 2 * 3_600_000;
   fake.state.refreshGrant = "revoked";
-  assert.equal(await runSpotify(run, { kind: "pause", explicit: true }), failureText(new SpotifyError("revoked")));
+  assert.equal(await spokenText(run, { kind: "pause", explicit: true }), failureText(new SpotifyError("revoked")));
   assert.equal(await store.setting("spotify.token"), undefined, "deleted");
   assert.equal(await api.connected(), false);
-  assert.equal(await runSpotify(run, { kind: "pause", explicit: true }), spotifyText.notConnected);
+  assert.equal(await spokenText(run, { kind: "pause", explicit: true }), spotifyText.notConnected);
 });
 
 test("a bare \"pausa\" or \"próxima\" is Spotify's only while its player says so", async (t) => {
@@ -240,12 +243,15 @@ test("a bare \"pausa\" or \"próxima\" is Spotify's only while its player says s
   assert.equal(await forSpotify(api, { kind: "pause", explicit: true }), true);
 });
 
-test("the model's tool: only the user's words are searched, never from outside content, and the answer is the server's", async (t) => {
+test("the model's tool: only the user's words are searched, never from outside content, and the answer is the server's fact", async (t) => {
   const { fake, run } = await connected(t);
   fake.state.devices = [pc];
   const message = "bota pra tocar aquela do Queen, bohemian rhapsody";
   const tool = spotifyTool(run, message, () => false);
-  assert.equal(await tool.run({ action: "tocar", query: "Bohemian Rhapsody", kind: "musica" }, new AbortController().signal), "Tocando agora no PC.");
+  // The model gets only the structured fact: no track, artist or device name, not even the words it searched.
+  const answer = await tool.run({ action: "tocar", query: "Bohemian Rhapsody", kind: "musica" }, new AbortController().signal);
+  assert.deepEqual(JSON.parse(answer), { action: "tocar no Spotify o que o usuário pediu", target: "PC", status: "feito" });
+  assert.doesNotMatch(answer, /bohemian|queen|aparelho-pc/i);
   assert.match(await tool.run({ action: "tocar", query: "never gonna give you up" }, new AbortController().signal), /suas palavras/);
   assert.equal(fake.api("/v1/search").length, 1);
   const tainted = spotifyTool(run, message, () => true);
