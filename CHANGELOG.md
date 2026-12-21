@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.18 — A área de transferência só para você (2026-12-21)
+
+- **Nenhum modelo vê o que você copiou.** "O que eu copiei?" mostra o conteúdo direto na tela, embaixo do turno; a conversa guarda só uma frase fixa. A ferramenta de leitura que o modelo usa também deixou de receber o conteúdo: ela mostra na tela e devolve a frase fixa.
+- **Respostas antigas** que tinham o conteúdo são cortadas antes de voltar a um modelo (histórico, resumo da sessão).
+- **Teste estável:** o teste do painel de uso procurava "999" no texto e falhava quando o horário da execução tinha esses dígitos; agora confere o valor.
+
 ## 0.4.17 — As ações respondem com a voz do VOID (2026-12-21)
 
 O resultado das ações do Void Link (PC e celular), das rotinas e do Spotify agora é dito pelo VOID, com a personalidade dele, em uma ou duas frases próprias para voz ([docs/desktop-link.md](docs/desktop-link.md#a-resposta-falada)).
