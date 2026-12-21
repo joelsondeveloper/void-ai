@@ -1,0 +1,17 @@
+/* The Void Link app: the VOID's black field, white text, no hue. */
+:root { color-scheme: dark; --bg: #000; --fg: #fff; --muted: #9a9a9a; --line: #2a2a2a; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif;
+  padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom)); }
+main { max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+h1 { font: 600 20px/1 ui-monospace, monospace; letter-spacing: .5em; margin: 8px 0 8px; }
+h2 { font: 600 12px/1 ui-monospace, monospace; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); margin: 16px 0 8px; }
+p, ol { margin: 0; } ol { padding-left: 20px; } .lead { font-size: 18px; } .hint { color: var(--muted); font-size: 14px; }
+dl { margin: 0; border-top: 1px solid var(--line); }
+.row { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+dt { color: var(--muted); } dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+button { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--fg); border-radius: 999px; padding: 12px 20px; min-height: 48px; }
+button.primary { background: var(--fg); color: var(--bg); } button.quiet { border-color: var(--line); color: var(--muted); }
+button:focus-visible { outline: 2px solid var(--fg); outline-offset: 3px; }
+.history { list-style: none; padding: 0; margin: 0; font-size: 14px; } .history li { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.history .failed { color: var(--muted); } .message.error { border: 1px solid var(--fg); padding: 10px 12px; }

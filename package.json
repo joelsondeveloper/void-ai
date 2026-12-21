@@ -1,6 +1,6 @@
 {
   "name": "void-ai",
-  "version": "0.4.14",
+  "version": "0.4.15",
   "description": "**One intelligence. Multiple minds.**",
   "scripts": {
     "test": "node --unhandled-rejections=strict --import tsx --test \"tests/**/*.test.ts\"",

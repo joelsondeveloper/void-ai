@@ -10,7 +10,7 @@
 | [serverless.md](serverless.md) | API em Route Handlers, estado no banco, limites e diferenças entre local e hospedado | atual |
 | [desktop-link.md](desktop-link.md) | Void Link no Windows: pareamento, push/consulta, comandos, segurança e API | atual |
 | [research/desktop-agent.md](research/desktop-agent.md) | especificação do DesktopAgent e do Void Link, com a conta de uso do transporte | referência |
-| [research/android-link.md](research/android-link.md) | Void Link no Android: especificação, regra de aparelho-alvo e como ficou o servidor | atual |
+| [research/android-link.md](research/android-link.md) | Void Link no Android: especificação, regra de aparelho-alvo, o servidor e o app | atual |
 | [personality.md](personality.md) | camadas da personalidade | atual |
 | [voice.md](voice.md) | desenho, variáveis e limites da escuta e da fala | atual |
 | [clean-screen.md](clean-screen.md) | tela limpa: só o núcleo, gestos, atalho `Ctrl+.` e tela cheia | atual |

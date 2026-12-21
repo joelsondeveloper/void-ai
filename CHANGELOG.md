@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.15 — Void Link no Android: o app (2026-12-21)
+
+Etapa 3 do Void Link para Android ([docs/research/android-link.md](docs/research/android-link.md#9-como-ficou-o-app-etapa-3-0415)). O app fica em [android-link/](android-link/README.md) e é instalado pelo cabo; a Play Store está fora de escopo.
+
+- **Pareamento por QR, uma vez só:** o app lê o QR do Painel de controle e guarda o token do aparelho cifrado com uma chave do Android Keystore. O QR só é aceito se levar ao VOID na internet (https). Revogar o celular no VOID faz o app voltar à tela do QR.
+- **Funciona com o app fechado:** o aviso do Firebase acorda o app, que busca a ação no VOID, confere no próprio catálogo, executa e responde. Não fica nenhum serviço rodando.
+- **Primeiras ações:** abrir app pelo nome, abrir página e buscar (google, youtube, maps, imagens). O resto do catálogo vem na etapa 4.
+- **Abrir em segundo plano:** com "Exibir sobre outros apps" ligada, abre direto; sem ela, vira uma notificação "Toque para abrir…" e o VOID diz isso.
+- **Tela de status:** estado, aparelho, Pausar/Retomar, permissões que faltam, últimas ações e Esquecer pareamento.
+- **Testes sem aparelho:** o QR na suíte do CI e o catálogo do celular em JUnit.
+
 ## 0.4.14 — Escuta: a fundação para ouvir só o dono (2026-12-20)
 
 Fase 1 da missão "ouvir só o dono", só com soluções gratuitas ([docs/research/voice-owner.md](docs/research/voice-owner.md), adendo). Tudo novo fica atrás de flags desligadas; o comportamento padrão não muda. Detalhes em [docs/voice.md](docs/voice.md#fase-1-fundação-0414).
