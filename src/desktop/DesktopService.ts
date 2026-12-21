@@ -34,7 +34,16 @@ export interface DesktopTurn {
    * model's sentence only when the fact belongs to the sentence it got back.
    */
   report?: ((spoken: Spoken) => void) | undefined;
+  /**
+   * Shows the user something no model may see (what the clipboard holds), outside the conversation. Without it, that
+   * content is not shown at all.
+   */
+  show?: ((text: string) => void) | undefined;
 }
+
+/** The answer to a clipboard read, for the conversation and the model: the content itself goes only to the screen. */
+export const clipboardShown = "Pus na tela o que está na área de transferência, só para você. Esse conteúdo não passa pelo modelo.";
+const clipboardHidden = "Por aqui eu não consigo mostrar a área de transferência sem passar pelo modelo. Peça \"o que eu copiei?\" na conversa do VOID.";
 
 /** The conversation's Void Link tools answer with the structured fact, which the model then says in its own voice. */
 const toolResultHint = " O resultado pode vir como JSON (action, target, status, reason, note): diga-o ao usuário em uma ou duas frases.";
@@ -109,10 +118,12 @@ export class DesktopService {
   /** A plain command, with the fact the model may say instead of the fixed sentence. Undefined as in command(). */
   async spokenCommand(asked: DesktopTurn): Promise<Spoken | undefined> {
     let last: Spoken | undefined;
-    const text = await this.command({ ...asked, report: (spoken) => { last = spoken; } });
+    let shown: string | undefined;
+    const text = await this.command({ ...asked, report: (spoken) => { last = spoken; }, show: (content) => { shown = content; } });
     if (text === undefined) return undefined;
     const reported = last as Spoken | undefined;
-    return reported && reported.text === text ? reported : { text };
+    const spoken: Spoken = reported && reported.text === text ? reported : { text };
+    return shown === undefined ? spoken : { ...spoken, shown };
   }
 
   /**
@@ -234,6 +245,12 @@ export class DesktopService {
     const final = await this.wait(queued);
     // The clipboard is read once by this turn and then wiped from the database.
     const read = spec.privateResult ? await this.store.takeResult(queued.id, true) ?? final : final;
+    if (spec.privateResult && read.status === "done") {
+      // The model never sees what the user copied: the content goes straight to the screen, and the turn keeps a fixed sentence.
+      if (!turn.show) return clipboardHidden;
+      turn.show(read.result?.detail ?? "A área de transferência está vazia.");
+      return clipboardShown;
+    }
     const text = this.outcome(read, device, spec, other);
     return this.say(turn, text, this.outcomeFact(read, device, spec, other));
   }
@@ -680,6 +697,7 @@ export class DesktopService {
           (appActions.has(spec.name) && own ? ` Apelidos do usuário: ${own}.` : "") +
           (spec.name === "spotify.play" ? links ? ` Nomes salvos: ${links}.` : " Nenhum salvo ainda." : "") +
           (spec.name === "folder.open" && book.folders.length ? ` Pastas cadastradas: ${book.folders.join(", ")}.` : "") +
+          (spec.privateResult ? " O conteúdo aparece direto na tela do usuário e você não o recebe: não diga nem invente o que ele copiou." : "") +
           " Use só quando o usuário pedir isso com as palavras dele neste turno." + toolResultHint,
         parameters: spec.parameters,
       },
