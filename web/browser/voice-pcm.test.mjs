@@ -64,13 +64,16 @@ function quietRecognizer(flags) {
   navigator.mediaDevices.getUserMedia = (constraints) => { window.__gum++; return real(constraints); };
 }
 
-async function open(t, flags) {
+/** `expected`: console errors the test provokes on purpose (a refusal it checks), matched and left out. */
+async function open(t, flags, expected = []) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce", permissions: ["microphone"] });
   t.after(() => context.close());
   const page = await context.newPage();
   const failures = [];
   page.on("pageerror", (error) => failures.push(error.message));
-  page.on("console", (message) => { if (message.type() === "error") failures.push(message.text()); });
+  page.on("console", (message) => {
+    if (message.type() === "error" && !expected.some((pattern) => pattern.test(message.text()))) failures.push(message.text());
+  });
   t.after(() => assert.deepEqual(failures, [], "browser errors (a CSP refusal shows here)"));
   await page.addInitScript(quietRecognizer, flags);
   const response = await page.goto(base + "/?debug=voz");
@@ -82,8 +85,8 @@ const panel = (page) => page.getByRole("region", { name: "Depuração de voz" })
 
 test("PCM tap: the worklet loads under the production CSP, from the one microphone, and frames flow", async (t) => {
   const { page, csp } = await open(t, { pcm: true, micAberto: false, metricas: false });
-  assert.match(csp, /script-src 'self' 'nonce-[^']+' 'strict-dynamic'/, "the production policy, unchanged by Phase 1");
-  assert.doesNotMatch(csp, /wasm-unsafe-eval/, "no WebAssembly permission yet: it needs your approval");
+  assert.match(csp, /script-src 'self' 'nonce-[^']+' 'strict-dynamic' 'wasm-unsafe-eval';/, "the production policy (Phase 2)");
+  assert.match(csp, /worker-src 'self' blob:/);
   await page.getByRole("button", { name: "Clique para falar" }).first().click();
   await panel(page).getByText(/pcm\.aberto taxa=\d+/).waitFor({ timeout: 15_000 });
   // The floor line carries the PCM tap's own RMS once a 5 s window closes: frames reached the page.
@@ -108,13 +111,34 @@ test("the panel switches the flags and keeps them per device; the metric lines a
   const { page } = await open(t, { pcm: false, micAberto: false, metricas: false });
   const flags = panel(page).getByRole("group", { name: "Flags da voz" });
   await flags.getByLabel("Captura PCM 16 kHz (AudioWorklet)").check();
-  assert.deepEqual(JSON.parse(await page.evaluate(() => localStorage.getItem("void:voz-flags"))), { pcm: true, micAberto: false, metricas: false });
+  assert.deepEqual(JSON.parse(await page.evaluate(() => localStorage.getItem("void:voz-flags"))),
+    { pcm: true, micAberto: false, metricas: false, vad: false, bargeEstrito: false, ecoTotal: false });
   await panel(page).getByText(/Cortes prematuros: sem medição/).waitFor();
   await panel(page).getByText(/Barge-in: 0 provisórios/).waitFor();
 });
 
-test("what today's CSP allows for the later phases: workers and blob workers yes, WebAssembly no", async (t) => {
-  const { page } = await open(t, { pcm: false, micAberto: false, metricas: false });
+test("Silero VAD: the model and onnxruntime-web load from this origin under the CSP and hear the fixture's speech", { timeout: 60_000 }, async (t) => {
+  const { page } = await open(t, { pcm: false, micAberto: false, metricas: false, vad: true });
+  const requests = [];
+  page.on("request", (request) => requests.push(new URL(request.url()).origin));
+  await page.getByRole("button", { name: "Clique para falar" }).first().click();
+  const loaded = panel(page).getByText(/vad\.carregado ms=\d+/);
+  await loaded.waitFor({ timeout: 20_000 });
+  // The fixture: 1.5 s of fan, then speech over it. The VAD closes a real segment.
+  await panel(page).getByText(/vad\.fim real=true/).first().waitFor({ timeout: 20_000 });
+  const noise = panel(page).getByText(/\bruido .*vadMs=[\d.]+/).first();
+  await noise.waitFor({ timeout: 15_000 });
+  const ms = Number((await noise.textContent()).match(/vadMs=([\d.]+)/)[1]);
+  assert.ok(ms < 16, "a 32 ms frame takes " + ms + " ms");
+  t.diagnostic("load " + (await loaded.textContent()).match(/ms=(\d+)/)[1] + " ms, " + ms + " ms per frame");
+  assert.equal(await panel(page).getByText(/vad\.erro/).count(), 0);
+  assert.equal(await page.evaluate(() => window.__gum), 1, "still one getUserMedia");
+  assert.deepEqual([...new Set(requests)], [base], "nothing leaves this origin");
+});
+
+test("what the CSP allows (Phase 2): WebAssembly compiles; workers from this origin or a blob, not from elsewhere", async (t) => {
+  const { page } = await open(t, { pcm: false, micAberto: false, metricas: false },
+    [/Creating a worker from 'data:.*violates .*"worker-src 'self' blob:"/]);
   const result = await page.evaluate(async () => {
     // The smallest valid module: "\0asm", version 1.
     const bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
@@ -127,9 +151,10 @@ test("what today's CSP allows for the later phases: workers and blob workers yes
       } catch (error) { done(error.name); }
     });
     const blob = await worker(URL.createObjectURL(new Blob(["postMessage(1)"], { type: "text/javascript" })));
-    return { wasm, blob };
+    const data = await worker("data:text/javascript,postMessage(1)");
+    return { wasm, blob, data };
   });
-  assert.equal(result.blob, "ok", "a blob worker runs ('strict-dynamic' lets a trusted script start it)");
-  // This flips when the CSP gains 'wasm-unsafe-eval' (Phase 2, after approval).
-  assert.equal(result.wasm, "CompileError", "WebAssembly is refused by today's CSP");
+  assert.equal(result.blob, "ok", "a blob worker runs");
+  assert.notEqual(result.data, "ok", "a data: worker is refused by worker-src");
+  assert.equal(result.wasm, "ok", "WebAssembly compiles ('wasm-unsafe-eval')");
 });

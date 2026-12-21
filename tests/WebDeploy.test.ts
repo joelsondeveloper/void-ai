@@ -60,7 +60,7 @@ test("the Vercel project runs the migrations in the build, cleans daily and keep
   const vercel = JSON.parse(readFileSync("vercel.json", "utf8")) as { buildCommand: string; outputDirectory: string; crons: { path: string; schedule: string }[] };
   const manifest = JSON.parse(readFileSync("package.json", "utf8")) as { scripts: Record<string, string>; engines: { node: string } };
   assert.equal(vercel.buildCommand, "npm run vercel-build");
-  assert.match(manifest.scripts["vercel-build"]!, /db-migrate\.ts && next build web --webpack$/);
+  assert.match(manifest.scripts["vercel-build"]!, /db-migrate\.ts && node scripts\/vendor-ort\.mjs && next build web --webpack$/);
   assert.equal(vercel.outputDirectory, "web/.next");
   assert.deepEqual(vercel.crons.map(({ path }) => path), ["/api/cron/purge"]);
   assert.match(vercel.crons[0]!.schedule, /^\d+ \d+ \* \* \*$/, "once a day: the free plan's limit");

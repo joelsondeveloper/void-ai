@@ -6,4 +6,8 @@ repositório oficial e a atribuição que ela pedir.
 
 | Arquivo | Modelo | Origem | Licença | Fase |
 |---|---|---|---|---|
-| — | nenhum ainda | — | — | — |
+| `silero_vad_16k_op15.onnx` | Silero VAD v6.3 (16 kHz, opset 15) | [snakers4/silero-vad](https://github.com/snakers4/silero-vad) `src/silero_vad/data/`, tag `v6.3` (blob `5c410bd6`, SHA-256 `59892301…b354b`) | MIT (Copyright (c) 2020-present Silero Team) | 2 · VAD |
+| `ort/ort-wasm-simd-threaded.{wasm,mjs}` | runtime onnxruntime-web 1.31.1 | [microsoft/onnxruntime](https://github.com/microsoft/onnxruntime), npm `onnxruntime-web`; copiado no build por `scripts/vendor-ort.mjs`, fora do Git | MIT (Copyright (c) Microsoft Corporation) | 2 · VAD |
+
+A máquina de estados do VAD (`src/web/voice-vad.ts`) segue o algoritmo documentado do
+[@ricky0123/vad-web](https://github.com/ricky0123/vad) (ISC); o pacote não é usado.
