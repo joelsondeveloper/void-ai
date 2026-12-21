@@ -70,6 +70,8 @@ export interface MainRequest {
   source?: "voice";
   /** The reply will be read aloud (automatic reading is on). Voice turns are always spoken. */
   spoken?: boolean;
+  /** The kind of device the user speaks from: the Void Link acts on that one unless the message names another. */
+  from?: "phone" | "computer";
   context: AgentContext;
   effort?: Effort;
   turnId?: string;
@@ -359,7 +361,7 @@ export class MainAgent {
       const candidate = this.options.tool && tools.length ? this.options.shortcut?.(message) : undefined;
       if (candidate && acceptsTool(candidate)) return this.runShortcut(input, message, candidate, limits, emit);
       // A plain PC command ("abre o bloco de notas") goes straight to the paired PC, before and instead of the model.
-      const desktopReply = await this.options.desktop?.command({ sessionId: input.sessionId, turnId: input.turnId, message });
+      const desktopReply = await this.options.desktop?.command({ sessionId: input.sessionId, turnId: input.turnId, message, from: input.from });
       if (desktopReply !== undefined) {
         await this.conversations.recordDirect(input.sessionId, message, desktopReply, input.turnId);
         emit({ type: "final", text: desktopReply });
@@ -652,7 +654,7 @@ export class MainAgent {
     const memoryPrompt = (await this.memoryContext(input.sessionId, message, "tools"))?.text;
 
     // Desktop actions refuse once text from outside the user entered the turn (a research, a stored note).
-    const desktopTools = this.options.desktop ? await this.options.desktop.tools({ sessionId: input.sessionId, turnId: input.turnId, message,
+    const desktopTools = this.options.desktop ? await this.options.desktop.tools({ sessionId: input.sessionId, turnId: input.turnId, message, from: input.from,
       untrusted: () => research.length > 0 || usedNotes.length > 0 || opening.length > 0 }) : [];
     const runTool = this.options.tool;
     const componentGeneration = this.componentGeneration(routes, trace, limits, planning, 0, 0);

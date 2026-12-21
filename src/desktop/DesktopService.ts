@@ -2,11 +2,13 @@ import type { LoopTool } from "../conversation/toolLoop.js";
 import { ToolInputError } from "../conversation/toolLoop.js";
 import { cause } from "../web/logCause.js";
 import { type AliasBook, bareName } from "./aliases.js";
-import { type ActionSpec, actionSpec, catalog, groundedIn, validateAction } from "./catalog.js";
+import { type ActionSpec, actionSpec, androidActions, catalog, groundedIn, validateAction } from "./catalog.js";
 import type { Device, DesktopStore, QueuedAction } from "./DesktopStore.js";
 import { desktopLimits, type Pending, type Routine, type RoutineStep } from "./DesktopStore.js";
 import { desktopCommand } from "./intents.js";
+import type { Fcm } from "./fcm.js";
 import type { Push } from "./push.js";
+import { type Choice, chooseDevice, noPc, offer, type Place, saidPlace } from "./targets.js";
 import type { SpotifyApi } from "./spotifyApi.js";
 import { forSpotify, runSpotify, spotifyCommand, spotifyTool, type SpotifyRun } from "./spotifyControl.js";
 import { asksToAdd, asksToRun, matchingSteps, plainName, type RoutineCommand, routineCommand, routineSaid, splitSteps, stepsOf, stepsText,
@@ -20,6 +22,11 @@ export interface DesktopTurn {
   message: string;
   /** True once text from outside the user (research, a stored note) entered this turn. */
   untrusted?: () => boolean;
+  /** The kind of device the user is speaking from, as the browser told the server. */
+  from?: Place | undefined;
+  /** A device the message named ("no PC", "no celular"); set by the host, which takes those words out of `message`. */
+  place?: Place | undefined;
+  deviceId?: string | undefined;
 }
 
 export interface DesktopOptions {
@@ -33,6 +40,8 @@ export interface DesktopOptions {
   spotify?: SpotifyApi;
   /** After opening Spotify on the PC, the wait between reads of its devices. */
   spotifySettleMs?: number;
+  /** The wake signal of Android devices (src/desktop/fcm.ts). */
+  fcm?: Fcm;
 }
 
 /** Actions that take an app name: the user's own alias is resolved here, before the Link sees it. */
@@ -55,8 +64,10 @@ export class DesktopService {
   private readonly sleep: (ms: number) => Promise<void>;
   readonly spotify: SpotifyApi | undefined;
   private readonly spotifySettleMs: number | undefined;
+  readonly fcm: Fcm;
 
   constructor(readonly store: DesktopStore, readonly push: Push, options: DesktopOptions = {}) {
+    this.fcm = options.fcm ?? { configured: false, wake: async () => "unconfigured" };
     this.spotify = options.spotify;
     this.spotifySettleMs = options.spotifySettleMs;
     this.waitMs = options.waitMs ?? desktopLimits.privateMs;
@@ -65,10 +76,34 @@ export class DesktopService {
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => { setTimeout(resolve, ms); }));
   }
 
-  /** The device that receives actions: the most recently seen one that can run this action. */
-  private async target(capability: string): Promise<Device | undefined> {
-    const devices = (await this.store.devices()).filter((device) => device.capabilities.includes(capability));
-    return devices.sort((a, b) => (b.lastSeenAt ?? b.createdAt) - (a.lastSeenAt ?? a.createdAt))[0];
+  /**
+   * The device that runs this action for this turn (src/desktop/targets.ts), or the sentence that says why none
+   * does: the wanted one is paused, or an Android device that cannot be woken. Nothing runs on the other by itself.
+   */
+  private async target(spec: ActionSpec, turn: DesktopTurn): Promise<Choice> {
+    const devices = await this.store.devices();
+    const said = turn.place || turn.deviceId ? turn : saidPlace(turn.message, devices);
+    const choice = chooseDevice(spec, devices, { place: said.place, deviceId: said.deviceId, from: turn.from });
+    if ("reply" in choice) return choice;
+    const { device, other } = choice;
+    if (device.linkPaused) return { reply: `O Void Link do ${device.name} está pausado.${offer(other)}` };
+    if (device.platform === "android" && (!this.fcm.configured || !device.pushReady)) {
+      return { reply: `O ${device.name} ainda não pode receber pedidos: o app Void Link não registrou o aviso do Firebase. Abra o app no celular.${offer(other)}` };
+    }
+    return choice;
+  }
+
+  /** The content-free wake signal. False only when an Android device could not be reached. */
+  private async wake(device: Device): Promise<boolean> {
+    if (device.platform !== "android") {
+      // The PC Link falls back to polling by itself when the push is lost.
+      await this.push.wake(device.channel);
+      return true;
+    }
+    const token = await this.store.fcmToken(device.id);
+    const result = token ? await this.fcm.wake(token) : "gone";
+    if (result === "gone" && token) await this.store.setFcmToken(device.id, undefined);
+    return result === "sent";
   }
 
   async hasDevice(): Promise<boolean> { return (await this.store.devices()).length > 0; }
@@ -112,8 +147,9 @@ export class DesktopService {
     }
     const queuedParams = await this.ready(spec, checked.params, aliases);
     if (!queuedParams) return this.noLink(String(checked.params.name));
-    const device = await this.target(spec.capability);
-    if (!device) return "Nenhum PC pareado. Diga \"pareia o PC\" para gerar um código.";
+    const choice = await this.target(spec, turn);
+    if ("reply" in choice) return choice.reply;
+    const { device, other } = choice;
     const awaiting = checked.risk === "confirma";
     const queued = await this.store.enqueue({ deviceId: device.id, name: spec.name, params: queuedParams, risk: checked.risk,
       sessionId: turn.sessionId, ...(turn.turnId ? { turnId: turn.turnId } : {}), awaiting });
@@ -123,21 +159,25 @@ export class DesktopService {
       await this.store.dropQuestion(turn.sessionId);
       return `Confirma ${spec.summary(queuedParams)} no ${device.name}? Diga "sim" em até ${desktopLimits.confirmMs / 1000} s.`;
     }
-    return this.dispatch(queued, device, spec);
+    return this.dispatch(queued, device, spec, other);
   }
 
   private refusal(reason: "paused" | "rate" | "unknown_device"): string {
     if (reason === "paused") return "O Void Link está pausado. Diga \"retomar Link\" para voltar.";
     if (reason === "rate") return "Muitas ações no PC em pouco tempo. Espere um minuto.";
-    return "Nenhum PC pareado. Diga \"pareia o PC\" para gerar um código.";
+    return noPc;
   }
 
-  private async dispatch(queued: QueuedAction, device: Device, spec: ActionSpec): Promise<string> {
-    await this.push.wake(device.channel);
+  private async dispatch(queued: QueuedAction, device: Device, spec: ActionSpec, other?: Device): Promise<string> {
+    if (!await this.wake(device)) {
+      // Not run later by surprise: the action is withdrawn at once.
+      await this.store.withdraw(queued.id);
+      return `Não consegui avisar o ${device.name}. Confira a internet dele e abra o app Void Link.${offer(other)}`;
+    }
     const final = await this.wait(queued);
     // The clipboard is read once by this turn and then wiped from the database.
     const read = spec.privateResult ? await this.store.takeResult(queued.id, true) ?? final : final;
-    return this.outcome(read, device, spec);
+    return this.outcome(read, device, spec, other);
   }
 
   private async wait(queued: QueuedAction): Promise<QueuedAction> {
@@ -151,22 +191,27 @@ export class DesktopService {
     return current;
   }
 
-  private outcome(action: QueuedAction, device: Device, spec: ActionSpec): string {
+  private outcome(action: QueuedAction, device: Device, spec: ActionSpec, other?: Device): string {
     switch (action.status) {
       case "done": return action.result?.detail || `Feito: ${spec.summary(action.params)}.`;
       case "failed": return `O ${device.name} não conseguiu ${spec.summary(action.params)}: ${action.result?.detail ?? "erro desconhecido"}.`;
       case "claimed": return `O ${device.name} recebeu o pedido e ainda está trabalhando nele (${spec.summary(action.params)}).`;
       case "refused": return `O ${device.name} recusou o pedido.`;
-      default: return `O ${device.name} não respondeu. O pedido vale por ${desktopLimits.queueMs / 1000} s; confira se o Void Link está aberto.`;
+      default: return `O ${device.name} não respondeu. O pedido vale por ${desktopLimits.queueMs / 1000} s; confira se o Void Link está ${
+        device.platform === "android" ? "instalado e com internet" : "aberto"}.${offer(other)}`;
     }
   }
 
   /** A plain command of the user, run before the model. Undefined: not a desktop command, or nothing to run it on. */
-  async command(turn: DesktopTurn): Promise<string | undefined> {
+  async command(asked: DesktopTurn): Promise<string | undefined> {
+    // "abre o youtube no celular": the device words choose the device and leave the command.
+    const said = saidPlace(asked.message, await this.store.devices());
+    const turn: DesktopTurn = said.place ? { ...asked, message: said.message, place: said.place, deviceId: said.deviceId } : asked;
     const own = routineCommand(turn.message);
     // A pasted Spotify link is kept even before a PC is paired: it must not go on to a model.
     if (own?.kind === "link" || own?.kind === "linkHelp") return this.linkCommand(own);
-    const music = await this.spotifyReply(turn);
+    // Spotify reads its own device words ("toca no PC", "passa pro celular").
+    const music = await this.spotifyReply(asked);
     if (music !== undefined) return music;
     if (own && await this.hasDevice()) {
       const answer = await this.routineReply(own, turn);
@@ -174,6 +219,7 @@ export class DesktopService {
     }
     const command = desktopCommand(turn.message);
     if (!command) return await this.hasDevice() ? this.runByName(turn) : undefined;
+    if (command.kind === "pairPhone") return "Para parear o celular, abra o Painel de controle → Avançado → Parear celular e leia o QR com o app Void Link.";
     if (command.kind === "pair") {
       const { code } = await this.store.createPairingCode();
       return `Código de pareamento: ${code.slice(0, 3)} ${code.slice(3)}. Vale por ${desktopLimits.pairingMs / 60_000} minutos e uma vez só. ` +
@@ -192,7 +238,7 @@ export class DesktopService {
         if (!answered || !spec) return "A confirmação venceu. Peça de novo.";
         if (!command.yes) return `Certo, não vou ${spec.summary(answered.params)}.`;
         const device = await this.store.device(answered.deviceId);
-        if (!device) return "Esse PC não está mais pareado.";
+        if (!device) return "Esse aparelho não está mais pareado.";
         return this.dispatch(answered, device, spec);
       }
       case "pause":
@@ -236,8 +282,9 @@ export class DesktopService {
     return { api, sleep: this.sleep, ...(this.spotifySettleMs === undefined ? {} : { settleMs: this.spotifySettleMs }),
       openOnPc: async () => {
         const spec = actionSpec("spotify.open");
-        if (!spec || !await this.target(spec.capability)) return false;
-        await this.request("spotify.open", {}, turn, "command");
+        const onPc: DesktopTurn = { ...turn, place: "computer", deviceId: undefined };
+        if (!spec || "reply" in await this.target(spec, onPc)) return false;
+        await this.request("spotify.open", {}, onPc, "command");
         return true;
       } };
   }
@@ -423,12 +470,16 @@ export class DesktopService {
       if (previous && index > state.next && opens.test(previous.action) && actsOnWindow.test(step.action)) await this.sleep(this.settleMs);
       const params = await this.ready(spec, checked.params, aliases);
       if (!params) { failed.push(`${stepSummary(step)} (o link não está mais salvo)`); continue; }
-      const device = await this.target(spec.capability);
-      if (!device) return report(" " + this.refusal("unknown_device"));
+      const choice = await this.target(spec, turn);
+      if ("reply" in choice) return report(" " + choice.reply);
+      const { device } = choice;
       const queued = await this.store.enqueue({ deviceId: device.id, name: spec.name, params, risk: checked.risk,
         sessionId: turn.sessionId, ...(turn.turnId ? { turnId: turn.turnId } : {}) });
       if ("refused" in queued) return report(" " + this.refusal(queued.refused));
-      await this.push.wake(device.channel);
+      if (!await this.wake(device)) {
+        await this.store.withdraw(queued.id);
+        return report(` Parei: não consegui avisar o ${device.name}.`);
+      }
       const final = await this.wait(queued);
       if (final.status === "failed") failed.push(`${stepSummary(step)} (${final.result?.detail ?? "erro desconhecido"})`);
       else if (final.status === "done" || final.status === "claimed" || (final.status === "queued" && !await this.store.withdraw(queued.id))) {
@@ -513,12 +564,20 @@ export class DesktopService {
     const book = await this.store.aliasBook();
     const own = Object.entries(book.apps).slice(0, 20).map(([alias, target]) => `"${alias}" = ${target}`).join(", ");
     const links = (book.links ?? []).slice(0, 30).join(", ");
-    return [...this.routineTools(turn, await this.store.routines()), ...await this.spotifyTools(turn), ...catalog.map((spec): LoopTool => ({
+    const devices = await this.store.devices();
+    const phone = devices.some((device) => device.platform === "android");
+    const pc = devices.some((device) => device.platform !== "android");
+    // Only a phone paired: only what the Android app runs.
+    const offered = pc ? catalog : catalog.filter((spec) => androidActions.has(spec.name));
+    const where = phone && pc
+      ? "No aparelho do usuário (Void Link: o que ele nomear, \"no PC\" ou \"no celular\"; senão, aquele de onde ele fala): "
+      : phone ? "No celular do usuário (Void Link): " : "No PC do usuário (Void Link): ";
+    return [...this.routineTools(turn, await this.store.routines()), ...await this.spotifyTools(turn), ...offered.map((spec): LoopTool => ({
       label: "Void Link",
       status: "Falando com o PC…",
       spec: {
         name: "pc_" + spec.name.replace(/[^a-zA-Z0-9]/g, "_"),
-        description: `No PC do usuário (Void Link): ${spec.description}` +
+        description: (phone && pc && !androidActions.has(spec.name) ? "No PC do usuário (Void Link): " : where) + spec.description +
           (appActions.has(spec.name) && own ? ` Apelidos do usuário: ${own}.` : "") +
           (spec.name === "spotify.play" ? links ? ` Nomes salvos: ${links}.` : " Nenhum salvo ainda." : "") +
           (spec.name === "folder.open" && book.folders.length ? ` Pastas cadastradas: ${book.folders.join(", ")}.` : "") +

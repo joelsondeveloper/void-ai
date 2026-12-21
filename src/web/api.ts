@@ -9,7 +9,10 @@ import { withTurnDeadline } from "../governance/turnDeadline.js";
 import { failureCategories, isOutputLimit, type ExecutionFailure, type FailureCategory } from "../types/failure.js";
 import { efforts, isFailureDetail, type FailureDetail, type ActionName, type Effort, type Execution, type Extension, type Notice, type Snapshot } from "./contracts.js";
 import { clientAddress, createAuth, maxPasswordLength, type AuthSettings } from "./auth.js";
-import { actionSpec, capabilities as desktopCapabilities } from "../desktop/catalog.js";
+import { actionSpec, platformCapabilities, platforms } from "../desktop/catalog.js";
+import { pairingCodePattern } from "../desktop/DesktopStore.js";
+import { fcmTokenPattern } from "../desktop/fcm.js";
+import { pairingLink, qrRows } from "../desktop/pairingQr.js";
 import { cause } from "./logCause.js";
 import { previewDocument } from "./component-preview.js";
 import { nodeHandler } from "./node-handler.js";
@@ -697,6 +700,17 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     start(sessionId, job, (signal, sink) => main.resume(sessionId, id, context(sessionId, signal), extension, sink));
   }
 
+  /**
+   * The kind of device the user speaks from: Chromium's mobile hint, or the user agent. The Void Link acts on that
+   * device unless the message names another (src/desktop/targets.ts).
+   */
+  function deviceKind(request: Request): "phone" | "computer" {
+    const mobile = request.headers.get("sec-ch-ua-mobile");
+    if (mobile === "?1") return "phone";
+    if (mobile === "?0") return "computer";
+    return /Android|iPhone|iPad|Mobile/i.test(request.headers.get("user-agent") ?? "") ? "phone" : "computer";
+  }
+
   /** /api/desktop/link/*: the Void Link, authenticated by its device token (src/desktop). */
   async function desktopLink(request: Request, operation: string | undefined, extra: string | undefined): Promise<Response> {
     const { store, push } = runtime.desktop;
@@ -710,13 +724,19 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
         response.headers.set("Retry-After", String(seconds));
         return response;
       }
-      const data = await body(request, 2048);
-      const { code, name, platform, capabilities: declared } = data;
+      const data = await body(request, 6144);
+      const { code, name, platform, capabilities: declared, fcmToken } = data;
+      // The Android app may send its Firebase token with the pairing; the PC Link never has one.
       if (typeof code !== "string" || typeof name !== "string" || typeof platform !== "string" || !Array.isArray(declared) ||
-          Object.keys(data).length !== 4 || !/^[\p{L}\p{N} ._-]{1,60}$/u.test(name) || platform !== "windows" ||
-          declared.some((item) => !desktopCapabilities.includes(item))) invalid();
-      const paired = await store.pair({ code: code.replace(/\s+/g, ""), name: name.trim(), platform, capabilities: [...new Set(declared as string[])] });
+          Object.keys(data).some((key) => !["code", "name", "platform", "capabilities", "fcmToken"].includes(key)) ||
+          !/^[\p{L}\p{N} ._-]{1,60}$/u.test(name) || !(platforms as readonly string[]).includes(platform) ||
+          declared.some((item) => !(platformCapabilities(platform) as readonly unknown[]).includes(item)) ||
+          (fcmToken !== undefined && (platform !== "android" || typeof fcmToken !== "string" || !fcmTokenPattern.test(fcmToken)))) invalid();
+      const typed = code.replace(/\s+/g, "");
+      if (!pairingCodePattern.test(typed)) invalid();
+      const paired = await store.pair({ code: typed, name: name.trim(), platform, capabilities: [...new Set(declared as string[])] });
       if ("error" in paired) throw new HttpError(401, "invalid_code", "Código inválido ou vencido. Peça um novo ao VOID.");
+      if (typeof fcmToken === "string") await store.setFcmToken(paired.device.id, fcmToken);
       await runtime.auth.forgetAttempts(address);
       return json(200, { deviceId: paired.device.id, name: paired.device.name, token: paired.token });
     }
@@ -751,11 +771,18 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       if (!await store.finish(device.id, actionId, ok, detail, !!actionSpec(done?.name)?.privateResult)) missing();
       return json(200, { ok: true });
     }
+    if (operation === "fcm") {
+      // The Android app's Firebase token, at pairing and whenever Firebase renews it. Never logged.
+      const { token: fcmToken } = data;
+      if (device.platform !== "android" || typeof fcmToken !== "string" || !fcmTokenPattern.test(fcmToken) || Object.keys(data).length !== 1) invalid();
+      await store.setFcmToken(device.id, fcmToken);
+      return json(200, { ok: true });
+    }
     if (operation === "hello") {
       // A Link updated to a newer catalog declares what it can do now.
       const declared = data.capabilities;
-      if (Array.isArray(declared) && declared.length <= desktopCapabilities.length &&
-          declared.every((item) => (desktopCapabilities as readonly unknown[]).includes(item))) {
+      const allowed = platformCapabilities(device.platform) as readonly unknown[];
+      if (Array.isArray(declared) && declared.length <= allowed.length && declared.every((item) => allowed.includes(item))) {
         await store.setCapabilities(device.id, [...new Set(declared as string[])]);
       }
       return json(200, { deviceId: device.id, name: device.name, paused: device.paused, push: push.configured });
@@ -764,11 +791,19 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
   }
 
   /** /api/desktop/*: the owner of the VOID manages pairing and devices (session cookie). */
-  async function desktopOwner(request: Request, method: string, part: string | undefined, id: string | undefined, extra: string | undefined): Promise<Response> {
+  async function desktopOwner(request: Request, method: string, part: string | undefined, id: string | undefined, extra: string | undefined,
+    host: string): Promise<Response> {
     const { store } = runtime.desktop;
     if (extra !== undefined) missing();
     if (part === "pairing" && id === undefined && method === "POST") {
-      if (Object.keys(await body(request, 1024)).length) invalid();
+      const data = await body(request, 1024);
+      // {}: six digits for the PC. {"qr": true}: a QR for the Android app (docs/research/android-link.md).
+      if (Object.keys(data).length === 1 && data.qr === true) {
+        const created = await store.createPairingCode("qr");
+        const link = pairingLink((hosted ? "https://" : "http://") + host, created.code);
+        return json(200, { expiresAt: created.expiresAt, link, qr: qrRows(link) });
+      }
+      if (Object.keys(data).length) invalid();
       return json(200, await store.createPairingCode());
     }
     if (part === "devices" && id === undefined && method === "GET") return json(200, { devices: await store.devices() });
@@ -857,7 +892,7 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       return spotifyRoute(request, method, sessionId, subresource, url, host);
     } else if (resource === "desktop") {
       if (link) return desktopLink(request, subresource, id);
-      return desktopOwner(request, method, sessionId, subresource, id);
+      return desktopOwner(request, method, sessionId, subresource, id, host);
     } else if (resource === "auth") {
       // /api/auth/session, /api/auth/login and /api/auth/logout.
       if (subresource !== undefined) missing();
@@ -1024,7 +1059,7 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
           }
           start(sessionId, job, async (signal, sink) => {
             const result = await main.run({
-              sessionId, message: text, turnId: id, context: context(sessionId, signal), effort: level,
+              sessionId, message: text, turnId: id, context: context(sessionId, signal), effort: level, from: deviceKind(request),
               limits: runtime.limits, stream: runtime.live, ...(source === "voice" ? { source } : {}), ...(spoken ? { spoken } : {}),
             }, sink);
             if (result.kind === "ignored") await conversations.recordDirect(sessionId, text, "", id);

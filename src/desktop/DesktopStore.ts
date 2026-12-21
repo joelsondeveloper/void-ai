@@ -41,6 +41,8 @@ export type LinkMode = "push" | "poll";
 export interface Device {
   id: string; name: string; platform: string; capabilities: string[]; channel: string; createdAt: number;
   lastSeenAt: number | null; mode: LinkMode | null; paused: boolean; linkPaused: boolean;
+  /** An Android device whose app gave its Firebase token (the token itself never leaves the store). */
+  pushReady: boolean;
 }
 
 export interface QueuedAction {
@@ -63,6 +65,8 @@ export type Pending =
 export interface LogEntry { at: number; deviceId: string | null; actionId: string | null; event: string; name: string | null; detail: string | null }
 
 export const tokenPrefix = "vdl_";
+/** Six digits typed on the PC, or the 32 characters of a QR code. */
+export const pairingCodePattern = /^(?:\d{6}|[A-Za-z0-9_-]{32})$/;
 export const hashSecret = (value: string) => createHash("sha256").update(value).digest("hex");
 const codeHash = (code: string) => hashSecret("void-pairing:" + code);
 
@@ -77,6 +81,7 @@ function device(row: Row): Device {
     lastSeenAt: row.last_seen_at == null ? null : Number(row.last_seen_at),
     mode: row.mode === "push" || row.mode === "poll" ? row.mode : null,
     paused: Number(row.paused) === 1, linkPaused: Number(row.link_paused) === 1,
+    pushReady: typeof row.fcm_token === "string" && row.fcm_token.length > 0,
   };
 }
 
@@ -129,6 +134,8 @@ export class DesktopStore {
     `);
       const columns = raw.prepare("PRAGMA table_info(desktop_actions)").all().map((column) => String(column.name));
       if (!columns.includes("confirm_until")) raw.exec("ALTER TABLE desktop_actions ADD COLUMN confirm_until INTEGER");
+      const deviceColumns = raw.prepare("PRAGMA table_info(desktop_devices)").all().map((column) => String(column.name));
+      if (!deviceColumns.includes("fcm_token")) raw.exec("ALTER TABLE desktop_devices ADD COLUMN fcm_token TEXT");
     });
     this.db = db;
     this.closeDatabase = close;
@@ -148,9 +155,12 @@ export class DesktopStore {
       detail: (row.detail as string | null) ?? null }));
   }
 
-  /** A new six-digit code. Older open codes are dropped: only the latest one pairs. */
-  async createPairingCode(): Promise<{ code: string; expiresAt: number }> {
-    const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+  /**
+   * A new code. Older open codes are dropped: only the latest one pairs. "digits": six digits, typed on the PC.
+   * "qr": 32 random characters, read from a QR code by the Android app, never typed.
+   */
+  async createPairingCode(kind: "digits" | "qr" = "digits"): Promise<{ code: string; expiresAt: number }> {
+    const code = kind === "qr" ? randomBytes(24).toString("base64url") : String(randomInt(0, 1_000_000)).padStart(6, "0");
     const now = this.now();
     const expiresAt = now + desktopLimits.pairingMs;
     await this.db.transaction("desktop:pairing", async (tx) => {
@@ -170,7 +180,7 @@ export class DesktopStore {
     const now = this.now();
     const result = await this.db.transaction("desktop:pairing", async (tx) => {
       await tx.run("DELETE FROM desktop_pairing WHERE expires_at <= ? OR failures >= ?", [now, desktopLimits.pairingFailures]);
-      const found = /^\d{6}$/.test(input.code)
+      const found = pairingCodePattern.test(input.code)
         ? await tx.get("SELECT code_hash FROM desktop_pairing WHERE code_hash = ?", [codeHash(input.code)]) : undefined;
       if (!found) {
         await tx.run("UPDATE desktop_pairing SET failures = failures + 1");
@@ -204,6 +214,17 @@ export class DesktopStore {
     return row ? device(row) : undefined;
   }
 
+  /** The Firebase token of an Android device, as its app reports it; undefined forgets it. Never logged. */
+  async setFcmToken(id: string, token: string | undefined): Promise<void> {
+    await this.db.run("UPDATE desktop_devices SET fcm_token = ? WHERE id = ? AND revoked_at IS NULL", [token ?? null, id]);
+    await this.log(token ? "push_token" : "push_token_dropped", { deviceId: id });
+  }
+
+  async fcmToken(id: string): Promise<string | undefined> {
+    const row = await this.db.get("SELECT fcm_token FROM desktop_devices WHERE id = ? AND revoked_at IS NULL", [id]);
+    return typeof row?.fcm_token === "string" ? row.fcm_token : undefined;
+  }
+
   async setCapabilities(id: string, capabilities: string[]): Promise<void> {
     await this.db.run("UPDATE desktop_devices SET capabilities = ? WHERE id = ?", [JSON.stringify(capabilities), id]);
   }
@@ -213,7 +234,7 @@ export class DesktopStore {
   }
 
   async revoke(id: string): Promise<boolean> {
-    const { changes } = await this.db.run("UPDATE desktop_devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", [this.now(), id]);
+    const { changes } = await this.db.run("UPDATE desktop_devices SET revoked_at = ?, fcm_token = NULL WHERE id = ? AND revoked_at IS NULL", [this.now(), id]);
     if (changes) {
       await this.db.run("UPDATE desktop_actions SET status = 'refused', finished_at = ? WHERE device_id = ? AND status = 'queued'", [this.now(), id]);
       await this.log("revoked", { deviceId: id });
