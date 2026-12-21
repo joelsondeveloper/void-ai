@@ -9,7 +9,9 @@ export type TraceData = Record<string, string | number | boolean | undefined>;
 export type TraceType = "toque" | "toque.interrompeu" | "sessao.inicio" | "sessao.fim" | "turno.enviado" | "turno.fim" | "tts.audio"
   | "bipe" | "perfil" | "voz" | "dicas" | "wake.recusado" | "estado" | `mic.${"pedido" | "aberto" | "erro" | "mudo" | "voltou" | "encerrado" | "fechado"}`
   | `rec.${"inicio" | "onstart" | "audiostart" | "soundstart" | "speechstart" | "speechend" | "audioend" | "resultado" | "erro" | "fim" | "reinicio" | "abortado"}`
-  | `teste.${string}`;
+  | `teste.${string}`
+  // Voice plan, Phase 1 (docs/research/voice-owner.md): numbers only, folded by voice-metrics.ts.
+  | "fala.inicio" | "ruido" | `barge.${"provisorio" | "confirmado" | "desfeito"}` | `pcm.${"aberto" | "erro" | "fechado"}`;
 export type TraceEvent = { id: number; at: number; type: TraceType; data: TraceData };
 
 /** The recognizer's life, as counters: a phone that loses the microphone shows ends without results and no error. */
@@ -34,6 +36,7 @@ export class VoiceTrace {
   private counters = empty();
   private nextId = 1;
   private readonly listeners = new Set<() => void>();
+  private readonly taps = new Set<(type: TraceType, data: TraceData) => void>();
 
   constructor(private readonly now: () => number = () => performance.now(), private readonly limit = 400) {}
 
@@ -41,7 +44,14 @@ export class VoiceTrace {
     if (!this.enabled) return;
     this.count(type, data);
     this.events = [...this.events.slice(1 - this.limit), { id: this.nextId++, at: this.now(), type, data }];
+    for (const tap of this.taps) tap(type, data);
     for (const listener of this.listeners) listener();
+  }
+
+  /** Every event as it is added (the totals kept on this device read them here). */
+  tap(listener: (type: TraceType, data: TraceData) => void) {
+    this.taps.add(listener);
+    return () => { this.taps.delete(listener); };
   }
 
   private count(type: string, data: TraceData) {
@@ -126,10 +136,13 @@ export function testVerdict(results: Partial<Record<VoiceTestKind, VoiceTestResu
 export function traceReport(input: { browser: string; counters: TraceCounters; events: readonly TraceEvent[];
   tests: Partial<Record<VoiceTestKind, VoiceTestResult>>;
   /** describeProfile(), when the microphone is known. */
-  profile?: string }): string {
+  profile?: string;
+  /** describeMetrics() lines (Phase 1 telemetry). */
+  metrics?: readonly string[] }): string {
   const start = input.events[0]?.at ?? 0;
   const tests = (["A", "B", "C"] as const).flatMap((kind) => input.tests[kind] ? [describeTest(input.tests[kind])] : []);
   return ["VOID · diagnóstico de voz", input.browser, ...(input.profile ? [input.profile] : []), formatData(input.counters), "",
+    ...(input.metrics?.length ? [...input.metrics, ""] : []),
     ...tests, testVerdict(input.tests), "",
     ...input.events.map((event) => ((event.at - start) / 1000).toFixed(2) + "s " + event.type + " " + formatData(event.data))].join("\n").trim();
 }

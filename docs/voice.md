@@ -51,6 +51,35 @@ Candidatos a avaliar (nada escolhido):
 
 Critérios: licença que permita o uso, download aceitável no celular, consumo de bateria com a tela ligada, falsos positivos em frases comuns ("vou lá", "o lava") e latência até soltar o microfone.
 
+## Missão "ouvir só o dono" (só soluções gratuitas, desde 20/12/2026)
+
+Roteiro: as "Fases revisadas" do adendo de `docs/research/voice-owner.md`. Nada pago, nem com crédito grátis; modelos com licença aberta conferida, auto-hospedados em `web/public/models/` (tabela em `web/public/models/LICENSES.md`); nenhum áudio vai a serviço externo além do reconhecimento do navegador de hoje. Cada peça nova fica atrás de uma flag, desligada por padrão, até a fase ser aprovada.
+
+| Fase | Entrega | Estado |
+|---|---|---|
+| 1 · Fundação | Linha de base, telemetria no `?debug=voz`, captura PCM 16 kHz em AudioWorklet sobre o único microfone, microfone aberto entre turnos (flag), CSP | **0.4.14**; a mudança de CSP espera aprovação |
+| 2 · VAD, eco e barge-in | Silero VAD (vad-web), `echoCancellation: "all"`, barge-in em dois estágios | depois da Fase 1 |
+| 3 · Fim de turno grátis | Smart Turn no navegador; teste de `recognition.start(track)` | — |
+| 4 · Voz do dono | CAM++ no aparelho, consentimento, "Apagar minha voz" | — |
+| 5 · Wake word acústica | Hey Buddy ou equivalente aberto, treino no PC | — |
+| 6 · Opcionais | RNNoise; Whisper no Android | só se as métricas pedirem |
+
+### Fase 1: fundação (0.4.14)
+
+- **Flags** (Painel `?debug=voz` → "Flags da voz", guardadas por aparelho em `localStorage`, chave `void:voz-flags`; código em `src/web/voice-flags.ts`). Todas desligadas por padrão:
+  - **Captura PCM 16 kHz (AudioWorklet)** (`pcm`): `web/public/worklets/pcm-tap.js` roda na thread de áudio, sobre o mesmo nó de origem do medidor de volume (nunca um segundo `getUserMedia`). Filtra (passa-baixa de 4ª ordem em 6,4 kHz), reamostra para 16 kHz e entrega quadros de 512 amostras (32 ms, o quadro do Silero VAD v5) com o RMS. `web/app/pcm-tap.ts` guarda os últimos 2 s (pre-roll) para as próximas fases. Nada é gravado nem enviado. Uma falha (navegador sem AudioWorklet) vira o evento `pcm.erro` e não muda mais nada.
+  - **Microfone aberto entre turnos** (`micAberto`): enquanto o VOID trabalha, a captura fica aberta só com o medidor de volume, sem reconhecimento (antes ela fechava e reabria a cada turno). Serve para medir o corte prematuro: fala logo depois do envio. Enquanto o VOID fala sem barge-in, continua fechando como antes.
+  - **Guardar as métricas neste aparelho** (`metricas`): os totais (só contagens e milissegundos, nunca texto ou áudio) ficam em `localStorage` (`void:voz-metricas`), mesmo com o painel fechado, para juntar uma semana de números. "Zerar" apaga.
+- **Telemetria** (`src/web/voice-metrics.ts`, só números): o painel mostra, para a página ou para o aparelho:
+  - **Cortes prematuros:** mensagens em que a pessoa voltou a falar até 2 s depois do envio (evento `fala.inicio` com `desdeEnvioMs`). Só existe com "Microfone aberto entre turnos".
+  - **Barge-in falso:** `barge.provisorio` (a voz abaixou), `barge.confirmado` (parou por palavras reais) e `barge.desfeito` (com o motivo: eco, sem palavras, ruído, wake, fim da fala). Falso = desfeito ÷ provisório.
+  - **Primeiro som da resposta:** do envio ao primeiro som (`tts.audio`), p50 e p95.
+  - **Piso de ruído:** a cada 5 s, o piso que o `NoiseGate` aprendeu, o limiar, o RMS médio e o pico (`ruido`), separado enquanto o VOID fala (o eco sobe o piso), e o RMS da captura PCM quando ligada.
+  - **Fim da frase:** o que encerrou cada frase (pausa por formato completo/neutro/incompleto, ou o teto de 45 s), a fala e o silêncio final (`turno.fim` ganhou `forma` e `pausaMs`).
+  - `mic.aberto` registra o que o navegador concedeu: `eco` (`echoCancellation`), `ruido`, `agc` e a taxa.
+- **Fixtures WAV** (`tests/fixtures/voice/`, geradas por `scripts/voice-fixtures.ts`, determinísticas): fala sintética (trem de pulsos por formantes de vogais, em sílabas), silêncio, ventilador, TV, eco da própria voz, hesitação "é... tipo..." e ventilador seguido de fala. Nenhuma voz de pessoa: o repositório vai ficar público. Servem ao medidor de volume e à captura PCM; o VAD neural da Fase 2 precisa de fala real e terá fixtures próprias de domínio público.
+- **CSP:** a captura PCM carrega com a política atual (`'strict-dynamic'` deixa um script confiável iniciar worklets e workers, inclusive de `blob:`). O que ela recusa é **WebAssembly**, de que dependem o Silero VAD e os modelos seguintes. Um teste de navegador fixa esse estado; ele muda quando `'wasm-unsafe-eval'` for aprovado.
+
 ## Máquina de estados da voz (`src/web/voice-state.ts`, 0.3.2)
 
 Antes a tela tinha dois visuais para três situações e os misturava: com o microfone aberto esperando "void", o núcleo mostrava o anel de escuta, as partículas reagiam e a frase sem "void" era descartada sem aviso. Agora um módulo puro (sem DOM, o tempo vem em cada evento, testado com relógio falso em `tests/voice-state.test.ts`) decide o estado. A animação das partículas e o texto de status vêm **só** dele, nunca de "microfone aberto". O `VoiceInput` alimenta a máquina com eventos e segue o que ela decide.
@@ -198,7 +227,7 @@ Abra o VOID com `?debug=voz` no fim do endereço (`https://void-ai-roan.vercel.a
 - **Teste A/B** do relatório (`docs/research/voice-any-device.md`), sem console: **A** só o reconhecimento; **B** com o microfone do VOID aberto junto; **C** só o reconhecimento com `continuous=false`. A escuta do VOID fica desligada enquanto o teste roda.
 - **Copiar tudo** põe o diagnóstico em texto na área de transferência (inclui o que foi reconhecido e o navegador).
 
-Sem `?debug=voz` nada é guardado. Com ele, tudo fica na memória da página, some ao fechar e nada é enviado. Com `VOID_DEBUG_VOICE=1` os mesmos eventos saem também no console (nível Verbose).
+Sem `?debug=voz` nada é guardado. Com ele, tudo fica na memória da página, some ao fechar e nada é enviado. A exceção, opcional, é a flag "Guardar as métricas neste aparelho" (Fase 1 da missão "ouvir só o dono"): só contagens e milissegundos, no `localStorage` deste aparelho. Com `VOID_DEBUG_VOICE=1` os mesmos eventos saem também no console (nível Verbose).
 
 ### Diagnóstico
 

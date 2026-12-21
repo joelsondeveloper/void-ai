@@ -4,16 +4,21 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { detectBrowser } from "../../src/web/voice-diagnostics.ts";
 import { describeProfile, type VoiceCapabilities } from "../../src/web/voice-profile.ts";
 import { describeTest, formatData, testVerdict, traceReport, voiceTests, type VoiceTestKind, type VoiceTestResult } from "../../src/web/voice-trace.ts";
+import { describeMetrics } from "../../src/web/voice-metrics.ts";
+import { voiceFlagNames, type VoiceFlags } from "../../src/web/voice-flags.ts";
 import { runVoiceTest } from "./voice-ab";
 import { voiceTrace } from "./voice-recorder";
+import { loadVoiceFlags, voiceTelemetry } from "./voice-telemetry";
 
 export const voiceDebugRequested = () => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("debug") === "voz";
 
 const kinds: VoiceTestKind[] = ["A", "B", "C"];
 
 /** The last voice events and the A/B test, on the page itself: a phone needs no cable to show them. */
-export function VoiceDebug({ onTest, idle, able, state }: {
+export function VoiceDebug({ onTest, onFlags, idle, able, state }: {
   onTest: (running: boolean) => void; idle: boolean; able: VoiceCapabilities | undefined;
+  /** A flag of the voice plan was switched (saved by the caller). */
+  onFlags: (flags: VoiceFlags) => void;
   /** The voice state machine's current state (src/web/voice-state.ts). */
   state: string;
 }) {
@@ -26,6 +31,9 @@ export function VoiceDebug({ onTest, idle, able, state }: {
   const [tests, setTests] = useState<Partial<Record<VoiceTestKind, VoiceTestResult>>>({});
   const [copied, setCopied] = useState("");
   const [manual, setManual] = useState("");
+  const [flags, setFlags] = useState(loadVoiceFlags);
+  const totals = useSyncExternalStore(voiceTelemetry.subscribe, voiceTelemetry.read, voiceTelemetry.read);
+  const metrics = describeMetrics(flags.metricas ? totals.device : totals.page);
   const start = events[0]?.at ?? 0;
   const hints = events.filter(({ type }) => type === "dicas").at(-1);
   const refusals = events.filter(({ type }) => type === "wake.recusado").slice(-5).reverse();
@@ -45,7 +53,8 @@ export function VoiceDebug({ onTest, idle, able, state }: {
 
   async function copy() {
     const browser = detectBrowser(navigator.userAgent);
-    const report = traceReport({ browser: browser.name + " em " + browser.platform + " · " + navigator.userAgent, counters, events, tests, ...(profile ? { profile } : {}) });
+    const report = traceReport({ browser: browser.name + " em " + browser.platform + " · " + navigator.userAgent, counters, events, tests,
+      ...(profile ? { profile } : {}), metrics: [(flags.metricas ? "Métricas deste aparelho" : "Métricas desta página") + " · flags " + JSON.stringify(flags), ...metrics] });
     try { await navigator.clipboard.writeText(report); setCopied("Copiado."); setManual(""); }
     catch { setCopied("Selecione e copie o texto abaixo."); setManual(report); }
   }
@@ -74,13 +83,26 @@ export function VoiceDebug({ onTest, idle, able, state }: {
       {kinds.map((kind) => tests[kind] && <p key={kind}>{describeTest(tests[kind])}</p>)}
       <p className="voice-debug-verdict">{testVerdict(tests)}</p>
       <p className="voice-debug-state">Estado da voz · <b>{state.toUpperCase()}</b></p>
+      <div className="voice-debug-flags" role="group" aria-label="Flags da voz">
+        {(Object.keys(voiceFlagNames) as (keyof VoiceFlags)[]).map((key) => <label key={key}>
+          <input type="checkbox" checked={flags[key]} onChange={(event) => {
+            const next = { ...flags, [key]: event.currentTarget.checked };
+            setFlags(next);
+            onFlags(next);
+          }}/> {voiceFlagNames[key]}</label>)}
+      </div>
+      <div className="voice-debug-metrics" aria-label="Métricas da escuta">
+        <p><b>{flags.metricas ? "Métricas deste aparelho" : "Métricas desta página"}</b>{" "}
+          <button type="button" className="button" onClick={() => voiceTelemetry.clear()}>Zerar</button></p>
+        <ul>{metrics.map((line) => <li key={line}>{line}</li>)}</ul>
+      </div>
       {transitions.length > 0 && <div><p>Transições:</p><ol className="voice-debug-transitions">{transitions.map((event) =>
         <li key={event.id}>{((event.at - start) / 1000).toFixed(2)}s {String(event.data.de)} → {String(event.data.para)} · {String(event.data.motivo)}</li>)}</ol></div>}
       <p>Dica de frases (“void” com reforço) · {hints ? String(hints.data.estado) + (hints.data.void ? ", reforço " + hints.data.void : "") : "ainda não iniciou"}</p>
       {refusals.length > 0 && <div><p>Ouvido sem “void” (recusado):</p><ul>{refusals.map((event) => <li key={event.id}>“{String(event.data.texto)}”</li>)}</ul></div>}
       <p className="voice-debug-counters">{formatData(counters)}</p>
       <ol>{events.slice(-80).reverse().map((event) => <li key={event.id}>{((event.at - start) / 1000).toFixed(2)}s <b>{event.type}</b> {formatData(event.data)}</li>)}</ol>
-      <p className="muted">Fica só na memória desta página e some ao fechar. Nada é enviado.</p>
+      <p className="muted">Fica só na memória desta página e some ao fechar. Com “Guardar as métricas neste aparelho”, só os números (contagens e milissegundos) ficam guardados aqui. Nada é enviado.</p>
     </>}
   </section>;
 }

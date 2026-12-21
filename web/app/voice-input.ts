@@ -3,6 +3,8 @@ import { formatData, type TraceData, type TraceType } from "../../src/web/voice-
 import { maxMuteTurns, SyntheticLevel, withoutWakeWord } from "../../src/web/voice-turns.ts";
 import { audioContextClass, audioEngine } from "./audio-engine.ts";
 import { MicSession, requestMicrophone } from "./mic-session.ts";
+import type { PcmTap } from "./pcm-tap.ts";
+import { defaultVoiceFlags, type VoiceFlags } from "../../src/web/voice-flags.ts";
 import { RecognizerTurn, type TurnOutcome } from "./recognizer-turn.ts";
 import { voiceTrace } from "./voice-recorder.ts";
 import { awakeLeft, noticeText, VoiceMachine, type VoiceEvent, type VoiceState } from "../../src/web/voice-state.ts";
@@ -56,6 +58,10 @@ const bargeGuardMs = 700;
 /** Speech must last this long over the reply to interrupt it. */
 const bargeSustainMs = 280;
 const frameMs = 40;
+/** How often the room's noise floor goes to the trace (Phase 1 telemetry), while a capture is open. */
+const noiseEveryMs = 5_000;
+/** Speech starting this soon after a message was sent is traced with the delay (premature cuts). */
+const afterSendMs = 10_000;
 /** A recognizer hiccup (a refused start, a dropped connection, quick ends) is retried this many times, later each time. */
 const maxRetries = 3;
 const retryDelayMs = 400;
@@ -185,6 +191,16 @@ type Capture = {
    * arrive (commit) or `bargeConfirmMs` passes (restore). `reason`: why nothing committed yet, for the debug log.
    */
   barge?: { since: number; reason: string } | undefined;
+  /**
+   * Flag micAberto: VOID is working and the microphone stays open, volume only, no recognition. Speech heard here is
+   * traced (fala.inicio): a message that was cut before the person finished.
+   */
+  held: boolean;
+  heldFrames: number;
+  /** Flag pcm: the 16 kHz frames of this same microphone (pcm-tap.ts). */
+  tap?: PcmTap;
+  /** The noise floor's trace window: since when, the RMS sum and count, the peak, and the PCM tap's RMS. */
+  noise: { since: number; sum: number; count: number; peak: number; pcmSum: number; pcmCount: number };
 };
 
 export class VoiceInput {
@@ -226,6 +242,10 @@ export class VoiceInput {
   private turn: RecognizerTurn | undefined;
   private muteTurns = 0;
   private readonly synthetic = new SyntheticLevel();
+  /** The voice plan's flags (src/web/voice-flags.ts): all off unless switched on in ?debug=voz. */
+  private flags: VoiceFlags = defaultVoiceFlags;
+  /** When the last message by voice was sent, until speech starts again: the premature-cut telemetry. */
+  private lastSent = 0;
 
   constructor(
     private readonly speech: Speech | undefined,
@@ -374,6 +394,12 @@ export class VoiceInput {
   configureListening(config: ListeningConfig) {
     this.listening = config;
     if (!config.bargeIn && this.capture?.monitoring) this.reconcile();
+  }
+
+  /** The voice plan's flags. Takes effect on the next capture (pcm) or the next turn (micAberto). */
+  configureFlags(flags: VoiceFlags) {
+    this.flags = flags;
+    if (!flags.micAberto && this.capture?.held) this.reconcile();
   }
 
   configureFallback(enabled: boolean) {
@@ -565,7 +591,7 @@ export class VoiceInput {
         this.set({ phase: "transcribing" });
         this.nextTurn(refusedTurnMs);
       }
-      this.sentAt = now;
+      this.sentAt = this.lastSent = now;
       this.trace("turno.enviado", { caracteres: text.length });
       this.submit(text);
       return;
@@ -626,7 +652,9 @@ export class VoiceInput {
     if (!this.state.mode) return;
     clearTimeout(this.resumeTimer);
     if (this.processing || (this.playback && !this.bargeIn)) {
-      this.release();
+      // Flag micAberto: while VOID works (not while it speaks without barge-in), the capture stays, volume only.
+      if (this.capture && this.flags.micAberto && !(this.playback && !this.bargeIn)) this.hold(this.capture);
+      else this.release();
       this.set({ phase: "paused", partial: "" });
     } else if (this.playback) {
       if (this.capture) this.monitor(this.capture);
@@ -634,6 +662,14 @@ export class VoiceInput {
         this.set({ phase: "barge", partial: "" });
         this.resumeTimer = setTimeout(() => void this.resume(), 0);
       }
+    } else if (this.capture?.held) {
+      const capture = this.capture;
+      this.resumeTimer = setTimeout(() => {
+        if (this.capture !== capture || !capture.held || this.playback || this.processing) return;
+        capture.held = false;
+        this.reset(capture);
+        this.recognize(capture);
+      }, delay || 350);
     } else if (this.capture?.monitoring) {
       const capture = this.capture;
       // Keep a short guard interval after stopping output so speaker tails are not transcribed.
@@ -725,6 +761,7 @@ export class VoiceInput {
     clearTimeout(capture.endTimer);
     clearTimeout(capture.restartTimer);
     capture.mic.close();
+    if (capture.tap) this.trace("pcm.fechado", { quadros: capture.tap.frames, segundos: Number((capture.tap.frames * 512 / 16_000).toFixed(1)) });
     this.trace("mic.fechado", { abertoMs: Math.round(performance.now() - capture.openedAt) });
     this.detach(capture);
   }
@@ -769,7 +806,9 @@ export class VoiceInput {
       return;
     }
 
-    this.trace("mic.aberto", { ms: Math.round(performance.now() - requestedAt) });
+    const granted = (stream.getAudioTracks()[0]?.getSettings?.() ?? {}) as MediaTrackSettings & { echoCancellation?: boolean | string };
+    this.trace("mic.aberto", { ms: Math.round(performance.now() - requestedAt), eco: String(granted.echoCancellation ?? "?"),
+      ruido: granted.noiseSuppression, agc: granted.autoGainControl, taxa: granted.sampleRate });
     const audio = this.audio;
     if (generation !== this.generation || !this.canOpen()) {
       stream.getTracks().forEach((track) => track.stop());
@@ -794,7 +833,8 @@ export class VoiceInput {
       });
       const capture: Capture = { mic, gate: new NoiseGate(),
         openedAt: performance.now(), text: [], partial: "", startedAt: 0, lastSound: 0, soundFrames: 0, peak: 0, heardSound: false,
-        transcribed: false, closing: false, shortEnds: 0, retries: 0, monitoring: false, monitorStart: 0, bargeFrames: 0 };
+        transcribed: false, closing: false, shortEnds: 0, retries: 0, monitoring: false, monitorStart: 0, bargeFrames: 0,
+        held: false, heldFrames: 0, noise: { since: performance.now(), sum: 0, count: 0, peak: 0, pcmSum: 0, pcmCount: 0 } };
       this.capture = capture;
       capture.readyTimer = setTimeout(() => {
         if (this.capture !== capture) return;
@@ -809,8 +849,9 @@ export class VoiceInput {
         this.stop("O navegador não conseguiu preparar o áudio. Clique para retomar.", "Web Audio · contexto suspenso");
         return;
       }
-      capture.openedAt = performance.now();
+      capture.openedAt = capture.noise.since = performance.now();
       capture.timer = setInterval(() => this.sample(capture), frameMs);
+      if (this.flags.pcm) this.attachTap(capture, audio.context);
       if (this.playback) this.monitor(capture);
       else this.recognize(capture);
     } catch {
@@ -827,6 +868,7 @@ export class VoiceInput {
     if (capture.barge) { capture.barge = undefined; this.voice.duck(false); }
     this.detach(capture);
     this.reset(capture);
+    capture.held = false;
     capture.monitoring = true;
     capture.monitorStart = performance.now();
     capture.bargeFrames = 0;
@@ -839,6 +881,8 @@ export class VoiceInput {
    */
   private duck(capture: Capture) {
     this.debug("barge: duck");
+    this.trace("barge.provisorio", { limiar: Number(Math.max(capture.gate.threshold * 2, 0.025).toFixed(4)),
+      rms: Number(capture.mic.level().toFixed(4)) });
     capture.barge = { since: performance.now(), reason: "sem palavras" };
     capture.bargeFrames = 0;
     this.reset(capture);
@@ -858,6 +902,7 @@ export class VoiceInput {
   private commitBarge(capture: Capture) {
     const now = performance.now();
     this.debug("barge: commit");
+    this.trace("barge.confirmado", { ms: capture.barge ? Math.round(now - capture.barge.since) : undefined });
     capture.barge = undefined;
     capture.monitoring = false;
     this.playback = this.audible = false;
@@ -875,6 +920,7 @@ export class VoiceInput {
   /** RESTORE: no real words in time (noise, echo, nothing). The voice goes back up; nothing is sent. */
   private restoreBarge(capture: Capture, reason: string) {
     this.debug("barge: restore (" + reason + ")");
+    this.trace("barge.desfeito", { motivo: reason, ms: capture.barge ? Math.round(performance.now() - capture.barge.since) : undefined });
     capture.barge = undefined;
     clearTimeout(capture.readyTimer);
     clearTimeout(capture.restartTimer);
@@ -887,7 +933,7 @@ export class VoiceInput {
   }
 
   private recognize(capture: Capture) {
-    if (this.capture !== capture || capture.closing || (capture.monitoring && !capture.barge) || !this.speech) return;
+    if (this.capture !== capture || capture.closing || capture.held || (capture.monitoring && !capture.barge) || !this.speech) return;
     const local = this.state.engine === "local";
     try {
       const track = capture.mic.track;
@@ -956,7 +1002,7 @@ export class VoiceInput {
           // A final transcript is evidence of speech even below the VAD volume threshold.
           // VAD still detects silence; it must not discard valid wake words or quiet commands.
           const now = performance.now();
-          capture.startedAt ||= now;
+          this.markStart(capture, now);
           if (!capture.closing) capture.lastSound = now;
           capture.text.push(text);
           capture.transcribed = true;
@@ -971,7 +1017,7 @@ export class VoiceInput {
         const open = partial.join(" ");
         if (open && open !== capture.partial) {
           const now = performance.now();
-          capture.startedAt ||= now;
+          this.markStart(capture, now);
           if (!capture.closing) capture.lastSound = now;
           if (!this.awakeUntil && !capture.closing && this.state.phase === "wake" &&
             matchWake([capture.text.join(" "), open].filter(Boolean).join(" "), this.listening.wakeWords, this.listening.wakeMode)) {
@@ -1092,6 +1138,13 @@ export class VoiceInput {
     this.micLevel = { rms, at: now };
     capture.peak = Math.max(capture.peak, rms);
     const loud = capture.gate.observe(rms, now - capture.openedAt);
+    this.noteNoise(capture, rms, now);
+    if (capture.held) {
+      capture.heldFrames = loud ? capture.heldFrames + 1 : 0;
+      // The same three loud frames that start an utterance: the person went on talking after the message left.
+      if (capture.heldFrames === 3) this.speechAfterSend(now);
+      return;
+    }
     if (capture.monitoring) {
       if (capture.barge) {
         if (now - capture.barge.since >= this.listening.bargeConfirmMs) this.restoreBarge(capture, capture.barge.reason);
@@ -1105,14 +1158,15 @@ export class VoiceInput {
     }
     capture.soundFrames = loud ? capture.soundFrames + 1 : 0;
     if (loud && (capture.startedAt || capture.soundFrames >= 3)) {
-      capture.startedAt ||= now;
+      this.markStart(capture, now);
       capture.lastSound = now;
       capture.heardSound = true;
     }
     const words = [...capture.text, capture.partial].filter(Boolean).join(" ");
-    const pause = pauseFor(utteranceShape(words, !capture.partial && capture.text.length > 0), this.settings.pauseMs);
+    const shape = utteranceShape(words, !capture.partial && capture.text.length > 0);
+    const pause = pauseFor(shape, this.settings.pauseMs);
     if (capture.startedAt && (now - capture.lastSound >= pause || now - capture.startedAt >= 45_000)) {
-      this.endUtterance(capture);
+      this.endUtterance(capture, shape, pause);
     } else if (!capture.startedAt && this.awakeUntil && now >= this.awakeUntil) {
       if (this.state.mode === "hands-free") {
         this.dispatch({ type: "tick", at: now });
@@ -1121,9 +1175,10 @@ export class VoiceInput {
     }
   }
 
-  private endUtterance(capture: Capture) {
+  private endUtterance(capture: Capture, shape: string, pause: number) {
     capture.closing = true;
-    this.trace("turno.fim", { por: performance.now() - capture.startedAt >= 45_000 ? "teto" : "pausa",
+    const ceiling = performance.now() - capture.startedAt >= 45_000;
+    this.trace("turno.fim", { por: ceiling ? "teto" : "pausa", forma: ceiling ? undefined : shape, pausaMs: ceiling ? undefined : pause,
       falaMs: Math.round(capture.lastSound - capture.startedAt), silencioMs: Math.round(performance.now() - capture.lastSound) });
     if (this.awakeUntil) this.set({ phase: "transcribing" });
     if (!capture.recognition) { this.finish(capture); return; }
@@ -1156,7 +1211,7 @@ export class VoiceInput {
       this.dispatch({ type: "frase", wake: true, at: now, idleMs: this.windowMs });
       if (this.state.mode === "manual") this.stop();
       this.set({ partial: "" });
-      this.sentAt = now;
+      this.sentAt = this.lastSent = now;
       this.trace("turno.enviado", { caracteres: text.length });
       this.submit(text);
       if (this.capture !== capture) return;
@@ -1171,6 +1226,62 @@ export class VoiceInput {
     this.reset(capture);
     if (this.state.partial) this.set({ partial: "" });
     this.recognize(capture);
+  }
+
+  /** The first sign of speech in an utterance (volume or words). Right after a message, traced with the delay. */
+  private markStart(capture: Capture, now: number) {
+    if (capture.startedAt) return;
+    capture.startedAt = now;
+    this.speechAfterSend(now);
+  }
+
+  private speechAfterSend(now: number) {
+    if (!this.lastSent) return;
+    const since = now - this.lastSent;
+    this.lastSent = 0;
+    if (since <= afterSendMs) this.trace("fala.inicio", { desdeEnvioMs: Math.round(since) });
+  }
+
+  /** Every noiseEveryMs: the floor the gate learned, its threshold, the average and peak RMS, and whether VOID spoke. */
+  private noteNoise(capture: Capture, rms: number, now: number) {
+    if (!voiceTrace.enabled) return;
+    const window = capture.noise;
+    window.sum += rms;
+    window.count++;
+    window.peak = Math.max(window.peak, rms);
+    if (now - window.since < noiseEveryMs || !window.count) return;
+    const floor = capture.gate.noise;
+    this.trace("ruido", { piso: floor === undefined ? undefined : Number(floor.toFixed(4)), limiar: Number(capture.gate.threshold.toFixed(4)),
+      rms: Number((window.sum / window.count).toFixed(4)), pico: Number(window.peak.toFixed(4)),
+      pcm: window.pcmCount ? Number((window.pcmSum / window.pcmCount).toFixed(4)) : undefined, falando: capture.monitoring || undefined });
+    capture.noise = { since: now, sum: 0, count: 0, peak: 0, pcmSum: 0, pcmCount: 0 };
+  }
+
+  /** Flag pcm: 16 kHz frames from this same microphone. A failure is traced and changes nothing else. */
+  private attachTap(capture: Capture, context: AudioContext) {
+    const started = performance.now();
+    capture.mic.tap().then((tap) => {
+      if (this.capture !== capture) return;
+      capture.tap = tap;
+      tap.onFrame(({ rms }) => { capture.noise.pcmSum += rms; capture.noise.pcmCount++; });
+      this.trace("pcm.aberto", { taxa: context.sampleRate, ms: Math.round(performance.now() - started) });
+    }, (error: unknown) => {
+      if (this.capture === capture) this.trace("pcm.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
+    });
+  }
+
+  /** Flag micAberto: VOID is working; the microphone stays open for the volume only. */
+  private hold(capture: Capture) {
+    if (capture.held) return;
+    clearTimeout(capture.readyTimer);
+    clearTimeout(capture.endTimer);
+    clearTimeout(capture.restartTimer);
+    if (capture.barge) { capture.barge = undefined; this.voice.duck(false); }
+    this.detach(capture);
+    this.reset(capture);
+    capture.monitoring = false;
+    capture.held = true;
+    capture.heldFrames = 0;
   }
 
   /** Real sound, awake, and nothing recognized, three times in a row: the local engine is struggling. Suggest, never switch. */

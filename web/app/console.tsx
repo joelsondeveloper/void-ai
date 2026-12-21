@@ -19,6 +19,7 @@ import { probeVoice } from "./voice-probe";
 import { describeStep, voiceProfile } from "../../src/web/voice-profile";
 import { VoiceDebug, voiceDebugRequested } from "./voice-debug";
 import { voiceTrace } from "./voice-recorder";
+import { loadVoiceFlags, saveVoiceFlags, voiceTelemetry } from "./voice-telemetry";
 import { browserVoiceInput, localMissesMessage, touchDevice, voiceEnvironment, type InputState, type VoiceEnvironment, type VoiceInput } from "./voice-input";
 import { api } from "./session";
 import { outputLevel } from "./audio-level";
@@ -505,7 +506,10 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   });
 
   useEffect(() => {
-    voiceTrace.enabled = voiceDebug;
+    // The voice plan's flags (all off by default) and its listening totals (Phase 1 telemetry).
+    const flags = loadVoiceFlags();
+    voiceTrace.enabled = voiceDebug || flags.metricas;
+    if (voiceTrace.enabled) voiceTelemetry.start(flags.metricas);
     const controller = browserVoiceInput(setInputState, (text) => submitSpeech(text), () => {
       voicePreference(microphoneSetupKey, "granted");
       setMicrophoneSetup(true);
@@ -516,6 +520,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       speaking: () => voice.current?.speaking() ?? [],
     });
     input.current = controller;
+    controller.configureFlags(flags);
     const pause = voiceNumber("void:voice-pause", 2, 0.5, 4);
     // At least 5 minutes awake after "void": an older, shorter saved value goes back to the default.
     const idle = voiceNumber("void:voice-idle", 5, 5, 30);
@@ -1126,7 +1131,11 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
         src={`/api/sessions/${sessionId}/components/${component.id}/${component.version}`}/>}
     </HudWindow>);
 
-  const core = <>{voiceDebug && <VoiceDebug able={capabilities} idle={!playing} state={voiceNow} onTest={(running) => {
+  const core = <>{voiceDebug && <VoiceDebug able={capabilities} idle={!playing} state={voiceNow} onFlags={(flags) => {
+    saveVoiceFlags(flags);
+    input.current?.configureFlags(flags);
+    voiceTelemetry.start(flags.metricas);
+  }} onTest={(running) => {
     // The test needs the microphone for itself: VOID's own capture goes off and does not come back by itself.
     voiceTesting.current = running;
     if (running) input.current?.stop();
