@@ -56,7 +56,9 @@ await new Promise<void>((done, fail) => {
 
 const rows: string[] = [];
 let clean = 0, repairable = 0, grays = 0, axeClean = 0;
-const browser = await chromium.launch(process.env.VOID_BROWSER_EXECUTABLE ? { executablePath: process.env.VOID_BROWSER_EXECUTABLE } : {});
+// Grayscale text antialiasing, as in the browser tests: ClearType fringes are not off-palette colors.
+const executable = process.env.VOID_BROWSER_EXECUTABLE;
+const browser = await chromium.launch({ ...(executable ? { executablePath: executable } : {}), args: ["--disable-lcd-text"] });
 try {
   for (const [name, viewport] of [["desktop", { width: 1280, height: 900 }], ["390", { width: 390, height: 844 }]] as const) {
     const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
