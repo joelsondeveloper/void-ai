@@ -51,8 +51,10 @@ export type Capability = typeof capabilities[number];
 export const platforms = ["windows", "android"] as const;
 export type Platform = typeof platforms[number];
 export const androidCapabilities: readonly Capability[] = ["apps", "web", "media", "system", "text"];
+/** Actions only the phone has: the PC is never offered them. */
+export const androidOnly: ReadonlySet<string> = new Set(["flashlight.on", "flashlight.off", "alarm.set", "timer.set", "phone.ring", "notify"]);
 export const androidActions: ReadonlySet<string> = new Set(["app.open", "web.open", "web.search", "media.playPause", "media.next",
-  "media.previous", "volume.set", "volume.up", "volume.down", "volume.mute", "system.status", "clipboard.write"]);
+  "media.previous", "volume.set", "volume.up", "volume.down", "volume.mute", "system.status", "clipboard.write", ...androidOnly]);
 
 /** The capabilities a device of this platform may declare. */
 export function platformCapabilities(platform: string): readonly Capability[] {
@@ -62,7 +64,7 @@ export function platformCapabilities(platform: string): readonly Capability[] {
 /** Whether a device of this platform, with these capabilities, runs this action. */
 export function runsOn(spec: ActionSpec, device: { platform: string; capabilities: readonly string[] }): boolean {
   if (!device.capabilities.includes(spec.capability)) return false;
-  return device.platform === "android" ? androidActions.has(spec.name) : device.platform === "windows";
+  return device.platform === "android" ? androidActions.has(spec.name) : device.platform === "windows" && !androidOnly.has(spec.name);
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -73,6 +75,7 @@ const control = /[\u0000-\u001f\u007f-\u009f]/;
 const textControl = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
 
 export const limits = {
+  notifyTitle: 60, notifyText: 300, alarmLabel: 60, timerSeconds: 86_400,
   url: 2_000, appName: 80, query: 300, folderName: 40, path: 260, fileName: 120, clipboard: 5_000, typed: 1_000,
   typedWithoutConfirmation: 200,
 } as const;
@@ -172,6 +175,49 @@ const folderName = (value: unknown) => {
   return name ? fold(name) : undefined;
 };
 
+
+/** "7:30", "07:30" → "07:30". */
+export function clockTime(value: unknown): string | undefined {
+  const match = typeof value === "string" ? /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(value.trim()) : null;
+  return match ? `${match[1]!.padStart(2, "0")}:${match[2]}` : undefined;
+}
+const optionalLabel = (value: unknown) => value === undefined || value === "" ? "" : safeText(value, limits.alarmLabel)?.replace(/\s+/g, " ").trim() ?? undefined;
+
+/** The times a message says: "7:30", "7h30", "7h", "às 7", "7 e meia" → [hour, minute] pairs, as said (12 h or 24 h). */
+export function timesSaid(message: string): [number, number][] {
+  const found: [number, number][] = [];
+  for (const [, hour, minute, half] of fold(message).matchAll(/(?:^|\D)(\d{1,2})(?:\s*(?::|h)\s*(\d{2})|\s*(?:h|horas?)\b)?(\s+e\s+meia)?(?!\s*(?:min|seg|s\b|%|por cento|\d))/g)) {
+    const h = Number(hour), m = minute !== undefined ? Number(minute) : half ? 30 : 0;
+    if (h <= 23 && m <= 59) found.push([h, m]);
+  }
+  return found;
+}
+
+/** The hour of the alarm is in the user's words; "7" may mean 07:00 or 19:00. */
+function timeSaid(time: string, message: string): boolean {
+  const [hour, minute] = time.split(":").map(Number) as [number, number];
+  return timesSaid(message).some(([h, m]) => m === minute && (h === hour || h + 12 === hour || (h === 12 && hour === 0)));
+}
+
+/** 90 → "1 min e 30 s"; 3600 → "1 h". */
+export function duration(seconds: number): string {
+  const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = seconds % 60;
+  return [h && `${h} h`, m && `${m} min`, s && `${s} s`].filter(Boolean).join(" e ") || "0 s";
+}
+
+/** The duration a text says, in seconds: "5 minutos", "1 hora e meia", "1 min e 30 s", "meia hora". 0 when none. */
+export function secondsSaid(message: string): number {
+  const text = fold(message);
+  let said = 0;
+  for (const [, amount, unit] of text.matchAll(/(\d{1,5})\s*(h|horas?|min|minutos?|s|seg|segundos?)\b/g)) {
+    said += Number(amount) * (unit!.startsWith("h") ? 3600 : unit!.startsWith("m") ? 60 : 1);
+  }
+  if (/\bmeia hora\b/.test(text)) said += 1800;
+  else if (/\be meia\b/.test(text)) said += /\d\s*(h|horas?)\b/.test(text) ? 1800 : /\d\s*(min|minutos?)\b/.test(text) ? 30 : 0;
+  return said;
+}
+const durationSaid = (seconds: number, message: string) => secondsSaid(message) === seconds;
+
 export const catalog: readonly ActionSpec[] = [
   // --- Apps
   { name: "app.open", description: "Abre um aplicativo instalado pelo nome ou apelido (\"bloco de notas\", \"aquele editor de código\").",
@@ -265,7 +311,7 @@ export const catalog: readonly ActionSpec[] = [
     grounded: cue(/\b(proxim|pula|pular|avanc|next)\w*/), summary: () => "próxima faixa" },
   { name: "media.previous", description: "Tecla de mídia: faixa anterior.", risk: "livre", capability: "media", parameters: object(), validate: none,
     grounded: cue(/\b(anterior|volta|voltar|previous)\b/), summary: () => "faixa anterior" },
-  { name: "volume.set", description: "Ajusta o volume do PC (0 a 100).", risk: "livre", capability: "media",
+  { name: "volume.set", description: "Ajusta o volume de mídia (0 a 100).", risk: "livre", capability: "media",
     parameters: object({ level: { type: "integer", minimum: 0, maximum: 100 } }),
     validate: fields({ level: (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 100 ? v : undefined }, { level: "Volume de 0 a 100." }),
     grounded: (p, { message }) => /\b(volume|som)\b/.test(fold(message)) && new RegExp(`\\b${p.level}\\b`).test(message),
@@ -277,9 +323,9 @@ export const catalog: readonly ActionSpec[] = [
   { name: "volume.mute", description: "Liga ou desliga o mudo.", risk: "livre", capability: "media", parameters: object(), validate: none,
     grounded: cue(/\b(mut|mudo|silenci|sem som|desmut)\w*/), summary: () => "alternar o mudo" },
   // --- System
-  { name: "system.status", description: "Bateria, CPU, memória, disco e rede do PC.", risk: "livre", capability: "system", parameters: object(),
+  { name: "system.status", description: "Estado do aparelho: bateria e rede (no PC também CPU, memória e disco).", risk: "livre", capability: "system", parameters: object(),
     validate: none, summary: () => "ver o estado do PC",
-    grounded: cue(/\b(bateria|cpu|processador|memoria|ram|disco|armazenamento|espaco livre|rede|internet|wi ?fi|status)\b|\bcomo (esta|ta) o (pc|computador|notebook)\b/) },
+    grounded: cue(/\b(bateria|cpu|processador|memoria|ram|disco|armazenamento|espaco livre|rede|internet|wi ?fi|status)\b|\bcomo (esta|ta) o (pc|computador|notebook|celular|telefone)\b/) },
   { name: "system.lock", description: "Bloqueia a tela do Windows.", risk: "livre", capability: "system", parameters: object(), validate: none,
     grounded: cue(/\b(bloque|trav|lock)\w*/), summary: () => "bloquear a tela" },
   { name: "system.sleep", description: "Suspende o PC depois de 30 s (cancelável). Pede confirmação.", risk: "confirma", capability: "system",
@@ -303,6 +349,36 @@ export const catalog: readonly ActionSpec[] = [
     validate: fields({ text: (v) => safeText(v, limits.typed) }, { text: `Texto de até ${limits.typed} caracteres.` }),
     riskFor: (p) => String(p.text).length > limits.typedWithoutConfirmation ? "confirma" : "livre",
     grounded: (p, { message }) => textSaid(String(p.text), message), summary: (p) => `digitar ${String(p.text).length} caracteres` },
+  // --- Phone only (docs/research/android-link.md, section 3)
+  { name: "flashlight.on", description: "Liga a lanterna do celular.", risk: "livre", capability: "system", parameters: object(), validate: none,
+    grounded: cue(/\blanterna\b/), summary: () => "ligar a lanterna" },
+  { name: "flashlight.off", description: "Desliga a lanterna do celular.", risk: "livre", capability: "system", parameters: object(), validate: none,
+    grounded: cue(/\blanterna\b/), summary: () => "desligar a lanterna" },
+  { name: "alarm.set", description: "Cria um alarme no relógio do celular, na hora dada (24 h, \"07:30\"), com um rótulo opcional.",
+    risk: "livre", capability: "system",
+    parameters: object({ time: { type: "string", pattern: "^([01]?\\d|2[0-3]):[0-5]\\d$", description: "Hora de 24 h, como 07:30." },
+      label: { type: "string", maxLength: limits.alarmLabel } }, ["time"]),
+    validate: fields({ time: clockTime, label: optionalLabel }, { time: "Hora inválida: use HH:MM de 24 h.", label: "Rótulo inválido." }),
+    grounded: (p, { message }) => /\b(alarme|desperta\w*|acorda\w*)\b/.test(fold(message)) && timeSaid(String(p.time), message),
+    summary: (p) => `alarme às ${p.time}` + (p.label ? ` (${p.label})` : "") },
+  { name: "timer.set", description: "Começa um timer no relógio do celular, em segundos (até 24 h), com um rótulo opcional.",
+    risk: "livre", capability: "system",
+    parameters: object({ seconds: { type: "integer", minimum: 1, maximum: limits.timerSeconds }, label: { type: "string", maxLength: limits.alarmLabel } }, ["seconds"]),
+    validate: fields({ seconds: (v) => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= limits.timerSeconds ? v : undefined,
+      label: optionalLabel }, { seconds: "Duração de 1 s a 24 h.", label: "Rótulo inválido." }),
+    grounded: (p, { message }) => /\b(timer|temporizador|cronometr\w*|contagem)\b/.test(fold(message)) && durationSaid(Number(p.seconds), message),
+    summary: (p) => `timer de ${duration(Number(p.seconds))}` + (p.label ? ` (${p.label})` : "") },
+  { name: "phone.ring", description: "Faz o celular tocar alto por até 30 s, mesmo no silencioso, para achá-lo. Tem botão de parar.",
+    risk: "livre", capability: "system", parameters: object(), validate: none,
+    grounded: cue(/\b(cade|onde (esta|ta|foi parar))\b.*\b(celular|telefone)\b|\b(toca|tocar|toque|achar|acha|encontrar|perdi)\b.*\b(celular|telefone)\b/),
+    summary: () => "tocar o celular" },
+  { name: "notify", description: "Mostra uma notificação no celular com um título e um texto que o usuário ditou.",
+    risk: "livre", capability: "text",
+    parameters: object({ title: { type: "string", maxLength: limits.notifyTitle }, text: { type: "string", maxLength: limits.notifyText } }),
+    validate: fields({ title: (v) => safeText(v, limits.notifyTitle)?.replace(/\s+/g, " ").trim() || undefined,
+      text: (v) => safeText(v, limits.notifyText)?.trim() || undefined }, { title: "Título inválido.", text: "Texto inválido." }),
+    grounded: (p, { message }) => /\b(notifica\w*|lembrete|avis\w*)\b/.test(fold(message)) && textSaid(String(p.text), message),
+    summary: (p) => `notificar "${p.title}"` },
 ];
 
 export const actionNames = catalog.map(({ name }) => name);

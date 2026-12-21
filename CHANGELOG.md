@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.16 — Void Link no Android: o catálogo inteiro e as rotinas (2026-12-21)
+
+Etapa 4, a última, do Void Link para Android ([docs/research/android-link.md](docs/research/android-link.md#10-o-catálogo-inteiro-e-as-rotinas-etapa-4-0416)). Instale o APK novo: o app antigo continua funcionando, mas só com o que já fazia.
+
+- **No celular, além de abrir apps e páginas:** tocar/pausar, próxima e anterior; volume (valor, mais, menos, mudo); estado da bateria e da rede; copiar um texto.
+- **Ações só do celular:** lanterna, alarme e timer pelo relógio do sistema, "cadê meu celular?" (toca alto por até 30 s, mesmo no silencioso, com botão Parar) e notificação com o texto que você ditar. Elas nunca vão para o PC: "cadê meu celular" dito no PC toca o celular.
+- **Comandos diretos:** "liga a lanterna", "alarme às 7 e meia", "alarme às 9 da noite", "timer de 5 minutos", "cadê meu celular", "como está o celular".
+- **Rotinas por aparelho:** a rotina roda num aparelho só, o de onde você fala ou o que você nomear. Os passos que ele não faz são pulados e ditos, com a oferta de rodar no outro. Uma rotina só de passos do PC, pedida do celular, vai para o PC como antes.
+- **App mais antigo:** o app avisa o servidor do que faz toda vez que abre. Enquanto o celular não tiver o app novo, o VOID diz "Atualize o app Void Link no celular".
+
 ## 0.4.15 — Void Link no Android: o app (2026-12-21)
 
 Etapa 3 do Void Link para Android ([docs/research/android-link.md](docs/research/android-link.md#9-como-ficou-o-app-etapa-3-0415)). O app fica em [android-link/](android-link/README.md) e é instalado pelo cabo; a Play Store está fora de escopo.

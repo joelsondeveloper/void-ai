@@ -50,6 +50,13 @@ class Link(context: Context) {
         } ?: false
     }
 
+    /** Tells the server what this app can do now: an app updated with new actions declares them on its next open. */
+    fun hello() {
+        if (!state.paired) return
+        guarded { api -> api.post("hello", JSONObject().put("mode", "push").put("paused", state.paused)
+            .put("capabilities", org.json.JSONArray(Catalog.capabilities))) }
+    }
+
     fun setPaused(paused: Boolean) {
         state.paused = paused
         // "hello" tells the server about the pause and takes nothing from the queue; while paused, the VOID answers

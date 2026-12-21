@@ -2,13 +2,13 @@ import type { LoopTool } from "../conversation/toolLoop.js";
 import { ToolInputError } from "../conversation/toolLoop.js";
 import { cause } from "../web/logCause.js";
 import { type AliasBook, bareName } from "./aliases.js";
-import { type ActionSpec, actionSpec, androidActions, catalog, groundedIn, validateAction } from "./catalog.js";
+import { type ActionSpec, actionSpec, androidActions, androidOnly, catalog, groundedIn, runsOn, validateAction } from "./catalog.js";
 import type { Device, DesktopStore, QueuedAction } from "./DesktopStore.js";
 import { desktopLimits, type Pending, type Routine, type RoutineStep } from "./DesktopStore.js";
 import { desktopCommand } from "./intents.js";
 import type { Fcm } from "./fcm.js";
 import type { Push } from "./push.js";
-import { type Choice, chooseDevice, noPc, offer, type Place, saidPlace } from "./targets.js";
+import { type Choice, chooseDevice, noPc, offer, type Place, placeOf, saidPlace } from "./targets.js";
 import type { SpotifyApi } from "./spotifyApi.js";
 import { forSpotify, runSpotify, spotifyCommand, spotifyTool, type SpotifyRun } from "./spotifyControl.js";
 import { asksToAdd, asksToRun, matchingSteps, plainName, type RoutineCommand, routineCommand, routineSaid, splitSteps, stepsOf, stepsText,
@@ -80,7 +80,7 @@ export class DesktopService {
    * The device that runs this action for this turn (src/desktop/targets.ts), or the sentence that says why none
    * does: the wanted one is paused, or an Android device that cannot be woken. Nothing runs on the other by itself.
    */
-  private async target(spec: ActionSpec, turn: DesktopTurn): Promise<Choice> {
+  private async target(spec: ActionSpec | ((device: Device) => boolean), turn: DesktopTurn): Promise<Choice> {
     const devices = await this.store.devices();
     const said = turn.place || turn.deviceId ? turn : saidPlace(turn.message, devices);
     const choice = chooseDevice(spec, devices, { place: said.place, deviceId: said.deviceId, from: turn.from });
@@ -457,28 +457,38 @@ export class DesktopService {
     const report = (end = "") => `Rotina "${name}": ${done} de ${steps.length} ${steps.length === 1 ? "passo feito" : "passos feitos"}.` +
       (failed.length ? ` Falhou: ${failed.join("; ")}.` : "") + music + end;
     const aliases = await this.store.aliasBook();
+    // One device for the whole routine: the one the user speaks from or named, if it runs any step; the steps it
+    // does not run are skipped and said, with the other device offered (docs/research/android-link.md, section 3).
+    const specs = steps.map((step) => actionSpec(step.action)).filter((spec): spec is ActionSpec => !!spec);
+    const chosen = await this.target((device) => specs.some((spec) => runsOn(spec, device)), turn);
+    if ("reply" in chosen) return report(" " + chosen.reply);
+    const { device, other } = chosen;
+    const here: DesktopTurn = { ...turn, deviceId: device.id, place: placeOf(device) };
+    const skipped: string[] = [];
+    const reportAll = (end = "") => report((skipped.length ? ` O ${device.name} não faz: ${skipped.join("; ")}.` +
+      (other && skipped.length ? offer(other).replace("Se quiser no", "Para isso no") : "") : "") + end);
     for (let index = state.next; index < steps.length; index++) {
       const step = steps[index]!;
       const checked = validateAction(step.action, step.params);
       if (!checked.ok) { failed.push(`${step.action} (${checked.reason})`); continue; }
       const { spec } = checked;
+      if (!runsOn(spec, device)) { skipped.push(stepSummary(step)); continue; }
       if (checked.risk === "confirma" && !(confirmed && index === state.next)) {
         await this.store.ask(turn.sessionId, { kind: "run", name, steps, next: index, done, failed });
-        return report(` Confirma ${stepSummary(step)}? Diga "sim" em até ${desktopLimits.confirmMs / 1000} s.`);
+        return reportAll(` Confirma ${stepSummary(step)}? Diga "sim" em até ${desktopLimits.confirmMs / 1000} s.`);
       }
       const previous = steps[index - 1];
       if (previous && index > state.next && opens.test(previous.action) && actsOnWindow.test(step.action)) await this.sleep(this.settleMs);
       const params = await this.ready(spec, checked.params, aliases);
       if (!params) { failed.push(`${stepSummary(step)} (o link não está mais salvo)`); continue; }
-      const choice = await this.target(spec, turn);
-      if ("reply" in choice) return report(" " + choice.reply);
-      const { device } = choice;
+      const choice = await this.target(spec, here);
+      if ("reply" in choice) return reportAll(" " + choice.reply);
       const queued = await this.store.enqueue({ deviceId: device.id, name: spec.name, params, risk: checked.risk,
         sessionId: turn.sessionId, ...(turn.turnId ? { turnId: turn.turnId } : {}) });
-      if ("refused" in queued) return report(" " + this.refusal(queued.refused));
+      if ("refused" in queued) return reportAll(" " + this.refusal(queued.refused));
       if (!await this.wake(device)) {
         await this.store.withdraw(queued.id);
-        return report(` Parei: não consegui avisar o ${device.name}.`);
+        return reportAll(` Parei: não consegui avisar o ${device.name}.`);
       }
       const final = await this.wait(queued);
       if (final.status === "failed") failed.push(`${stepSummary(step)} (${final.result?.detail ?? "erro desconhecido"})`);
@@ -486,9 +496,9 @@ export class DesktopService {
         done++;
         // The user still has to press play: "Abri a playlist foco, é só dar play."
         if (step.action === "spotify.play" && final.result) music = " " + final.result.detail;
-      } else return report(` Parei: o ${device.name} não respondeu. Confira se o Void Link está aberto.`);
+      } else return reportAll(` Parei: o ${device.name} não respondeu. Confira se o Void Link está ${device.platform === "android" ? "instalado e com internet" : "aberto"}.`);
     }
-    return report();
+    return reportAll();
   }
 
   /** Routines as tools, for phrases the host cannot read alone. Same rules: only what the user said, and "sim" to save. */
@@ -512,7 +522,7 @@ export class DesktopService {
         description: "Monta uma rotina do PC que o usuário ditou neste turno, ou acrescenta passos a uma que já existe quando ele pede isso. " +
           "Não salva: lê de volta e pergunta; repasse a pergunta ao usuário inteira. Só os passos que ele disse, na ordem dele. " +
           "Cada passo é uma linha curta: \"abre o visual studio code\", \"abre github.com\", \"pesquisa lofi no youtube\", \"volume 30\", " +
-          "\"toca foco\" (link salvo), \"busca jazz no spotify\", \"minimiza tudo\".",
+          "\"toca foco\" (link salvo), \"busca jazz no spotify\", \"minimiza tudo\", \"liga a lanterna\", \"alarme às 7\".",
         parameters: object({ name: { ...text, description: "O nome que o usuário deu." }, steps: { ...text, description: "Um passo por linha." } }),
       },
       run: async (args) => {
@@ -567,8 +577,8 @@ export class DesktopService {
     const devices = await this.store.devices();
     const phone = devices.some((device) => device.platform === "android");
     const pc = devices.some((device) => device.platform !== "android");
-    // Only a phone paired: only what the Android app runs.
-    const offered = pc ? catalog : catalog.filter((spec) => androidActions.has(spec.name));
+    // What some paired device runs: the PC never gets the phone's own actions, and a phone only what its app runs.
+    const offered = catalog.filter((spec) => (pc && !androidOnly.has(spec.name)) || (phone && androidActions.has(spec.name)));
     const where = phone && pc
       ? "No aparelho do usuário (Void Link: o que ele nomear, \"no PC\" ou \"no celular\"; senão, aquele de onde ele fala): "
       : phone ? "No celular do usuário (Void Link): " : "No PC do usuário (Void Link): ";
@@ -577,7 +587,8 @@ export class DesktopService {
       status: "Falando com o PC…",
       spec: {
         name: "pc_" + spec.name.replace(/[^a-zA-Z0-9]/g, "_"),
-        description: (phone && pc && !androidActions.has(spec.name) ? "No PC do usuário (Void Link): " : where) + spec.description +
+        description: (phone && pc && !androidActions.has(spec.name) ? "No PC do usuário (Void Link): "
+          : androidOnly.has(spec.name) ? "No celular do usuário (Void Link): " : where) + spec.description +
           (appActions.has(spec.name) && own ? ` Apelidos do usuário: ${own}.` : "") +
           (spec.name === "spotify.play" ? links ? ` Nomes salvos: ${links}.` : " Nenhum salvo ainda." : "") +
           (spec.name === "folder.open" && book.folders.length ? ` Pastas cadastradas: ${book.folders.join(", ")}.` : "") +

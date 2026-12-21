@@ -11,7 +11,7 @@ import { SimulatedExecutor, WindowsExecutor } from "../desktop/executor.js";
 import { LinkClient } from "../desktop/link-client.js";
 import { FolderRegistry, forbiddenFolder, scripts } from "../desktop/windows.js";
 import { type AliasBook, emptyAliases } from "../src/desktop/aliases.js";
-import { actionNames, actionSpec, capabilities, catalog, groundedIn, validateAction } from "../src/desktop/catalog.js";
+import { actionNames, actionSpec, androidOnly, capabilities, catalog, groundedIn, validateAction } from "../src/desktop/catalog.js";
 import { DesktopService } from "../src/desktop/DesktopService.js";
 import { DesktopStore, desktopLimits } from "../src/desktop/DesktopStore.js";
 import { desktopCommand } from "../src/desktop/intents.js";
@@ -278,9 +278,10 @@ for (const backend of backends) test(`[${backend}] an ordinary message with a pa
   const { service } = await serviceOn(t, backend);
   const oi = { sessionId: "s", message: "oi" };
   assert.equal(await service.command(oi), undefined);
-  // One tool per action, plus saving and running a routine.
-  assert.equal((await service.offeredTools(oi)).length, catalog.length + 2);
-  assert.equal((await service.tools(oi)).length, catalog.length + 2);
+  // One tool per action the PC runs (never the phone's own), plus saving and running a routine.
+  const pcActions = catalog.filter((spec) => !androidOnly.has(spec.name)).length;
+  assert.equal((await service.offeredTools(oi)).length, pcActions + 2);
+  assert.equal((await service.tools(oi)).length, pcActions + 2);
 });
 
 test("a desktop query that fails costs the turn its PC tools, never the conversation, and the log says why", async (t) => {
