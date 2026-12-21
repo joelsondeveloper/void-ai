@@ -43,7 +43,7 @@ before(async () => {
   });
   const edge = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
   const executablePath = process.env.VOID_BROWSER_EXECUTABLE || (process.platform === "win32" && existsSync(edge) ? edge : undefined);
-  browser = await chromium.launch({ executablePath });
+  browser = await chromium.launch({ executablePath, args: ["--disable-lcd-text"] });
 });
 
 after(async () => {

@@ -38,7 +38,7 @@ before(async () => {
   });
   const edge = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
   const executablePath = process.env.VOID_BROWSER_EXECUTABLE || (process.platform === "win32" && existsSync(edge) ? edge : undefined);
-  browser = await chromium.launch({ executablePath, args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
+  browser = await chromium.launch({ executablePath, args: ["--disable-lcd-text", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
     "--use-file-for-fake-audio-capture=" + fixture, "--autoplay-policy=no-user-gesture-required"] });
 });
 
