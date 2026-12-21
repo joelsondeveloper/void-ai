@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.19 — Escuta: o fim da frase pelo som da fala (2026-12-21)
+
+Fase 3 da missão "ouvir só o dono", só com soluções gratuitas. Tudo novo fica atrás de duas flags desligadas; o comportamento padrão não muda. Detalhes em [docs/voice.md](docs/voice.md#fase-3-fim-de-turno-grátis-0419).
+
+- **Fim de frase pelo modelo Smart Turn** (flag): o Smart Turn v3.2 (BSD-2-Clause, 8,7 MB) roda no aparelho, num worker, e ouve se você terminou ou só parou para pensar. Com o VOID acordado, a frase fecha quando ele diz "terminou" ou depois de 3 s de silêncio; uma pausa para pensar só fecha a frase se o modelo ouvir que você terminou. Dormindo, vale a regra antiga. Se o modelo falhar, também.
+- **Reconhecimento do navegador na trilha do VOID** (flag): `start(track)` também no serviço do navegador, com volta automática ao `start()` onde não for aceito.
+- **Números:** 95,0% de acerto em 300 amostras em português do conjunto oficial, com o código do VOID (o benchmark oficial dá 94,5%).
+- **Telemetria:** cargas, cada consulta ao modelo (probabilidade e ms), o que fechou a frase e se a trilha foi aceita.
+
 ## 0.4.17 — As ações respondem com a voz do VOID (2026-12-21)
 
 O resultado das ações do Void Link (PC e celular), das rotinas e do Spotify agora é dito pelo VOID, com a personalidade dele, em uma ou duas frases próprias para voz ([docs/desktop-link.md](docs/desktop-link.md#a-resposta-falada)).

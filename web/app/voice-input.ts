@@ -5,6 +5,9 @@ import { audioContextClass, audioEngine } from "./audio-engine.ts";
 import { MicSession, requestMicrophone } from "./mic-session.ts";
 import type { PcmTap } from "./pcm-tap.ts";
 import { loadSilero, VadRunner, type VadLoader } from "./vad.ts";
+import { loadSmartTurn, type TurnJudge, type TurnLoader } from "./turn.ts";
+import { turnStep } from "../../src/web/turn-decision.ts";
+import { PreRoll, pcmRate } from "../../src/web/voice-pcm.ts";
 import type { VadEvent } from "../../src/web/voice-vad.ts";
 import { defaultVoiceFlags, type VoiceFlags } from "../../src/web/voice-flags.ts";
 import { RecognizerTurn, type TurnOutcome } from "./recognizer-turn.ts";
@@ -208,6 +211,12 @@ type Capture = {
   tap?: PcmTap;
   /** Flag vad: Silero on the tap's frames (vad.ts). Until it loads, or if it fails, the volume alone decides. */
   vad?: VadRunner;
+  /**
+   * Flag fimDeTurno: the last 8 s of the tap's audio, how much of it belongs to the current utterance, and the model's
+   * state for the current stretch of silence. `stretch` counts the times speech came back: an answer about an older
+   * silence is dropped.
+   */
+  turn?: { ring: PreRoll; samples: number; running: boolean; answer: number | undefined; stretch: number; lastProb?: number | undefined; inferMs?: number | undefined };
   /** The noise floor's trace window: since when, the RMS sum and count, the peak, and the PCM tap's RMS. */
   noise: { since: number; sum: number; count: number; peak: number; pcmSum: number; pcmCount: number };
 };
@@ -255,6 +264,10 @@ export class VoiceInput {
   private flags: VoiceFlags = defaultVoiceFlags;
   /** The VAD's load was traced once on this page (the model is loaded once). */
   private vadTraced = false;
+  /** Flag fimDeTurno: the loaded model (one per page); undefined until it loads, or after it failed (pause rule). */
+  private turnJudge: TurnJudge | undefined;
+  /** Flag trilhaUnica: the browser service refused VOID's track once on this page; it is not asked again. */
+  private trackRefused = false;
   /** When the last message by voice was sent, until speech starts again: the premature-cut telemetry. */
   private lastSent = 0;
 
@@ -267,6 +280,8 @@ export class VoiceInput {
     private readonly voice: BargeVoice = silentVoice,
     /** Flag vad: where the model comes from (the tests pass a fake). */
     private readonly vadLoader: VadLoader = loadSilero,
+    /** Flag fimDeTurno: where Smart Turn comes from (the tests pass a fake). */
+    private readonly turnLoader: TurnLoader = loadSmartTurn,
   ) {
     this.set({
       browserSupported: !!speech,
@@ -865,7 +880,7 @@ export class VoiceInput {
       }
       capture.openedAt = capture.noise.since = performance.now();
       capture.timer = setInterval(() => this.sample(capture), frameMs);
-      if (this.flags.pcm || this.flags.vad) this.attachTap(capture, audio.context);
+      if (this.flags.pcm || this.flags.vad || this.flags.fimDeTurno) this.attachTap(capture, audio.context);
       if (this.playback) this.monitor(capture);
       else this.recognize(capture);
     } catch {
@@ -1085,9 +1100,19 @@ export class VoiceInput {
         if (error === "language-not-supported" && local) void this.checkPack();
       };
       recognition.onend = () => ended("onend");
-      // Older browser-service implementations only support recognition from the default microphone.
+      // Older browser-service implementations only support recognition from the default microphone. Flag trilhaUnica:
+      // ask the service for VOID's track too; a browser that refuses it is not asked again on this page.
       if (local) recognition.start(track);
-      else recognition.start();
+      else if (this.flags.trilhaUnica && track && !this.trackRefused) {
+        try {
+          recognition.start(track);
+          this.trace("rec.trilha", { usada: true });
+        } catch (error) {
+          this.trackRefused = true;
+          this.trace("rec.trilha", { usada: false, motivo: error instanceof Error ? error.name : "erro" });
+          recognition.start();
+        }
+      } else recognition.start();
     } catch (error) {
       const name = error instanceof Error ? error.name : "erro desconhecido";
       // A refused start (InvalidStateError: the previous recognizer was not done yet) is retried; a blocked one is not.
@@ -1185,10 +1210,21 @@ export class VoiceInput {
       this.markStart(capture, now);
       capture.lastSound = now;
       capture.heardSound = true;
+      // The person went on: what the model said about the silence before no longer holds.
+      const turn = capture.turn;
+      if (turn && (turn.answer !== undefined || turn.running)) { turn.answer = undefined; turn.running = false; turn.stretch++; }
     }
     const words = [...capture.text, capture.partial].filter(Boolean).join(" ");
     const shape = utteranceShape(words, !capture.partial && capture.text.length > 0);
     const pause = pauseFor(shape, this.settings.pauseMs);
+    // Flag fimDeTurno, while awake: the model decides, or 3 s of silence; the 45 s ceiling still holds.
+    const judge = this.turnJudge;
+    if (capture.startedAt && capture.turn && judge && this.awakeUntil && now - capture.startedAt < 45_000) {
+      const step = turnStep(now - capture.lastSound, capture.turn);
+      if (step.action === "perguntar") this.askTurn(capture, judge);
+      else if (step.action === "fechar") this.endUtterance(capture, shape, pause, step.por);
+      return;
+    }
     if (capture.startedAt && (now - capture.lastSound >= pause || now - capture.startedAt >= 45_000)) {
       this.endUtterance(capture, shape, pause);
     } else if (!capture.startedAt && this.awakeUntil && now >= this.awakeUntil) {
@@ -1199,11 +1235,12 @@ export class VoiceInput {
     }
   }
 
-  private endUtterance(capture: Capture, shape: string, pause: number) {
+  private endUtterance(capture: Capture, shape: string, pause: number, by?: "modelo" | "silencio") {
     capture.closing = true;
     const ceiling = performance.now() - capture.startedAt >= 45_000;
-    this.trace("turno.fim", { por: ceiling ? "teto" : "pausa", forma: ceiling ? undefined : shape, pausaMs: ceiling ? undefined : pause,
-      falaMs: Math.round(capture.lastSound - capture.startedAt), silencioMs: Math.round(performance.now() - capture.lastSound) });
+    const model = by ? { prob: capture.turn?.lastProb === undefined ? undefined : Number(capture.turn.lastProb.toFixed(3)), inferMs: capture.turn?.inferMs } : {};
+    this.trace("turno.fim", { por: by ?? (ceiling ? "teto" : "pausa"), forma: ceiling || by ? undefined : shape, pausaMs: ceiling || by ? undefined : pause,
+      falaMs: Math.round(capture.lastSound - capture.startedAt), silencioMs: Math.round(performance.now() - capture.lastSound), ...model });
     if (this.awakeUntil) this.set({ phase: "transcribing" });
     if (!capture.recognition) { this.finish(capture); return; }
     // A recognizer still holding a partial result gets more time to deliver its final one.
@@ -1256,6 +1293,7 @@ export class VoiceInput {
   private markStart(capture: Capture, now: number) {
     if (capture.startedAt) return;
     capture.startedAt = now;
+    if (capture.turn) { capture.turn.samples = 0; capture.turn.answer = capture.turn.lastProb = capture.turn.inferMs = undefined; capture.turn.running = false; capture.turn.stretch++; }
     this.speechAfterSend(now);
   }
 
@@ -1291,6 +1329,7 @@ export class VoiceInput {
       tap.onFrame(({ rms }) => { capture.noise.pcmSum += rms; capture.noise.pcmCount++; });
       this.trace("pcm.aberto", { taxa: context.sampleRate, ms: Math.round(performance.now() - started) });
       if (this.flags.vad) this.attachVad(capture, tap);
+      if (this.flags.fimDeTurno) this.attachTurn(capture, tap);
     }, (error: unknown) => {
       if (this.capture === capture) this.trace("pcm.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
     });
@@ -1304,6 +1343,45 @@ export class VoiceInput {
       capture.vad = new VadRunner(vad, tap, (event) => this.vadEvent(capture, event));
     }, (error: unknown) => {
       if (this.capture === capture) this.trace("vad.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
+    });
+  }
+
+  /** Flag fimDeTurno: keep the last 8 s of this capture's audio and load Smart Turn (once per page). */
+  private attachTurn(capture: Capture, tap: PcmTap) {
+    const turn = { ring: new PreRoll(8), samples: 0, running: false, answer: undefined, stretch: 0 };
+    capture.turn = turn;
+    tap.onFrame(({ samples }) => {
+      turn.ring.push(samples);
+      if (capture.startedAt) turn.samples += samples.length;
+    });
+    if (this.turnJudge) return;
+    this.turnLoader().then(({ judge, ms }) => {
+      if (!this.turnJudge) this.trace("turno.modelo", { ms });
+      this.turnJudge = judge;
+    }, (error: unknown) => {
+      if (this.capture === capture) this.trace("turno.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
+    });
+  }
+
+  /** Asks Smart Turn whether the utterance is complete: its audio since half a second before it started, up to 8 s. */
+  private askTurn(capture: Capture, judge: TurnJudge) {
+    const turn = capture.turn!;
+    turn.running = true;
+    const stretch = turn.stretch;
+    const audio = turn.ring.read();
+    const take = Math.min(audio.length, turn.samples + pcmRate / 2);
+    const silence = Math.round(performance.now() - capture.lastSound);
+    judge.judge(audio.slice(audio.length - take)).then(({ prob, ms }) => {
+      if (this.capture !== capture || capture.closing || turn.stretch !== stretch) return;
+      turn.running = false;
+      turn.answer = turn.lastProb = prob;
+      turn.inferMs = ms;
+      this.trace("turno.avaliado", { prob: Number(prob.toFixed(3)), ms, silencioMs: silence, audioMs: Math.round((take / pcmRate) * 1000) });
+    }, (error: unknown) => {
+      turn.running = false;
+      // The model failed: back to the pause rule for the rest of the page.
+      if (this.turnJudge === judge) this.turnJudge = undefined;
+      this.trace("turno.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
     });
   }
 

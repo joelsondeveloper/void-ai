@@ -59,7 +59,7 @@ Roteiro: as "Fases revisadas" do adendo de `docs/research/voice-owner.md`. Nada 
 |---|---|---|
 | 1 · Fundação | Linha de base, telemetria no `?debug=voz`, captura PCM 16 kHz em AudioWorklet sobre o único microfone, microfone aberto entre turnos (flag) | **0.4.14** |
 | 2 · VAD, eco e barge-in | Silero VAD no aparelho, `echoCancellation: "all"`, barge-in em dois estágios estrito, CSP com WebAssembly | **0.4.16**, atrás de flags; calibração com os números reais |
-| 3 · Fim de turno grátis | Smart Turn no navegador; teste de `recognition.start(track)` | — |
+| 3 · Fim de turno grátis | Smart Turn no navegador; teste de `recognition.start(track)` | **0.4.19**, atrás de flags |
 | 4 · Voz do dono | CAM++ no aparelho, consentimento, "Apagar minha voz" | — |
 | 5 · Wake word acústica | Hey Buddy ou equivalente aberto, treino no PC | — |
 | 6 · Opcionais | RNNoise; Whisper no Android | só se as métricas pedirem |
@@ -94,7 +94,30 @@ Três flags novas no mesmo painel, todas desligadas por padrão. Sem elas nada m
 - **Telemetria nova:** `vad.carregado` (tempo de carga, uma vez por página), `vad.erro`, `vad.fim` (cada trecho de fala: real ou curto demais, com a duração) e `vadMs` (ms por quadro, mediana da janela de 5 s) na linha do piso. O painel ganhou a linha "VAD neural".
 - **CSP** (detalhes e impacto em [deploy.md](deploy.md#política-de-conteúdo-csp)): `'wasm-unsafe-eval'` no `script-src` e `worker-src 'self' blob:`.
 - **Números nas fixtures** (Silero real em Node, `tests/voice-vad.test.ts`): silêncio p95 0,013, ventilador p95 0,045 (máx. 0,12, nunca fala), fala sintética p95 0,998. A fala sintética das fixtures basta para o Silero, então não precisamos de gravações de terceiros. TV e eco **são** fala para o VAD: quem os separa é o cancelamento de eco e, na Fase 4, a voz do dono. Em Edge, num PC: carga em ~1,4 s, ~1,4 ms por quadro de 32 ms (~4% de uma thread).
-- **Calibração pendente:** 0,55/0,40/300 ms/700 ms são o ponto de partida do plano. Ajusto com os números de uso real (`?debug=voz` → "Copiar tudo") antes de propor qualquer flag como padrão. Android segue no modo turno: sem captura própria, sem VAD.
+- **Calibração pendente:** 0,55/0,40/300 ms/700 ms são o ponto de partida do plano (não mudam antes dos números reais). Ajusto com os números de uso real (`?debug=voz` → "Copiar tudo") antes de propor qualquer flag como padrão. Android segue no modo turno: sem captura própria, sem VAD.
+
+### Fase 3: fim de turno grátis (0.4.19)
+
+Duas flags novas, desligadas por padrão:
+
+- **Fim de frase pelo modelo Smart Turn** (`fimDeTurno`): o Smart Turn v3.2 (pipecat-ai, BSD-2-Clause, int8, 8,7 MB em `web/public/models/`) ouve **o som** da fala, não o texto, e diz se a pessoa terminou ou só parou para pensar. Roda no aparelho, num worker (`web/app/turn.worker.ts`), com o mesmo onnxruntime-web da Fase 2, sobre os últimos 8 s da captura PCM (a flag liga a captura sozinha). A regra do adendo (`src/web/turn-decision.ts`):
+  - só enquanto o VOID está acordado (a frase seria enviada); dormindo, esperando "void", vale a regra da pausa, e o modelo não roda nas pausas da TV;
+  - 250 ms depois da última fala o modelo é consultado com o áudio da frase (desde meio segundo antes do início, até 8 s);
+  - "terminou" (probabilidade ≥ 0,5) fecha a frase na hora; "continua" segura a frase, e se a pessoa volta a falar a resposta antiga é descartada e o modelo é consultado de novo na próxima pausa;
+  - 3 s de silêncio fecham a frase de qualquer jeito; o teto de 45 s continua;
+  - se o modelo não carregar ou falhar, `turno.erro` registra e volta a regra da pausa.
+  - A entrada do modelo é o espectrograma log-mel do Whisper (80 × 800), portado para TypeScript (`src/web/voice-turn.ts`, FFT de 400 pontos em base mista) e conferido contra o `WhisperFeatureExtractor` do transformers, que a inferência oficial usa: diferença máxima 1e-5 (`scripts/whisper-features-reference.py` gera a referência).
+- **Reconhecimento do navegador na trilha do VOID** (`trilhaUnica`): o pacote local já recebia a trilha do VOID (`start(track)`); o serviço do navegador recebia `start()` e abria o microfone padrão por conta própria. Com a flag, o serviço também recebe a trilha (um microfone só, com o cancelamento de eco que o VOID pediu). Um navegador que recusa (`TypeError`) cai no `start()` antigo, `rec.trilha usada=false` registra, e a página não pergunta de novo.
+- **Telemetria:** `turno.modelo` (carga), `turno.avaliado` (probabilidade, ms, silêncio e duração do áudio de cada consulta), `turno.erro`, `rec.trilha`, e `turno.fim` com `por=modelo` ou `por=silencio` e a probabilidade. Linha "Smart Turn" no painel.
+- **Números** (300 amostras em português do conjunto de teste oficial, CC-BY-4.0, todas de voz sintética, que é o que ele tem em português; medido com o código do VOID, `scripts/eval-turn.ts`):
+
+  | Limiar | Acerto | "Terminou" cedo demais | "Continua" quando acabou |
+  |---|---|---|---|
+  | 0,5 (padrão) | 95,0% | 5,1% | 4,9% |
+  | 0,7 | 93,7% | 4,4% | 8,5% |
+
+  O benchmark oficial em português dá 94,5%. Tempo por consulta: ~360 ms em Node com a máquina livre; ~760 ms no Edge com a máquina carregada, no worker (a página não trava). Carga: ~2,4 s, uma vez por página. Na prática a frase fecha ~0,6–1 s depois da fala quando o modelo diz "terminou", contra 1,3–2 s da regra da pausa (250 ms de espera mais o tempo da consulta). Uma hesitação "é... tipo..." só fecha a frase se o modelo ouvir "terminou" nela.
+- **Calibração:** o limiar 0,5 e os 3 s do teto ficam até os números reais (`?debug=voz` → "Copiar tudo"). Android segue no modo turno, sem captura própria.
 
 ## Máquina de estados da voz (`src/web/voice-state.ts`, 0.3.2)
 

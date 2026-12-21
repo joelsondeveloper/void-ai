@@ -112,7 +112,7 @@ test("the panel switches the flags and keeps them per device; the metric lines a
   const flags = panel(page).getByRole("group", { name: "Flags da voz" });
   await flags.getByLabel("Captura PCM 16 kHz (AudioWorklet)").check();
   assert.deepEqual(JSON.parse(await page.evaluate(() => localStorage.getItem("void:voz-flags"))),
-    { pcm: true, micAberto: false, metricas: false, vad: false, bargeEstrito: false, ecoTotal: false });
+    { pcm: true, micAberto: false, metricas: false, vad: false, bargeEstrito: false, ecoTotal: false, fimDeTurno: false, trilhaUnica: false });
   await panel(page).getByText(/Cortes prematuros: sem medição/).waitFor();
   await panel(page).getByText(/Barge-in: 0 provisórios/).waitFor();
 });
@@ -134,6 +134,22 @@ test("Silero VAD: the model and onnxruntime-web load from this origin under the 
   assert.equal(await panel(page).getByText(/vad\.erro/).count(), 0);
   assert.equal(await page.evaluate(() => window.__gum), 1, "still one getUserMedia");
   assert.deepEqual([...new Set(requests)], [base], "nothing leaves this origin");
+});
+
+test("Smart Turn: the worker and the model load from this origin under the CSP and judge the fixture's pauses", { timeout: 90_000 }, async (t) => {
+  const { page } = await open(t, { pcm: false, micAberto: false, metricas: false, vad: true, fimDeTurno: true });
+  const requests = [];
+  page.on("request", (request) => requests.push(new URL(request.url()).origin));
+  await page.getByRole("button", { name: "Clique para falar" }).first().click();
+  const loaded = panel(page).getByText(/turno\.modelo ms=\d+/);
+  await loaded.waitFor({ timeout: 45_000 });
+  const judged = panel(page).getByText(/turno\.avaliado prob=[\d.]+ ms=\d+/).first();
+  await judged.waitFor({ timeout: 30_000 });
+  const ms = Number((await judged.textContent()).match(/ ms=(\d+)/)[1]);
+  assert.equal(await panel(page).getByText(/turno\.erro/).count(), 0);
+  assert.equal(await page.evaluate(() => window.__gum), 1, "still one getUserMedia");
+  assert.deepEqual([...new Set(requests)], [base], "nothing leaves this origin");
+  t.diagnostic("load " + (await loaded.textContent()).match(/ms=(\d+)/)[1] + " ms, " + ms + " ms per judgment (in the worker)");
 });
 
 test("what the CSP allows (Phase 2): WebAssembly compiles; workers from this origin or a blob, not from elsewhere", async (t) => {
