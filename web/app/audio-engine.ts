@@ -41,7 +41,8 @@ export const audioEngine = new AudioEngine();
 
 /** The loudness (RMS, 0 to 1) of a source, read on demand. It is never connected to the speakers. */
 export class LevelMeter {
-  private readonly source: MediaStreamAudioSourceNode;
+  /** The microphone or reply as a node: the PCM tap listens to the same one. */
+  readonly source: MediaStreamAudioSourceNode;
   private readonly analyser: AnalyserNode;
   private readonly samples: Float32Array<ArrayBuffer>;
 

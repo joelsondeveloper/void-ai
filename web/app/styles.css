@@ -420,6 +420,9 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: var(--v-hai
 .voice-debug p:empty { display: none; }
 .voice-debug .button { min-height: 44px; }
 .voice-debug-verdict { font-weight: 600; }
+.voice-debug-flags { display: grid; gap: 4px; margin: 8px 0; }
+.voice-debug-flags label { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.voice-debug-metrics ul { margin: 0; padding-left: 16px; }
 .voice-debug-counters, .voice-debug ol { font-family: var(--v-font-mono); font-size: 11px; }
 .voice-debug ol { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
 .voice-debug li { padding: 2px 0; border-top: var(--v-hair) solid var(--v-line-deco); }

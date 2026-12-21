@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.14 — Escuta: a fundação para ouvir só o dono (2026-12-20)
+
+Fase 1 da missão "ouvir só o dono", só com soluções gratuitas ([docs/research/voice-owner.md](docs/research/voice-owner.md), adendo). Tudo novo fica atrás de flags desligadas; o comportamento padrão não muda. Detalhes em [docs/voice.md](docs/voice.md#fase-1-fundação-0414).
+
+- **Telemetria no `?debug=voz`:** cortes prematuros (fala até 2 s depois do envio), barge-in falso (provisório desfeito, com o motivo), tempo até o primeiro som da resposta (p50/p95), piso de ruído a cada 5 s (separado enquanto o VOID fala), o que encerrou cada frase e o que o navegador concedeu no microfone (eco, supressão, ganho, taxa). Só números.
+- **Flags da voz no painel, por aparelho:** captura PCM 16 kHz, microfone aberto entre turnos e guardar as métricas neste aparelho (contagens e milissegundos, nunca texto ou áudio).
+- **Captura PCM em AudioWorklet** (`web/public/worklets/pcm-tap.js`) sobre o mesmo microfone do medidor: quadros de 512 amostras a 16 kHz e 2 s de pre-roll, prontos para o VAD, o fim de turno e a voz do dono. Um único `getUserMedia` por sessão, conferido em navegador real com microfone falso.
+- **Microfone aberto entre turnos** (flag): enquanto o VOID trabalha, só o volume é medido, sem reconhecimento e sem reabrir o microfone.
+- **Fixtures WAV sintéticas** (fala, silêncio, ventilador, TV, eco, hesitação), geradas por script e sem voz de ninguém.
+- **`web/public/`** passa a existir: `worklets/` e `models/` (com a tabela de licenças, vazia por enquanto).
+- **CSP sem mudança nesta versão:** a captura PCM funciona com a política atual; WebAssembly continua recusado até a aprovação.
+
 ## 0.4.13 — Void Link no Android: o servidor (2026-12-20)
 
 Etapa 2 do Void Link para Android ([docs/research/android-link.md](docs/research/android-link.md#8-como-ficou-o-servidor-etapa-2-0413)). O app vem na próxima etapa; esta versão prepara o servidor.

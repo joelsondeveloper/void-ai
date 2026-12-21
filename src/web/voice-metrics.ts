@@ -1,0 +1,112 @@
+/**
+ * The listening numbers of the voice plan's Phase 1, folded from the trace events: premature cuts, false barge-ins,
+ * the time to the first sound of a reply and the room's noise floor. Only counts and milliseconds: no text, no audio.
+ * Pure, so the same reducer serves the ?debug=voz panel (this page) and the totals kept on this device.
+ */
+import type { TraceData, TraceType } from "./voice-trace.ts";
+
+/** A new utterance this soon after a message was sent means the message was cut before the person finished. */
+export const prematureMs = 2_000;
+/** Samples kept per distribution: enough for a week of use, small enough for localStorage. */
+const keep = 300;
+
+export type VoiceMetrics = {
+  version: 1;
+  /** Messages sent by voice. */
+  turns: number;
+  /** Speech heard after a message was sent (only measured with the microphone held between turns), and how many of
+   * those started within prematureMs: the message was cut too early. */
+  afterSend: number; premature: number;
+  /** Barge-in: provisional (the voice ducked), confirmed (it stopped for real words), undone (nothing real came). */
+  bargeProvisional: number; bargeConfirmed: number; bargeUndone: number;
+  /** Why provisional barge-ins were undone (noise, echo, wake, no words…). */
+  undoneReasons: Record<string, number>;
+  /** Milliseconds from the message to the first sound of the reply. */
+  firstSound: number[];
+  /** The noise floor (RMS), sampled while the microphone is open; separately while VOID was speaking. */
+  floor: number[]; floorSpeaking: number[];
+  /** What ended each utterance: the adaptive pause by shape, or the 45 s ceiling. */
+  endings: Record<string, number>;
+  /** Milliseconds of speech and of the closing silence of each utterance. */
+  speechMs: number[]; silenceMs: number[];
+  /** The PCM tap: sessions it opened in, failures, and the native rates seen. */
+  tapOpened: number; tapFailed: number; tapRates: Record<string, number>;
+  since: number;
+};
+
+export function emptyMetrics(now = Date.now()): VoiceMetrics {
+  return { version: 1, turns: 0, afterSend: 0, premature: 0, bargeProvisional: 0, bargeConfirmed: 0, bargeUndone: 0,
+    undoneReasons: {}, firstSound: [], floor: [], floorSpeaking: [], endings: {}, speechMs: [], silenceMs: [],
+    tapOpened: 0, tapFailed: 0, tapRates: {}, since: now };
+}
+
+const push = (list: number[], value: unknown) => {
+  if (typeof value !== "number" || !Number.isFinite(value)) return list;
+  return [...list.slice(1 - keep), value];
+};
+const bump = (counts: Record<string, number>, key: string) => ({ ...counts, [key]: (counts[key] ?? 0) + 1 });
+
+/** Folds one trace event into the totals. Events that carry no number of interest leave them as they were. */
+export function foldMetric(metrics: VoiceMetrics, type: TraceType, data: TraceData): VoiceMetrics {
+  switch (type) {
+    case "turno.enviado": return { ...metrics, turns: metrics.turns + 1 };
+    case "fala.inicio": {
+      if (typeof data.desdeEnvioMs !== "number") return metrics;
+      return { ...metrics, afterSend: metrics.afterSend + 1, premature: metrics.premature + (data.desdeEnvioMs <= prematureMs ? 1 : 0) };
+    }
+    case "barge.provisorio": return { ...metrics, bargeProvisional: metrics.bargeProvisional + 1 };
+    case "barge.confirmado": return { ...metrics, bargeConfirmed: metrics.bargeConfirmed + 1 };
+    case "barge.desfeito": return { ...metrics, bargeUndone: metrics.bargeUndone + 1,
+      undoneReasons: bump(metrics.undoneReasons, String(data.motivo ?? "?")) };
+    case "tts.audio": return { ...metrics, firstSound: push(metrics.firstSound, data.desdeEnvioMs) };
+    case "ruido": return data.falando
+      ? { ...metrics, floorSpeaking: push(metrics.floorSpeaking, data.piso) }
+      : { ...metrics, floor: push(metrics.floor, data.piso) };
+    case "turno.fim": return { ...metrics, endings: bump(metrics.endings, String(data.por ?? "?") + (data.forma ? "·" + data.forma : "")),
+      speechMs: push(metrics.speechMs, data.falaMs), silenceMs: push(metrics.silenceMs, data.silencioMs) };
+    case "pcm.aberto": return { ...metrics, tapOpened: metrics.tapOpened + 1, tapRates: bump(metrics.tapRates, String(data.taxa ?? "?")) };
+    case "pcm.erro": return { ...metrics, tapFailed: metrics.tapFailed + 1 };
+    default: return metrics;
+  }
+}
+
+/** The value at `rank` (0 to 1) of a list, or undefined when empty. */
+export function percentile(values: readonly number[], rank: number): number | undefined {
+  if (!values.length) return undefined;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(rank * sorted.length) - 1))];
+}
+
+const share = (part: number, whole: number) => whole ? " (" + Math.round(part / whole * 100) + "%)" : "";
+const ms = (value: number | undefined) => value === undefined ? "—" : Math.round(value) + " ms";
+const level = (value: number | undefined) => value === undefined ? "—" : value.toFixed(4);
+
+/** The totals as lines a person can read and paste. */
+export function describeMetrics(metrics: VoiceMetrics, now = Date.now()): string[] {
+  const days = Math.max(0, (now - metrics.since) / 86_400_000);
+  const reasons = Object.entries(metrics.undoneReasons).sort((a, b) => b[1] - a[1]).map(([key, value]) => key + " " + value).join(", ");
+  const endings = Object.entries(metrics.endings).sort((a, b) => b[1] - a[1]).map(([key, value]) => key + " " + value).join(", ");
+  return [
+    "Desde " + new Date(metrics.since).toLocaleDateString("pt-BR") + " (" + days.toFixed(1) + " dias) · " + metrics.turns + " mensagens por voz",
+    "Cortes prematuros: " + (metrics.afterSend ? metrics.premature + " de " + metrics.turns + share(metrics.premature, metrics.turns)
+      + " · fala logo depois do envio " + metrics.afterSend : "sem medição (ligue “Microfone aberto entre turnos”)"),
+    "Barge-in: " + metrics.bargeProvisional + " provisórios, " + metrics.bargeConfirmed + " confirmados, " + metrics.bargeUndone
+      + " desfeitos" + share(metrics.bargeUndone, metrics.bargeProvisional) + (reasons ? " · " + reasons : ""),
+    "Primeiro som da resposta: p50 " + ms(percentile(metrics.firstSound, 0.5)) + " · p95 " + ms(percentile(metrics.firstSound, 0.95))
+      + " (" + metrics.firstSound.length + ")",
+    "Piso de ruído: p50 " + level(percentile(metrics.floor, 0.5)) + " · p95 " + level(percentile(metrics.floor, 0.95))
+      + " · com o VOID falando p50 " + level(percentile(metrics.floorSpeaking, 0.5)),
+    "Fim da frase: " + (endings || "—") + " · fala p50 " + ms(percentile(metrics.speechMs, 0.5)) + " · silêncio final p50 " + ms(percentile(metrics.silenceMs, 0.5)),
+    "Captura PCM: " + metrics.tapOpened + " aberturas, " + metrics.tapFailed + " falhas"
+      + (Object.keys(metrics.tapRates).length ? " · taxas " + Object.keys(metrics.tapRates).join(", ") + " Hz" : ""),
+  ];
+}
+
+/** Totals read back from storage; anything unreadable starts over. */
+export function parseMetrics(stored: string | null | undefined, now = Date.now()): VoiceMetrics {
+  try {
+    const value = JSON.parse(stored ?? "") as Partial<VoiceMetrics>;
+    if (value?.version !== 1) return emptyMetrics(now);
+    return { ...emptyMetrics(now), ...value };
+  } catch { return emptyMetrics(now); }
+}
