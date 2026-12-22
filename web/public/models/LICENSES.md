@@ -12,3 +12,7 @@ repositório oficial e a atribuição que ela pedir.
 
 A máquina de estados do VAD (`src/web/voice-vad.ts`) segue o algoritmo documentado do
 [@ricky0123/vad-web](https://github.com/ricky0123/vad) (ISC); o pacote não é usado.
+
+Cache: os `.onnx` ficam 30 dias no navegador (`web/next.config.mjs`), então **um modelo novo entra com outro nome de
+arquivo**, nunca por cima do antigo. Os arquivos do onnxruntime ficam um dia. Nada disso é baixado com as flags de voz
+desligadas.

@@ -76,9 +76,12 @@ async function open(t, flags, expected = []) {
   });
   t.after(() => assert.deepEqual(failures, [], "browser errors (a CSP refusal shows here)"));
   await page.addInitScript(quietRecognizer, flags);
+  // Everything the page fetched, from the first request: the test of the flags off checks that no model came.
+  const responses = [];
+  page.on("response", (response) => responses.push(response));
   const response = await page.goto(base + "/?debug=voz");
   await page.locator('[aria-label="Estado do sistema"]').filter({ hasText: "MOCK" }).waitFor();
-  return { page, csp: response.headers()["content-security-policy"] ?? "" };
+  return { page, responses, csp: response.headers()["content-security-policy"] ?? "" };
 }
 
 const panel = (page) => page.getByRole("region", { name: "Depuração de voz" });
@@ -115,6 +118,29 @@ test("the panel switches the flags and keeps them per device; the metric lines a
     { pcm: true, micAberto: false, metricas: false, vad: false, bargeEstrito: false, ecoTotal: false, fimDeTurno: false, trilhaUnica: false });
   await panel(page).getByText(/Cortes prematuros: sem medição/).waitFor();
   await panel(page).getByText(/Barge-in: 0 provisórios/).waitFor();
+});
+
+test("with the voice flags off, nothing of the models is downloaded: no model, no onnxruntime, no worker", { timeout: 60_000 }, async (t) => {
+  const { page, responses } = await open(t, { pcm: false, micAberto: false, metricas: false, vad: false, fimDeTurno: false });
+  await page.getByRole("button", { name: "Clique para falar" }).first().click();
+  // The fake microphone plays the fixture: speech, pauses, a turn that ends. Long enough for anything lazy to load.
+  await panel(page).getByText(/turno\.fim/).first().waitFor({ timeout: 30_000 });
+  await page.waitForTimeout(2_000);
+  const urls = responses.map((response) => new URL(response.url()).pathname);
+  assert.deepEqual(urls.filter((path) => path.startsWith("/models/")), [], "no model nor onnxruntime file");
+  // onnxruntime-web is bundled into its own chunk, fetched only by the dynamic import of a flag.
+  const scripts = responses.filter((response) => /\.m?js$/.test(new URL(response.url()).pathname));
+  const loaded = await Promise.all(scripts.map(async (response) => (await response.text().catch(() => "")).includes("ort-wasm-simd-threaded")));
+  assert.equal(loaded.filter(Boolean).length, 0, "no onnxruntime code");
+  assert.equal(await page.evaluate(() => performance.getEntriesByType("resource").filter((entry) => /turn\.worker|smart-turn/.test(entry.name)).length), 0, "no Smart Turn worker");
+  t.diagnostic(responses.length + " responses, " + scripts.length + " scripts, none of the models");
+});
+
+test("the models, once downloaded, are kept by the browser (30 days; onnxruntime's files a day)", async () => {
+  const model = await fetch(base + "/models/smart-turn-v3.2-cpu.onnx", { method: "HEAD" });
+  assert.equal(model.headers.get("cache-control"), "public, max-age=2592000");
+  const runtime = await fetch(base + "/models/ort/ort-wasm-simd-threaded.wasm", { method: "HEAD" });
+  assert.equal(runtime.headers.get("cache-control"), "public, max-age=86400");
 });
 
 test("Silero VAD: the model and onnxruntime-web load from this origin under the CSP and hear the fixture's speech", { timeout: 60_000 }, async (t) => {

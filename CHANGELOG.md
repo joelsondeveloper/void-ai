@@ -8,6 +8,7 @@ Fase 3 da missão "ouvir só o dono", só com soluções gratuitas. Tudo novo fi
 - **Reconhecimento do navegador na trilha do VOID** (flag): `start(track)` também no serviço do navegador, com volta automática ao `start()` onde não for aceito.
 - **Números:** 95,0% de acerto em 300 amostras em português do conjunto oficial, com o código do VOID (o benchmark oficial dá 94,5%).
 - **Telemetria:** cargas, cada consulta ao modelo (probabilidade e ms), o que fechou a frase e se a trilha foi aceita.
+- **Download só com a flag e cache:** com as flags de voz desligadas a página não baixa modelo, onnxruntime nem worker (teste de navegador confere). Depois do primeiro download, os modelos ficam 30 dias no navegador e os arquivos do onnxruntime, um dia.
 
 ## 0.4.19 — Void Link no Android: o catálogo inteiro e as rotinas (2026-12-21)
 

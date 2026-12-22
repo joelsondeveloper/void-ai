@@ -117,6 +117,7 @@ Duas flags novas, desligadas por padrão:
   | 0,7 | 93,7% | 4,4% | 8,5% |
 
   O benchmark oficial em português dá 94,5%. Tempo por consulta: ~360 ms em Node com a máquina livre; ~760 ms no Edge com a máquina carregada, no worker (a página não trava). Carga: ~2,4 s, uma vez por página. Na prática a frase fecha ~0,6–1 s depois da fala quando o modelo diz "terminou", contra 1,3–2 s da regra da pausa (250 ms de espera mais o tempo da consulta). Uma hesitação "é... tipo..." só fecha a frase se o modelo ouvir "terminou" nela.
+- **Download:** o Silero (1,25 MB), o Smart Turn (8,7 MB) e o onnxruntime (~15 MB de WebAssembly) só vêm quando a flag que os usa abre o microfone; com as flags desligadas, nada (teste de navegador). Ficam em cache: os `.onnx` 30 dias (um modelo novo entra com outro nome de arquivo), o onnxruntime um dia.
 - **Calibração:** o limiar 0,5 e os 3 s do teto ficam até os números reais (`?debug=voz` → "Copiar tudo"). Android segue no modo turno, sem captura própria.
 
 ## Máquina de estados da voz (`src/web/voice-state.ts`, 0.3.2)

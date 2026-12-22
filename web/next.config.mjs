@@ -32,7 +32,14 @@ const securityHeaders = Object.entries({
 /** @type {import("next").NextConfig} */
 const config = {
   poweredByHeader: false,
-  headers: async () => [{ source: "/((?!api/).*)", headers: securityHeaders }],
+  headers: async () => [
+    { source: "/((?!api/).*)", headers: securityHeaders },
+    // Voice models (web/public/models/), downloaded only when a voice flag asks for them: kept by the browser instead
+    // of being asked for again on each visit. A model never changes under the same name (a new one gets a new file
+    // name); onnxruntime's files carry no version in their name, so they are kept for a day and then revalidated.
+    { source: "/models/:file*.onnx", headers: [{ key: "Cache-Control", value: "public, max-age=2592000" }] },
+    { source: "/models/ort/:file*", headers: [{ key: "Cache-Control", value: "public, max-age=86400" }] },
+  ],
   devIndicators: false,
   serverExternalPackages: ["esbuild"],
   outputFileTracingRoot: root,
