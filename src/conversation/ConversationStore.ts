@@ -3,6 +3,7 @@ import type { Database, Row, StorageSource } from "../storage/database.js";
 import { openStore } from "../storage/sqlite.js";
 import type { ModelMessage, ServedModel } from "../types/model.js";
 import type { Tone } from "./tone.js";
+import { withoutClipboard } from "./privateText.js";
 
 export interface ConversationTurn {
   request: string;
@@ -125,7 +126,7 @@ export class SqlConversationStore implements ConversationStore {
     `, [sessionId, turns])).reverse();
     return rows.flatMap(({ request, response }): ModelMessage[] =>
       typeof request === "string" && typeof response === "string"
-        ? [{ role: "user", content: request }, { role: "assistant", content: response }] : []);
+        ? [{ role: "user", content: request }, { role: "assistant", content: withoutClipboard(response) }] : []);
   }
 
   async recordDirect(sessionId: string, request: string, response: string, turnId?: string, model?: ServedModel, ui = false,
@@ -183,7 +184,7 @@ export class SqlConversationStore implements ConversationStore {
       SELECT request, response FROM conversation_turns
       WHERE session_id = ? AND response <> '' AND ui = 0 ORDER BY rowid
     `, [row.session_id])).flatMap(({ request, response }) =>
-      typeof request === "string" && typeof response === "string" ? [{ request, response }] : []);
+      typeof request === "string" && typeof response === "string" ? [{ request, response: withoutClipboard(response) }] : []);
     return { id: row.session_id, turns };
   }
 

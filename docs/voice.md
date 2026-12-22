@@ -59,7 +59,7 @@ Roteiro: as "Fases revisadas" do adendo de `docs/research/voice-owner.md`. Nada 
 |---|---|---|
 | 1 · Fundação | Linha de base, telemetria no `?debug=voz`, captura PCM 16 kHz em AudioWorklet sobre o único microfone, microfone aberto entre turnos (flag) | **0.4.14** |
 | 2 · VAD, eco e barge-in | Silero VAD no aparelho, `echoCancellation: "all"`, barge-in em dois estágios estrito, CSP com WebAssembly | **0.4.16**, atrás de flags; calibração com os números reais |
-| 3 · Fim de turno grátis | Smart Turn no navegador; teste de `recognition.start(track)` | **0.4.19**, atrás de flags |
+| 3 · Fim de turno grátis | Smart Turn no navegador; teste de `recognition.start(track)` | **0.4.20**, atrás de flags |
 | 4 · Voz do dono | CAM++ no aparelho, consentimento, "Apagar minha voz" | — |
 | 5 · Wake word acústica | Hey Buddy ou equivalente aberto, treino no PC | — |
 | 6 · Opcionais | RNNoise; Whisper no Android | só se as métricas pedirem |
@@ -96,7 +96,7 @@ Três flags novas no mesmo painel, todas desligadas por padrão. Sem elas nada m
 - **Números nas fixtures** (Silero real em Node, `tests/voice-vad.test.ts`): silêncio p95 0,013, ventilador p95 0,045 (máx. 0,12, nunca fala), fala sintética p95 0,998. A fala sintética das fixtures basta para o Silero, então não precisamos de gravações de terceiros. TV e eco **são** fala para o VAD: quem os separa é o cancelamento de eco e, na Fase 4, a voz do dono. Em Edge, num PC: carga em ~1,4 s, ~1,4 ms por quadro de 32 ms (~4% de uma thread).
 - **Calibração pendente:** 0,55/0,40/300 ms/700 ms são o ponto de partida do plano (não mudam antes dos números reais). Ajusto com os números de uso real (`?debug=voz` → "Copiar tudo") antes de propor qualquer flag como padrão. Android segue no modo turno: sem captura própria, sem VAD.
 
-### Fase 3: fim de turno grátis (0.4.19)
+### Fase 3: fim de turno grátis (0.4.20)
 
 Duas flags novas, desligadas por padrão:
 

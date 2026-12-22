@@ -63,6 +63,9 @@ class VoidLinkPlugin : Plugin() {
 
     /** On opening the app: the queue once, and the Firebase token if it was never sent or is a month old. */
     @PluginMethod fun checkNow(call: PluginCall) = background(call) {
+        // Opening the app silences "cadê meu celular".
+        context.stopService(Intent(context, RingService::class.java))
+        link.hello()
         link.sendFirebaseToken()
         JSObject().put("ran", link.drain())
     }

@@ -58,5 +58,31 @@ class CatalogTest {
         assertTrue("two apps with the same name: ask", Catalog.findApp("notas", two) is Catalog.Many)
     }
 
+    @Test fun theRestOfCatalogV1() {
+        assertEquals(Catalog.MediaKey("playPause"), Catalog.check("media.playPause", emptyMap()))
+        assertEquals(Catalog.Volume("set", 30), Catalog.check("volume.set", mapOf("level" to 30)))
+        assertEquals(Catalog.Volume("set", 30), Catalog.check("volume.set", mapOf("level" to 30.0)), "a JSON number")
+        assertEquals(Catalog.Volume("mute"), Catalog.check("volume.mute", emptyMap()))
+        assertEquals(Catalog.Torch(true), Catalog.check("flashlight.on", emptyMap()))
+        assertEquals(Catalog.Alarm(7, 30, ""), Catalog.check("alarm.set", mapOf("time" to "07:30", "label" to "")))
+        assertEquals(Catalog.Alarm(6, 0, "academia"), Catalog.check("alarm.set", mapOf("time" to "06:00", "label" to " academia ")))
+        assertEquals(Catalog.Timer(300, ""), Catalog.check("timer.set", mapOf("seconds" to 300)))
+        assertEquals(Catalog.Ring, Catalog.check("phone.ring", emptyMap()))
+        assertEquals(Catalog.Status, Catalog.check("system.status", emptyMap()))
+        assertEquals(Catalog.Clip("linha 1\nlinha 2"), Catalog.check("clipboard.write", mapOf("text" to "linha 1\nlinha 2")))
+        assertEquals(Catalog.Notify("VOID", "comprar pão"), Catalog.check("notify", mapOf("title" to "VOID", "text" to "comprar pão")))
+        for ((name, params) in listOf(
+            "volume.set" to mapOf("level" to 101), "volume.set" to mapOf("level" to 30.5), "volume.set" to mapOf("level" to "30"),
+            "media.next" to mapOf("x" to 1), "flashlight.on" to mapOf("on" to true),
+            "alarm.set" to mapOf("time" to "7:30"), "alarm.set" to mapOf("time" to "24:00"), "alarm.set" to mapOf("time" to "07:30", "extra" to 1),
+            "timer.set" to mapOf("seconds" to 0), "timer.set" to mapOf("seconds" to 86_401),
+            "clipboard.write" to mapOf("text" to ""), "clipboard.write" to mapOf("text" to "a\u0007b"), "clipboard.read" to emptyMap<String, Any?>(),
+            "notify" to mapOf("title" to "", "text" to "x"), "notify" to mapOf("title" to "t", "text" to "x".repeat(301)),
+            "sms.send" to mapOf("to" to "123", "text" to "oi"),
+        )) assertTrue("$name $params", Catalog.check(name, params) is Catalog.Refused)
+        assertEquals("1 min e 30 s", Executor.duration(90), "the same words as the server")
+        assertEquals("1 h", Executor.duration(3_600), "an hour")
+    }
+
     private fun assertEquals(expected: Any, actual: Any, message: String) = org.junit.Assert.assertEquals(message, expected, actual)
 }

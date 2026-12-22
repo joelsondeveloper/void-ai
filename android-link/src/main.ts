@@ -24,7 +24,10 @@ interface VoidLinkPlugin {
 
 const VoidLink = registerPlugin<VoidLinkPlugin>("VoidLink");
 const root = document.getElementById("app")!;
-const labels: Record<string, string> = { "app.open": "abrir app", "web.open": "abrir página", "web.search": "busca" };
+const labels: Record<string, string> = { "app.open": "abrir app", "web.open": "abrir página", "web.search": "busca",
+  "media.playPause": "tocar/pausar", "media.next": "próxima", "media.previous": "anterior", "volume.set": "volume", "volume.up": "volume +",
+  "volume.down": "volume −", "volume.mute": "mudo", "flashlight.on": "lanterna", "flashlight.off": "lanterna", "alarm.set": "alarme",
+  "timer.set": "timer", "phone.ring": "tocar o celular", "system.status": "estado", "clipboard.write": "copiar", "notify": "notificação" };
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string)[]) {
   const node = Object.assign(document.createElement(tag), props);

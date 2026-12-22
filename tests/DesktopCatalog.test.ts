@@ -11,8 +11,8 @@ import { SimulatedExecutor, WindowsExecutor } from "../desktop/executor.js";
 import { LinkClient } from "../desktop/link-client.js";
 import { FolderRegistry, forbiddenFolder, scripts } from "../desktop/windows.js";
 import { type AliasBook, emptyAliases } from "../src/desktop/aliases.js";
-import { actionNames, actionSpec, capabilities, catalog, groundedIn, validateAction } from "../src/desktop/catalog.js";
-import { DesktopService } from "../src/desktop/DesktopService.js";
+import { actionNames, actionSpec, androidOnly, capabilities, catalog, groundedIn, validateAction } from "../src/desktop/catalog.js";
+import { clipboardShown, DesktopService } from "../src/desktop/DesktopService.js";
 import { DesktopStore, desktopLimits } from "../src/desktop/DesktopStore.js";
 import { desktopCommand } from "../src/desktop/intents.js";
 import type { Push } from "../src/desktop/push.js";
@@ -245,16 +245,24 @@ for (const backend of backends) test(`[${backend}] file.open only takes an id th
   const turn = { sessionId: "s", message: "abre o primeiro arquivo" };
   const open = (await service.tools(turn)).find(({ spec }) => spec.name === "pc_file_open")!;
   assert.match(String(await open.run({ id: "abc123" }, new AbortController().signal)), /com as suas palavras/);
-  const read = await service.command({ sessionId: "s", message: "o que eu copiei?" });
-  assert.match(read ?? "", /segredo/, "the turn reads it once");
+  // The content goes to the screen only; the turn (and so the history the models read) keeps a fixed sentence.
+  const read = await service.spokenCommand({ sessionId: "s", message: "o que eu copiei?" });
+  assert.match(read?.shown ?? "", /segredo/, "the turn reads it once, for the screen");
+  assert.equal(read?.text, clipboardShown);
+  assert.equal(read?.fact, undefined, "nothing to narrate");
   const log = JSON.stringify(await store.recentLog());
   assert.ok(!log.includes("segredo"), "the log never has it");
   const kept = await store.action((await store.recentLog()).find(({ name }) => name === "clipboard.read")!.actionId!);
   assert.ok(!JSON.stringify(kept).includes("segredo"), "and the database wipes it after the turn read it");
   // Once the clipboard entered the turn, the model gets no other action out of it.
-  const tools = await service.tools({ sessionId: "s", message: "vê o que eu copiei e abre a calculadora" });
+  const shown: string[] = [];
+  const tools = await service.tools({ sessionId: "s", message: "vê o que eu copiei e abre a calculadora", show: (text) => { shown.push(text); } });
   const tool = (name: string) => tools.find(({ spec }) => spec.name === name)!;
-  assert.match(String(await tool("pc_clipboard_read").run({}, new AbortController().signal)), /segredo/);
+  // The model's tool never gets the content: the user sees it, the model gets the fixed sentence.
+  const result = String(await tool("pc_clipboard_read").run({}, new AbortController().signal));
+  assert.equal(result, clipboardShown);
+  assert.doesNotMatch(result, /segredo/);
+  assert.match(shown.join(), /segredo/);
   assert.match(String(await tool("pc_app_open").run({ name: "Calculadora" }, new AbortController().signal)), /conteúdo/);
 });
 
@@ -278,9 +286,10 @@ for (const backend of backends) test(`[${backend}] an ordinary message with a pa
   const { service } = await serviceOn(t, backend);
   const oi = { sessionId: "s", message: "oi" };
   assert.equal(await service.command(oi), undefined);
-  // One tool per action, plus saving and running a routine.
-  assert.equal((await service.offeredTools(oi)).length, catalog.length + 2);
-  assert.equal((await service.tools(oi)).length, catalog.length + 2);
+  // One tool per action the PC runs (never the phone's own), plus saving and running a routine.
+  const pcActions = catalog.filter((spec) => !androidOnly.has(spec.name)).length;
+  assert.equal((await service.offeredTools(oi)).length, pcActions + 2);
+  assert.equal((await service.tools(oi)).length, pcActions + 2);
 });
 
 test("a desktop query that fails costs the turn its PC tools, never the conversation, and the log says why", async (t) => {

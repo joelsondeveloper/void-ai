@@ -2,7 +2,7 @@ import type { LoopTool } from "../conversation/toolLoop.js";
 import { ToolInputError } from "../conversation/toolLoop.js";
 import { cause } from "../web/logCause.js";
 import { type AliasBook, bareName } from "./aliases.js";
-import { type ActionSpec, actionSpec, androidActions, catalog, groundedIn, validateAction } from "./catalog.js";
+import { type ActionSpec, actionSpec, androidActions, androidOnly, catalog, groundedIn, runsOn, validateAction } from "./catalog.js";
 import type { Device, DesktopStore, QueuedAction } from "./DesktopStore.js";
 import { desktopLimits, type Pending, type Routine, type RoutineStep } from "./DesktopStore.js";
 import { desktopCommand } from "./intents.js";
@@ -34,7 +34,16 @@ export interface DesktopTurn {
    * model's sentence only when the fact belongs to the sentence it got back.
    */
   report?: ((spoken: Spoken) => void) | undefined;
+  /**
+   * Shows the user something no model may see (what the clipboard holds), outside the conversation. Without it, that
+   * content is not shown at all.
+   */
+  show?: ((text: string) => void) | undefined;
 }
+
+/** The answer to a clipboard read, for the conversation and the model: the content itself goes only to the screen. */
+export const clipboardShown = "Pus na tela o que está na área de transferência, só para você. Esse conteúdo não passa pelo modelo.";
+const clipboardHidden = "Por aqui eu não consigo mostrar a área de transferência sem passar pelo modelo. Peça \"o que eu copiei?\" na conversa do VOID.";
 
 /** The conversation's Void Link tools answer with the structured fact, which the model then says in its own voice. */
 const toolResultHint = " O resultado pode vir como JSON (action, target, status, reason, note): diga-o ao usuário em uma ou duas frases.";
@@ -109,23 +118,26 @@ export class DesktopService {
   /** A plain command, with the fact the model may say instead of the fixed sentence. Undefined as in command(). */
   async spokenCommand(asked: DesktopTurn): Promise<Spoken | undefined> {
     let last: Spoken | undefined;
-    const text = await this.command({ ...asked, report: (spoken) => { last = spoken; } });
+    let shown: string | undefined;
+    const text = await this.command({ ...asked, report: (spoken) => { last = spoken; }, show: (content) => { shown = content; } });
     if (text === undefined) return undefined;
     const reported = last as Spoken | undefined;
-    return reported && reported.text === text ? reported : { text };
+    const spoken: Spoken = reported && reported.text === text ? reported : { text };
+    return shown === undefined ? spoken : { ...spoken, shown };
   }
 
   /**
    * The device that runs this action for this turn (src/desktop/targets.ts), or the sentence that says why none
    * does: the wanted one is paused, or an Android device that cannot be woken. Nothing runs on the other by itself.
    */
-  private async target(spec: ActionSpec, turn: DesktopTurn, params: Record<string, unknown> = {}): Promise<Choice & { fact?: NarratedFact }> {
+  private async target(spec: ActionSpec | ((device: Device) => boolean), turn: DesktopTurn, params: Record<string, unknown> = {},
+    label = "rodar a rotina"): Promise<Choice & { fact?: NarratedFact }> {
     const devices = await this.store.devices();
     const said = turn.place || turn.deviceId ? turn : saidPlace(turn.message, devices);
     const choice = chooseDevice(spec, devices, { place: said.place, deviceId: said.deviceId, from: turn.from });
     if ("reply" in choice) return choice;
     const { device, other } = choice;
-    const action = actionWords(spec.name, params, spec.summary(params));
+    const action = typeof spec === "function" ? label : actionWords(spec.name, params, spec.summary(params));
     const note = otherNote(other);
     if (device.linkPaused) {
       return { reply: `O Void Link do ${device.name} está pausado.${offer(other)}`,
@@ -234,6 +246,12 @@ export class DesktopService {
     const final = await this.wait(queued);
     // The clipboard is read once by this turn and then wiped from the database.
     const read = spec.privateResult ? await this.store.takeResult(queued.id, true) ?? final : final;
+    if (spec.privateResult && read.status === "done") {
+      // The model never sees what the user copied: the content goes straight to the screen, and the turn keeps a fixed sentence.
+      if (!turn.show) return clipboardHidden;
+      turn.show(read.result?.detail ?? "A área de transferência está vazia.");
+      return clipboardShown;
+    }
     const text = this.outcome(read, device, spec, other);
     return this.say(turn, text, this.outcomeFact(read, device, spec, other));
   }
@@ -243,7 +261,9 @@ export class DesktopService {
     const base = { action: actionWords(spec.name, action.params, spec.summary(action.params)), target: kindOf(device) };
     const detail = linkDetail(spec.name, action.result?.detail);
     switch (action.status) {
-      case "done": return speaksData.has(spec.name) ? undefined : { ...base, status: "feito", ...(detail ? { note: detail } : {}) };
+      // The phone's status is two facts (battery, network) the model may say; the PC's is a table read as it is.
+      case "done": return speaksData.has(spec.name) && !(spec.name === "system.status" && device.platform === "android") ? undefined
+        : { ...base, status: "feito", ...(detail ? { note: detail } : {}) };
       case "failed": return speaksData.has(spec.name) && spec.privateResult ? undefined
         : { ...base, status: "falhou", reason: linkDetail(spec.name, action.result?.detail) ? plainReason(action.result?.detail) : "erro desconhecido" };
       case "refused": return { ...base, status: "falhou", reason: "o aparelho recusou o pedido" };
@@ -538,21 +558,37 @@ export class DesktopService {
     let done = state.done;
     let music = "";
     let playNote = false;
+    // One device for the whole routine: the one the user speaks from or named, if it runs any step; the steps it
+    // does not run are skipped and said, with the other device offered (docs/research/android-link.md, section 10).
+    const skipped: string[] = [];
+    let skippedOn: { device: Device; other?: Device | undefined } | undefined;
+    const skippedText = () => skippedOn && skipped.length ? ` O ${skippedOn.device.name} não faz: ${skipped.join("; ")}.` +
+      (skippedOn.other ? offer(skippedOn.other).replace("Se quiser no", "Para isso no") : "") : "";
     const report = (end = "") => `Rotina "${name}": ${done} de ${steps.length} ${steps.length === 1 ? "passo feito" : "passos feitos"}.` +
-      (failed.length ? ` Falhou: ${failed.join("; ")}.` : "") + music + end;
+      (failed.length ? ` Falhou: ${failed.join("; ")}.` : "") + music + skippedText() + end;
     // The fact of the routine: counts, the failed steps in plain words, and why it stopped.
     const fact = (status: NarratedFact["status"], extra: Partial<NarratedFact> = {}): NarratedFact => ({
       action: `rodar a rotina "${name}"`, status, steps: { done, total: steps.length },
       ...(failed.length ? { reason: `falhou: ${failed.map((item) => plainReason(item)).join("; ")}` } : {}),
-      ...(playNote ? { note: "a playlist abriu no Spotify; é só dar o play" } : {}), ...extra });
+      ...(playNote || skipped.length ? { note: [playNote ? "a playlist abriu no Spotify; é só dar o play" : "",
+        skipped.length && skippedOn ? `o ${placeWord(placeOf(skippedOn.device))} não faz: ${skipped.join("; ")}` +
+          (skippedOn.other ? `; dá para pedir esses no ${placeWord(placeOf(skippedOn.other))}` : "") : ""].filter(Boolean).join("; ") } : {}), ...extra });
     const end = (text: string, status: NarratedFact["status"], extra: Partial<NarratedFact> = {}, ask?: NarratedQuestion) =>
       this.say(turn, text, fact(status, extra), ask);
     const aliases = await this.store.aliasBook();
+    const specs = steps.map((step) => actionSpec(step.action)).filter((spec): spec is ActionSpec => !!spec);
+    const chosen = await this.target((device) => specs.some((spec) => runsOn(spec, device)), turn, {}, `rodar a rotina "${name}"`);
+    if ("reply" in chosen) {
+      return chosen.fact ? end(report(" " + chosen.reply), chosen.fact.status, chosen.fact.target ? { target: chosen.fact.target } : {}) : report(" " + chosen.reply);
+    }
+    skippedOn = { device: chosen.device, other: chosen.other };
+    const here: DesktopTurn = { ...turn, deviceId: chosen.device.id, place: placeOf(chosen.device) };
     for (let index = state.next; index < steps.length; index++) {
       const step = steps[index]!;
       const checked = validateAction(step.action, step.params);
       if (!checked.ok) { failed.push(`${step.action} (${checked.reason})`); continue; }
       const { spec } = checked;
+      if (!runsOn(spec, chosen.device)) { skipped.push(stepSummary(step)); continue; }
       if (checked.risk === "confirma" && !(confirmed && index === state.next)) {
         await this.store.ask(turn.sessionId, { kind: "run", name, steps, next: index, done, failed });
         const action = actionWords(spec.name, checked.params, spec.summary(checked.params));
@@ -563,7 +599,7 @@ export class DesktopService {
       if (previous && index > state.next && opens.test(previous.action) && actsOnWindow.test(step.action)) await this.sleep(this.settleMs);
       const params = await this.ready(spec, checked.params, aliases);
       if (!params) { failed.push(`${stepSummary(step)} (o link não está mais salvo)`); continue; }
-      const choice = await this.target(spec, turn, params);
+      const choice = await this.target(spec, here, params);
       if ("reply" in choice) {
         return choice.fact ? end(report(" " + choice.reply), choice.fact.status, choice.fact.target ? { target: choice.fact.target } : {}) : report(" " + choice.reply);
       }
@@ -584,7 +620,7 @@ export class DesktopService {
         done++;
         // The user still has to press play: "Abri a playlist foco, é só dar play."
         if (step.action === "spotify.play" && final.result) { music = " " + final.result.detail; playNote = true; }
-      } else return end(report(` Parei: o ${device.name} não respondeu. Confira se o Void Link está aberto.`), "offline", { target: kindOf(device) });
+      } else return end(report(` Parei: o ${device.name} não respondeu. Confira se o Void Link está ${device.platform === "android" ? "instalado e com internet" : "aberto"}.`), "offline", { target: kindOf(device) });
     }
     return end(report(), failed.length ? "falhou" : "feito");
   }
@@ -610,7 +646,7 @@ export class DesktopService {
         description: "Monta uma rotina do PC que o usuário ditou neste turno, ou acrescenta passos a uma que já existe quando ele pede isso. " +
           "Não salva: lê de volta e pergunta; repasse a pergunta ao usuário inteira. Só os passos que ele disse, na ordem dele. " +
           "Cada passo é uma linha curta: \"abre o visual studio code\", \"abre github.com\", \"pesquisa lofi no youtube\", \"volume 30\", " +
-          "\"toca foco\" (link salvo), \"busca jazz no spotify\", \"minimiza tudo\".",
+          "\"toca foco\" (link salvo), \"busca jazz no spotify\", \"minimiza tudo\", \"liga a lanterna\", \"alarme às 7\".",
         parameters: object({ name: { ...text, description: "O nome que o usuário deu." }, steps: { ...text, description: "Um passo por linha." } }),
       },
       run: async (args) => {
@@ -666,8 +702,8 @@ export class DesktopService {
     const devices = await this.store.devices();
     const phone = devices.some((device) => device.platform === "android");
     const pc = devices.some((device) => device.platform !== "android");
-    // Only a phone paired: only what the Android app runs.
-    const offered = pc ? catalog : catalog.filter((spec) => androidActions.has(spec.name));
+    // What some paired device runs: the PC never gets the phone's own actions, and a phone only what its app runs.
+    const offered = catalog.filter((spec) => (pc && !androidOnly.has(spec.name)) || (phone && androidActions.has(spec.name)));
     const where = phone && pc
       ? "No aparelho do usuário (Void Link: o que ele nomear, \"no PC\" ou \"no celular\"; senão, aquele de onde ele fala): "
       : phone ? "No celular do usuário (Void Link): " : "No PC do usuário (Void Link): ";
@@ -676,10 +712,12 @@ export class DesktopService {
       status: "Falando com o PC…",
       spec: {
         name: "pc_" + spec.name.replace(/[^a-zA-Z0-9]/g, "_"),
-        description: (phone && pc && !androidActions.has(spec.name) ? "No PC do usuário (Void Link): " : where) + spec.description +
+        description: (phone && pc && !androidActions.has(spec.name) ? "No PC do usuário (Void Link): "
+          : androidOnly.has(spec.name) ? "No celular do usuário (Void Link): " : where) + spec.description +
           (appActions.has(spec.name) && own ? ` Apelidos do usuário: ${own}.` : "") +
           (spec.name === "spotify.play" ? links ? ` Nomes salvos: ${links}.` : " Nenhum salvo ainda." : "") +
           (spec.name === "folder.open" && book.folders.length ? ` Pastas cadastradas: ${book.folders.join(", ")}.` : "") +
+          (spec.privateResult ? " O conteúdo aparece direto na tela do usuário e você não o recebe: não diga nem invente o que ele copiou." : "") +
           " Use só quando o usuário pedir isso com as palavras dele neste turno." + toolResultHint,
         parameters: spec.parameters,
       },
