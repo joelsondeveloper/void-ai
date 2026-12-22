@@ -7,7 +7,7 @@ Ele conversa com o backend que já existe. Esta pasta guarda só o hardware: lig
 |---|---|
 | [folha-tecnico.html](folha-tecnico.html) | Folha de 1 página para a loja de conserto de celular: as ilhas, os fios, a plaquinha e a base |
 | [teste-anel/teste-anel.ino](teste-anel/teste-anel.ino) | Firmware de teste depois da solda: anel, MOSFET, bateria e carregamento |
-| `case/` | Case impresso (item 3; ainda vai entrar) |
+| [case/](case/README.md) | Case impresso (núcleo, placa de peito, base): STL, 3MF e configurações |
 
 ## Placa e pinos
 
