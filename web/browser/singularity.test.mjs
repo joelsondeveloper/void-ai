@@ -67,7 +67,7 @@ before(async () => {
   const executablePath = process.env.VOID_BROWSER_EXECUTABLE || (process.platform === "win32" && existsSync(edge) ? edge : undefined);
   // Grayscale text antialiasing: on Windows ClearType paints colored subpixel fringes on text edges, which the
   // "only grays" audits (maxChroma) would read as off-palette pixels. The palette rule itself stays exact.
-  browser = await chromium.launch({ executablePath, args: ["--disable-lcd-text"] });
+  browser = await chromium.launch({ executablePath, ...(executablePath ? {} : { channel: "chromium" }), args: ["--disable-lcd-text"] });
 });
 
 after(async () => {

@@ -42,6 +42,26 @@ jobs:
       - run: npm run lint
       - run: npm run build:web
 
+  # The browser suite (web/browser/*.test.mjs): the production build in Chromium, as on the developer's machine with
+  # Edge. Grayscale text antialiasing (--disable-lcd-text, in the tests' launch) keeps the "only grays" audits exact.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # The full Chromium (new headless), not the headless shell: the shell has no on-device speech recognition and
+      # kills the page as soon as the voice code asks for the local pack ("No binder found for OnDeviceSpeechRecognition").
+      - run: npx playwright-core install --with-deps chromium
+      - run: npm run build:web
+      - run: npm run test:web:browser
+
   # The deployment as the host builds it: Vercel's own builder, with the migrations on a throwaway Postgres. No account,
   # no secret and nothing deployed.
   vercel-build:

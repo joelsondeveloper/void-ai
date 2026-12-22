@@ -465,7 +465,9 @@ export function voiceInputTests(test, open, assert, command) {
       const { requests, live, starts } = window.inputMock;
       return [requests, live, starts, localStorage.getItem("void:voice-hands-free-mic")];
     }), [1, 0, 0, "granted"]);
-    await page.getByRole("button", { name: "Configurar microfone" }).click();
+    // Both open Settings: "Detalhes de áudio" when the page also has an audio issue, as on Linux CI, where the system has
+    // no voice for the reply.
+    await page.getByRole("button", { name: /^(Configurar microfone|Detalhes de áudio)$/ }).click();
     await page.getByText(/política desta página bloqueia o reconhecimento local/).waitFor();
     const fallback = page.getByRole("switch", { name: /Usar o serviço do navegador/ });
     assert.equal(await fallback.isChecked(), false);
