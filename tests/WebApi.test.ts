@@ -392,7 +392,10 @@ test("provider dashboard exposes allowlisted read-only metrics, coalesces reads 
   assert.equal(first.providers[1].enabled, true);
   assert.deepEqual((await (await api.get("/api/system")).json()).voice, system.voice);
   assert.equal(first.voiceLimits.daily.limit, 6000);
-  assert.doesNotMatch(JSON.stringify(first), /test-router-secret|test-voice-secret|private-label|PrivateVoiceId|999/);
+  assert.doesNotMatch(JSON.stringify(first), /test-router-secret|test-voice-secret|private-label|PrivateVoiceId|rate_limit/);
+  // The key's rate limit (999) never leaks. Checked as a value, not as digits: a timestamp may contain "999" (CI, 2026-12-21).
+  const values = (value: unknown): unknown[] => value && typeof value === "object" ? Object.values(value).flatMap(values) : [value];
+  assert.equal(values(first).includes(999), false);
   assert.equal(reads.length, 2);
 });
 

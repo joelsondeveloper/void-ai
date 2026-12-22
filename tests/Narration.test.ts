@@ -12,7 +12,8 @@ import { SimulatedExecutor } from "../desktop/executor.js";
 import { MainAgent, type MainMessage } from "../src/agents/MainAgent.js";
 import { SqlConversationStore } from "../src/conversation/ConversationStore.js";
 import { capabilities } from "../src/desktop/catalog.js";
-import { DesktopService } from "../src/desktop/DesktopService.js";
+import { clipboardShown, DesktopService } from "../src/desktop/DesktopService.js";
+import { clipboardOmitted, withoutClipboard } from "../src/conversation/privateText.js";
 import { DesktopStore } from "../src/desktop/DesktopStore.js";
 import { acceptNarration, factJson, narrate, narrationLimits, plainReason, safeText, type Spoken } from "../src/desktop/narration.js";
 import type { SpotifyApi } from "../src/desktop/spotifyApi.js";
@@ -138,9 +139,10 @@ test("each spoken command reports a fact with the kind of device and plain words
   assert.equal(opened?.fact?.target, "PC");
   assert.equal(opened?.fact?.action, "abrir bloco de notas");
   noForbidden(factJson(opened!.fact!), "app.open");
-  // The clipboard is the data itself: its answer is the fixed one, and no fact exists to send.
+  // The clipboard goes only to the screen: the sentence is fixed, and no fact exists to send.
   const clipboard = await spoken("lê a área de transferência");
-  assert.match(clipboard?.text ?? "", new RegExp(secret));
+  assert.match(clipboard?.shown ?? "", new RegExp(secret));
+  assert.equal(clipboard?.text, clipboardShown);
   assert.equal(clipboard?.fact, undefined);
   // A failure is said with its reason in plain words, without the link.
   const failed = await spoken("abre banco.example");
@@ -203,7 +205,7 @@ function context(): AgentContext {
   return { executionId: "e", signal: new AbortController().signal, permissions: new Set(), budgetLimit: 0, metadata: {} };
 }
 
-async function voidWith(t: TestContext, provider: (requests: ModelRequest[]) => ModelProvider, timeoutMs?: number) {
+async function voidWith(t: TestContext, provider: (requests: ModelRequest[]) => ModelProvider, timeoutMs?: number, tools = false) {
   const { service, executor } = await desktop(t);
   const directory = mkdtempSync(join(tmpdir(), "void-narration-chat-"));
   const checkpoints = new SqlCheckpointStore(join(directory, "c.sqlite"));
@@ -214,18 +216,27 @@ async function voidWith(t: TestContext, provider: (requests: ModelRequest[]) => 
   const registry = new AgentRegistry();
   const governance = new ExecutionGovernance(new AgentRuntime(registry), checkpoints, { trustedLocalProviders: [providerId] });
   const main = new MainAgent(router, registry, governance, conversations, { providerId, model: "orquestrador", narrateActions: true,
+    ...(tools ? { conversationMode: "tools" as const } : {}),
     ...(timeoutMs ? { narrationTimeoutMs: timeoutMs } : {}),
     desktop: { command: (turn) => service.spokenCommand(turn), tools: (turn) => service.offeredTools(turn) } });
   const ask = async (message: string) => {
     const messages: MainMessage[] = [];
     await main.run({ sessionId: "s", message, context: context() }, (m) => { messages.push(m); });
+    shownToUser.push(...messages.filter(({ type }) => type === "shown").map(({ text }) => text));
     return messages.find(({ type }) => type === "final")?.text;
   };
-  return { ask, requests, executor, conversations };
+  const shownToUser: string[] = [];
+  return { ask, requests, executor, conversations, shownToUser };
 }
 
-const answering = (reply: (request: ModelRequest) => Promise<string> | string) => (requests: ModelRequest[]): ModelProvider => ({ id: providerId,
-  async generate(request) { requests.push(request); return { model: request.model, content: await reply(request), usage: { inputTokens: 1, outputTokens: 1 } }; } });
+type Reply = string | { toolCalls: { id: string; name: string; arguments: string }[] };
+const answering = (reply: (request: ModelRequest) => Promise<Reply> | Reply) => (requests: ModelRequest[]): ModelProvider => ({ id: providerId,
+  async generate(request) {
+    requests.push(request);
+    const answer = await reply(request);
+    return typeof answer === "string" ? { model: request.model, content: answer, usage: { inputTokens: 1, outputTokens: 1 } }
+      : { model: request.model, content: "", toolCalls: answer.toolCalls, usage: { inputTokens: 1, outputTokens: 1 } };
+  } });
 
 test("a shortcut runs the action before the model, and the model's sentence is said and kept in the history", async (t) => {
   let ranBeforeModel = false;
@@ -294,4 +305,32 @@ test("the narration is paid under its own role on the orchestrator's model, and 
   assert.equal(seen.length, 2, "no free retry");
   const out = new PaidRoutingProvider(inner, { allow: async () => ({ allowed: false, reason: "week", renewsAt: 0 }) } as never, config);
   await assert.rejects(withGenerationTrace(trace, () => out.generate({ model: "free/model", messages: [] })), (error: Error) => describeFailure(error).code === narrationUnavailable);
+});
+
+// --- The clipboard: the user sees it, no model ever does ------------------------------------------------------------
+
+test("\"o que eu copiei?\" shows the content to the user only; the reply, the history and every model call keep it out", async (t) => {
+  const { ask, requests, conversations, shownToUser } = await voidWith(t, answering(() => "Feito."));
+  assert.equal(await ask("o que eu copiei?"), clipboardShown);
+  assert.match(shownToUser.join(), new RegExp(secret), "the user sees it under the turn");
+  await ask("e agora abre o bloco de notas");
+  for (const request of requests) noForbidden(JSON.stringify(request.messages), "a model call");
+  noForbidden(JSON.stringify(await conversations.history("s", 12)), "the history");
+});
+
+test("the model's clipboard tool returns the fixed sentence; the content goes to the screen and never into a model call", async (t) => {
+  const { ask, requests, shownToUser } = await voidWith(t, answering((request) => {
+    if (request.messages[0]?.content.startsWith("VOID_NARRATION")) return "Feito.";
+    if (!request.messages.some(({ role }) => role === "tool")) return { toolCalls: [{ id: "c1", name: "pc_clipboard_read", arguments: "{}" }] };
+    return "Mostrei na tela o que você copiou.";
+  }), undefined, true);
+  await ask("me mostra o que eu copiei");
+  assert.ok(requests.some((request) => request.messages.some(({ role, content }) => role === "tool" && content === clipboardShown)), "the tool result is the fixed sentence");
+  assert.match(shownToUser.join(), new RegExp(secret));
+  for (const request of requests) noForbidden(JSON.stringify(request.messages), "a model call");
+});
+
+test("an old answer that held the clipboard is cut before any model reads it again", () => {
+  assert.equal(withoutClipboard(`Na área de transferência: «${secret}\nlinha 2»`), clipboardOmitted);
+  assert.equal(withoutClipboard("Abri o Chrome."), "Abri o Chrome.");
 });

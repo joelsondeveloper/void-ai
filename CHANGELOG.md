@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.4.18 — Void Link no Android: o catálogo inteiro e as rotinas (2026-12-21)
+## 0.4.19 — Void Link no Android: o catálogo inteiro e as rotinas (2026-12-21)
 
-Etapa 4, a última, do Void Link para Android ([docs/research/android-link.md](docs/research/android-link.md#10-o-catálogo-inteiro-e-as-rotinas-etapa-4-0418)). Instale o APK novo: o app antigo continua funcionando, mas só com o que já fazia.
+Etapa 4, a última, do Void Link para Android ([docs/research/android-link.md](docs/research/android-link.md#10-o-catálogo-inteiro-e-as-rotinas-etapa-4-0419)). Instale o APK novo: o app antigo continua funcionando, mas só com o que já fazia.
 
 - **No celular, além de abrir apps e páginas:** tocar/pausar, próxima e anterior; volume (valor, mais, menos, mudo); estado da bateria e da rede; copiar um texto.
 - **Ações só do celular:** lanterna, alarme e timer pelo relógio do sistema, "cadê meu celular?" (toca alto por até 30 s, mesmo no silencioso, com botão Parar) e notificação com o texto que você ditar. Elas nunca vão para o PC: "cadê meu celular" dito no PC toca o celular.
@@ -10,6 +10,12 @@ Etapa 4, a última, do Void Link para Android ([docs/research/android-link.md](d
 - **Rotinas por aparelho:** a rotina roda num aparelho só, o de onde você fala ou o que você nomear. Os passos que ele não faz são pulados e ditos, com a oferta de rodar no outro. Uma rotina só de passos do PC, pedida do celular, vai para o PC como antes.
 - **Com a voz do VOID:** as ações novas registram o fato para o modelo dizer o resultado, como as da 0.4.17 (mesmas regras e mesma frase fixa de reserva). O texto da notificação, o rótulo do alarme e o que foi copiado nunca vão ao modelo. O estado do celular (bateria e rede) também é dito pelo modelo; o do PC continua com a frase fixa.
 - **App mais antigo:** o app avisa o servidor do que faz toda vez que abre. Enquanto o celular não tiver o app novo, o VOID diz "Atualize o app Void Link no celular".
+
+## 0.4.18 — A área de transferência só para você (2026-12-21)
+
+- **Nenhum modelo vê o que você copiou.** "O que eu copiei?" mostra o conteúdo direto na tela, embaixo do turno; a conversa guarda só uma frase fixa. A ferramenta de leitura que o modelo usa também deixou de receber o conteúdo: ela mostra na tela e devolve a frase fixa.
+- **Respostas antigas** que tinham o conteúdo são cortadas antes de voltar a um modelo (histórico, resumo da sessão).
+- **Teste estável:** o teste do painel de uso procurava "999" no texto e falhava quando o horário da execução tinha esses dígitos; agora confere o valor.
 
 ## 0.4.17 — As ações respondem com a voz do VOID (2026-12-21)
 
