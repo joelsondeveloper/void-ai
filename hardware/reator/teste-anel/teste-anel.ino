@@ -70,6 +70,7 @@ void energia() {
   Serial.printf("  VBUS (pogo/USB): %s, %u mV | Carregando: %s\n",
                 pmu.isVbusIn() ? "presente" : "ausente",
                 pmu.getVbusVoltage(), pmu.isCharging() ? "sim" : "não");
+  // Sem energia no anel com o MOSFET ligado? Pode ser o PTC F1 desarmado: desligue, espere 1 min e teste de novo.
   if (pmu.isBatteryConnect() && pmu.getBattVoltage() < 3500)
     Serial.println("  ATENÇÃO: bateria abaixo de 3,5 V, o anel pode falhar. Carregue antes de testar.");
 }
@@ -111,6 +112,8 @@ void testeUmPorUm() {
   }
   pixel(0, 0, 0, 0, BRILHO_MAX);  // deixa o LED 0 aceso pra você marcar a posição
   anel.show();
+  Serial.println("  Anote quantas posições o LED 0 está, no sentido em que eles acenderam, a partir da seta das 12 h.");
+  Serial.println("  Como as ilhas do anel ficam na metade de baixo, o firmware final compensa isso (LED0_OFFSET).");
   resultado(perguntar("Acenderam os 24, um de cada vez? (o LED 0 ficou aceso: marque a posição dele)"),
             "Nenhum acendeu: dado (17 -> R3 -> DIN), GND comum ou VCC do anel. Só alguns: LED com defeito ou solda ruim entre eles.");
 }

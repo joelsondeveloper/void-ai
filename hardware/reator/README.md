@@ -29,6 +29,8 @@ Por isso o circuito tem três proteções:
 - R4 (10 kΩ) com C2 (100 nF) formam um filtro de ~1 ms que engole esse pulso;
 - R1 (10 kΩ) mantém o Q1 desligado.
 
+**Limite de corrente em hardware:** o F1 (PTC de 0,25–0,35 A) fica em série no BAT+ da plaquinha. Se um bug de firmware acender o anel inteiro em branco cheio (~1,4 A), ele corta antes que o núcleo esquente no peito. No uso normal o anel puxa ~120 mA, bem abaixo do disparo. Com o plano B (WS2812B), mantenha o brilho baixo, senão o PTC desarma.
+
 ## Lista de compras (Etapa 1)
 
 "Comprar" já inclui as reservas das peças pequenas. Se só achar em pacote de 10 ou 20, compre o pacote mínimo.
@@ -45,11 +47,13 @@ Por isso o circuito tem três proteções:
 | 1 | 2 | C1 | Capacitor eletrolítico **100 µF 10 V** (16 V serve), radial, o menor possível |
 | 1 | 3 | C2 | Capacitor cerâmico **100 nF (104) 50 V** |
 | 1 | 3 | D1 | Diodo Schottky **1N5819** (1 A / 40 V) |
+| 1 | 3 | F1 | Fusível rearmável **PTC (polyfuse) SMD 1206 ou 1210, 0,25–0,35 A de retenção, ≤ 1,5 Ω, ≥ 6 V** (ex.: família MF-MSMF025/035). Vai em série no BAT+ da plaquinha |
 | 1 | 1 | Placa perfurada | Ilhada, um pedaço de ~2×3 cm |
 | 2 | 3 | Adaptador | SOT-23 → DIP (opcional) |
 | 1 | 1 kit | Fio | Silicone **28 AWG**, 6 cores (vermelho, preto, branco, amarelo, azul, verde), ≥ 1 m de cada |
 | 1 | 1 kit | Termorretrátil | Sortido, 1,5–5 mm |
-| 1 | 1 rolo | Fita | Kapton, 10 mm |
+| 1 | 1 rolo | Fita | Kapton, 10 mm (verso do anel, embaixo da plaquinha) |
+| 1 | 1 pedaço | Espuma | EVA ou fita dupla face de espuma, **2 mm**, ~20×30 mm (entre a placa e a bateria) |
 | 1 | 1 par | Pogo magnético | 2 pinos, macho + fêmea, ≥ 2 A |
 | 1 | 1 | Módulo USB-C fêmea | Só alimentação, com resistores de 5,1 kΩ no CC |
 | 1 | 1 | Carregador | 5 V 2 A + cabo (se não tiver) |

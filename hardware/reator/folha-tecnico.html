@@ -104,10 +104,10 @@ b.hot{color:var(--hot)}
 <tr><td><span class="n">5</span></td><td>GND (TP21)</td><td>GND da plaquinha</td><td><span class="sw" style="background:#111"></span>preto</td></tr>
 <tr><td><span class="n">6</span></td><td>39 (TP15)</td><td><b>Não liga em nada.</b> Fio de 8 cm, ponta isolada, etiqueta "39 TX"</td><td><span class="sw" style="background:#1f5fd6"></span>azul</td></tr>
 <tr><td><span class="n">7</span></td><td>40 (TP16)</td><td><b>Não liga em nada.</b> Fio de 8 cm, ponta isolada, etiqueta "40 RX"</td><td><span class="sw" style="background:#1f9d55"></span>verde</td></tr>
-<tr><td><span class="n">8</span></td><td>Fio vermelho da bateria</td><td>Emenda em Y → BAT+ da plaquinha. <b>Só no vermelho</b></td><td><span class="sw" style="background:#d0021b"></span>vermelho</td></tr>
+<tr><td><span class="n">8</span></td><td>Fio vermelho da bateria</td><td>Emenda em Y → <b>F1 (fusível PTC)</b> → BAT+ da plaquinha. <b>Só no vermelho</b>. F1 fica perto da emenda</td><td><span class="sw" style="background:#d0021b"></span>vermelho</td></tr>
 </tbody>
 </table>
-<p style="margin-top:6px">Fio de silicone <b>28 AWG</b> (pode usar 30 AWG nas ilhas). Cerca de <b>8 cm</b> cada, porque o comprimento final sai no case. Plaquinha → anel: 3 fios (vermelho em VCC/5V, preto em GND, branco em DIN/DI). A ilha DO/DOUT do anel fica livre.</p>
+<p style="margin-top:6px">Fio de silicone <b>28 AWG</b> (pode usar 30 AWG nas ilhas). Cerca de <b>8 cm</b> cada, porque o comprimento final sai no case. Plaquinha → anel: 3 fios (vermelho em VCC/5V, preto em GND, branco em DIN/DI). A ilha DO/DOUT do anel fica livre. <b>Solde os fios do anel com as ilhas na metade de baixo</b> (lado da USB-C), saindo rentes, e cubra o verso do anel com kapton: a bateria fica atrás da metade de cima.</p>
 </section>
 </div>
 
@@ -115,9 +115,9 @@ b.hot{color:var(--hot)}
 <section>
 <h2>Plaquinha que liga e desliga o anel</h2>
 <figure>
-<svg class="sch" viewBox="0 0 640 330" role="img" aria-label="Esquema: Q1 AO3401A corta o positivo do anel, Q2 AO3400A comandado pelo GPIO18 através de R4 com filtro R2 e C2, aciona Q1, R3 de 330 ohms no dado do GPIO17">
+<svg class="sch" viewBox="0 0 640 330" role="img" aria-label="Esquema: fusível PTC F1 na entrada da bateria; Q1 AO3401A corta o positivo do anel, Q2 AO3400A comandado pelo GPIO18 através de R4 com filtro R2 e C2, aciona Q1, R3 de 330 ohms no dado do GPIO17">
   <g fill="none" stroke="currentColor" stroke-width="2.2">
-    <path d="M95,40 H380"/><path d="M470,40 H560"/>
+    <path d="M95,40 H103"/><rect x="103" y="32" width="36" height="16"/><path d="M139,40 H380"/><path d="M470,40 H560"/>
     <path d="M150,40 V145"/><path d="M128,145 H172"/><path d="M128,157 H172"/><path d="M150,157 V260"/>
     <path d="M300,40 V58"/><rect x="290" y="58" width="20" height="46"/><path d="M300,104 V120 H425 V70"/>
     <path d="M425,120 V140"/>
@@ -136,6 +136,7 @@ b.hot{color:var(--hot)}
   </g>
   <g font-size="14" fill="currentColor">
     <text x="90" y="45" text-anchor="end" font-weight="700">BAT+ (8)</text>
+    <text x="121" y="24" text-anchor="middle" font-weight="700">F1 PTC</text>
     <text x="90" y="170" text-anchor="end" font-weight="700">18 (4)</text>
     <text x="90" y="265" text-anchor="end" font-weight="700">GND (5)</text>
     <text x="90" y="310" text-anchor="end" font-weight="700">17 (3)</text>
@@ -189,7 +190,8 @@ b.hot{color:var(--hot)}
 <li>Emenda <b class="hot">8</b>: a bateria é <b>viva</b>. Mexa só no fio <b>vermelho</b> e nunca deixe encostar no preto. Isole com termorretrátil.</li>
 <li>As ilhas são pequenas e se soltam fácil: <b>prenda cada fio com cola (B-7000 ou UV) ou kapton</b>, para que nenhum puxão chegue na ilha.</li>
 <li>A tela AMOLED fica do outro lado: apoie sobre um pano limpo e não aqueça perto da borda dela.</li>
-<li>Diodo D1: <b>faixa para o lado da placa</b> (VBUS). Capacitor C1: <b>faixa/perna − no GND</b>.</li>
+<li>Diodo D1: <b>faixa para o lado da placa</b> (VBUS). Capacitor C1: <b>faixa/perna − no GND</b>. F1 (PTC) não tem polaridade.</li>
+<li>Nada de solda pontuda ou ponta de fio no verso do anel: <b>soldas baixas e lisas</b>, e kapton por cima.</li>
 <li>Ao terminar, com o multímetro: <b>sem curto</b> entre BAT+ e GND, entre VBUS e GND e entre as ilhas vizinhas 17/18/39/40.</li>
 </ul>
 </section>
