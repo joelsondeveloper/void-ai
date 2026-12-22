@@ -6,10 +6,25 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.AlarmClock
 import android.provider.Settings
+import android.view.KeyEvent
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -32,6 +47,107 @@ class Executor(private val context: Context) {
             is Catalog.Many -> Outcome(false, "mais de um app combina: ${match.apps.joinToString(", ") { it.label }}. Diga o nome completo")
             Catalog.None -> Outcome(false, "não achei o app \"${checked.name}\" no celular")
         }
+        is Catalog.MediaKey -> media(checked.key)
+        is Catalog.Volume -> volume(checked)
+        is Catalog.Torch -> torch(checked.on)
+        is Catalog.Alarm -> show(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, checked.hour)
+            .putExtra(AlarmClock.EXTRA_MINUTES, checked.minute).putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            .apply { if (checked.label.isNotEmpty()) putExtra(AlarmClock.EXTRA_MESSAGE, checked.label) },
+            "o alarme", "Alarme criado no celular para as ${"%02d:%02d".format(checked.hour, checked.minute)}.",
+            "o relógio do celular não aceita criar alarmes por fora")
+        is Catalog.Timer -> show(Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, checked.seconds)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true).apply { if (checked.label.isNotEmpty()) putExtra(AlarmClock.EXTRA_MESSAGE, checked.label) },
+            "o timer", "Timer de ${duration(checked.seconds)} começou no celular.", "o relógio do celular não aceita timers por fora")
+        Catalog.Ring -> ring()
+        Catalog.Status -> status()
+        is Catalog.Clip -> clip(checked.text)
+        is Catalog.Notify -> notifyText(checked.title, checked.text)
+    }
+
+    private val audio get() = context.getSystemService(AudioManager::class.java)
+
+    private fun media(key: String): Outcome {
+        val code = when (key) { "next" -> KeyEvent.KEYCODE_MEDIA_NEXT; "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS; else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE }
+        val now = SystemClock.uptimeMillis()
+        audio.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0))
+        audio.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0))
+        return Outcome(true, when (key) { "next" -> "Próxima faixa no celular."; "previous" -> "Faixa anterior no celular."; else -> "Tocar/pausar no celular." })
+    }
+
+    private fun volume(change: Catalog.Volume): Outcome = try {
+        val stream = AudioManager.STREAM_MUSIC
+        val max = audio.getStreamMaxVolume(stream)
+        when (change.change) {
+            "set" -> audio.setStreamVolume(stream, Math.round(change.level!! * max / 100f), 0)
+            "up" -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0)
+            "down" -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, 0)
+            else -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_TOGGLE_MUTE, 0)
+        }
+        val level = Math.round(audio.getStreamVolume(stream) * 100f / max)
+        val muted = audio.isStreamMute(stream)
+        Outcome(true, if (change.change == "mute") if (muted) "Celular no mudo." else "Som do celular de volta, em $level." else "Volume do celular em $level.")
+    } catch (_: SecurityException) { Outcome(false, "o Android não deixou mudar o volume agora (Não perturbe?)") }
+
+    private fun torch(on: Boolean): Outcome = try {
+        val cameras = context.getSystemService(CameraManager::class.java)
+        val id = cameras.cameraIdList.firstOrNull { cameras.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
+        if (id == null) Outcome(false, "este celular não tem lanterna")
+        else { cameras.setTorchMode(id, on); Outcome(true, if (on) "Lanterna ligada." else "Lanterna desligada.") }
+    } catch (_: Exception) { Outcome(false, "a câmera está em uso, então a lanterna não respondeu") }
+
+    private fun ring(): Outcome = try {
+        ContextCompat.startForegroundService(context, Intent(context, RingService::class.java))
+        Outcome(true, "O celular está tocando por até ${RingService.SECONDS} s. Para parar, toque em Parar na notificação ou abra o Void Link.")
+    } catch (_: Exception) { Outcome(false, "o Android não deixou o celular tocar agora") }
+
+    private fun status(): Outcome {
+        val battery = context.getSystemService(BatteryManager::class.java)
+        val level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val charging = battery.isCharging
+        val network = context.getSystemService(ConnectivityManager::class.java)
+        val caps = network.activeNetwork?.let(network::getNetworkCapabilities)
+        val net = when {
+            caps == null -> "sem internet"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "no Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "nos dados móveis"
+            else -> "com internet"
+        }
+        val power = if (level in 0..100) "Bateria do celular em $level%" + (if (charging) ", carregando" else "") else "Bateria do celular desconhecida"
+        return Outcome(true, "$power, $net.")
+    }
+
+    /** Writing is allowed in the background; reading is not (and the VOID never asks the phone to read). */
+    private fun clip(text: String): Outcome {
+        val done = CountDownLatch(1)
+        var ok = false
+        Handler(Looper.getMainLooper()).post {
+            try {
+                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("VOID", text))
+                ok = true
+            } catch (_: Exception) {}
+            done.countDown()
+        }
+        done.await(3, TimeUnit.SECONDS)
+        return if (ok) Outcome(true, "Copiei no celular.") else Outcome(false, "o Android não deixou copiar agora")
+    }
+
+    private fun notificationsAllowed() = (Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
+        NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+    private fun notifyText(title: String, text: String): Outcome {
+        if (!notificationsAllowed()) return Outcome(false, "as notificações do Void Link estão desligadas. Ligue no app")
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(MESSAGES, "Mensagens do VOID", NotificationManager.IMPORTANCE_HIGH))
+        val open = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
+            PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE)
+        }
+        val notification = NotificationCompat.Builder(context, MESSAGES).setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH).apply { open?.let(::setContentIntent) }.build()
+        @Suppress("MissingPermission")
+        NotificationManagerCompat.from(context).notify((System.currentTimeMillis() % 100_000).toInt() + 10_000, notification)
+        return Outcome(true, "Notificação enviada ao celular.")
     }
 
     /** The apps with an icon on the home screen, by label (visible through <queries> in the manifest). */
@@ -44,10 +160,10 @@ class Executor(private val context: Context) {
             .map { Catalog.App(it.loadLabel(manager).toString(), it.activityInfo.packageName) }
     }
 
-    private fun show(intent: Intent, what: String, done: String): Outcome {
+    private fun show(intent: Intent, what: String, done: String, missing: String = "nenhum app do celular abre esse endereço"): Outcome {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (intent.resolveActivity(context.packageManager) == null && intent.action == Intent.ACTION_VIEW) {
-            return Outcome(false, "nenhum app do celular abre esse endereço")
+        if (intent.`package` == null && intent.component == null && intent.resolveActivity(context.packageManager) == null) {
+            return Outcome(false, missing)
         }
         if (Settings.canDrawOverlays(context)) {
             return try { context.startActivity(intent); Outcome(true, done) }
@@ -57,9 +173,7 @@ class Executor(private val context: Context) {
     }
 
     private fun notifyTap(intent: Intent, what: String): Outcome {
-        val allowed = Build.VERSION.SDK_INT < 33 ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        if (!allowed || !NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+        if (!notificationsAllowed()) {
             return Outcome(false, "o Android não deixou abrir com o app fechado. No app Void Link, ligue \"Exibir sobre outros apps\"")
         }
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -75,6 +189,13 @@ class Executor(private val context: Context) {
     }
 
     companion object {
+        const val MESSAGES = "void-messages"
+        /** 90 → "1 min e 30 s", as the server says it. */
+        fun duration(seconds: Int): String {
+            val h = seconds / 3600; val m = seconds % 3600 / 60; val s = seconds % 60
+            return listOfNotNull(h.takeIf { it > 0 }?.let { "$it h" }, m.takeIf { it > 0 }?.let { "$it min" }, s.takeIf { it > 0 }?.let { "$it s" })
+                .joinToString(" e ").ifEmpty { "0 s" }
+        }
         const val CHANNEL = "void-requests"
         const val NOTIFICATION = 7_001
     }

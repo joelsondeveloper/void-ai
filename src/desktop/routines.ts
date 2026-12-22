@@ -50,7 +50,7 @@ function linkCommand(message: string): RoutineCommand | undefined {
   return { kind: "linkHelp" };
 }
 
-const stepVerbs = "abr|toc|paus|fech|coloc|p[oõ]e|bot|aument|abaix|diminu|baix|sob|minimiz|maximiz|pesquis|procur|busc|bloque|mut|silenci|encaix|jog|digit|escrev|copi|rod|inici|execut|pul|desliga|reinici|suspend|volume|pr[oó]xima";
+const stepVerbs = "lig|acend|apag|cri|marc|abr|toc|paus|fech|coloc|p[oõ]e|bot|aument|abaix|diminu|baix|sob|minimiz|maximiz|pesquis|procur|busc|bloque|mut|silenci|encaix|jog|digit|escrev|copi|rod|inici|execut|pul|desliga|reinici|suspend|volume|pr[oó]xima";
 const between = new RegExp(`\\s*(?:[;\\n]|,|\\s(?:e\\s+)?(?:depois|ent[aã]o)\\s|\\se\\s+(?=(?:${stepVerbs})))\\s*`, "iu");
 
 /** "abre o VS Code, abre o chrome e toca foco" → its phrases. "rock e roll" is not two steps: "e" splits only before a verb. */
