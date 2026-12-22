@@ -5,7 +5,7 @@
  * actions as tools. Interface commands ("abre o workspace", "fecha o painel") are matched first and never reach this.
  */
 import { fold, knownFolders } from "./aliases.js";
-import type { SearchSite } from "./catalog.js";
+import { type SearchSite, secondsSaid, limits } from "./catalog.js";
 
 export { fold };
 
@@ -44,6 +44,10 @@ const fixed: readonly [RegExp, DesktopCommand][] = [
   [/^(?:sim|s|pode|pode sim|pode ir|confirmo|confirma|confirmado|isso|isso mesmo|ok|manda|manda ver|faz|faz isso|claro)$/, { kind: "answer", yes: true }],
   [/^(?:nao|n|cancela|cancelar|deixa|deixa pra la|esquece|nao precisa|melhor nao|para)$/, { kind: "answer", yes: false }],
   [/^(?:quais sao |mostra |lista )?(?:os |meus )?apelidos(?: do pc)?$/, { kind: "aliases" }],
+  // The phone (docs/research/android-link.md, section 3).
+  [/^(?:liga|ligar|acende|acender|ativa|ativar)\s+(?:a\s+)?lanterna$/, action("flashlight.on")],
+  [/^(?:desliga|desligar|apaga|apagar|desativa|desativar)\s+(?:a\s+)?lanterna$/, action("flashlight.off")],
+  [/^(?:cade|onde (?:esta|ta|foi parar)|(?:faz|faca|fazer)\s+tocar|toca|tocar|acha|achar|encontra|encontrar)\s+(?:o\s+)?(?:meu\s+)?(?:celular|telefone)\??$/, action("phone.ring")],
   [/^(?:minimiza|minimizar|minimize)\s+(?:tudo|todas as janelas)$|^mostra a area de trabalho$/, action("window.minimizeAll")],
   [/^(?:encaixa|joga|manda|coloca|poe)\s+(?:a\s+)?janela\s+(?:na|pra|para a|a)\s+esquerda$/, action("window.snap", { side: "esquerda" })],
   [/^(?:encaixa|joga|manda|coloca|poe)\s+(?:a\s+)?janela\s+(?:na|pra|para a|a)\s+direita$/, action("window.snap", { side: "direita" })],
@@ -60,7 +64,7 @@ const fixed: readonly [RegExp, DesktopCommand][] = [
   [new RegExp(`^(?:desliga|desligar|desligue)\\s+${pc}$`), action("system.shutdown")],
   [/^(?:cancela|cancelar|aborta|abortar)\s+(?:o\s+|a\s+)?(?:desligamento|reinicio|suspensao|contagem)$/, action("system.cancel")],
   [/^(?:(?:meus\s+)?ultimos\s+downloads|o que (?:eu\s+)?baixei(?: por ultimo)?\??)$/, action("downloads.recent")],
-  [new RegExp(`^(?:como (?:esta|ta) o ${pc.replace("(?:o\\s+|meu\\s+)?", "")}|status do ${pc.replace("(?:o\\s+|meu\\s+)?", "")}|quanto (?:de\\s+)?bateria(?: tem| ainda tem)?)\\??$`), action("system.status")],
+  [new RegExp(`^(?:como (?:esta|ta) o ${pc.replace("(?:o\\s+|meu\\s+)?", "")}|como (?:esta|ta) o (?:meu\\s+)?(?:celular|telefone)|status do ${pc.replace("(?:o\\s+|meu\\s+)?", "")}|quanto (?:de\\s+)?bateria(?: tem| ainda tem)?)\\??$`), action("system.status")],
   [/^(?:quais|que) (?:apps|aplicativos|programas|janelas) (?:estao|tao|tem) abert[oa]s\??$|^o que (?:esta|ta) aberto(?: no pc)?\??$/, action("app.list")],
   [/^(?:o que (?:eu\s+)?copiei|(?:le|ler|leia) a area de transferencia|o que tem na area de transferencia)\??$/, action("clipboard.read")],
 ];
@@ -77,6 +81,19 @@ const type = /^(?:void[,!.]?\s+)?(?:digita|digite|digitar|escreve|escreva)\s+(?:
 const addAlias = /^(?:salva|cria|grava|salve|crie|anota)\s+(?:o\s+|um\s+)?apelido\s+(.+?)\s+(?:para|pro|pra)\s+(?:o\s+|a\s+)?(.+)$/;
 const removeAlias = /^(?:esquece|apaga|remove|esqueca|apague)\s+o\s+apelido\s+(.+)$/;
 const addFolder = /^(?:cadastra|cadastre|salva|salve|adiciona|adicione)\s+a\s+pasta\s+([a-z]:\\\S*|[a-z]:\/\S*)\s+como\s+(.+)$/;
+
+const clock = "(\\d{1,2})(?:\\s*(?::|h)\\s*(\\d{2})|\\s*(?:h|horas?))?(\\s+e\\s+meia)?(\\s+da\\s+(?:manha|tarde|noite|madrugada))?";
+const alarm = new RegExp(`^(?:(?:coloca|poe|bota|cria|define|liga|programa|marca)\\s+)?(?:um\\s+)?(?:alarme|despertador)\\s+(?:para\\s+(?:as\\s+)?|pras\\s+|pra\\s+|as\\s+|a\\s+)?${clock}$|^acorda(?:r)?\\s+(?:as|a)\\s+${clock}$`);
+const timer = /^(?:(?:coloca|poe|bota|cria|liga|inicia|comeca|marca)\s+)?(?:um\s+)?(?:timer|temporizador)\s+(?:de\s+)?((?:\d{1,5}\s*(?:h|horas?|min|minutos?|s|seg|segundos?)(?:\s+e\s+|\s+)?)+(?:e\s+meia)?|meia hora)$/;
+
+/** "alarme às 7 e meia da noite" → 19:30. */
+function alarmTime(match: RegExpExecArray): string | undefined {
+  const [hour, minute, half, part] = match[1] !== undefined ? match.slice(1, 5) : match.slice(5, 9);
+  let h = Number(hour);
+  const m = minute !== undefined ? Number(minute) : half ? 30 : 0;
+  if (part && /tarde|noite/.test(part) && h < 12) h += 12;
+  return h <= 23 && m <= 59 ? `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}` : undefined;
+}
 
 const siteOf = (word: string): SearchSite => word.startsWith("map") ? "maps" : word === "imagens" ? "imagens" : word as SearchSite;
 
@@ -106,6 +123,13 @@ export function desktopCommand(message: string): DesktopCommand | undefined {
   const forget = removeAlias.exec(text);
   if (forget) return { kind: "unalias", alias: forget[1]!.trim() };
   if (text.split(" ").length > maxCommandWords) return undefined;
+  const wake = alarm.exec(text);
+  if (wake) { const time = alarmTime(wake); return time ? action("alarm.set", { time, label: "" }) : undefined; }
+  const countdown = timer.exec(text);
+  if (countdown) {
+    const seconds = secondsSaid(countdown[1]!);
+    return seconds >= 1 && seconds <= limits.timerSeconds ? action("timer.set", { seconds, label: "" }) : undefined;
+  }
   const level = volume.exec(text);
   if (level) return Number(level[1]) <= 100 ? action("volume.set", { level: Number(level[1]) }) : undefined;
   const found = search.exec(text);

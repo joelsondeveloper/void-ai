@@ -10,6 +10,7 @@
  * paths, links and tokens. The fact is built from fixed words of this module and the user's own short names (an app,
  * a routine), and `safeFact` cleans it once more before it leaves.
  */
+import { duration } from "./catalog.js";
 
 /** The statuses a narrated fact may have. */
 export type NarratedStatus = "feito" | "falhou" | "aguardando confirmação" | "pausado" | "offline";
@@ -172,8 +173,8 @@ export async function narrate(spoken: Spoken, model: NarrationModel | undefined,
 
 /** Actions whose answer is the data itself (a list, the clipboard, the PC's status): their fixed answer is said. */
 export const speaksData: ReadonlySet<string> = new Set(["clipboard.read", "app.list", "file.find", "downloads.recent", "system.status"]);
-/** Actions that carry the user's text: no detail of theirs is ever part of a fact. */
-const carriesText: ReadonlySet<string> = new Set(["clipboard.read", "clipboard.write", "keyboard.type"]);
+/** Actions that carry the user's text (a notification included): no detail of theirs is ever part of a fact. */
+const carriesText: ReadonlySet<string> = new Set(["clipboard.read", "clipboard.write", "keyboard.type", "notify"]);
 
 /** The action in fixed words. Never a path, a link or a Spotify search. */
 export function actionWords(name: string, params: Record<string, unknown>, summary: string): string {
@@ -186,6 +187,12 @@ export function actionWords(name: string, params: Record<string, unknown>, summa
     case "folder.add": return `cadastrar a pasta "${String(params.name)}"`;
     case "file.open": return "abrir o arquivo";
     case "clipboard.write": return "copiar um texto";
+    // The phone's own actions (docs/research/android-link.md, section 10): fixed words, never the user's label or text.
+    case "notify": return "mostrar uma notificação";
+    case "alarm.set": return /^\d{2}:\d{2}$/.test(String(params.time)) ? `criar um alarme para as ${String(params.time)}` : "criar um alarme";
+    case "timer.set": return typeof params.seconds === "number" ? `começar um timer de ${duration(params.seconds)}` : "começar um timer";
+    case "media.playPause": return "tocar ou pausar a música";
+    case "system.status": return "ver a bateria e a rede";
     default: return summary;
   }
 }

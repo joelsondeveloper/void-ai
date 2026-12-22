@@ -5,7 +5,7 @@
  * reported, with the other offered, and nothing runs on the other by itself.
  */
 import { fold } from "./aliases.js";
-import { type ActionSpec, runsOn } from "./catalog.js";
+import { type ActionSpec, androidActions, runsOn } from "./catalog.js";
 import type { Device } from "./DesktopStore.js";
 
 export type Place = "phone" | "computer";
@@ -49,13 +49,17 @@ export const noPc = "Nenhum PC pareado. Diga \"pareia o PC\" para gerar um códi
 const byRecent = (a: Device, b: Device) => (b.lastSeenAt ?? b.createdAt) - (a.lastSeenAt ?? a.createdAt);
 const names = (devices: readonly Device[]) => devices.map(({ name }) => `"${name}"`).join(" e ");
 
-export function chooseDevice(spec: ActionSpec, devices: readonly Device[], asked: { place?: Place | undefined; deviceId?: string | undefined;
-  from?: Place | undefined }): Choice {
-  const able = devices.filter((device) => runsOn(spec, device));
+/**
+ * `can`: one action, or (for a routine) whether a device runs any of its steps.
+ */
+export function chooseDevice(can: ActionSpec | ((device: Device) => boolean), devices: readonly Device[], asked: { place?: Place | undefined;
+  deviceId?: string | undefined; from?: Place | undefined }): Choice {
+  const runs = typeof can === "function" ? can : (device: Device) => runsOn(can, device);
+  const able = devices.filter(runs);
   if (asked.deviceId) {
     const named = devices.find((device) => device.id === asked.deviceId);
     if (!named) return { reply: noPc };
-    if (!runsOn(spec, named)) return { reply: `O ${named.name} não faz isso pelo Void Link.` };
+    if (!runs(named)) return { reply: `O ${named.name} não faz isso pelo Void Link.` };
     return { device: named, ...other(able, placeOf(named)) };
   }
   const explicit = asked.place;
@@ -69,7 +73,12 @@ export function chooseDevice(spec: ActionSpec, devices: readonly Device[], asked
     if (explicit === "computer") return { reply: noPc };
     // Nothing of the kind the user speaks from: the other kind, as before Android existed.
     const rest = able.filter((device) => placeOf(device) !== want).sort(byRecent);
-    if (!rest.length) return { reply: want === "phone" && !devices.length ? `Nenhum aparelho pareado. ${pairPhone}` : noPc };
+    if (!rest.length) {
+      // A phone whose app is older than the action (it did not declare the capability yet).
+      const phone = devices.find((device) => device.platform === "android");
+      if (phone && typeof can !== "function" && androidActions.has(can.name)) return { reply: `O ${phone.name} ainda não faz isso pelo Void Link. Atualize o app Void Link no celular.` };
+      return { reply: want === "phone" && !devices.length ? `Nenhum aparelho pareado. ${pairPhone}` : noPc };
+    }
     const phones = rest.filter((device) => device.platform === "android");
     return phones.length > 1 && phones.length === rest.length ? many(phones) : { device: rest[0]! };
   }

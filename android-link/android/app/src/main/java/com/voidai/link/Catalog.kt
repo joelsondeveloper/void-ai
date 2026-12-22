@@ -9,13 +9,40 @@ import java.text.Normalizer
  * 5.1): an action or parameter outside this list is refused and nothing runs. Pure Kotlin, tested without a phone.
  */
 object Catalog {
-    /** What the app declares at pairing; the server sends it nothing else. */
-    val capabilities = listOf("apps", "web")
+    /** What the app declares at pairing and on every open ("hello"); the server sends it nothing else. */
+    val capabilities = listOf("apps", "web", "media", "system", "text")
 
     sealed interface Checked
     data class OpenApp(val name: String) : Checked
     data class OpenUrl(val url: String) : Checked
+    data class MediaKey(val key: String) : Checked
+    /** level: 0–100 for "set"; null for "up", "down" and "mute". */
+    data class Volume(val change: String, val level: Int? = null) : Checked
+    data class Torch(val on: Boolean) : Checked
+    data class Alarm(val hour: Int, val minute: Int, val label: String) : Checked
+    data class Timer(val seconds: Int, val label: String) : Checked
+    data object Ring : Checked
+    data object Status : Checked
+    data class Clip(val text: String) : Checked
+    data class Notify(val title: String, val text: String) : Checked
     data class Refused(val reason: String) : Checked
+
+    /** Line breaks and tabs are fine in a copied or notified text; other control characters are not. */
+    private val textControl = Regex("[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f-\\u009f]")
+    private fun text(value: Any?, max: Int): String? =
+        (value as? String)?.takeIf { it.isNotEmpty() && it.length <= max && !textControl.containsMatchIn(it) }
+    private fun label(value: Any?): String? = when (value) {
+        null, "" -> ""
+        else -> text(value, 60)?.replace(Regex("\\s+"), " ")?.trim()
+    }
+    /** A JSON number that is a whole number in range. */
+    private fun whole(value: Any?, min: Int, max: Int): Int? {
+        val number = value as? Number ?: return null
+        val double = number.toDouble()
+        return if (double % 1.0 == 0.0 && double >= min && double <= max) double.toInt() else null
+    }
+    private fun only(params: Map<String, Any?>, vararg keys: String, optional: Set<String> = emptySet()) =
+        params.keys.all { it in keys || it in optional } && keys.all { it in params }
 
     private val control = Regex("[\\u0000-\\u001f\\u007f-\\u009f]")
     private val sites = mapOf(
@@ -42,6 +69,31 @@ object Catalog {
             if (!params.keys.all { it == "query" || it == "where" } || query == null || query.isBlank() || query.length > 300 ||
                 control.containsMatchIn(query) || base == null) Refused("busca inválida")
             else OpenUrl(base + URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20"))
+        }
+        "media.playPause", "media.next", "media.previous" ->
+            if (params.isEmpty()) MediaKey(name.removePrefix("media.")) else Refused("parâmetros a mais")
+        "volume.up", "volume.down", "volume.mute" ->
+            if (params.isEmpty()) Volume(name.removePrefix("volume.")) else Refused("parâmetros a mais")
+        "volume.set" -> whole(params["level"], 0, 100)?.takeIf { only(params, "level") }?.let { Volume("set", it) } ?: Refused("volume de 0 a 100")
+        "flashlight.on", "flashlight.off" -> if (params.isEmpty()) Torch(name == "flashlight.on") else Refused("parâmetros a mais")
+        "alarm.set" -> {
+            val time = Regex("^([01]\\d|2[0-3]):([0-5]\\d)$").find((params["time"] as? String) ?: "")
+            val tag = label(params["label"])
+            if (!only(params, "time", optional = setOf("label")) || time == null || tag == null) Refused("hora inválida")
+            else Alarm(time.groupValues[1].toInt(), time.groupValues[2].toInt(), tag)
+        }
+        "timer.set" -> {
+            val seconds = whole(params["seconds"], 1, 86_400)
+            val tag = label(params["label"])
+            if (!only(params, "seconds", optional = setOf("label")) || seconds == null || tag == null) Refused("duração inválida") else Timer(seconds, tag)
+        }
+        "phone.ring" -> if (params.isEmpty()) Ring else Refused("parâmetros a mais")
+        "system.status" -> if (params.isEmpty()) Status else Refused("parâmetros a mais")
+        "clipboard.write" -> text(params["text"], 5_000)?.takeIf { only(params, "text") }?.let(::Clip) ?: Refused("texto inválido")
+        "notify" -> {
+            val title = text(params["title"], 60)?.replace(Regex("\\s+"), " ")?.trim()
+            val body = text(params["text"], 300)?.trim()
+            if (!only(params, "title", "text") || title.isNullOrEmpty() || body.isNullOrEmpty()) Refused("notificação inválida") else Notify(title, body)
         }
         else -> Refused("o celular ainda não faz isso")
     }
