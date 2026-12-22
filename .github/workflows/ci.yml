@@ -60,17 +60,6 @@ jobs:
       # kills the page as soon as the voice code asks for the local pack ("No binder found for OnDeviceSpeechRecognition").
       - run: npx playwright-core install --with-deps chromium
       - run: npm run build:web
-      - name: diagnose policy test (temporary)
-        run: |
-          python3 - <<'PY'
-          p = "web/browser/voice-input-scenarios.mjs"
-          s = open(p).read()
-          old = '    await page.getByRole("button", { name: "Configurar microfone" }).click();\n    await page.getByText(/política'
-          assert old in s
-          s = s.replace(old, '    await page.waitForTimeout(1500); console.log("DIAG", JSON.stringify(await page.evaluate(() => ({ buttons: [...document.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") || b.textContent), text: document.body.innerText.slice(0, 2500), ua: navigator.userAgent, touch: matchMedia("(pointer: coarse)").matches }))));\n' + old, 1)
-          open(p, "w").write(s)
-          PY
-          node --import tsx --test --test-name-pattern="policy diagnosis" web/browser/singularity.test.mjs 2>&1 | grep -E "DIAG|^(not )?ok" | cut -c1-6000
       - run: npm run test:web:browser
 
   # The deployment as the host builds it: Vercel's own builder, with the migrations on a throwaway Postgres. No account,
