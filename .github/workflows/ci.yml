@@ -60,6 +60,10 @@ jobs:
       # kills the page as soon as the voice code asks for the local pack ("No binder found for OnDeviceSpeechRecognition").
       - run: npx playwright-core install --with-deps chromium
       - run: npm run build:web
+      - name: diagnose policy test (temporary)
+        run: node --import tsx --test --test-name-pattern="policy diagnosis" web/browser/singularity.test.mjs 2>&1 | grep -v "pw:api.*=> waitForFunction" | tail -80
+        env:
+          DEBUG: pw:api
       - run: npm run test:web:browser
 
   # The deployment as the host builds it: Vercel's own builder, with the migrations on a throwaway Postgres. No account,
