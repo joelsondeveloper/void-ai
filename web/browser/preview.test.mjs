@@ -90,7 +90,7 @@ test("isolated worker supports React state, events, SVG and CSS and can be termi
   origin = "http://127.0.0.1:" + server.address().port;
   const edge = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
   const executablePath = process.env.VOID_BROWSER_EXECUTABLE || (process.platform === "win32" && existsSync(edge) ? edge : undefined);
-  const browser = await chromium.launch({ executablePath, args: ["--disable-lcd-text"] });
+  const browser = await chromium.launch({ executablePath, ...(executablePath ? {} : { channel: "chromium" }), args: ["--disable-lcd-text"] });
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.goto(origin);
