@@ -2,6 +2,7 @@
 # sherpa-onnx feeds the official CAM++ ONNX export) on fixtures, every 25th frame, and the model's unit voiceprint of
 # each one (onnxruntime in Python). Needs numpy, soundfile, kaldi-native-fbank and onnxruntime:
 #   python scripts/owner-reference.py web/public/models/campplus-zh-en-advanced.onnx tests/fixtures/voice/owner-reference.json tests/fixtures/voice/fala.wav tests/fixtures/voice/hesitacao.wav tests/fixtures/voice/tv.wav
+import sys, json, numpy as np, soundfile as sf, kaldi_native_fbank as knf, onnxruntime as ort
 model, out, files = sys.argv[1], sys.argv[2], sys.argv[3:]
 s = ort.InferenceSession(model); ref = {}
 for f in files:
