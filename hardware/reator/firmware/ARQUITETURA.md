@@ -1,7 +1,7 @@
 # Firmware do reator: arquitetura (item 4)
 
 Estado: proposta de 22/12/2026. Nada foi implementado ainda.
-Uma decisão é do Joelson: **qual STT usar** (seção 2). As outras têm recomendação.
+O STT foi decidido em 22/12/2026: Groq por padrão, Cloudflare como reserva e Whisper no PC como modo privado, com as condições da seção 2.
 
 ## 1. Visão geral
 
@@ -25,7 +25,7 @@ flowchart LR
   end
   subgraph B["Backend VOID atual (Vercel + Neon)"]
     API["/api/reator/* (rotas novas<br/>no mesmo api.ts, token do aparelho)"]
-    STT["Provedor de STT<br/>(decisão na seção 2)"]
+    STT["STT: Groq → Cloudflare<br/>ou Whisper no PC (modo privado)"]
     TURN["Turno normal do VOID<br/>(MainAgent, regras de origem)"]
     TTS["ElevenLabs<br/>(rota de voz atual, saída PCM 16 kHz)"]
     API --> STT --> TURN --> TTS
@@ -56,7 +56,22 @@ O ESP32 não roda reconhecimento de fala em português. Ele não tem memória pa
 
 **Choque com uma regra que já existe:** a missão "ouvir só o dono" diz que nenhum áudio vai para um serviço externo além do reconhecimento do navegador. Na prática, a Web Speech API do Chrome também manda o áudio pra fora, então A e B não são piores que hoje. Mesmo assim, mudam a regra, e é você quem decide.
 
-**Recomendação:**
+**Decisão do Joelson (22/12/2026):** Groq por padrão, Cloudflare como reserva automática e Whisper no PC como modo privado. As condições e as políticas conferidas estão no adendo de 22/12 de [`docs/research/voice-owner.md`](../../../docs/research/voice-owner.md). Em resumo:
+- O áudio só sai depois do wake word ou durante a sessão acordada.
+- O servidor não guarda áudio, nem em log.
+- **ZDR ligado na Groq.**
+- Na Cloudflare, API REST direta, sem AI Gateway.
+- Com o modo privado ligado, nunca cai para a nuvem.
+- A voz do dono fica só no aparelho.
+- Ao estourar a cota, cai para a reserva, nunca para algo pago.
+
+Limites conferidos em 22/12/2026:
+- **Groq:** a tabela pública mostra **100 pedidos por dia** e 10 por minuto, e cobra no mínimo 10 s por pedido. Os números do plano grátis podem ser outros; conferir no console.
+- **Cloudflare:** ~214 min/dia.
+
+Com 100 frases por dia, a Groq pode estourar num dia de muito uso. Quando isso acontecer, a Cloudflare entra.
+
+A recomendação original era:
 - **A (Groq) como padrão.** O seu uso real cabe com folga: 200 frases de 5 s por dia são ~1.000 s, contra dezenas de milhares de segundos permitidos.
 - **B (Cloudflare) como reserva automática** quando o A falhar ou bater no limite.
 - **C (PC) como modo privado**, que você liga quando quiser e que pode virar o padrão se a privacidade pesar mais.
@@ -99,7 +114,7 @@ Rotas novas dentro do mesmo `src/web/api.ts`, no mesmo molde das rotas do Void L
 | `POST /api/desktop/pairing {"device":"reator"}` | sessão (Painel) | gera o código de pareamento (6 dígitos ou QR) |
 | `POST /api/reator/pair` | código | troca o código pelo **token do aparelho** (o servidor guarda só o SHA-256) |
 | `POST /api/reator/hello` | `Bearer <token>` | versão do firmware, bateria e estado |
-| `POST /api/reator/turn` | `Bearer` | áudio da frase → STT → turno; devolve o id do turno |
+| `POST /api/reator/turn` | `Bearer` | áudio da frase → STT → turno; devolve o id do turno. O áudio fica só na memória e nunca vai para log nem banco |
 | `GET /api/reator/turn/:id` | `Bearer` | espera longa (até ~25 s por chamada) pelo texto da resposta |
 | `GET /api/reator/voice/:turn` | `Bearer` | voz da resposta em PCM 16 kHz (ElevenLabs `pcm_16000`), em stream |
 | `POST /api/reator/stop` | `Bearer` | barge-in: para o turno e a voz (usa o `web_turns.control` atual) |
@@ -113,7 +128,9 @@ Rotas novas dentro do mesmo `src/web/api.ts`, no mesmo molde das rotas do Void L
 - **TLS:** usa o `esp-tls` com o bundle de certificados do ESP-IDF, e o relógio é acertado por SNTP antes da primeira chamada. Sem TLS nada sai, e não existe modo inseguro.
 - **Push:** é opcional, só para o VOID falar primeiro (lembrete, aviso). Usa o mesmo sinal `wake` sem conteúdo do Void Link, pelo adaptador MQTT do Ably (ainda a confirmar) com token temporário. Sem push, o reator consulta ao acordar e quando a tela acende.
 - **Origem das ações:** o reator não tem rota que execute nada. Só a sua frase transcrita vira turno, e ela passa pelas mesmas regras de hoje (palavras do turno, "sim" só do usuário, catálogo).
-- **A voz do dono (Fase 4)** não roda no ESP32. Mais tarde, a verificação pode rodar no backend sobre o mesmo áudio que já sobe para o STT. Isso fica para depois da Fase 4 no navegador.
+- **A voz do dono (Fase 4) fica só no aparelho**, por decisão do Joelson.
+  - Se um modelo pequeno couber no ESP32-S3, ele roda lá, com a impressão de voz na NVS cifrada. Não está medido: o CAM++ tem ~7 MB em int8 e provavelmente não cabe.
+  - Se não couber, o reator funciona sem verificação do dono. Ela **nunca** vai para o servidor nem para outro serviço.
 - **Limites** iguais aos do Link: frases por minuto por aparelho, áudio de no máximo 30 s por frase, espera crescente no pareamento.
 
 ## 5. Áudio: eco e barge-in
@@ -208,7 +225,7 @@ As partes puras (máquina de estados, padrões do anel, partículas, protocolo) 
 |---|---|---|---|
 | F0 | **Contrato das rotas** `/api/reator/*` no backend, atrás de uma flag, com testes como os do Link | sim | testes passando em SQLite e Postgres |
 | F1 | **Simulador do reator no PC** (Node): manda um WAV, recebe texto e PCM e toca | sim | turno completo pelo simulador |
-| F2 | **Escolha do STT**: você decide entre A, B e C; um script mede latência e acerto com gravações suas | sim | números e decisão anotados |
+| F2 | **Medição do STT** (decidido: A → B, C privado): um script mede latência e acerto da Groq, da Cloudflare e do Whisper local com gravações suas | sim | números anotados |
 | F3 | **Wake word "void"**: treino e avaliação no PC | sim | metas da seção 3 atingidas, ou alternativa escolhida |
 | F4 | **Esqueleto IDF + testes no PC**: máquina de estados, padrões do anel e partículas | sim | `idf.py --preview set-target linux` roda os testes |
 | F5 | **Bring-up da placa**: tela, toque, codec, eco de áudio (loopback) e anel | não | tudo responde; o teste pós-solda passa |
