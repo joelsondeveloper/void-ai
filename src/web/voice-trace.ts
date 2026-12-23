@@ -15,7 +15,9 @@ export type TraceType = "toque" | "toque.interrompeu" | "sessao.inicio" | "sessa
   // Phase 2: the neural VAD.
   | `vad.${"carregado" | "erro" | "fim"}`
   // Phase 3: Smart Turn (load, each judgment, failure) and the recognizer on VOID's track.
-  | `turno.${"modelo" | "avaliado" | "erro"}` | "rec.trilha";
+  | `turno.${"modelo" | "avaliado" | "erro"}` | "rec.trilha"
+  // Phase 4: the owner's voice (the model's load, each sentence's score, enrolment and erasure). Never the voiceprint.
+  | `dono.${"modelo" | "nota" | "erro" | "cadastro" | "apagado"}`;
 export type TraceEvent = { id: number; at: number; type: TraceType; data: TraceData };
 
 /** The recognizer's life, as counters: a phone that loses the microphone shows ends without results and no error. */

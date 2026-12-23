@@ -65,8 +65,8 @@ function quietRecognizer(flags) {
 }
 
 /** `expected`: console errors the test provokes on purpose (a refusal it checks), matched and left out. */
-async function open(t, flags, expected = []) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce", permissions: ["microphone"] });
+async function open(t, flags, expected = [], device = {}) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce", permissions: ["microphone"], ...device });
   t.after(() => context.close());
   const page = await context.newPage();
   const failures = [];
@@ -115,13 +115,13 @@ test("the panel switches the flags and keeps them per device; the metric lines a
   const flags = panel(page).getByRole("group", { name: "Flags da voz" });
   await flags.getByLabel("Captura PCM 16 kHz (AudioWorklet)").check();
   assert.deepEqual(JSON.parse(await page.evaluate(() => localStorage.getItem("void:voz-flags"))),
-    { pcm: true, micAberto: false, metricas: false, vad: false, bargeEstrito: false, ecoTotal: false, fimDeTurno: false, trilhaUnica: false });
+    { pcm: true, micAberto: false, metricas: false, vad: false, bargeEstrito: false, ecoTotal: false, fimDeTurno: false, trilhaUnica: false, vozDoDono: false });
   await panel(page).getByText(/Cortes prematuros: sem medição/).waitFor();
   await panel(page).getByText(/Barge-in: 0 provisórios/).waitFor();
 });
 
 test("with the voice flags off, nothing of the models is downloaded: no model, no onnxruntime, no worker", { timeout: 60_000 }, async (t) => {
-  const { page, responses } = await open(t, { pcm: false, micAberto: false, metricas: false, vad: false, fimDeTurno: false });
+  const { page, responses } = await open(t, { pcm: false, micAberto: false, metricas: false, vad: false, fimDeTurno: false, vozDoDono: false });
   await page.getByRole("button", { name: "Clique para falar" }).first().click();
   // The fake microphone plays the fixture: speech, pauses, a turn that ends. Long enough for anything lazy to load.
   await panel(page).getByText(/turno\.fim/).first().waitFor({ timeout: 30_000 });
@@ -141,6 +141,65 @@ test("the models, once downloaded, are kept by the browser (30 days; onnxruntime
   assert.equal(model.headers.get("cache-control"), "public, max-age=2592000");
   const runtime = await fetch(base + "/models/ort/ort-wasm-simd-threaded.wasm", { method: "HEAD" });
   assert.equal(runtime.headers.get("cache-control"), "public, max-age=86400");
+});
+
+test("Voz do dono: consent before any download, enrolment from the microphone, a score, encrypted on the device, and Apagar minha voz", { timeout: 240_000 }, async (t) => {
+  const { page, responses } = await open(t, { pcm: false, micAberto: false, metricas: false, vad: false, fimDeTurno: false, vozDoDono: true });
+  const models = () => responses.map((response) => new URL(response.url()).pathname).filter((path) => path.includes("campplus"));
+  await panel(page).getByRole("button", { name: "Cadastrar minha voz" }).click();
+  await panel(page).getByText("Não é senha nem autenticação.").waitFor();
+  assert.deepEqual(models(), [], "nothing downloaded before the consent");
+  await panel(page).getByRole("button", { name: "Concordo e quero cadastrar" }).click();
+  // The fake microphone loops the fixture (a fan, then speech): each take ends a second after the speech.
+  for (let sentence = 1; sentence <= 8; sentence++) {
+    await panel(page).getByText(`Frase ${sentence} de 8`).waitFor({ timeout: 60_000 });
+    for (let attempt = 0; ; attempt++) {
+      await panel(page).getByRole("button", { name: /^Gravar/ }).click();
+      await panel(page).getByRole("button", { name: /^Gravar/ }).or(panel(page).getByText("Pronto: sua voz está cadastrada.")).first().waitFor({ timeout: 30_000 });
+      const done = await panel(page).getByText(`Frase ${sentence} de 8`).count() === 0;
+      if (done || attempt === 3) break;
+      t.diagnostic(`frase ${sentence}, nova tentativa: ` + await panel(page).getByRole("alert").first().textContent().catch(() => ""));
+    }
+  }
+  await panel(page).getByText("Pronto: sua voz está cadastrada.").waitFor({ timeout: 60_000 });
+  assert.ok(models().length >= 1, "the model came after the consent");
+  const kept = await page.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open("void-voice-owner");
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const store = request.result.transaction("vault").objectStore("vault");
+      const print = store.get("print");
+      const key = store.get("key");
+      print.transaction.oncomplete = () => {
+        resolve({ data: Object.prototype.toString.call(print.result.data), iv: print.result.iv.length,
+          extractable: key.result.extractable, algorithm: key.result.algorithm.name });
+        request.result.close();
+      };
+    };
+  }));
+  assert.deepEqual(kept, { data: "[object ArrayBuffer]", iv: 12, extractable: false, algorithm: "AES-GCM" }, "encrypted, with a key that cannot leave");
+  // Listening again: the sentences of the same voice get a high score; nothing is blocked.
+  await page.getByRole("button", { name: "Clique para falar" }).first().click();
+  const score = panel(page).getByText(/dono\.nota nota=[\d.]+/).first();
+  await score.waitFor({ timeout: 45_000 });
+  const nota = Number((await score.textContent()).match(/nota=([\d.]+)/)[1]);
+  t.diagnostic("score of the enrolled voice: " + nota);
+  assert.ok(nota > 0.5, "the same voice scores " + nota);
+  await panel(page).getByRole("button", { name: "Apagar minha voz" }).click();
+  await panel(page).getByRole("button", { name: "Apagar de vez" }).click();
+  await page.getByText("Sua voz foi apagada deste aparelho.").first().waitFor();
+  assert.equal(await page.evaluate(async () => (await indexedDB.databases()).some((db) => db.name === "void-voice-owner")), false, "nothing left in IndexedDB");
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("void:voz-flags")).vozDoDono), false, "the flag turned off");
+  assert.equal(await panel(page).getByRole("checkbox", { name: /Voz do dono/ }).isChecked(), false);
+  assert.deepEqual([...new Set(responses.map((response) => new URL(response.url()).origin))], [base], "nothing leaves this origin");
+});
+
+test("Voz do dono on a phone in turn mode: shown as unavailable, nothing downloaded", { timeout: 60_000 }, async (t) => {
+  const { page, responses } = await open(t, { pcm: false, micAberto: false, metricas: false, vad: false, fimDeTurno: false, vozDoDono: true }, [],
+    { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await panel(page).getByText(/Voz do dono indisponível neste aparelho/).waitFor();
+  assert.equal(await panel(page).getByRole("button", { name: "Cadastrar minha voz" }).count(), 0);
+  assert.deepEqual(responses.map((response) => new URL(response.url()).pathname).filter((path) => path.startsWith("/models/")), []);
 });
 
 test("Silero VAD: the model and onnxruntime-web load from this origin under the CSP and hear the fixture's speech", { timeout: 60_000 }, async (t) => {

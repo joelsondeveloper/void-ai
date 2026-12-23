@@ -37,6 +37,8 @@ export type VoiceMetrics = {
   /** Phase 3, Smart Turn: loads and failures, each judgment's probability and ms, and the browser service on VOID's
    * track (accepted or refused). */
   turnLoaded: number; turnFailed: number; turnProbs: number[]; turnInferMs: number[]; trackUsed: number; trackRefused: number;
+  /** Phase 4, the owner's voice: loads, failures, each sentence's score and ms, enrolments. */
+  ownerLoaded: number; ownerFailed: number; ownerScores: number[]; ownerMs: number[]; ownerEnrolled: number;
   since: number;
 };
 
@@ -44,7 +46,8 @@ export function emptyMetrics(now = Date.now()): VoiceMetrics {
   return { version: 1, turns: 0, afterSend: 0, premature: 0, bargeProvisional: 0, bargeConfirmed: 0, bargeUndone: 0,
     undoneReasons: {}, firstSound: [], floor: [], floorSpeaking: [], endings: {}, speechMs: [], silenceMs: [],
     tapOpened: 0, tapFailed: 0, tapRates: {}, vadLoaded: 0, vadFailed: 0, vadLoadMs: [], vadFrameMs: [], vadReal: 0, vadFalse: 0,
-    turnLoaded: 0, turnFailed: 0, turnProbs: [], turnInferMs: [], trackUsed: 0, trackRefused: 0, since: now };
+    turnLoaded: 0, turnFailed: 0, turnProbs: [], turnInferMs: [], trackUsed: 0, trackRefused: 0,
+    ownerLoaded: 0, ownerFailed: 0, ownerScores: [], ownerMs: [], ownerEnrolled: 0, since: now };
 }
 
 const push = (list: number[], value: unknown) => {
@@ -78,6 +81,10 @@ export function foldMetric(metrics: VoiceMetrics, type: TraceType, data: TraceDa
     case "vad.erro": return { ...metrics, vadFailed: metrics.vadFailed + 1 };
     case "vad.fim": return data.real ? { ...metrics, vadReal: metrics.vadReal + 1 } : { ...metrics, vadFalse: metrics.vadFalse + 1 };
     case "turno.modelo": return { ...metrics, turnLoaded: metrics.turnLoaded + 1 };
+    case "dono.modelo": return { ...metrics, ownerLoaded: metrics.ownerLoaded + 1 };
+    case "dono.erro": return { ...metrics, ownerFailed: metrics.ownerFailed + 1 };
+    case "dono.nota": return { ...metrics, ownerScores: push(metrics.ownerScores, data.nota), ownerMs: push(metrics.ownerMs, data.ms) };
+    case "dono.cadastro": return { ...metrics, ownerEnrolled: metrics.ownerEnrolled + 1 };
     case "turno.erro": return { ...metrics, turnFailed: metrics.turnFailed + 1 };
     case "turno.avaliado": return { ...metrics, turnProbs: push(metrics.turnProbs, data.prob), turnInferMs: push(metrics.turnInferMs, data.ms) };
     case "rec.trilha": return data.usada ? { ...metrics, trackUsed: metrics.trackUsed + 1 } : { ...metrics, trackRefused: metrics.trackRefused + 1 };
@@ -120,6 +127,10 @@ export function describeMetrics(metrics: VoiceMetrics, now = Date.now()): string
     "Smart Turn: " + metrics.turnLoaded + " cargas, " + metrics.turnFailed + " falhas · " + metrics.turnProbs.length + " avaliações, "
       + metrics.turnProbs.filter((prob) => prob >= 0.5).length + " “terminou” · " + ms(percentile(metrics.turnInferMs, 0.5)) + " por avaliação (p95 "
       + ms(percentile(metrics.turnInferMs, 0.95)) + ") · trilha do VOID: " + metrics.trackUsed + " aceita, " + metrics.trackRefused + " recusada",
+    "Voz do dono: " + metrics.ownerEnrolled + " cadastros, " + metrics.ownerLoaded + " cargas, " + metrics.ownerFailed + " falhas · "
+      + metrics.ownerScores.length + " notas (p10 " + (percentile(metrics.ownerScores, 0.1)?.toFixed(2) ?? "—") + ", p50 "
+      + (percentile(metrics.ownerScores, 0.5)?.toFixed(2) ?? "—") + ", p90 " + (percentile(metrics.ownerScores, 0.9)?.toFixed(2) ?? "—") + ") · "
+      + ms(percentile(metrics.ownerMs, 0.5)) + " por nota (p95 " + ms(percentile(metrics.ownerMs, 0.95)) + ")",
   ];
 }
 

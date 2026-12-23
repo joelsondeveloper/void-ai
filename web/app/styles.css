@@ -422,6 +422,11 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: var(--v-hai
 .voice-debug-verdict { font-weight: 600; }
 .voice-debug-flags { display: grid; gap: 4px; margin: 8px 0; }
 .voice-debug-flags label { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+/* Voice plan, Phase 4: the owner's voice (consent, enrolment, erasure) in Settings › Voz and in ?debug=voz. */
+.owner-voice { display: grid; gap: var(--v-s3); max-width: 62ch; }
+.owner-consent { display: grid; gap: var(--v-s2); margin: 0; padding-left: 1.2em; }
+.owner-phrase { font-size: 1.15rem; line-height: 1.4; margin: 0; }
+.owner-actions { display: flex; flex-wrap: wrap; gap: var(--v-s2); }
 .voice-debug-metrics ul { margin: 0; padding-left: 16px; }
 .voice-debug-counters, .voice-debug ol { font-family: var(--v-font-mono); font-size: 11px; }
 .voice-debug ol { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }

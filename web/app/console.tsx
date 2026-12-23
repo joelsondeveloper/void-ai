@@ -18,7 +18,8 @@ import { PhonePairing } from "./phone-pairing";
 import { browserVoice, finalReply, type VoiceController, type VoiceState } from "./voice-controller";
 import { probeVoice } from "./voice-probe";
 import { describeStep, voiceProfile } from "../../src/web/voice-profile";
-import { VoiceDebug, voiceDebugRequested } from "./voice-debug";
+import { VoiceDebug, voiceDebugRequested, voiceFlagsEvent } from "./voice-debug";
+import { loadOwnerPrint, OwnerVoice } from "./owner-voice";
 import { voiceTrace } from "./voice-recorder";
 import { loadVoiceFlags, saveVoiceFlags, voiceTelemetry } from "./voice-telemetry";
 import { browserVoiceInput, localMissesMessage, touchDevice, voiceEnvironment, type InputState, type VoiceEnvironment, type VoiceInput } from "./voice-input";
@@ -222,6 +223,10 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const [preferBrowserEngine, setPreferBrowserEngine] = useState(false);
   const [voiceDebug] = useState(voiceDebugRequested);
   const voiceTesting = useRef(false);
+  // The voice plan's flags as the panels show them (saved in localStorage by voice-telemetry.ts).
+  const [voiceFlags, setVoiceFlags] = useState(loadVoiceFlags);
+  // "Apagar minha voz" turns the flag off, which hides the panel: its confirmation stays here.
+  const [ownerErased, setOwnerErased] = useState(false);
   const [environment, setEnvironment] = useState<VoiceEnvironment>();
   const [pageReturn, setPageReturn] = useState(0);
   const [voicePause, setVoicePause] = useState(2);
@@ -523,6 +528,8 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     });
     input.current = controller;
     controller.configureFlags(flags);
+    // Phase 4: the owner's voiceprint, read from this device only when the flag is on (nothing is downloaded for it).
+    if (flags.vozDoDono) void loadOwnerPrint().then((print) => controller.configureOwner(print));
     const pause = voiceNumber("void:voice-pause", 2, 0.5, 4);
     // At least 5 minutes awake after "void": an older, shorter saved value goes back to the default.
     const idle = voiceNumber("void:voice-idle", 5, 5, 30);
@@ -881,6 +888,22 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const engineName = engineInUse === "local" ? "reconhecimento no aparelho" : engineInUse === "browser" ? "serviço do navegador" : "nenhum";
   const packName = inputState?.status === "available" ? "instalado" : inputState?.status === "downloadable" ? "baixável"
     : inputState?.status === "downloading" ? "baixando" : inputState?.status === "checking" ? "verificando" : "indisponível";
+  // Phase 4: the owner's voice (consent, enrolment, "Apagar minha voz"), only with the flag on. Not on a phone in turn
+  // mode, where VOID gets no audio of the speech.
+  const ownerVoice = voiceFlags.vozDoDono ? <OwnerVoice available={!touchOnly} ecoTotal={voiceFlags.ecoTotal}
+    onBusy={(busy) => {
+      voiceTesting.current = busy;
+      if (busy) input.current?.stop();
+    }}
+    onPrint={(print) => input.current?.configureOwner(print)}
+    onErased={() => {
+      setOwnerErased(true);
+      const next = { ...loadVoiceFlags(), vozDoDono: false };
+      saveVoiceFlags(next);
+      setVoiceFlags(next);
+      input.current?.configureFlags(next);
+      window.dispatchEvent(new Event(voiceFlagsEvent));
+    }}/> : ownerErased ? <p className="hud-text" role="status">Sua voz foi apagada deste aparelho.</p> : null;
   // Painel de controle (docs/design/linguagem-visual.md): plain words only. Environment variables, codes and diagnosis
   // live in Avançado, folded.
   const voiceTab = <HudStack gap={5}>
@@ -922,6 +945,10 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       {inputState?.error && <p className="hud-text" role="status">{inputState.error}</p>}
       {environment?.advice && <p className="hud-text" role="status">{environment.advice}</p>}
     </HudStack>
+    {ownerVoice && <HudStack gap={4}>
+      <h3 className="hud-label hud-muted">Voz do dono</h3>
+      {ownerVoice}
+    </HudStack>}
     <HudStack gap={4}>
       <h3 className="hud-label hud-muted">Saída</h3>
       {voiceState ? <>
@@ -1134,9 +1161,12 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
         src={`/api/sessions/${sessionId}/components/${component.id}/${component.version}`}/>}
     </HudWindow>);
 
-  const core = <>{voiceDebug && <VoiceDebug able={capabilities} idle={!playing} state={voiceNow} onFlags={(flags) => {
+  const core = <>{voiceDebug && <VoiceDebug able={capabilities} idle={!playing} state={voiceNow} owner={ownerVoice} onFlags={(flags) => {
     saveVoiceFlags(flags);
+    setVoiceFlags(flags);
+    if (flags.vozDoDono) setOwnerErased(false);
     input.current?.configureFlags(flags);
+    if (flags.vozDoDono) void loadOwnerPrint().then((print) => input.current?.configureOwner(print));
     voiceTelemetry.start(flags.metricas);
   }} onTest={(running) => {
     // The test needs the microphone for itself: VOID's own capture goes off and does not come back by itself.

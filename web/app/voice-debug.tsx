@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { detectBrowser } from "../../src/web/voice-diagnostics.ts";
 import { describeProfile, type VoiceCapabilities } from "../../src/web/voice-profile.ts";
 import { describeTest, formatData, testVerdict, traceReport, voiceTests, type VoiceTestKind, type VoiceTestResult } from "../../src/web/voice-trace.ts";
@@ -15,12 +15,17 @@ export const voiceDebugRequested = () => typeof window !== "undefined" && new UR
 const kinds: VoiceTestKind[] = ["A", "B", "C"];
 
 /** The last voice events and the A/B test, on the page itself: a phone needs no cable to show them. */
-export function VoiceDebug({ onTest, onFlags, idle, able, state }: {
+/** Sent when a flag changes outside this panel ("Apagar minha voz" turns vozDoDono off). */
+export const voiceFlagsEvent = "void:voz-flags";
+
+export function VoiceDebug({ onTest, onFlags, idle, able, state, owner }: {
   onTest: (running: boolean) => void; idle: boolean; able: VoiceCapabilities | undefined;
   /** A flag of the voice plan was switched (saved by the caller). */
   onFlags: (flags: VoiceFlags) => void;
   /** The voice state machine's current state (src/web/voice-state.ts). */
   state: string;
+  /** The owner's voice panel (consent, enrolment, erasure) while vozDoDono is on, or the notice that it was erased. */
+  owner?: ReactNode;
 }) {
   const profile = able && describeProfile(able);
   useEffect(() => { if (profile) voiceTrace.add("perfil", { texto: profile.split("\n")[0] }); }, [profile]);
@@ -32,6 +37,11 @@ export function VoiceDebug({ onTest, onFlags, idle, able, state }: {
   const [copied, setCopied] = useState("");
   const [manual, setManual] = useState("");
   const [flags, setFlags] = useState(loadVoiceFlags);
+  useEffect(() => {
+    const reload = () => setFlags(loadVoiceFlags());
+    window.addEventListener(voiceFlagsEvent, reload);
+    return () => window.removeEventListener(voiceFlagsEvent, reload);
+  }, []);
   const totals = useSyncExternalStore(voiceTelemetry.subscribe, voiceTelemetry.read, voiceTelemetry.read);
   const metrics = describeMetrics(flags.metricas ? totals.device : totals.page);
   const start = events[0]?.at ?? 0;
@@ -91,6 +101,7 @@ export function VoiceDebug({ onTest, onFlags, idle, able, state }: {
             onFlags(next);
           }}/> {voiceFlagNames[key]}</label>)}
       </div>
+      {owner}
       <div className="voice-debug-metrics" aria-label="Métricas da escuta">
         <p><b>{flags.metricas ? "Métricas deste aparelho" : "Métricas desta página"}</b>{" "}
           <button type="button" className="button" onClick={() => voiceTelemetry.clear()}>Zerar</button></p>
