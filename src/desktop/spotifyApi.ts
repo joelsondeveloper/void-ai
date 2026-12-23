@@ -227,7 +227,30 @@ export class SpotifyApi {
   async play(uri: string, deviceId?: string): Promise<void> {
     if (!uriPattern.test(uri)) throw new SpotifyError("failed");
     await this.call("PUT", "/me/player/play", deviceId ? { device_id: deviceId } : {},
-      uri.startsWith("spotify:track:") ? { uris: [uri] } : { context_uri: uri });
+      uri.startsWith("spotify:track:") ? await this.withNext(uri) : { context_uri: uri });
+  }
+
+  /**
+   * A track alone leaves nothing to skip to: "próxima" ends the playback and the player goes away. So it plays inside
+   * its album or, for a single, before other tracks of the artist. What is read goes only back to Spotify.
+   */
+  private async withNext(uri: string): Promise<Record<string, unknown>> {
+    const alone = { uris: [uri] };
+    try {
+      const track = record(await this.call("GET", "/tracks/" + uri.split(":")[2]!));
+      const album = record(track.album);
+      if (typeof album.uri === "string" && uriPattern.test(album.uri) && Number(album.total_tracks) > 1) {
+        // The last track of the album would end there too.
+        const last = Number(track.track_number) >= Number(album.total_tracks) && !(Number(track.disc_number) > 1);
+        if (!last) return { context_uri: album.uri, offset: { uri } };
+      }
+      const artist = record(Array.isArray(track.artists) ? track.artists[0] : undefined).name;
+      if (typeof artist !== "string" || !artist) return alone;
+      const found = record(record(await this.call("GET", "/search", { q: `artist:"${artist.replace(/"/g, "")}"`.slice(0, 250), type: "track", limit: "10" })).tracks).items;
+      const more = (Array.isArray(found) ? found : []).map((item) => record(item).uri)
+        .filter((item): item is string => typeof item === "string" && item !== uri && uriPattern.test(item) && item.startsWith("spotify:track:"));
+      return { uris: [uri, ...new Set(more)] };
+    } catch { return alone; }
   }
 
   async pause(): Promise<void> { await this.call("PUT", "/me/player/pause"); }

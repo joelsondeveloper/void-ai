@@ -48,6 +48,8 @@ const patterns: readonly [RegExp, (match: RegExpExecArray) => SpotifyCommand | u
     // "coloca a janela…" is not music: those verbs count only with a kind of item or "no spotify".
     if (!/^(?:toca|tocar|toque|ouvir)$/.test(verb!) && !noun && !named) return undefined;
     if (!query || query.length > 100 || /^(?:spotify|musica|som|algo|alguma coisa)$/.test(query)) return undefined;
+    // "toca meu celular" rings the phone.
+    if (/^(?:(?:o\s+)?meu\s+)?(?:celular|telefone|smartphone|cel)(?:\s+(?:bem\s+)?alto)?$/.test(query)) return undefined;
     return { kind: "play", query, ...(noun ? { type: kindOf[noun]! } : {}), ...(device ? { device: deviceOf(device) } : {}) };
   }],
 ];
@@ -93,27 +95,50 @@ const typeFor = (device: DeviceKind) => device === "pc" ? "computer" : "smartpho
 
 export interface SpotifyRun {
   api: SpotifyApi;
-  /** Opens Spotify on the paired PC through the Void Link; false when there is no PC to ask. */
+  /** Where to play when nothing is active and the user named no device: the one the user speaks from. */
+  home?: () => Promise<DeviceKind | undefined>;
+  /** Opens Spotify on the paired device through the Void Link; false when there is none to ask or it did not open. */
   openOnPc?: () => Promise<boolean>;
+  openOnPhone?: () => Promise<boolean>;
   sleep: (ms: number) => Promise<void>;
-  /** Waits between device reads after opening Spotify on the PC. */
+  /** Waits between device reads after opening Spotify. */
   settleMs?: number;
 }
 
-/** The device to play on: the one asked for, else the active one, else the PC, else any. Opens Spotify on the PC when none. */
-async function pick(run: SpotifyRun, wanted?: DeviceKind): Promise<SpotifyDevice | undefined> {
-  const choose = (devices: SpotifyDevice[]) => wanted
-    ? devices.find(({ type }) => type.toLowerCase() === typeFor(wanted))
-    : devices.find(({ active }) => active) ?? devices.find(({ type }) => type.toLowerCase() === "computer") ?? devices[0];
-  const found = choose(await run.api.devices());
-  if (found || wanted === "celular" || !run.openOnPc || !await run.openOnPc()) return found;
-  for (let attempt = 0; attempt < 5; attempt++) {
-    await run.sleep(run.settleMs ?? 1_500);
-    const devices = await run.api.devices();
-    const pc = devices.find(({ type }) => type.toLowerCase() === "computer");
-    if (pc) return pc;
+/** Reads of the device list after opening Spotify: a phone takes some seconds to show up in the Web API. */
+const openReads = 8;
+
+/**
+ * The device to play on: the one asked for, else the active one, else the one the user speaks from. When Spotify is
+ * closed there, the Void Link opens it and this waits for it to show up. `opened`: which kind was asked to open.
+ */
+async function pick(run: SpotifyRun, asked?: DeviceKind): Promise<{ device?: SpotifyDevice; opened?: DeviceKind }> {
+  const devices = await run.api.devices();
+  const of = (list: SpotifyDevice[], kind: DeviceKind) => list.find(({ type }) => type.toLowerCase() === typeFor(kind));
+  const active = asked ? undefined : devices.find((device) => device.active);
+  if (active) return { device: active };
+  const kind = asked ?? await run.home?.() ?? (run.openOnPc ? "pc" : undefined);
+  const found = kind ? of(devices, kind) : devices[0];
+  if (found) return { device: found };
+  const open = kind === "pc" ? run.openOnPc : kind === "celular" ? run.openOnPhone : undefined;
+  if (!kind || !open) return {};
+  if (await open()) {
+    for (let attempt = 0; attempt < openReads; attempt++) {
+      await run.sleep(run.settleMs ?? 1_500);
+      const device = of(await run.api.devices(), kind);
+      if (device) return { device, opened: kind };
+    }
   }
-  return undefined;
+  return { opened: kind };
+}
+
+/** A device that has just opened may refuse the first order: once more after a wait. */
+async function order(run: SpotifyRun, opened: DeviceKind | undefined, give: () => Promise<void>): Promise<void> {
+  try { await give(); } catch (error) {
+    if (!opened || !(error instanceof SpotifyError) || (error.kind !== "failed" && error.kind !== "no_device")) throw error;
+    await run.sleep(run.settleMs ?? 1_500);
+    await give();
+  }
 }
 
 /** Spotify's device by its kind only: its name never reaches a model. */
@@ -173,20 +198,27 @@ async function spotifyAnswer(run: SpotifyRun, command: SpotifyCommand, say: {
     if (!await api.connected()) return fixed(spotifyText.notConnected);
     const noPhone = "Não achei o celular com o Spotify aberto. Abra o app nele e peça de novo.";
     const phoneReason = "o celular não está com o Spotify aberto; é preciso abrir o app nele";
+    const notReady = (kind: DeviceKind) => {
+      const where = kind === "pc" ? "PC" : "celular";
+      return failed(`Tentei abrir o Spotify no ${where}, mas ele não ficou disponível. Abra o app nele e peça de novo.`,
+        `tentei abrir o Spotify no ${where}, mas ele não ficou disponível; é preciso abrir o app nele`, { target: where });
+    };
     switch (command.kind) {
       case "play": {
         const uri = await api.search(command.query, command.type);
         if (!uri) return failed(spotifyText.notFound, "não achei isso no Spotify");
-        const device = await pick(run, command.device);
-        if (!device) return command.device === "celular" ? failed(noPhone, phoneReason, { target: "celular" }) : failed(spotifyText.noDevice, failureReason(new SpotifyError("no_device"))!);
-        await api.play(uri, device.id);
+        const { device, opened } = await pick(run, command.device);
+        if (!device) return opened ? notReady(opened) : command.device === "celular" ? failed(noPhone, phoneReason, { target: "celular" })
+          : failed(spotifyText.noDevice, failureReason(new SpotifyError("no_device"))!);
+        await order(run, opened, () => api.play(uri, device.id));
         return done(`Tocando agora ${placeOf(device.type)}.`, { target: narratedTarget(device.type) });
       }
       case "transfer": {
-        const device = await pick(run, command.device);
-        if (!device) return command.device === "pc" ? failed(spotifyText.noDevice, failureReason(new SpotifyError("no_device"))!, { target: "PC" })
+        const { device, opened } = await pick(run, command.device);
+        if (!device) return opened ? notReady(opened)
+          : command.device === "pc" ? failed(spotifyText.noDevice, failureReason(new SpotifyError("no_device"))!, { target: "PC" })
           : failed(noPhone, phoneReason, { target: "celular" });
-        await api.transfer(device.id);
+        await order(run, opened, () => api.transfer(device.id));
         return done(`Passei o Spotify para ${command.device === "pc" ? "o PC" : "o celular"}.`, { target: command.device === "pc" ? "PC" : "celular" });
       }
       case "pause": await api.pause(); return done("Pausei o Spotify.");

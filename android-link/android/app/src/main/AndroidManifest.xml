@@ -25,6 +25,18 @@
 
         </activity>
 
+        <!-- For an instant in front, for what Android only lets a visible app do (volume, copy). Not reachable by others. -->
+        <activity
+            android:name=".FrontActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Wakes the Void Link with the app closed: a data-only Firebase message that carries no content. -->
         <service
             android:name=".VoidMessagingService"

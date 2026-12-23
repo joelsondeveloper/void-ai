@@ -197,6 +197,14 @@ export function actionWords(name: string, params: Record<string, unknown>, summa
   }
 }
 
+/** The reasons the phone's app gives for a text it could not copy or show: fixed words, so they may enter a fact. */
+const textFailures = /^(?:o Android não deixou copiar (?:agora|com o app fechado)(?:\. Ligue "Exibir sobre outros apps" no app Void Link)?|texto inválido|notificação inválida|as notificações do Void Link estão desligadas\. Ligue no app)$/;
+/** Why an action failed, in plain words. A text action says only one of the app's fixed reasons, never the text. */
+export function failureOf(name: string, detail: string | undefined): string {
+  if (!carriesText.has(name)) return plainReason(detail);
+  return detail && textFailures.test(detail) ? plainReason(detail) : "erro desconhecido";
+}
+
 /** What a Link detail may add to a fact: nothing for text actions, the cleaned sentence for the rest. */
 export function linkDetail(name: string, detail: string | undefined): string | undefined {
   if (carriesText.has(name) || !detail) return undefined;
