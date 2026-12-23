@@ -235,6 +235,11 @@ export class DesktopStore {
     return (await this.db.all("SELECT * FROM desktop_devices WHERE revoked_at IS NULL ORDER BY rowid")).map(device);
   }
 
+  /** The devices that run actions: every paired device but the reactor. */
+  async linkDevices(): Promise<Device[]> {
+    return (await this.devices()).filter((item) => item.platform !== "reactor");
+  }
+
   async revoke(id: string): Promise<boolean> {
     const { changes } = await this.db.run("UPDATE desktop_devices SET revoked_at = ?, fcm_token = NULL WHERE id = ? AND revoked_at IS NULL", [this.now(), id]);
     if (changes) {

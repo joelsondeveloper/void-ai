@@ -134,7 +134,7 @@ export class DesktopService {
    */
   private async target(spec: ActionSpec | ((device: Device) => boolean), turn: DesktopTurn, params: Record<string, unknown> = {},
     label = "rodar a rotina"): Promise<Choice & { fact?: NarratedFact }> {
-    const devices = await this.store.devices();
+    const devices = await this.store.linkDevices();
     const said = turn.place || turn.deviceId ? turn : saidPlace(turn.message, devices);
     const choice = chooseDevice(spec, devices, { place: said.place, deviceId: said.deviceId, from: turn.from });
     if ("reply" in choice) return choice;
@@ -184,7 +184,7 @@ export class DesktopService {
     }
   }
 
-  async hasDevice(): Promise<boolean> { return (await this.store.devices()).length > 0; }
+  async hasDevice(): Promise<boolean> { return (await this.store.linkDevices()).length > 0; }
 
   /** "aquele editor de código" → "editor de codigo"; an alias of the user's own → the app it names. */
   private resolveNames(spec: ActionSpec, params: Record<string, unknown>, aliases: AliasBook): Record<string, unknown> {
@@ -321,7 +321,7 @@ export class DesktopService {
   /** A plain command of the user, run before the model. Undefined: not a desktop command, or nothing to run it on. */
   async command(asked: DesktopTurn): Promise<string | undefined> {
     // "abre o youtube no celular": the device words choose the device and leave the command.
-    const said = saidPlace(asked.message, await this.store.devices());
+    const said = saidPlace(asked.message, await this.store.linkDevices());
     const turn: DesktopTurn = said.place ? { ...asked, message: said.message, place: said.place, deviceId: said.deviceId } : asked;
     const own = routineCommand(turn.message);
     // A pasted Spotify link is kept even before a PC is paired: it must not go on to a model.
@@ -399,7 +399,7 @@ export class DesktopService {
     return { api, sleep: this.sleep, ...(this.spotifySettleMs === undefined ? {} : { settleMs: this.spotifySettleMs }),
       home: async () => {
         // Where the user speaks from; the other kind only when that one has no paired device.
-        const places = (await this.store.devices()).map(placeOf);
+        const places = (await this.store.linkDevices()).map(placeOf);
         const from = turn.from ?? "computer";
         const place = places.includes(from) ? from : places[0];
         return place && (place === "phone" ? "celular" : "pc");
@@ -731,7 +731,7 @@ export class DesktopService {
     const book = await this.store.aliasBook();
     const own = Object.entries(book.apps).slice(0, 20).map(([alias, target]) => `"${alias}" = ${target}`).join(", ");
     const links = (book.links ?? []).slice(0, 30).join(", ");
-    const devices = await this.store.devices();
+    const devices = await this.store.linkDevices();
     const phone = devices.some((device) => device.platform === "android");
     const pc = devices.some((device) => device.platform !== "android");
     // What some paired device runs: the PC never gets the phone's own actions, and a phone only what its app runs.

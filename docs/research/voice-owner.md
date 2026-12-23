@@ -170,3 +170,49 @@ Este adendo vale **acima** de qualquer trecho anterior que o contradiga. Nada pa
 4. Voz do dono (igual).
 5. Wake word acústica grátis (Hey Buddy ou equivalente aberto), com as três trancas.
 6. Opcionais (RNNoise; Whisper no Android experimental).
+
+---
+
+## Adendo (22/12/2026): exceção do reator — STT em nuvem grátis só para o aparelho do peito
+
+Este adendo vale **acima** do adendo de 20/12 **somente para o reator** (`hardware/reator/`). Para o navegador e o Android, nada muda: continuam com o Web Speech e as fases revisadas acima.
+
+**Por que a exceção existe.** O ESP32-S3 do reator não roda reconhecimento de fala em português. Não há Whisper que caiba nele, e o MultiNet da Espressif só entende comandos fixos em inglês e chinês. Ele também não tem o Web Speech. Então alguém de fora precisa transcrever. A regra "nenhum áudio sai além do reconhecedor do navegador" não tem como valer ali como está escrita. O Joelson liberou uma exceção com condições.
+
+**Motores, em ordem:**
+
+| Ordem | Motor | Quando |
+|---|---|---|
+| 1 | Groq, `whisper-large-v3-turbo` (camada grátis) | padrão |
+| 2 | Cloudflare Workers AI, `@cf/openai/whisper-large-v3-turbo` (camada grátis) | reserva automática: o Groq falhou, demorou ou bateu no limite |
+| 3 | Whisper no PC do Joelson, via Void Link | **modo privado** |
+
+**Condições (decisão do Joelson, 22/12/2026):**
+
+1. **O áudio só sai do reator depois do wake word ou durante a sessão acordada.** Nunca há transmissão contínua. O detector de "void" roda no próprio reator, e cada frase sobe inteira, recortada pelo detector de voz.
+2. **O servidor do VOID não guarda áudio**, nem em log, nem em erro, nem no banco. O áudio fica só na memória durante a chamada ao motor. Só o texto transcrito vira turno. O trace registra duração, motor e latência, nunca o conteúdo.
+3. **Política dos provedores**, conferida em 22/12/2026. A regra é que um provedor que treine com o áudio sai.
+   - **Groq.**
+     - Não treina: o Services Agreement, §4.2, diz que a Groq não tem permissão para usar Inputs ou Outputs para treinar modelos sem autorização do cliente ([Services Agreement](https://console.groq.com/docs/legal/services-agreement)).
+     - Retenção: por padrão não retém dados de inferência, mas a rota `/audio/transcriptions` entra nos logs de confiabilidade e abuso, guardados por **até 30 dias** ([Your Data](https://console.groq.com/docs/your-data)).
+     - A mesma página diz que todo cliente pode ligar o **Zero Data Retention**. **Exigência: ligar o ZDR no console da Groq antes de usar.** Sem ZDR, o áudio pode ficar até 30 dias nos logs deles.
+     - Não achei uma regra diferente para a camada grátis.
+   - **Cloudflare.**
+     - Não usa o conteúdo processado pelo Workers AI para treinar modelos, e áudio conta como conteúdo do cliente.
+     - Não retém entrada nem saída depois de responder ([Data usage](https://developers.cloudflare.com/workers-ai/platform/data-usage/)).
+     - As exceções são AI Gateway com log ou cache e o modo batch. **Exigência: chamar a API REST direta, sem AI Gateway e sem batch.**
+   - Os dois passam na regra.
+4. **Modo privado:** uma chave nas configurações (Painel → Reator). Ligada, o reator manda a frase direto ao Whisper do PC pela rede local, e só o texto vai ao VOID. Ligada, só o Whisper do PC transcreve. Se o PC estiver desligado ou o Link fora do ar, o reator **avisa** pela voz (frase pré-gravada) e pelo anel, e **não cai para a nuvem**. O backend aplica a chave, e o reator não tem como contorná-la.
+5. **Voz do dono (Fase 4): na v1, o reator não tem.** Atualizado em 22/12/2026, este item vale acima dos subitens abaixo. O modelo de 28 MB não roda no ESP32. A proteção é o wake word treinado com a voz do Joelson. Nunca se manda impressão de voz nem áudio ao servidor para verificar o dono. O raciocínio original era este:
+   - No reator, a verificação, se existir, roda no próprio ESP32. A impressão de voz fica na NVS cifrada e nunca vai para nenhum serviço, nem para o servidor do VOID.
+   - Ninguém verificou se o CAM++ cabe: são 7,2M parâmetros, uns 7 MB em int8, contra 8 MB de PSRAM que também abrigam a tela, o AFE e o wake word. Provavelmente não cabe.
+   - Se não couber, o reator funciona **sem** verificação do dono, só com o wake word e a confirmação de "void" pelo texto. A verificação **não** migra para o servidor.
+6. **Limites grátis e estouro.**
+   - Limites:
+     - Groq: a tabela pública mostra 10 pedidos/min, 100/dia, 1.800 s de áudio/hora e 7.200 s/dia para o `whisper-large-v3-turbo`. A página diz que os números são do plano Developer, então os do plano grátis podem ser outros; conferir em `console.groq.com/settings/limits`. A Groq cobra no mínimo 10 s por pedido, e é provável que o limite de segundos conte assim também.
+     - Cloudflare: 10.000 neurons/dia, que dão uns 214 min de áudio, com reinício às 00:00 UTC e 720 pedidos/min.
+   - **Ao estourar, cai para a reserva. Nunca cai para algo pago sem perguntar.** Na Cloudflare, a conta fica no plano Workers Free, que dá erro em vez de cobrar.
+   - Se os dois estourarem, o reator avisa que a cota acabou até amanhã. Com o modo privado disponível, ele sugere ligar.
+7. **Chaves:** o Joelson cria e põe na Vercel, marcadas como Sensitive: `GROQ_API_KEY`, `CLOUDFLARE_ACCOUNT_ID` e `CLOUDFLARE_AI_TOKEN` (token com permissão Workers AI Read + Edit). Elas nunca aparecem no chat, no repositório ou no reator. O reator só conhece o próprio token de aparelho.
+
+**O que isso não muda:** a regra "ações só a partir do turno do dono", a de que a voz do dono é filtro de atenção e não autenticação, e a de que gravações da voz do Joelson não entram no repositório.

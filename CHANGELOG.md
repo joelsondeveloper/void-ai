@@ -10,6 +10,18 @@ Fase 4 da missão "ouvir só o dono", só com soluções gratuitas. Tudo novo fi
 - **Só observando:** cada frase ganha uma nota de "quanto soa como você" no `?debug=voz`, sem bloquear nada. Essas notas vão escolher o limiar do filtro.
 - **Modelo:** CAM++ do 3D-Speaker (Apache-2.0, 28 MB, num worker). Em português, o EER foi de 1,0% com 1 s de fala e 0,5% com 2 s. No celular (modo turno), indisponível.
 
+## 0.4.22 — Reator: o servidor pronto para o aparelho do peito (2026-12-22)
+
+Etapas F0–F2 do reator (arquitetura em `hardware/reator/firmware/ARQUITETURA.md`, PR #56). Nada muda para quem não tem um reator pareado: as rotas novas só respondem ao token de um reator.
+
+- **Pareamento:** o reator pareia com os 6 dígitos, como o PC, e é um aparelho que não roda nenhuma ação. Ele nunca é o destino de "abre…", das rotinas nem do Spotify, e o token dele não serve nas rotas do Void Link (nem o de um Link nas dele).
+- **Rotas `/api/reator`:** a frase falada (PCM 16 kHz, de 0,3 a 30 s, só depois do wake word) vira texto e abre um turno numa sessão só do reator. A resposta volta como texto e como voz em PCM 16 kHz, que o reator toca sem decodificar MP3. Há também a parada para o barge-in.
+- **Transcrição grátis:** Whisper da Groq primeiro e da Cloudflare quando a Groq bate no limite ou fica fora do ar. Com as duas esgotadas, o reator ouve que a cota acabou, e nunca entra um motor pago. Sem as chaves, a rota responde "não configurado" e nada mais muda.
+- **Áudio nunca guardado:** o áudio fica só na memória durante a transcrição, fora do banco e dos logs. Um teste procura o áudio nos arquivos do banco e no console.
+- **Modo privado** (`POST /api/desktop/reactor`): ligado, o servidor recusa áudio do reator e não chama nenhum motor de nuvem. O reator transcreve no Whisper do seu PC e manda só o texto.
+- **Para testar sem placa:** `npm run reator:sim` é o reator simulado no PC, e `npm run reator:stt` mede a latência e o acerto de cada motor com as suas gravações.
+- A regra de áudio da missão de voz ganhou a exceção do reator, com as condições do Joelson ([docs/research/voice-owner.md](docs/research/voice-owner.md), adendo de 22/12/2026).
+
 ## 0.4.21 — Void Link no Android: o que falhou no celular de verdade (2026-12-22)
 
 Correções do teste da 0.4.19 num celular real ([docs/research/android-link.md](docs/research/android-link.md#11-o-que-falhou-no-celular-de-verdade-0421)). Instale o APK novo e abra o app uma vez.
