@@ -23,6 +23,8 @@ export const desktopLimits = {
   confirmMs: 60_000,
   /** A private result (clipboard) is only stored while the turn still waits for it. */
   privateMs: 8_000,
+  /** A phone wakes the app by Firebase before it runs anything: the turn waits longer for it. */
+  phoneWaitMs: 15_000,
   /** A routine read back to the user waits this long for "sim". */
   draftMs: 180_000,
   /** Routines one user may keep, and steps in each. */

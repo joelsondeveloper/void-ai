@@ -162,6 +162,17 @@ const object = (properties: Record<string, unknown> = {}, required = Object.keys
 /** The folded message matches. */
 const cue = (pattern: RegExp) => (_: Params, { message }: GroundContext) => pattern.test(fold(message));
 
+const tens: Record<string, number> = { vinte: 20, trinta: 30, quarenta: 40, cinquenta: 50, sessenta: 60, setenta: 70, oitenta: 80, noventa: 90 };
+const units: Record<string, number> = { zero: 0, um: 1, dois: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11,
+  doze: 12, treze: 13, quatorze: 14, catorze: 14, quinze: 15, dezesseis: 16, dezessete: 17, dezoito: 18, dezenove: 19, cem: 100 };
+/** "volume em trinta e cinco" → "volume em 35": speech may arrive in words. Folded text, 0 to 100. */
+export function digits(folded: string): string {
+  const unit = Object.keys(units).join("|");
+  return folded.replace(new RegExp(`\\b(${Object.keys(tens).join("|")})(?:\\s+e\\s+(um|dois|tres|quatro|cinco|seis|sete|oito|nove))?\\b`, "g"),
+    (_, ten: string, one?: string) => String(tens[ten]! + (one ? units[one]! : 0)))
+    .replace(new RegExp(`\\b(${unit})\\b`, "g"), (word) => String(units[word]!));
+}
+
 /** Most of a text the model wants to type or copy was said by the user. */
 function textSaid(text: string, message: string): boolean {
   const said = new Set(words(message));
@@ -319,7 +330,7 @@ export const catalog: readonly ActionSpec[] = [
   { name: "volume.set", description: "Ajusta o volume de mídia (0 a 100).", risk: "livre", capability: "media",
     parameters: object({ level: { type: "integer", minimum: 0, maximum: 100 } }),
     validate: fields({ level: (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 100 ? v : undefined }, { level: "Volume de 0 a 100." }),
-    grounded: (p, { message }) => /\b(volume|som)\b/.test(fold(message)) && new RegExp(`\\b${p.level}\\b`).test(message),
+    grounded: (p, { message }) => /\b(volume|som)\b/.test(fold(message)) && new RegExp(`\\b${p.level}\\b`).test(digits(fold(message))),
     summary: (p) => `volume em ${p.level}` },
   { name: "volume.up", description: "Aumenta o volume um pouco.", risk: "livre", capability: "media", parameters: object(), validate: none,
     grounded: cue(/\b(aument|sob|sub|mais alto|levant)\w*.*\b(volume|som)\b|\b(volume|som)\b.*\b(cima|alto|aument)\w*/), summary: () => "aumentar o volume" },
@@ -330,7 +341,7 @@ export const catalog: readonly ActionSpec[] = [
   // --- System
   { name: "system.status", description: "Estado do aparelho: bateria e rede (no PC também CPU, memória e disco).", risk: "livre", capability: "system", parameters: object(),
     validate: none, summary: () => "ver o estado do PC",
-    grounded: cue(/\b(bateria|cpu|processador|memoria|ram|disco|armazenamento|espaco livre|rede|internet|wi ?fi|status)\b|\bcomo (esta|ta) o (pc|computador|notebook|celular|telefone)\b/) },
+    grounded: cue(/\b(bateria|cpu|processador|memoria|ram|disco|armazenamento|espaco livre|rede|internet|wi ?fi|status|estado)\b|\bcomo (esta|ta) o (pc|computador|notebook|celular|telefone)\b/) },
   { name: "system.lock", description: "Bloqueia a tela do Windows.", risk: "livre", capability: "system", parameters: object(), validate: none,
     grounded: cue(/\b(bloque|trav|lock)\w*/), summary: () => "bloquear a tela" },
   { name: "system.sleep", description: "Suspende o PC depois de 30 s (cancelável). Pede confirmação.", risk: "confirma", capability: "system",
@@ -375,7 +386,8 @@ export const catalog: readonly ActionSpec[] = [
     summary: (p) => `timer de ${duration(Number(p.seconds))}` + (p.label ? ` (${p.label})` : "") },
   { name: "phone.ring", description: "Faz o celular tocar alto por até 30 s, mesmo no silencioso, para achá-lo. Tem botão de parar.",
     risk: "livre", capability: "system", parameters: object(), validate: none,
-    grounded: cue(/\b(cade|onde (esta|ta|foi parar))\b.*\b(celular|telefone)\b|\b(toca|tocar|toque|achar|acha|encontrar|perdi)\b.*\b(celular|telefone)\b/),
+    // In any order: "faz meu celular tocar", "perdi o telefone", "meu celular sumiu".
+    grounded: cue(/^(?=.*\b(celular|telefone|smartphone)\b)(?=.*\b(cade|onde|toc\w+|toqu\w+|ach\w+|encontr\w+|perd\w+|sum\w+|localiz\w+|procur\w+|apit\w+|cham\w+)\b)/),
     summary: () => "tocar o celular" },
   { name: "notify", description: "Mostra uma notificação no celular com um título e um texto que o usuário ditou.",
     risk: "livre", capability: "text",

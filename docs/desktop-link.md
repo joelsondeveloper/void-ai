@@ -94,7 +94,8 @@ A ação roda primeiro, sem esperar modelo nenhum. Depois o VOID diz o resultado
 | Rota | Autenticação | Para quê |
 | --- | --- | --- |
 | `POST /api/desktop/pairing` | sessão | gera um código |
-| `GET /api/desktop/devices`, `DELETE /api/desktop/devices/:id` | sessão | lista (com modo e último contato) e revoga |
+| `GET /api/desktop/devices`, `DELETE /api/desktop/devices/:id` | sessão | lista (com modo e último contato) e revoga; o Avançado mostra a lista com **Remover** |
+| `POST /api/desktop/link/forget` | token do aparelho | o próprio aparelho se revoga ("Esquecer este pareamento" no app) |
 | `GET /api/desktop/log` | sessão | últimas 100 linhas do registro |
 | `POST /api/desktop/link/pair` | código | troca o código pelo token do dispositivo |
 | `POST /api/desktop/link/{hello,token,next,result}` | `Authorization: Bearer <token do dispositivo>` | apresentação, token do push, próxima ação, resultado |

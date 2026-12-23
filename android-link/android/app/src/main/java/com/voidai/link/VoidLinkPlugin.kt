@@ -59,7 +59,7 @@ class VoidLinkPlugin : Plugin() {
         background(call) { link.setPaused(paused); status() }
     }
 
-    @PluginMethod fun forget(call: PluginCall) = background(call) { link.state.forget(); status() }
+    @PluginMethod fun forget(call: PluginCall) = background(call) { link.forget(); status() }
 
     /** On opening the app: the queue once, and the Firebase token if it was never sent or is a month old. */
     @PluginMethod fun checkNow(call: PluginCall) = background(call) {

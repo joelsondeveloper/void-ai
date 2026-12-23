@@ -18,6 +18,9 @@ const words: Record<string, Place> = { pc: "computer", computador: "computer", n
 const tail = /\s+(?:no|na|do|da|pelo|pela|pro|pra|para o|para a)\s+(?:meu\s+|minha\s+|o\s+|a\s+)?([^\s,.!?][^,.!?]{0,59}?)\s*[.!]*$/i;
 const head = /^((?:ei\s+|ok\s+)?void[,!.]?\s+)?(?:no|pelo)\s+(?:meu\s+|o\s+)?(pc|computador|notebook|celular|telefone)[,:]?\s+/i;
 
+/** "volume do celular em 30", "copia no celular olá": the device in the middle, only after the words that take one. */
+const middle = /^(.*?\b(?:volume|som|bateria|estado|status|copia|copie|copiar))\s+(?:do|da|no|na|pro|para o)\s+(?:meu\s+|o\s+)?(pc|computador|notebook|celular|telefone)\b(?:[,:]?\s+(.+?))?\s*([?]?)[.!]*$/is;
+
 export interface Said {
   /** The message without the words that named the device. */
   message: string;
@@ -26,10 +29,12 @@ export interface Said {
   deviceId?: string;
 }
 
-/** "abre o youtube no celular" → place phone, message "abre o youtube". Only the start or the end of a message counts. */
+/** "abre o youtube no celular" → place phone, message "abre o youtube". The start, the end, or right after "volume", "estado" or "copia". */
 export function saidPlace(message: string, devices: readonly Device[] = []): Said {
   const start = head.exec(message);
   if (start) return { message: (start[1] ?? "") + message.slice(start[0].length), place: words[fold(start[2]!)]! };
+  const inside = middle.exec(message);
+  if (inside) return { message: `${inside[1]}${inside[3] ? " " + inside[3] : ""}${inside[4]}`, place: words[fold(inside[2]!)]! };
   const end = tail.exec(message);
   if (!end) return { message };
   const named = fold(end[1]!);

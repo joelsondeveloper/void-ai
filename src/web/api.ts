@@ -905,6 +905,7 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       const paired = await store.pair({ code: typed, name: name.trim(), platform, capabilities: [...new Set(declared as string[])] });
       if ("error" in paired) throw new HttpError(401, "invalid_code", "Código inválido ou vencido. Peça um novo ao VOID.");
       if (typeof fcmToken === "string") await store.setFcmToken(paired.device.id, fcmToken);
+      if (platform === "android") await runtime.desktop.replaceOld(paired.device.id);
       await runtime.auth.forgetAttempts(address);
       return json(200, { deviceId: paired.device.id, name: paired.device.name, token: paired.token });
     }
@@ -945,6 +946,12 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       const { token: fcmToken } = data;
       if (device.platform !== "android" || typeof fcmToken !== "string" || !fcmTokenPattern.test(fcmToken) || Object.keys(data).length !== 1) invalid();
       await store.setFcmToken(device.id, fcmToken);
+      await runtime.desktop.replaceOld(device.id);
+      return json(200, { ok: true });
+    }
+    if (operation === "forget") {
+      // "Esquecer este pareamento" in the app: the device withdraws itself.
+      await store.revoke(device.id);
       return json(200, { ok: true });
     }
     if (operation === "hello") {
@@ -954,6 +961,8 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       if (Array.isArray(declared) && declared.length <= allowed.length && declared.every((item) => allowed.includes(item))) {
         await store.setCapabilities(device.id, [...new Set(declared as string[])]);
       }
+      // Duplicates of before 0.4.21 go away when the app is opened.
+      if (device.platform === "android") await runtime.desktop.replaceOld(device.id);
       return json(200, { deviceId: device.id, name: device.name, paused: device.paused, push: push.configured });
     }
     return missing();

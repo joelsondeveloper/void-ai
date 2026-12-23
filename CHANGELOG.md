@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.22 — Reator: o servidor pronto para o aparelho do peito (2026-12-22)
+
+Etapas F0–F2 do reator (arquitetura em `hardware/reator/firmware/ARQUITETURA.md`, PR #56). Nada muda para quem não tem um reator pareado: as rotas novas só respondem ao token de um reator.
+
+- **Pareamento:** o reator pareia com os 6 dígitos, como o PC, e é um aparelho que não roda nenhuma ação. Ele nunca é o destino de "abre…", das rotinas nem do Spotify, e o token dele não serve nas rotas do Void Link (nem o de um Link nas dele).
+- **Rotas `/api/reator`:** a frase falada (PCM 16 kHz, de 0,3 a 30 s, só depois do wake word) vira texto e abre um turno numa sessão só do reator. A resposta volta como texto e como voz em PCM 16 kHz, que o reator toca sem decodificar MP3. Há também a parada para o barge-in.
+- **Transcrição grátis:** Whisper da Groq primeiro e da Cloudflare quando a Groq bate no limite ou fica fora do ar. Com as duas esgotadas, o reator ouve que a cota acabou, e nunca entra um motor pago. Sem as chaves, a rota responde "não configurado" e nada mais muda.
+- **Áudio nunca guardado:** o áudio fica só na memória durante a transcrição, fora do banco e dos logs. Um teste procura o áudio nos arquivos do banco e no console.
+- **Modo privado** (`POST /api/desktop/reactor`): ligado, o servidor recusa áudio do reator e não chama nenhum motor de nuvem. O reator transcreve no Whisper do seu PC e manda só o texto.
+- **Para testar sem placa:** `npm run reator:sim` é o reator simulado no PC, e `npm run reator:stt` mede a latência e o acerto de cada motor com as suas gravações.
+- A regra de áudio da missão de voz ganhou a exceção do reator, com as condições do Joelson ([docs/research/voice-owner.md](docs/research/voice-owner.md), adendo de 22/12/2026).
+
+## 0.4.21 — Void Link no Android: o que falhou no celular de verdade (2026-12-22)
+
+Correções do teste da 0.4.19 num celular real ([docs/research/android-link.md](docs/research/android-link.md#11-o-que-falhou-no-celular-de-verdade-0421)). Instale o APK novo e abra o app uma vez.
+
+- **Pareamento:** parear de novo o mesmo celular substitui o registro antigo (mesma instalação, pelo token do Firebase; ou o mesmo nome com o app antigo já desinstalado). Os duplicados que já existem somem quando o app novo abre. "Esquecer este pareamento" no app também revoga o celular no servidor. Em Painel de controle → Avançado → Parear celular, a lista dos aparelhos pareados tem o botão **Remover**, que pede confirmação.
+- **Achar o celular:** "toca meu celular" tocava música no Spotify, e "faz meu celular tocar" não era aceito. Agora "toca/acha/procura/perdi/onde eu deixei/faz … tocar/meu celular sumiu" tocam o celular, pelo atalho e pela ferramenta do modelo.
+- **Spotify fechado:** o VOID abre o Spotify no aparelho de onde você fala (no celular, pelo Void Link), espera ele aparecer para o Spotify e toca. Antes, só o PC era aberto, e só sem outro aparelho.
+- **"Próxima música" fechava o Spotify:** a música pedida tocava sozinha, sem nada na fila, e pular encerrava a reprodução. Agora ela toca dentro do álbum, ou seguida de outras músicas do artista.
+- **Volume, estado e cópia no celular:** "volume do celular em 30", "estado do celular" e "copia no celular …" agora são atalhos (o aparelho no meio da frase não era reconhecido), números por extenso valem ("trinta e cinco") e "estado" deixou de ser recusado. No app, o volume é conferido depois de mudar: o Android 17 ignora em silêncio a mudança vinda de um app fechado, e o app repete a mudança com a tela dele aberta por um instante (com "Exibir sobre outros apps"). A cópia faz o mesmo quando o aparelho recusa. Uma falha de cópia agora diz o motivo, nunca o texto.
+- **Espera pelo celular:** o servidor espera até 15 s pela resposta do celular (antes, 8 s), porque o app precisa acordar pelo Firebase.
+
 ## 0.4.20 — Escuta: o fim da frase pelo som da fala (2026-12-21)
 
 Fase 3 da missão "ouvir só o dono", só com soluções gratuitas. Tudo novo fica atrás de duas flags desligadas; o comportamento padrão não muda. Detalhes em [docs/voice.md](docs/voice.md#fase-3-fim-de-turno-grátis-0420).
