@@ -1,7 +1,8 @@
-# Fase 4 · Voz do dono: consentimento e cadastro (rascunho para aprovação)
+# Fase 4 · Voz do dono: consentimento e cadastro
 
-Rascunho do plano de voz ([docs/research/voice-owner.md](research/voice-owner.md), Fase 4). **Nada disto está ligado.**
-O cadastro só será construído depois que o texto abaixo for aprovado.
+Do plano de voz ([docs/research/voice-owner.md](research/voice-owner.md), Fase 4). O texto e o plano ("primeiro observar,
+depois filtrar") foram aprovados em 22/12/2026, com dois ajustes nas frases: uma dita mais baixinho e comandos reais do
+dono. Construído na 0.4.23, atrás da flag `vozDoDono`, desligada por padrão.
 
 ## Tela de consentimento
 
@@ -28,17 +29,21 @@ nem gravado antes de "Concordo".
 
 ## Cadastro guiado (~1 minuto)
 
-Uma frase por vez na tela, com um medidor de nível e "Regravar". Cada frase precisa ter de 2 a 8 s de fala (o VAD da
-Fase 2 mede) e nível bom. Se não tiver, o VOID pede para repetir, dizendo o motivo.
+Uma frase por vez na tela, com um medidor de nível. A gravação termina sozinha 1 s depois da fala. Cada frase precisa
+de ao menos ~1 s de fala, nível bom (menor na frase baixinha) e nenhum estouro. Se faltar algo, o VOID diz o motivo e
+pede para gravar de novo.
 
 **Perto do microfone, no tom de sempre:**
 
-1. "Void, como vai ficar o tempo amanhã de manhã?"
-2. "Abre o calendário e me mostra o que eu tenho na semana que vem."
-3. "Quero ver o uso de hoje e depois a lista de tarefas."
+1. "Void, abre o YouTube no celular."
+2. "Toca Djavan no Spotify."
+3. "Abre o calendário e me mostra o que eu tenho na semana que vem."
 4. "É… tipo… me lembra de comprar pão e leite quando eu sair."
-5. "Void, toca uma música calma enquanto eu trabalho."
-6. "Resume pra mim as notícias mais importantes do dia."
+5. "Void, como vai ficar o tempo amanhã de manhã?"
+
+**Agora mais baixinho, como se fosse tarde da noite:**
+
+6. "Void, quero ver o uso de hoje."
 
 **Agora de onde você costuma falar com o VOID (uns 2 m):**
 

@@ -60,7 +60,7 @@ Roteiro: as "Fases revisadas" do adendo de `docs/research/voice-owner.md`. Nada 
 | 1 · Fundação | Linha de base, telemetria no `?debug=voz`, captura PCM 16 kHz em AudioWorklet sobre o único microfone, microfone aberto entre turnos (flag) | **0.4.14** |
 | 2 · VAD, eco e barge-in | Silero VAD no aparelho, `echoCancellation: "all"`, barge-in em dois estágios estrito, CSP com WebAssembly | **0.4.16**, atrás de flags; calibração com os números reais |
 | 3 · Fim de turno grátis | Smart Turn no navegador; teste de `recognition.start(track)` | **0.4.20**, atrás de flags |
-| 4 · Voz do dono | CAM++ no aparelho, consentimento, "Apagar minha voz" | — |
+| 4 · Voz do dono | CAM++ no aparelho, consentimento, "Apagar minha voz" | **0.4.23**, atrás de flag, só observando |
 | 5 · Wake word acústica | Hey Buddy ou equivalente aberto, treino no PC | — |
 | 6 · Opcionais | RNNoise; Whisper no Android | só se as métricas pedirem |
 
@@ -119,6 +119,42 @@ Duas flags novas, desligadas por padrão:
   O benchmark oficial em português dá 94,5%. Tempo por consulta: ~360 ms em Node com a máquina livre; ~760 ms no Edge com a máquina carregada, no worker (a página não trava). Carga: ~2,4 s, uma vez por página. Na prática a frase fecha ~0,6–1 s depois da fala quando o modelo diz "terminou", contra 1,3–2 s da regra da pausa (250 ms de espera mais o tempo da consulta). Uma hesitação "é... tipo..." só fecha a frase se o modelo ouvir "terminou" nela.
 - **Download:** o Silero (1,25 MB), o Smart Turn (8,7 MB) e o onnxruntime (~15 MB de WebAssembly) só vêm quando a flag que os usa abre o microfone; com as flags desligadas, nada (teste de navegador). Ficam em cache: os `.onnx` 30 dias (um modelo novo entra com outro nome de arquivo), o onnxruntime um dia.
 - **Calibração:** o limiar 0,5 e os 3 s do teto ficam até os números reais (`?debug=voz` → "Copiar tudo"). Android segue no modo turno, sem captura própria.
+
+### Fase 4: voz do dono, só observando (0.4.23)
+
+Uma flag nova, desligada por padrão: **Voz do dono: cadastro e nota de cada frase, sem bloquear** (`vozDoDono`). Texto da
+tela, frases e plano aprovados em [voice-owner-consent.md](voice-owner-consent.md).
+
+- **Consentimento antes de tudo.** Com a flag ligada, o painel "Voz do dono" aparece em Configurações › Voz e no
+  `?debug=voz`. Nada é baixado nem gravado antes de **Concordo e quero cadastrar** (teste de navegador confere).
+- **Cadastro guiado de 8 frases** (`web/app/owner-voice.tsx`, lógica em `src/web/owner-enrolment.ts`). São seis de perto,
+  uma delas mais baixinho ("como se fosse tarde da noite"), e duas de onde você costuma falar. Entre elas, comandos
+  seus: "abre o YouTube no celular", "toca Djavan no Spotify".
+  - A escuta do VOID para durante o cadastro, que abre o microfone com as mesmas restrições de eco e ruído da escuta.
+  - Cada gravação termina 1 s depois da fala. Precisa de fala suficiente, nível bom e nenhum estouro; senão, o VOID
+    diz o motivo e pede de novo.
+  - No fim, cada impressão é comparada com a média das outras. Uma frase que destoa (cosseno < 0,35) é gravada de novo.
+- **CAM++ no aparelho** (`src/web/voice-owner.ts` e `web/app/owner.worker.ts`):
+  - zh/en "advanced" do 3D-Speaker, Apache-2.0, 28 MB, 192 números;
+  - o fbank Kaldi foi portado para TypeScript e bate com o kaldi-native-fbank até 1e-3; a impressão no navegador bate
+    com a do Python acima de 0,999 (`scripts/owner-reference.py` gera a referência);
+  - roda num worker e só carrega com a flag ligada e uma voz cadastrada (ou no cadastro).
+- **Só no aparelho** (`web/app/owner-store.ts`): IndexedDB `void-voice-owner`, cifrado com AES-GCM numa chave do
+  WebCrypto que não pode ser exportada. Guarda a média, as 8 impressões, o nome do modelo e a data; nenhum áudio, nenhum
+  texto. O áudio do cadastro vira impressão e é descartado. Se o modelo mudar, a impressão é apagada e o VOID pede um
+  novo cadastro.
+- **Apagar minha voz:** pede confirmação, apaga o banco e a chave, desliga a flag e confirma "Sua voz foi apagada deste
+  aparelho".
+- **Só observando.** Com voz cadastrada, cada frase recebe uma nota (cosseno com a média, 0 a 1). A nota vale da fala
+  até o último trecho sonoro, sem o silêncio que fecha a frase, e aparece no `?debug=voz` (`dono.nota`). Nada é
+  bloqueado, e a impressão da frase é descartada na hora. O filtro (ignorar quem não é o dono) vem depois, com o limiar
+  escolhido a partir das suas notas.
+- **Android:** no modo turno o VOID não recebe o áudio; o painel diz "indisponível neste aparelho".
+- **Telemetria:** `dono.modelo`, `dono.nota` (nota, ms, duração, acordado ou não), `dono.cadastro`, `dono.apagado`,
+  `dono.erro`, e a linha "Voz do dono" no painel (p10, p50 e p90 das notas, tempo por nota). Nunca a impressão.
+- **Números:** em 20 falantes do Multilingual LibriSpeech em português (CC-BY-4.0, só para medir), o EER foi de 1,0% com
+  1 s de fala e 0,5% com 2 s; detalhes em [voice-owner-consent.md](voice-owner-consent.md). No teste de navegador, a
+  mesma voz do cadastro tirou 0,91–0,93. Tempo: ~550 ms por frase de 1–2 s no Node com a máquina carregada, no worker.
 
 ## Máquina de estados da voz (`src/web/voice-state.ts`, 0.3.2)
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.23 — Escuta: a voz do dono, só observando (2026-12-22)
+
+Fase 4 da missão "ouvir só o dono", só com soluções gratuitas. Tudo novo fica atrás de uma flag desligada; o comportamento padrão não muda. Detalhes em [docs/voice.md](docs/voice.md#fase-4-voz-do-dono-só-observando-0423).
+
+- **Consentimento e cadastro** (flag "Voz do dono"): a tela aprovada diz o que fica guardado, onde e para quê ("não é senha nem autenticação"). Nada é baixado antes de "Concordo". Depois vêm 8 frases lidas em voz alta, uma delas mais baixinho e duas de longe, conferidas uma a uma e entre si.
+- **Só no aparelho:** 192 números por voz, cifrados (AES-GCM, chave que não sai do navegador) no IndexedDB. Nenhum áudio fica guardado, e nada vai para o servidor.
+- **Apagar minha voz** apaga tudo, desliga a flag e confirma.
+- **Só observando:** cada frase ganha uma nota de "quanto soa como você" no `?debug=voz`, sem bloquear nada. Essas notas vão escolher o limiar do filtro.
+- **Modelo:** CAM++ do 3D-Speaker (Apache-2.0, 28 MB, num worker). Em português, o EER foi de 1,0% com 1 s de fala e 0,5% com 2 s. No celular (modo turno), indisponível.
+
 ## 0.4.21 — Void Link no Android: o que falhou no celular de verdade (2026-12-22)
 
 Correções do teste da 0.4.19 num celular real ([docs/research/android-link.md](docs/research/android-link.md#11-o-que-falhou-no-celular-de-verdade-0421)). Instale o APK novo e abra o app uma vez.
