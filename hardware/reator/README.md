@@ -57,7 +57,7 @@ Por isso o circuito tem três proteções:
 | 1 | 1 par | Pogo magnético | 2 pinos, macho + fêmea, ≥ 2 A |
 | 1 | 1 | Módulo USB-C fêmea | Só alimentação, com resistores de 5,1 kΩ no CC |
 | 1 | 1 | Carregador | 5 V 2 A + cabo (se não tiver) |
-| 8 | 10 | Ímãs | Neodímio 10×3 mm, N35 ou mais |
+| 8 | 10 | Ímãs | Neodímio **N52, 10×2 mm** (disco, niquelado) |
 
 ### Plano B do anel
 

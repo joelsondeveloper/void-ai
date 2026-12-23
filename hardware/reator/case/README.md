@@ -6,10 +6,10 @@ Modelo editável e passo a passo de montagem: [3D Builds](https://claude.ai/arti
 
 | Arquivo | Peça | Situação |
 |---|---|---|
-| `placa_peito.stl` | Placa interna do peito: 4 ímãs embutidos e seta para cima | **Já**. Pausa na camada de 4,2 mm |
+| `placa_peito.stl` | Placa interna do peito: 4 ímãs embutidos e seta para cima | **Já**. Pausa na camada de 3,0 mm |
 | `nucleo.frente.stl` | Frente: 24 janelas, seta do LED 0 às 12 h e 2 furos de microfone na lateral | **Já** |
 | `nucleo.difusor.stl` | Difusor dos segmentos | **Já** |
-| `nucleo.traseira.stl` | Tampa traseira: 4 ímãs embutidos, pogo, canaleta do colar, grade do alto-falante e "VOID" | **Espera**: bateria, plaquinha e pogo reais. Pausa na camada de 4,0 mm |
+| `nucleo.traseira.stl` | Tampa traseira: 4 ímãs embutidos, pogo, canaleta do colar, grade do alto-falante e "VOID" | **Espera**: bateria, plaquinha e pogo reais. Pausa na camada de 3,0 mm |
 | `base.stl` | Base de mesa a 60°: pogo com colar de proteção e espaço para o módulo USB-C | **Espera**: pogo e módulo USB-C reais |
 | `reator-void.3mf` | Todas as peças, já com as configurações por peça | — |
 
@@ -52,10 +52,12 @@ Se tudo encaixar, passe para o PETG. O PLA não serve pro uso no peito: amolece 
 | Base | 0,2 mm | 3 | 20% giroide | 235–245 °C / 75–80 °C | Imprimir com o pé na mesa. A aba em arco sai sem suporte |
 
 ### Ímãs embutidos (pausa na impressão)
+Os ímãs são **N52, disco 10×2 mm** (niquelados). A placa de peito tem 3,6 mm de espessura e só 0,6 mm de plástico do lado da camisa. É essa parede fina que mantém a força dos antigos N35 10×3: pela conta, 94–98% (uns 18 N com camisa de 1,5 mm), nada medido. Ímã vendido como N52 às vezes é mais fraco, então teste com uma camiseta antes de usar.
+
 1. Empilhe os 8 ímãs e faça um ponto de caneta na face de cima de cada um. Isso marca o mesmo polo em todos.
 2. No fatiador, ponha uma pausa (Bambu/Orca: "Add pause" na camada; Prusa: "Pause print"):
-   - **Tampa traseira:** na camada de **4,0 mm**. Ímãs com o **ponto para baixo**.
-   - **Placa de peito:** na camada de **4,2 mm**. Ímãs com o **ponto para cima**.
+   - **Tampa traseira:** na camada de **3,0 mm**. Ímãs com o **ponto para baixo**.
+   - **Placa de peito:** na camada de **3,0 mm**. Ímãs com o **ponto para cima**. Nas duas peças o furo vai de 0,6 a 2,8 mm de altura.
 3. Na pausa, encaixe os 4 ímãs nos furos (pode usar uma gota de cola) e retome. A impressora fecha os furos por cima e os ímãs ficam presos dentro do plástico.
 4. Antes de continuar, confira se a tampa e a placa se atraem. Se elas se repelirem, algum ímã está invertido.
 
