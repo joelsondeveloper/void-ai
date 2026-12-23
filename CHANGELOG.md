@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.21 — Void Link no Android: o que falhou no celular de verdade (2026-12-22)
+
+Correções do teste da 0.4.19 num celular real ([docs/research/android-link.md](docs/research/android-link.md#11-o-que-falhou-no-celular-de-verdade-0421)). Instale o APK novo e abra o app uma vez.
+
+- **Pareamento:** parear de novo o mesmo celular substitui o registro antigo (mesma instalação, pelo token do Firebase; ou o mesmo nome com o app antigo já desinstalado). Os duplicados que já existem somem quando o app novo abre. "Esquecer este pareamento" no app também revoga o celular no servidor. Em Painel de controle → Avançado → Parear celular, a lista dos aparelhos pareados tem o botão **Remover**, que pede confirmação.
+- **Achar o celular:** "toca meu celular" tocava música no Spotify, e "faz meu celular tocar" não era aceito. Agora "toca/acha/procura/perdi/onde eu deixei/faz … tocar/meu celular sumiu" tocam o celular, pelo atalho e pela ferramenta do modelo.
+- **Spotify fechado:** o VOID abre o Spotify no aparelho de onde você fala (no celular, pelo Void Link), espera ele aparecer para o Spotify e toca. Antes, só o PC era aberto, e só sem outro aparelho.
+- **"Próxima música" fechava o Spotify:** a música pedida tocava sozinha, sem nada na fila, e pular encerrava a reprodução. Agora ela toca dentro do álbum, ou seguida de outras músicas do artista.
+- **Volume, estado e cópia no celular:** "volume do celular em 30", "estado do celular" e "copia no celular …" agora são atalhos (o aparelho no meio da frase não era reconhecido), números por extenso valem ("trinta e cinco") e "estado" deixou de ser recusado. No app, o volume é conferido depois de mudar: o Android 17 ignora em silêncio a mudança vinda de um app fechado, e o app repete a mudança com a tela dele aberta por um instante (com "Exibir sobre outros apps"). A cópia faz o mesmo quando o aparelho recusa. Uma falha de cópia agora diz o motivo, nunca o texto.
+- **Espera pelo celular:** o servidor espera até 15 s pela resposta do celular (antes, 8 s), porque o app precisa acordar pelo Firebase.
+
 ## 0.4.19 — Void Link no Android: o catálogo inteiro e as rotinas (2026-12-21)
 
 Etapa 4, a última, do Void Link para Android ([docs/research/android-link.md](docs/research/android-link.md#10-o-catálogo-inteiro-e-as-rotinas-etapa-4-0419)). Instale o APK novo: o app antigo continua funcionando, mas só com o que já fazia.

@@ -101,7 +101,7 @@ async function render() {
     permissions,
     element("section", {}, element("h2", { textContent: "Últimas ações" }), history),
     element("button", { className: "quiet", textContent: "Esquecer este pareamento", onclick: async () => {
-      if (!confirm("Esquecer o pareamento? Para voltar, gere outro QR no VOID. Para cortar o acesso também no servidor, revogue o celular no VOID.")) return;
+      if (!confirm("Esquecer o pareamento? Para voltar, gere outro QR no VOID.")) return;
       await VoidLink.forget();
       await render();
     } }),

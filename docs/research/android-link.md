@@ -100,3 +100,20 @@ O app fica em [`android-link/`](../../android-link/README.md): Capacitor 9.2 par
 - **Capacidades.** O app declara `apps`, `web`, `media`, `system` e `text`. Ele repete isso no `hello` toda vez que abre, então um celular pareado com o app da 0.4.15 passa a receber as ações novas assim que o app novo for aberto. Antes disso, o VOID pede para atualizar o app.
 - **Fala das ações** (da 0.4.17, [desktop-link.md](../desktop-link.md)): as ações novas registram o fato estruturado como as outras, com palavras fixas e sem o texto do usuário (rótulo do alarme, título e texto da notificação, o que foi copiado). O estado do celular vai ao modelo pela `note` (bateria e rede); o do PC continua com a frase fixa. Na rotina, os passos pulados entram na `note` do fato da rotina.
 - **Testes.** `tests/AndroidCatalog.test.ts` (catálogo, aterramento, comandos diretos, celular simulado pela API, rotinas pelos dois aparelhos, fatos narrados) e o JUnit do catálogo do celular (`npm run test:native`).
+
+## 11. O que falhou no celular de verdade (0.4.21)
+
+Teste da 0.4.19 num celular real, app fechado. Os registros de execução da Vercel guardam só 1 hora no plano Hobby e o celular não estava no cabo, então as causas vieram do código e foram reproduzidas nos testes (`tests/AndroidRetest.test.ts` e o JUnit do app).
+
+| Falha | Causa | Correção |
+|---|---|---|
+| Dois aparelhos com o mesmo nome depois de desconectar e reconectar | "Esquecer" só apagava o token no celular; o servidor guardava o registro antigo, que seguia pareado com o mesmo nome | parear de novo revoga o registro antigo da mesma instalação (mesmo token do Firebase), ou do mesmo nome cujo token o Firebase já não alcança; o `hello` faz o mesmo, o que limpa os duplicados antigos; `POST /api/desktop/link/forget` revoga o próprio aparelho; a lista com **Remover** fica no Avançado |
+| "toca meu celular" e "faz meu celular tocar" negados | o Spotify lia "toca meu celular" como música; a ordem "celular … tocar" não estava no atalho nem no aterramento da ferramenta, que recusava a chamada do modelo | atalhos com as formas comuns e aterramento em qualquer ordem; "meu celular" nunca é busca de música |
+| Spotify fechado recusava | só o PC era aberto, e só quando não havia celular pedido | abre no aparelho de onde o usuário fala (`app.open` Spotify no celular), lê os aparelhos do Spotify por até ~12 s e repete a primeira ordem uma vez |
+| "próxima música" fechou o Spotify | a música era tocada sozinha (`uris` com um item): pular encerrava a fila e o app do Spotify fechava o player | a música toca no contexto do álbum (`offset`) ou com outras do artista; as teclas de mídia já eram as certas (87, 88, 85) e ganharam teste |
+| "volume do celular em 30" não mudava | sem atalho (o aparelho no meio da frase), e o Android 17 ignora em silêncio a mudança de volume de um app em segundo plano, enquanto o app relia o volume e dizia o atual como se tivesse mudado | atalho e números por extenso; o app confere o volume depois de mudar e, se não mudou, repete com a tela transparente `FrontActivity` aberta por um instante; se ainda assim não mudar, é falha dita |
+| "estado do celular" não autorizado | "estado" não estava no aterramento de `system.status`, então a chamada do modelo era recusada ("Só executo o que você pediu…") | "estado" no aterramento e atalho para estado/bateria do aparelho nomeado |
+| "copia no celular" não concluído | sem atalho, e o motivo da falha de um texto era escondido ("erro desconhecido") | atalho "copia no celular …"; o app tenta em segundo plano e, se o aparelho recusar, com a `FrontActivity`; o fato diz o motivo fixo do app, nunca o texto |
+
+- **Espera pelo celular.** O servidor espera 15 s pelo resultado de um celular (8 s para o PC): o Firebase acorda o app antes de ele buscar a ação.
+- **FrontActivity.** Tela transparente, não exportada, fora dos recentes, que vive menos de um segundo para fazer o que o Android só deixa um app visível fazer. Abre com "Exibir sobre outros apps", como o `app.open`. Sem essa permissão, a ação falha dizendo para ligar.

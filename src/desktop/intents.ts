@@ -5,7 +5,7 @@
  * actions as tools. Interface commands ("abre o workspace", "fecha o painel") are matched first and never reach this.
  */
 import { fold, knownFolders } from "./aliases.js";
-import { type SearchSite, secondsSaid, limits } from "./catalog.js";
+import { digits, type SearchSite, secondsSaid, limits } from "./catalog.js";
 
 export { fold };
 
@@ -36,6 +36,9 @@ export const knownSites: Readonly<Record<string, string>> = {
 const action = (name: string, params: Record<string, unknown> = {}): DesktopCommand => ({ kind: "action", name, params });
 const pc = "(?:o\\s+|meu\\s+)?(?:pc|computador|notebook)";
 
+/** "meu celular", "o telefone": the phone itself, not where a music plays. */
+const ownPhone = "(?:o\\s+)?(?:meu\\s+)?(?:celular|telefone|smartphone|cel)";
+
 const fixed: readonly [RegExp, DesktopCommand][] = [
   [/^(?:parear|pareia|pareie|parea|conectar|conecta|conecte|vincular|vincula|vincule)\s+(?:o\s+|meu\s+|um\s+)?(?:celular|telefone|android|smartphone)(?:\s+novo)?$/, { kind: "pairPhone" }],
   [/^(?:parear|pareia|pareie|parea|conectar|conecta|conecte|vincular|vincula|vincule)\s+(?:o\s+|meu\s+|um\s+)?(?:pc|computador|notebook|void link|link)(?:\s+novo)?$/, { kind: "pair" }],
@@ -47,7 +50,11 @@ const fixed: readonly [RegExp, DesktopCommand][] = [
   // The phone (docs/research/android-link.md, section 3).
   [/^(?:liga|ligar|acende|acender|ativa|ativar)\s+(?:a\s+)?lanterna$/, action("flashlight.on")],
   [/^(?:desliga|desligar|apaga|apagar|desativa|desativar)\s+(?:a\s+)?lanterna$/, action("flashlight.off")],
-  [/^(?:cade|onde (?:esta|ta|foi parar)|(?:faz|faca|fazer)\s+tocar|toca|tocar|acha|achar|encontra|encontrar)\s+(?:o\s+)?(?:meu\s+)?(?:celular|telefone)\??$/, action("phone.ring")],
+  [new RegExp(`^(?:cade|onde (?:esta|ta|anda|foi parar|(?:eu )?(?:deixei|coloquei|botei))|(?:faz|faca|fazer)\\s+(?:tocar|apitar)|toca|tocar|toque|chama|chamar|` +
+    `acha|achar|ache|encontra|encontrar|encontre|localiza|localizar|procura|procurar|(?:ajuda|ajude) a (?:achar|encontrar|procurar)|(?:eu )?perdi|` +
+    `(?:eu )?nao (?:acho|encontro|sei onde (?:esta|ta|deixei)))\\s+${ownPhone}(?:\\s+(?:bem )?alto)?\\??$`), action("phone.ring")],
+  [new RegExp(`^(?:faz|faca|fazer|bota|poe|coloca|manda)\\s+${ownPhone}\\s+(?:(?:pra|para)\\s+)?(?:tocar|apitar|chamar)(?:\\s+(?:bem )?alto)?$`), action("phone.ring")],
+  [new RegExp(`^${ownPhone}\\s+(?:sumiu|desapareceu)$`), action("phone.ring")],
   [/^(?:minimiza|minimizar|minimize)\s+(?:tudo|todas as janelas)$|^mostra a area de trabalho$/, action("window.minimizeAll")],
   [/^(?:encaixa|joga|manda|coloca|poe)\s+(?:a\s+)?janela\s+(?:na|pra|para a|a)\s+esquerda$/, action("window.snap", { side: "esquerda" })],
   [/^(?:encaixa|joga|manda|coloca|poe)\s+(?:a\s+)?janela\s+(?:na|pra|para a|a)\s+direita$/, action("window.snap", { side: "direita" })],
@@ -74,7 +81,7 @@ const play = /^(toca|tocar|toque|ouvir|bota|poe|coloca|abre|abrir|abra)\s+(?:(?:
 const open = /^(?:abr[aei]r?|abrir|inici[ae]r?|execut[ae]r?|rod[ae]r?)\s+(?:(?:o|a|os|as|meu|minha|meus|minhas)\s+)?(?:(site|pagina|app|aplicativo|programa|pasta)\s+(?:(?:do|da|de|dos)\s+)?)?(.+?)(?:\s+(?:no|do)\s+(?:meu\s+)?(?:pc|computador|notebook))?$/;
 const search = /^(?:pesquisa|procura|busca|pesquisar|procurar|buscar)\s+(?:no|na|nas|em)\s+(google|youtube|maps|mapa|mapas|imagens)\s+(?:por\s+|sobre\s+)?(.+)$/;
 const searchAfter = /^(?:pesquisa|procura|busca|pesquisar|procurar|buscar)\s+(?:por\s+)?(.+?)\s+(?:no|na|nas)\s+(google|youtube|maps|mapa|imagens)$/;
-const volume = /^(?:(?:coloca|poe|deixa|bota|muda|ajusta)\s+)?(?:o\s+)?volume\s+(?:em|no|para|pra|a)?\s*(\d{1,3})\s*(?:%|por cento)?$/;
+const volume = /^(?:(?:coloca|poe|deixa|bota|muda|ajusta)\s+)?(?:o\s+)?volume\s+(?:em|no|para|pra|a|ate)?\s*(\d{1,3})\s*(?:%|por cento)?$/;
 const close = /^(?:fecha|fechar|feche|encerra|encerrar)\s+(?:o|a|os|as)\s+(.+?)(?:\s+(?:no|do)\s+(?:meu\s+)?(?:pc|computador))?$/;
 const type = /^(?:void[,!.]?\s+)?(?:digita|digite|digitar|escreve|escreva)\s+(?:ai\s+)?/i;
 // Only the explicit form: "chama o João de chato" is conversation, not an alias.
@@ -98,6 +105,19 @@ function alarmTime(match: RegExpExecArray): string | undefined {
 const siteOf = (word: string): SearchSite => word.startsWith("map") ? "maps" : word === "imagens" ? "imagens" : word as SearchSite;
 
 export const maxCommandWords = 8;
+
+const statusWords = /^(?:(?:qual(?: e)?|como (?:esta|ta)|quanto(?: tem)?(?: de)?|me diz|diz|mostra|ve|ver)\s+)?(?:o\s+|a\s+)?(?:nivel (?:da|de)\s+)?(?:estado|status|bateria)\??$/;
+const copyWords = /^(?:(?:ei|ok)\s+)?(?:void[,!.]?\s+)?(?:copia|copie|copiar)[,:]?\s+(.+)$/is;
+/** What "copia" may point at instead of dictate: the model reads those. */
+const pointed = /^(?:isso|isto|aquilo|ess[ea]s?|est[ea]s?|aquel[ea]s?|o que|(?:o|a|os|as|meu|minha)\s+(?:text|link|respost|mensag|ultim|codig|enderec|email|e-mail|numer|resum|list)\w*)\b/;
+
+/** Commands read only when the message named the device ("copia no celular olá", "estado do celular"), without its words. */
+export function placedCommand(message: string): DesktopCommand | undefined {
+  if (message.length > 400) return undefined;
+  if (statusWords.test(clean(message))) return action("system.status");
+  const text = copyWords.exec(message.trim())?.[1]?.trim().replace(/^["“'](.+)["”']$/s, "$1");
+  return text && !pointed.test(fold(text)) ? action("clipboard.write", { text }) : undefined;
+}
 
 export function desktopCommand(message: string): DesktopCommand | undefined {
   if (message.length > 120) return undefined;
@@ -130,7 +150,7 @@ export function desktopCommand(message: string): DesktopCommand | undefined {
     const seconds = secondsSaid(countdown[1]!);
     return seconds >= 1 && seconds <= limits.timerSeconds ? action("timer.set", { seconds, label: "" }) : undefined;
   }
-  const level = volume.exec(text);
+  const level = volume.exec(digits(text));
   if (level) return Number(level[1]) <= 100 ? action("volume.set", { level: Number(level[1]) }) : undefined;
   const found = search.exec(text);
   if (found) return action("web.search", { where: siteOf(found[1]!), query: found[2]!.trim() });
