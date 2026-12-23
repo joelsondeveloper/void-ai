@@ -1,0 +1,7 @@
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+*.pem
+test/host/test_host
+test/host/test_host.exe
