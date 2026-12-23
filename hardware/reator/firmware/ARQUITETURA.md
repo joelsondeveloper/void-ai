@@ -50,7 +50,7 @@ O ESP32 não roda reconhecimento de fala em português. Ele não tem memória pa
 |---|---|---|---|---|---|
 | **A. Groq, Whisper large-v3-turbo** | Camada grátis | ~20 pedidos/min, ~2.000/dia, ~7.200 s de áudio/hora (as fontes divergem; conferir no console) | ~0,3–1 s | Boa (Whisper grande) | Rota chama a API; precisa de `GROQ_API_KEY` na Vercel |
 | **B. Cloudflare Workers AI, whisper-large-v3-turbo** | Grátis até 10.000 neurons/dia | Pela conta da tabela oficial (46,6 neurons/min), ~3,5 h de áudio/dia | ~1–2 s | Boa | Rota chama a API; precisa de conta e token da Cloudflare |
-| **C. Whisper local no PC** (whisper.cpp ou faster-whisper, via Void Link) | Zero | PC ligado, logado e com o Link rodando | ~1–3 s na CPU, < 1 s com GPU, mais a ida e volta pelo Link | Boa com os modelos small/medium | Uma ação "stt" no Link, com o mesmo modelo de fila do PC |
+| **C. Whisper local no PC** (whisper.cpp ou faster-whisper, servido pelo Void Link na rede local) | Zero | PC ligado, logado e com o Link rodando, na mesma rede | ~1–3 s na CPU, < 1 s com GPU | Boa com os modelos small/medium | Nenhuma no servidor: o reator manda o áudio direto ao PC pela rede local e envia ao VOID só o texto (`POST /api/reator/turn` com `{id, text}`). No modo privado, o servidor recusa áudio (409 `private_mode`) |
 | **D. Celular como ponte** (Void Link Android) | Zero | O reconhecedor do Android só aceita um áudio de fora (`EXTRA_AUDIO_SOURCE`) a partir do **Android 13**, e o seu celular é Android 10. Um app em segundo plano também sofre restrições do sistema | ~1–2 s | Média (Vosk offline) a boa (Google) | App novo no Android, mais um caminho de rede |
 | Deepgram, Google STT e afins | Crédito inicial ou poucos minutos grátis por mês | — | — | — | Só como último recurso, e só com a sua autorização |
 
@@ -128,9 +128,10 @@ Rotas novas dentro do mesmo `src/web/api.ts`, no mesmo molde das rotas do Void L
 - **TLS:** usa o `esp-tls` com o bundle de certificados do ESP-IDF, e o relógio é acertado por SNTP antes da primeira chamada. Sem TLS nada sai, e não existe modo inseguro.
 - **Push:** é opcional, só para o VOID falar primeiro (lembrete, aviso). Usa o mesmo sinal `wake` sem conteúdo do Void Link, pelo adaptador MQTT do Ably (ainda a confirmar) com token temporário. Sem push, o reator consulta ao acordar e quando a tela acende.
 - **Origem das ações:** o reator não tem rota que execute nada. Só a sua frase transcrita vira turno, e ela passa pelas mesmas regras de hoje (palavras do turno, "sim" só do usuário, catálogo).
-- **A voz do dono (Fase 4) fica só no aparelho**, por decisão do Joelson.
-  - Se um modelo pequeno couber no ESP32-S3, ele roda lá, com a impressão de voz na NVS cifrada. Não está medido: o CAM++ tem ~7 MB em int8 e provavelmente não cabe.
-  - Se não couber, o reator funciona sem verificação do dono. Ela **nunca** vai para o servidor nem para outro serviço.
+- **Na v1, o reator não tem verificação da voz do dono** (decisão do Joelson, 22/12/2026). O modelo da Fase 4 tem 28 MB e não roda no ESP32-S3.
+  - A proteção é o **wake word treinado com a voz do Joelson** (seção 3), mais a confirmação de "void" no texto transcrito.
+  - **Nunca** se manda impressão de voz nem áudio ao servidor, ou a qualquer serviço, para fazer essa verificação.
+  - O áudio que sobe para o STT serve só para virar texto, e o servidor não roda verificação de locutor sobre ele.
 - **Limites** iguais aos do Link: frases por minuto por aparelho, áudio de no máximo 30 s por frase, espera crescente no pareamento.
 
 ## 5. Áudio: eco e barge-in

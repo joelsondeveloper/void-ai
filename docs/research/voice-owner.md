@@ -202,8 +202,8 @@ Este adendo vale **acima** do adendo de 20/12 **somente para o reator** (`hardwa
      - Não retém entrada nem saída depois de responder ([Data usage](https://developers.cloudflare.com/workers-ai/platform/data-usage/)).
      - As exceções são AI Gateway com log ou cache e o modo batch. **Exigência: chamar a API REST direta, sem AI Gateway e sem batch.**
    - Os dois passam na regra.
-4. **Modo privado:** uma chave nas configurações (Painel → Reator). Ligada, só o Whisper do PC transcreve. Se o PC estiver desligado ou o Link fora do ar, o reator **avisa** pela voz (frase pré-gravada) e pelo anel, e **não cai para a nuvem**. O backend aplica a chave, e o reator não tem como contorná-la.
-5. **Voz do dono (Fase 4): só no aparelho.**
+4. **Modo privado:** uma chave nas configurações (Painel → Reator). Ligada, o reator manda a frase direto ao Whisper do PC pela rede local, e só o texto vai ao VOID. Ligada, só o Whisper do PC transcreve. Se o PC estiver desligado ou o Link fora do ar, o reator **avisa** pela voz (frase pré-gravada) e pelo anel, e **não cai para a nuvem**. O backend aplica a chave, e o reator não tem como contorná-la.
+5. **Voz do dono (Fase 4): na v1, o reator não tem.** Atualizado em 22/12/2026, este item vale acima dos subitens abaixo. O modelo de 28 MB não roda no ESP32. A proteção é o wake word treinado com a voz do Joelson. Nunca se manda impressão de voz nem áudio ao servidor para verificar o dono. O raciocínio original era este:
    - No reator, a verificação, se existir, roda no próprio ESP32. A impressão de voz fica na NVS cifrada e nunca vai para nenhum serviço, nem para o servidor do VOID.
    - Ninguém verificou se o CAM++ cabe: são 7,2M parâmetros, uns 7 MB em int8, contra 8 MB de PSRAM que também abrigam a tela, o AFE e o wake word. Provavelmente não cabe.
    - Se não couber, o reator funciona **sem** verificação do dono, só com o wake word e a confirmação de "void" pelo texto. A verificação **não** migra para o servidor.
