@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.20 — Escuta: o fim da frase pelo som da fala (2026-12-21)
+
+Fase 3 da missão "ouvir só o dono", só com soluções gratuitas. Tudo novo fica atrás de duas flags desligadas; o comportamento padrão não muda. Detalhes em [docs/voice.md](docs/voice.md#fase-3-fim-de-turno-grátis-0420).
+
+- **Fim de frase pelo modelo Smart Turn** (flag): o Smart Turn v3.2 (BSD-2-Clause, 8,7 MB) roda no aparelho, num worker, e ouve se você terminou ou só parou para pensar. Com o VOID acordado, a frase fecha quando ele diz "terminou" ou depois de 3 s de silêncio; uma pausa para pensar só fecha a frase se o modelo ouvir que você terminou. Dormindo, vale a regra antiga. Se o modelo falhar, também.
+- **Reconhecimento do navegador na trilha do VOID** (flag): `start(track)` também no serviço do navegador, com volta automática ao `start()` onde não for aceito.
+- **Números:** 95,0% de acerto em 300 amostras em português do conjunto oficial, com o código do VOID (o benchmark oficial dá 94,5%).
+- **Telemetria:** cargas, cada consulta ao modelo (probabilidade e ms), o que fechou a frase e se a trilha foi aceita.
+- **Download só com a flag e cache:** com as flags de voz desligadas a página não baixa modelo, onnxruntime nem worker (teste de navegador confere). Depois do primeiro download, os modelos ficam 30 dias no navegador e os arquivos do onnxruntime, um dia.
+
 ## 0.4.19 — Void Link no Android: o catálogo inteiro e as rotinas (2026-12-21)
 
 Etapa 4, a última, do Void Link para Android ([docs/research/android-link.md](docs/research/android-link.md#10-o-catálogo-inteiro-e-as-rotinas-etapa-4-0419)). Instale o APK novo: o app antigo continua funcionando, mas só com o que já fazia.

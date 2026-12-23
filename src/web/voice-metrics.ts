@@ -34,6 +34,9 @@ export type VoiceMetrics = {
   /** Phase 2, the neural VAD: loads and failures, load time, ms per 32 ms frame (each noise window's median), and the
    * speech segments it closed as real or as misfires. */
   vadLoaded: number; vadFailed: number; vadLoadMs: number[]; vadFrameMs: number[]; vadReal: number; vadFalse: number;
+  /** Phase 3, Smart Turn: loads and failures, each judgment's probability and ms, and the browser service on VOID's
+   * track (accepted or refused). */
+  turnLoaded: number; turnFailed: number; turnProbs: number[]; turnInferMs: number[]; trackUsed: number; trackRefused: number;
   since: number;
 };
 
@@ -41,7 +44,7 @@ export function emptyMetrics(now = Date.now()): VoiceMetrics {
   return { version: 1, turns: 0, afterSend: 0, premature: 0, bargeProvisional: 0, bargeConfirmed: 0, bargeUndone: 0,
     undoneReasons: {}, firstSound: [], floor: [], floorSpeaking: [], endings: {}, speechMs: [], silenceMs: [],
     tapOpened: 0, tapFailed: 0, tapRates: {}, vadLoaded: 0, vadFailed: 0, vadLoadMs: [], vadFrameMs: [], vadReal: 0, vadFalse: 0,
-    since: now };
+    turnLoaded: 0, turnFailed: 0, turnProbs: [], turnInferMs: [], trackUsed: 0, trackRefused: 0, since: now };
 }
 
 const push = (list: number[], value: unknown) => {
@@ -74,6 +77,10 @@ export function foldMetric(metrics: VoiceMetrics, type: TraceType, data: TraceDa
     case "vad.carregado": return { ...metrics, vadLoaded: metrics.vadLoaded + 1, vadLoadMs: push(metrics.vadLoadMs, data.ms) };
     case "vad.erro": return { ...metrics, vadFailed: metrics.vadFailed + 1 };
     case "vad.fim": return data.real ? { ...metrics, vadReal: metrics.vadReal + 1 } : { ...metrics, vadFalse: metrics.vadFalse + 1 };
+    case "turno.modelo": return { ...metrics, turnLoaded: metrics.turnLoaded + 1 };
+    case "turno.erro": return { ...metrics, turnFailed: metrics.turnFailed + 1 };
+    case "turno.avaliado": return { ...metrics, turnProbs: push(metrics.turnProbs, data.prob), turnInferMs: push(metrics.turnInferMs, data.ms) };
+    case "rec.trilha": return data.usada ? { ...metrics, trackUsed: metrics.trackUsed + 1 } : { ...metrics, trackRefused: metrics.trackRefused + 1 };
     default: return metrics;
   }
 }
@@ -110,6 +117,9 @@ export function describeMetrics(metrics: VoiceMetrics, now = Date.now()): string
     "VAD neural: " + metrics.vadLoaded + " cargas (p50 " + ms(percentile(metrics.vadLoadMs, 0.5)) + "), " + metrics.vadFailed + " falhas · "
       + (percentile(metrics.vadFrameMs, 0.5)?.toFixed(2) ?? "—") + " ms por quadro (p95 " + (percentile(metrics.vadFrameMs, 0.95)?.toFixed(2) ?? "—")
       + ") · falas " + metrics.vadReal + " reais, " + metrics.vadFalse + " curtas demais" + share(metrics.vadFalse, metrics.vadReal + metrics.vadFalse),
+    "Smart Turn: " + metrics.turnLoaded + " cargas, " + metrics.turnFailed + " falhas · " + metrics.turnProbs.length + " avaliações, "
+      + metrics.turnProbs.filter((prob) => prob >= 0.5).length + " “terminou” · " + ms(percentile(metrics.turnInferMs, 0.5)) + " por avaliação (p95 "
+      + ms(percentile(metrics.turnInferMs, 0.95)) + ") · trilha do VOID: " + metrics.trackUsed + " aceita, " + metrics.trackRefused + " recusada",
   ];
 }
 
