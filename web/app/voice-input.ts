@@ -7,6 +7,8 @@ import type { PcmTap } from "./pcm-tap.ts";
 import { loadSilero, VadRunner, type VadLoader } from "./vad.ts";
 import { loadSmartTurn, type TurnJudge, type TurnLoader } from "./turn.ts";
 import { turnStep } from "../../src/web/turn-decision.ts";
+import { loadOwnerModel, type OwnerJudge, type OwnerLoader } from "./owner.ts";
+import { cosine } from "../../src/web/voice-owner.ts";
 import { PreRoll, pcmRate } from "../../src/web/voice-pcm.ts";
 import type { VadEvent } from "../../src/web/voice-vad.ts";
 import { defaultVoiceFlags, type VoiceFlags } from "../../src/web/voice-flags.ts";
@@ -216,6 +218,8 @@ type Capture = {
    * state for the current stretch of silence. `stretch` counts the times speech came back: an answer about an older
    * silence is dropped.
    */
+  /** Flag vozDoDono with a voiceprint enrolled: the last 8 s of audio and how much belongs to the current utterance. */
+  owner?: { ring: PreRoll; samples: number; voiced: number } | undefined;
   turn?: { ring: PreRoll; samples: number; running: boolean; answer: number | undefined; stretch: number; lastProb?: number | undefined; inferMs?: number | undefined };
   /** The noise floor's trace window: since when, the RMS sum and count, the peak, and the PCM tap's RMS. */
   noise: { since: number; sum: number; count: number; peak: number; pcmSum: number; pcmCount: number };
@@ -266,6 +270,9 @@ export class VoiceInput {
   private vadTraced = false;
   /** Flag fimDeTurno: the loaded model (one per page); undefined until it loads, or after it failed (pause rule). */
   private turnJudge: TurnJudge | undefined;
+  /** Flag vozDoDono: the enrolled voiceprint (from owner-store.ts, through the console), and the loaded model. */
+  private ownerPrint: Float32Array | undefined;
+  private ownerJudge: OwnerJudge | undefined;
   /** Flag trilhaUnica: the browser service refused VOID's track once on this page; it is not asked again. */
   private trackRefused = false;
   /** When the last message by voice was sent, until speech starts again: the premature-cut telemetry. */
@@ -282,6 +289,8 @@ export class VoiceInput {
     private readonly vadLoader: VadLoader = loadSilero,
     /** Flag fimDeTurno: where Smart Turn comes from (the tests pass a fake). */
     private readonly turnLoader: TurnLoader = loadSmartTurn,
+    /** Flag vozDoDono: where CAM++ comes from (the tests pass a fake). */
+    private readonly ownerLoader: OwnerLoader = loadOwnerModel,
   ) {
     this.set({
       browserSupported: !!speech,
@@ -425,6 +434,12 @@ export class VoiceInput {
   }
 
   /** The voice plan's flags. Takes effect on the next capture (pcm) or the next turn (micAberto). */
+  /** The owner's enrolled voiceprint, or undefined (none, or erased). Used only with the flag vozDoDono. */
+  configureOwner(print: Float32Array | undefined) {
+    this.ownerPrint = print;
+    if (!print && this.capture) this.capture.owner = undefined;
+  }
+
   configureFlags(flags: VoiceFlags) {
     this.flags = flags;
     if (!flags.micAberto && this.capture?.held) this.reconcile();
@@ -880,7 +895,7 @@ export class VoiceInput {
       }
       capture.openedAt = capture.noise.since = performance.now();
       capture.timer = setInterval(() => this.sample(capture), frameMs);
-      if (this.flags.pcm || this.flags.vad || this.flags.fimDeTurno) this.attachTap(capture, audio.context);
+      if (this.flags.pcm || this.flags.vad || this.flags.fimDeTurno || this.observingOwner()) this.attachTap(capture, audio.context);
       if (this.playback) this.monitor(capture);
       else this.recognize(capture);
     } catch {
@@ -945,6 +960,7 @@ export class VoiceInput {
     capture.startedAt ||= now;
     capture.lastSound = now;
     capture.heardSound = true;
+    if (capture.owner) capture.owner.voiced = capture.owner.samples;
     this.set({ phase: "listening" });
     this.voice.stop();
   }
@@ -1210,6 +1226,7 @@ export class VoiceInput {
       this.markStart(capture, now);
       capture.lastSound = now;
       capture.heardSound = true;
+      if (capture.owner) capture.owner.voiced = capture.owner.samples;
       // The person went on: what the model said about the silence before no longer holds.
       const turn = capture.turn;
       if (turn && (turn.answer !== undefined || turn.running)) { turn.answer = undefined; turn.running = false; turn.stretch++; }
@@ -1241,6 +1258,7 @@ export class VoiceInput {
     const model = by ? { prob: capture.turn?.lastProb === undefined ? undefined : Number(capture.turn.lastProb.toFixed(3)), inferMs: capture.turn?.inferMs } : {};
     this.trace("turno.fim", { por: by ?? (ceiling ? "teto" : "pausa"), forma: ceiling || by ? undefined : shape, pausaMs: ceiling || by ? undefined : pause,
       falaMs: Math.round(capture.lastSound - capture.startedAt), silencioMs: Math.round(performance.now() - capture.lastSound), ...model });
+    this.scoreOwner(capture);
     if (this.awakeUntil) this.set({ phase: "transcribing" });
     if (!capture.recognition) { this.finish(capture); return; }
     // A recognizer still holding a partial result gets more time to deliver its final one.
@@ -1293,6 +1311,7 @@ export class VoiceInput {
   private markStart(capture: Capture, now: number) {
     if (capture.startedAt) return;
     capture.startedAt = now;
+    if (capture.owner) capture.owner.samples = capture.owner.voiced = 0;
     if (capture.turn) { capture.turn.samples = 0; capture.turn.answer = capture.turn.lastProb = capture.turn.inferMs = undefined; capture.turn.running = false; capture.turn.stretch++; }
     this.speechAfterSend(now);
   }
@@ -1330,6 +1349,7 @@ export class VoiceInput {
       this.trace("pcm.aberto", { taxa: context.sampleRate, ms: Math.round(performance.now() - started) });
       if (this.flags.vad) this.attachVad(capture, tap);
       if (this.flags.fimDeTurno) this.attachTurn(capture, tap);
+      if (this.observingOwner()) this.attachOwner(capture, tap);
     }, (error: unknown) => {
       if (this.capture === capture) this.trace("pcm.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
     });
@@ -1360,6 +1380,51 @@ export class VoiceInput {
       this.turnJudge = judge;
     }, (error: unknown) => {
       if (this.capture === capture) this.trace("turno.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
+    });
+  }
+
+  /** Flag vozDoDono, after the consent and the enrolment: only then is the model ever loaded. */
+  private observingOwner() { return this.flags.vozDoDono && !!this.ownerPrint; }
+
+  /** Keeps the last 8 s of this capture's audio for the owner's score, and loads CAM++ (once per page). */
+  private attachOwner(capture: Capture, tap: PcmTap) {
+    // `voiced`: how many of the utterance's samples had come when it was last heard (the closing silence is not scored).
+    const owner = { ring: new PreRoll(8), samples: 0, voiced: 0 };
+    capture.owner = owner;
+    tap.onFrame(({ samples }) => {
+      owner.ring.push(samples);
+      if (capture.startedAt) owner.samples += samples.length;
+    });
+    if (this.ownerJudge) return;
+    this.ownerLoader().then(({ judge, ms }) => {
+      if (!this.ownerJudge) this.trace("dono.modelo", { ms });
+      this.ownerJudge = judge;
+    }, (error: unknown) => {
+      if (this.capture === capture) this.trace("dono.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
+    });
+  }
+
+  /**
+   * Observing only (Phase 4): the score (cosine to the enrolled voiceprint) of the utterance that just ended, in the
+   * trace. Nothing waits for it and nothing is blocked; the voiceprint of the sentence is dropped right away.
+   */
+  private scoreOwner(capture: Capture) {
+    const owner = capture.owner;
+    const judge = this.ownerJudge;
+    const enrolled = this.ownerPrint;
+    if (!owner || !judge || !enrolled || !this.flags.vozDoDono) return;
+    const audio = owner.ring.read();
+    // From a quarter of a second before the speech to a fifth after it was last heard.
+    const after = Math.max(0, owner.samples - owner.voiced - pcmRate / 5);
+    const end = audio.length - Math.min(after, audio.length);
+    const start = Math.max(0, end - (owner.voiced + pcmRate / 5 + pcmRate / 4));
+    const awake = !!this.awakeUntil;
+    const speech = Math.round(((end - start) / pcmRate) * 1000);
+    judge.voiceprint(audio.slice(start, end)).then(({ print, ms }) => {
+      if (!print) { this.trace("dono.nota", { curta: true, audioMs: speech, acordado: awake }); return; }
+      this.trace("dono.nota", { nota: Number(cosine(print, enrolled).toFixed(3)), ms, audioMs: speech, acordado: awake });
+    }, (error: unknown) => {
+      this.trace("dono.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
     });
   }
 
