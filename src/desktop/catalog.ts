@@ -50,6 +50,11 @@ export type Capability = typeof capabilities[number];
  */
 export const platforms = ["windows", "android"] as const;
 export type Platform = typeof platforms[number];
+/**
+ * Everything that pairs as a device: the Links, and the reactor (hardware/reator), which runs no action at all. It is
+ * never a target: DesktopStore.linkDevices leaves it out.
+ */
+export const devicePlatforms = [...platforms, "reactor"] as const;
 export const androidCapabilities: readonly Capability[] = ["apps", "web", "media", "system", "text"];
 /** Actions only the phone has: the PC is never offered them. */
 export const androidOnly: ReadonlySet<string> = new Set(["flashlight.on", "flashlight.off", "alarm.set", "timer.set", "phone.ring", "notify"]);

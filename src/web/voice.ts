@@ -81,6 +81,8 @@ export interface SpeakRequest {
   nextText?: string;
   /** ElevenLabs request ids of the earlier parts of the same reply, at most 3. They take precedence over previousText. */
   previousRequestIds?: string[];
+  /** "pcm16": raw 16 kHz 16-bit mono PCM, for the reactor (hardware/reator), which has no MP3 decoder. Default MP3. */
+  format?: "mp3" | "pcm16";
 }
 export interface VoiceAudio {
   /** The ElevenLabs request id, for stitching the next part. Null when the provider sent none. */
@@ -152,8 +154,8 @@ export function createVoiceService(env: NodeJS.ProcessEnv, send: typeof fetch = 
   const { voice, model, key, valid, settings, caps, cacheBytes } = voiceConfiguration(env);
   const usage = shared ?? new ProviderUsage(":memory:", now, caps);
   const cache = new AudioCache(cacheBytes);
-  const cacheKey = (text: string) => createHash("sha256")
-    .update(JSON.stringify([voice, model, settings, normalizeText(text)])).digest("hex");
+  const cacheKey = (text: string, format: string) => createHash("sha256")
+    .update(JSON.stringify([voice, model, settings, normalizeText(text), ...(format === "mp3" ? [] : [format])])).digest("hex");
 
   async function stream(request: SpeakRequest, signal: AbortSignal): Promise<VoiceAudio> {
     const { text } = request;
@@ -162,7 +164,8 @@ export function createVoiceService(env: NodeJS.ProcessEnv, send: typeof fetch = 
       throw new VoiceError(422, "voice_text_limit", `Resposta fora do limite de ${caps.perResponse.toLocaleString("pt-BR")} caracteres para ElevenLabs.`);
     }
     signal.throwIfAborted();
-    const id = cacheKey(text);
+    const pcm = request.format === "pcm16";
+    const id = cacheKey(text, pcm ? "pcm16" : "mp3");
     const hit = cache.get(id);
     if (hit) return { requestId: hit.requestId, cached: true, chunks: (async function* () { yield hit.audio; })() };
     const reservation = await usage.reserveVoice(model, text.length);
@@ -179,9 +182,9 @@ export function createVoiceService(env: NodeJS.ProcessEnv, send: typeof fetch = 
       .catch(() => console.warn("VOID: falha ao encerrar a reserva de voz."));
     try {
       const previousIds = (request.previousRequestIds ?? []).filter((item) => requestIdPattern.test(item)).slice(-3);
-      const response = await send("https://api.elevenlabs.io/v1/text-to-speech/" + voice + "/stream?output_format=mp3_44100_128", {
+      const response = await send("https://api.elevenlabs.io/v1/text-to-speech/" + voice + "/stream?output_format=" + (pcm ? "pcm_16000" : "mp3_44100_128"), {
         method: "POST", redirect: "error",
-        headers: { "xi-api-key": key, "Content-Type": "application/json", Accept: "audio/mpeg" },
+        headers: { "xi-api-key": key, "Content-Type": "application/json", Accept: pcm ? "audio/pcm" : "audio/mpeg" },
         body: JSON.stringify({
           text, model_id: model, ...(model === "eleven_multilingual_v2" ? {} : { language_code: "pt" }),
           voice_settings: settings,
@@ -220,7 +223,8 @@ export function createVoiceService(env: NodeJS.ProcessEnv, send: typeof fetch = 
       }
       const credits = response.headers.get("character-cost")?.trim();
       if (credits && /^\d+(?:\.\d+)?$/.test(credits) && Number.isFinite(Number(credits))) outcome.credits = Number(credits);
-      if (response.headers.get("content-type")?.split(";")[0]?.trim() !== "audio/mpeg") {
+      const type = response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
+      if (pcm ? /^(?:application\/json|text\/)/.test(type) : type !== "audio/mpeg") {
         void response.body?.cancel().catch(() => {});
         throw new Error("Tipo de áudio inválido.");
       }

@@ -1,6 +1,6 @@
 {
   "name": "void-ai",
-  "version": "0.4.21",
+  "version": "0.4.22",
   "description": "**One intelligence. Multiple minds.**",
   "scripts": {
     "test": "node --unhandled-rejections=strict --import tsx --test \"tests/**/*.test.ts\"",
@@ -32,7 +32,9 @@
     "eval:personality": "node --env-file-if-exists=.env --import tsx scripts/eval-personality.ts",
     "eval:roles": "node --env-file-if-exists=.env --import tsx scripts/eval-roles.ts",
     "eval:render": "node --import tsx scripts/eval-render.ts",
-    "link": "tsx desktop/link.ts"
+    "link": "tsx desktop/link.ts",
+    "reator:sim": "tsx scripts/reactor-sim.ts",
+    "reator:stt": "node --env-file-if-exists=.env --import tsx scripts/reactor-stt-bench.ts"
   },
   "repository": {
     "type": "git",
