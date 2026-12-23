@@ -9,7 +9,8 @@ import { withTurnDeadline } from "../governance/turnDeadline.js";
 import { failureCategories, isOutputLimit, type ExecutionFailure, type FailureCategory } from "../types/failure.js";
 import { efforts, isFailureDetail, type FailureDetail, type ActionName, type Effort, type Execution, type Extension, type Notice, type Snapshot } from "./contracts.js";
 import { clientAddress, createAuth, maxPasswordLength, type AuthSettings } from "./auth.js";
-import { actionSpec, platformCapabilities, platforms } from "../desktop/catalog.js";
+import { actionSpec, devicePlatforms, platformCapabilities } from "../desktop/catalog.js";
+import { maxPcmBytes, minPcmBytes, SttError, sttEngines, transcribe, type SpeechToText } from "../reactor/stt.js";
 import { pairingCodePattern } from "../desktop/DesktopStore.js";
 import { fcmTokenPattern } from "../desktop/fcm.js";
 import { pairingLink, qrRows } from "../desktop/pairingQr.js";
@@ -78,6 +79,8 @@ export const clearMemoryConfirmation = "apagar-tudo";
 export const clearResearchConfirmation = "apagar-tudo";
 /** Body required by DELETE /api/sessions/:id. */
 export const deleteSessionConfirmation = "apagar-sessao";
+/** desktop_settings key of the reactor's private mode ("1" when on). */
+export const reactorPrivateKey = "reactor.private";
 /** A turn that has to end before the function does says so before the answer it could give. */
 export const partialTurnNote = (seconds: number) =>
   `Resposta parcial: o limite de ${seconds} s por turno neste servidor acabou antes de eu terminar.`;
@@ -113,6 +116,25 @@ function effort(value: unknown): Effort {
 }
 function asString(value: unknown): string | null {
   return typeof value === "string" ? value : null;
+}
+
+/** The raw bytes of an upload (the reactor's PCM), up to limit. Never logged. */
+async function rawBody(request: Request, limit: number): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = request.body?.getReader();
+  for (let next = await reader?.read(); next && !next.done; next = await reader?.read()) {
+    size += next.value.byteLength;
+    if (size > limit) {
+      void reader?.cancel().catch(() => {});
+      throw new HttpError(413, "too_large", "Frase longa demais.");
+    }
+    chunks.push(next.value);
+  }
+  const out = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.byteLength; }
+  return out;
 }
 
 async function body(request: Request, limit = 128_000) {
@@ -223,6 +245,8 @@ export interface WebHandlerOptions {
   /** The single user's login. Absent: no login (this computer only; the host always has one). */
   auth?: AuthSettings | undefined;
   timings?: Partial<StreamTimings>;
+  /** The reactor's speech-to-text engines, in order (src/reactor/stt.ts). Default: what the environment configures. */
+  stt?: readonly SpeechToText[];
 }
 
 const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
@@ -240,6 +264,7 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
   const voiceLog = options.voiceLog ?? (runtime.voiceDebug ? (line: string) => console.log(line) : undefined);
   const timings = { ...streamDefaults, ...options.timings };
   const auth = options.auth && createAuth(options.auth, runtime.auth, hosted);
+  const stt = options.stt ?? sttEngines(process.env);
   // The turns running in this instance. Their slot, drafts and notices are also in the database (state.ts).
   const jobs = new Map<string, Job>();
   // ElevenLabs takes one synthesis at a time (VoiceCaps.concurrent). The browser asks for the next part as soon as it
@@ -712,6 +737,148 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     return /Android|iPhone|iPad|Mobile/i.test(request.headers.get("user-agent") ?? "") ? "phone" : "computer";
   }
 
+  /** Starts a turn of the user. False when another instance already holds the session's slot for it. */
+  async function submit(turn: { sessionId: string; id: string; text: string; level: Effort; from: "phone" | "computer";
+    source?: unknown; spoken?: unknown }): Promise<boolean> {
+    const { sessionId, id, text, level, from, source, spoken } = turn;
+    checkAvailable(level);
+    if (jobs.has(sessionId)) conflict("A sessão já está em processamento.");
+    const job = await reserve(sessionId, id, null, text);
+    if (!job) return false;
+    try {
+      if (!await conversations.beginTurn(sessionId, id, text)) conflict("Identificador já utilizado.");
+    } catch (error) {
+      await release(sessionId, job);
+      throw error;
+    }
+    start(sessionId, job, async (signal, sink) => {
+      const result = await main.run({
+        sessionId, message: text, turnId: id, context: context(sessionId, signal), effort: level, from,
+        limits: runtime.limits, stream: runtime.live, ...(source === "voice" ? { source } : {}), ...(spoken ? { spoken: true } : {}),
+      }, sink);
+      if (result.kind === "ignored") await conversations.recordDirect(sessionId, text, "", id);
+      return result;
+    });
+    return true;
+  }
+
+  /**
+   * /api/reator/*: the reactor (hardware/reator), a Void Link device of platform "reactor", by its device token. It
+   * runs no action: it sends the user's phrase and plays the answer. Its turns live in a session of its own, whose id is
+   * the device id. The audio of a phrase stays in memory for the transcription and is never stored or logged
+   * (docs/research/voice-owner.md, addendum of 22/12/2026).
+   */
+  async function reactor(request: Request, operation: string | undefined, extra: string | undefined): Promise<Response> {
+    const { store } = runtime.desktop;
+    if (request.method !== "POST" || extra !== undefined || !operation) missing();
+    const token = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
+    const device = token ? await store.deviceByToken(token) : undefined;
+    if (!device || device.platform !== "reactor") throw new HttpError(401, "invalid_device", "Reator não pareado ou revogado.");
+    if (!await store.touch(device.id, { mode: undefined, linkPaused: undefined })) {
+      const response = json(429, { error: { code: "rate_limited", message: "Muitas solicitações deste dispositivo." } });
+      response.headers.set("Retry-After", "60");
+      return response;
+    }
+    const sessionId = device.id;
+    const privateMode = await store.setting(reactorPrivateKey) === "1";
+    const turnId = (data: Record<string, unknown>, keys: string[]) => {
+      if (typeof data.id !== "string" || !uuid.test(data.id) || Object.keys(data).some((key) => !keys.includes(key))) invalid();
+      return data.id;
+    };
+    if (operation === "hello") {
+      const data = await body(request, 1024);
+      if (Object.keys(data).some((key) => key !== "firmware" && key !== "battery") ||
+          (data.firmware !== undefined && (typeof data.firmware !== "string" || !/^[0-9A-Za-z.+-]{1,32}$/.test(data.firmware))) ||
+          (data.battery !== undefined && (typeof data.battery !== "number" || !(data.battery >= 0 && data.battery <= 100)))) invalid();
+      return json(200, { deviceId: device.id, name: device.name, private: privateMode, stt: stt.length > 0, voice: !!voice });
+    }
+    if (operation === "turn") {
+      // JSON {id, text}: a phrase already transcribed (by Whisper on the PC, in private mode). Raw PCM (audio/L16,
+      // 16 kHz 16-bit mono) with X-Turn-Id: a phrase to transcribe here.
+      const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+      let id: string, text: string, engine: string | undefined;
+      if (type === "application/json") {
+        const data = await body(request, 8_192);
+        id = turnId(data, ["id", "text"]);
+        if (typeof data.text !== "string" || !data.text.trim() || data.text.length > 2_000) invalid();
+        text = data.text.trim();
+      } else if (type === "audio/l16" || type === "application/octet-stream") {
+        if (privateMode) throw new HttpError(409, "private_mode", "Modo privado ligado: a fala vai só para o PC.");
+        const given = request.headers.get("x-turn-id") ?? "";
+        if (!uuid.test(given)) invalid();
+        id = given;
+        const pcm = await rawBody(request, maxPcmBytes);
+        try {
+          if (pcm.byteLength < minPcmBytes || pcm.byteLength % 2) invalid("Frase curta demais.");
+          const heard = await transcribe(stt, pcm, request.signal);
+          text = heard.text;
+          engine = heard.engine;
+        } catch (error) {
+          if (!(error instanceof SttError)) throw error;
+          if (error.reason === "limit") throw new HttpError(429, "stt_limit", "A cota grátis de transcrição acabou por hoje.");
+          throw new HttpError(503, error.engine === "none" ? "stt_not_configured" : "stt_unavailable", "Transcrição indisponível agora.");
+        } finally { pcm.fill(0); }
+        if (!text) return json(200, { id, heard: "" });
+      } else invalid("Envie a frase em audio/L16 ou JSON.");
+      if (!await conversations.hasSession(sessionId)) await conversations.createSession(sessionId);
+      const existing = (await conversations.turns(sessionId)).find((turn) => turn.id === id);
+      const pending = jobs.get(sessionId);
+      if (existing) {
+        if (existing.request !== text) conflict("Identificador já utilizado nesta sessão.");
+      } else if (pending?.turnId !== id || pending.request !== text) {
+        await submit({ sessionId, id, text, level: "auto", from: "computer", source: "voice", spoken: true });
+      }
+      return json(202, { id, heard: text, ...(engine ? { engine } : {}) });
+    }
+    if (operation === "reply") {
+      const id = turnId(await body(request, 1024), ["id"]);
+      const current = await conversations.hasSession(sessionId) ? await snapshot(sessionId) : undefined;
+      const turn = current?.turns.find((item) => item.id === id);
+      if (!current || !turn) return json(200, { id, status: "none" });
+      if (current.active?.turnId === id) return json(200, { id, status: "running" });
+      const reply = finalReply(current, turn);
+      if (!reply) return json(200, { id, status: turn.failure ? "failed" : turn.response === null ? "running" : "done", text: "" });
+      const service = voice;
+      const note = turn.research ? await research.get(turn.research) : undefined;
+      const parts = service ? voiceParts(voiceScript(speakableText(reply), service.caps.perResponse, note?.summary)).length : 0;
+      return json(200, { id, status: "done", text: speakableText(reply), parts });
+    }
+    if (operation === "stop") {
+      // Barge-in: the reactor already stopped playing; the turn stops too, if it is still running.
+      const id = turnId(await body(request, 1024), ["id"]);
+      const job = jobs.get(sessionId);
+      if (job?.turnId === id) job.controller.abort();
+      else if (!job) await state.controlTurn(sessionId, id, "abort");
+      return json(202, { id });
+    }
+    if (operation === "voice") {
+      const entry = { part: "?", ahead: false };
+      return speak(request, "reator", entry, async () => {
+        const data = await body(request, 1024);
+        const id = turnId(data, ["id", "part"]);
+        const requested: unknown = data.part ?? 0;
+        const part = typeof requested === "number" && Number.isSafeInteger(requested) && requested >= 0 && requested <= 32 ? requested : -1;
+        if (part < 0) invalid();
+        entry.part = String(part);
+        const service = voice ?? unconfigured();
+        const current = await conversations.hasSession(sessionId) ? await snapshot(sessionId) : undefined;
+        const turn = current?.turns.find((item) => item.id === id);
+        const reply = current && turn && finalReply(current, turn);
+        if (!reply) missing();
+        const note = turn.research ? await research.get(turn.research) : undefined;
+        const parts = voiceParts(voiceScript(speakableText(reply), service.caps.perResponse, note?.summary));
+        const text = parts[part];
+        if (!text) missing();
+        return async (abort) => ({
+          audio: await service.stream({ text, format: "pcm16", ...(part > 0 ? { previousText: parts[part - 1] } : {}),
+            ...(parts[part + 1] ? { nextText: parts[part + 1] } : {}) }, abort),
+          headers: { "Content-Type": "audio/L16; rate=16000; channels=1", "X-Voice-Part": String(part), "X-Voice-Parts": String(parts.length) },
+        });
+      });
+    }
+    return missing();
+  }
+
   /** /api/desktop/link/*: the Void Link, authenticated by its device token (src/desktop). */
   async function desktopLink(request: Request, operation: string | undefined, extra: string | undefined): Promise<Response> {
     const { store, push } = runtime.desktop;
@@ -730,7 +897,7 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       // The Android app may send its Firebase token with the pairing; the PC Link never has one.
       if (typeof code !== "string" || typeof name !== "string" || typeof platform !== "string" || !Array.isArray(declared) ||
           Object.keys(data).some((key) => !["code", "name", "platform", "capabilities", "fcmToken"].includes(key)) ||
-          !/^[\p{L}\p{N} ._-]{1,60}$/u.test(name) || !(platforms as readonly string[]).includes(platform) ||
+          !/^[\p{L}\p{N} ._-]{1,60}$/u.test(name) || !(devicePlatforms as readonly string[]).includes(platform) ||
           declared.some((item) => !(platformCapabilities(platform) as readonly unknown[]).includes(item)) ||
           (fcmToken !== undefined && (platform !== "android" || typeof fcmToken !== "string" || !fcmTokenPattern.test(fcmToken)))) invalid();
       const typed = code.replace(/\s+/g, "");
@@ -743,7 +910,8 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     }
     const token = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
     const device = token ? await store.deviceByToken(token) : undefined;
-    if (!device) throw new HttpError(401, "invalid_device", "Dispositivo não pareado ou revogado.");
+    // The reactor has its own routes (/api/reator) and never takes actions.
+    if (!device || device.platform === "reactor") throw new HttpError(401, "invalid_device", "Dispositivo não pareado ou revogado.");
     const data = await body(request, 16_384);
     const mode = data.mode === "push" || data.mode === "poll" ? data.mode : undefined;
     const linkPaused = typeof data.paused === "boolean" ? data.paused : undefined;
@@ -810,6 +978,15 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     if (part === "devices" && id === undefined && method === "GET") return json(200, { devices: await store.devices() });
     if (part === "devices" && id && uuid.test(id) && method === "DELETE") return json(200, { ok: await store.revoke(id) || missing() });
     if (part === "log" && id === undefined && method === "GET") return json(200, { log: await store.recentLog(100) });
+    if (part === "reactor" && id === undefined) {
+      // The reactor's private mode: on, only Whisper on the PC transcribes, and the server refuses its audio.
+      if (method === "POST") {
+        const data = await body(request, 256);
+        if (typeof data.private !== "boolean" || Object.keys(data).length !== 1) invalid('Envie {"private": true} ou {"private": false}.');
+        await store.setSetting(reactorPrivateKey, data.private ? "1" : undefined);
+      } else if (method !== "GET") missing();
+      return json(200, { private: await store.setting(reactorPrivateKey) === "1", engines: stt.map((engine) => engine.name) });
+    }
     return missing();
   }
 
@@ -860,7 +1037,7 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     if (method !== "GET" && method !== "POST" && method !== "DELETE") throw new HttpError(405, "method_not_allowed", "Método indisponível.");
     const [, api, resource, sessionId, subresource, id, operation, ...extra] = url.pathname.split("/");
     // The Void Link is a program, not a page: it sends no Origin and no cookie, and proves itself with its device token.
-    const link = api === "api" && resource === "desktop" && sessionId === "link";
+    const link = api === "api" && ((resource === "desktop" && sessionId === "link") || resource === "reator");
     if (method !== "GET" && !link && request.headers.get("origin") !== (hosted ? "https://" : "http://") + host) {
       throw new HttpError(403, "invalid_origin", "Origem da solicitação não autorizada.");
     }
@@ -891,6 +1068,8 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
         state: await state.sweep() + await runtime.auth.sweep() + await runtime.desktop.store.sweep() });
     } else if (resource === "spotify") {
       return spotifyRoute(request, method, sessionId, subresource, url, host);
+    } else if (resource === "reator") {
+      return reactor(request, sessionId, subresource);
     } else if (resource === "desktop") {
       if (link) return desktopLink(request, subresource, id);
       return desktopOwner(request, method, sessionId, subresource, id, host);
@@ -1048,24 +1227,7 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
         if (existing) {
           if (existing.request !== text) conflict("Identificador já utilizado nesta sessão.");
         } else if (pending?.turnId !== id || pending.request !== text) {
-          checkAvailable(level);
-          if (jobs.has(sessionId)) conflict("A sessão já está em processamento.");
-          const job = await reserve(sessionId, id, null, text);
-          if (!job) return json(202, { id });
-          try {
-            if (!await conversations.beginTurn(sessionId, id, text)) conflict("Identificador já utilizado.");
-          } catch (error) {
-            await release(sessionId, job);
-            throw error;
-          }
-          start(sessionId, job, async (signal, sink) => {
-            const result = await main.run({
-              sessionId, message: text, turnId: id, context: context(sessionId, signal), effort: level, from: deviceKind(request),
-              limits: runtime.limits, stream: runtime.live, ...(source === "voice" ? { source } : {}), ...(spoken ? { spoken } : {}),
-            }, sink);
-            if (result.kind === "ignored") await conversations.recordDirect(sessionId, text, "", id);
-            return result;
-          });
+          if (!await submit({ sessionId, id, text, level, from: deviceKind(request), source, spoken })) return json(202, { id });
         }
         return json(202, { id });
       } else if (method === "POST" && subresource === "messages" && id && uuid.test(id) && operation === "cancel") {
