@@ -22,6 +22,12 @@ export type VoiceFlags = {
   /** Phase 2: asks the browser to cancel all the audio the system plays (echoCancellation "all", Chrome 141+), not only
    * calls. */
   ecoTotal: boolean;
+  /** Phase 3: while awake, the end of a sentence is decided by Smart Turn (on the device, from the sound of the speech):
+   * it closes when the model hears that the person finished, or after 3 s of silence; a pause to think does not. */
+  fimDeTurno: boolean;
+  /** Phase 3: the browser's recognition service also listens to VOID's own microphone track (start(track)), when the
+   * browser accepts it: one microphone, with the echo cancellation VOID asked for. */
+  trilhaUnica: boolean;
 };
 
 export const voiceFlagNames: Record<keyof VoiceFlags, string> = {
@@ -31,10 +37,12 @@ export const voiceFlagNames: Record<keyof VoiceFlags, string> = {
   vad: "VAD neural Silero (Fase 2)",
   bargeEstrito: "Barge-in estrito: duas palavras, piso congelado (Fase 2)",
   ecoTotal: "Cancelar eco de todo o áudio do sistema (Fase 2)",
+  fimDeTurno: "Fim de frase pelo modelo Smart Turn (Fase 3)",
+  trilhaUnica: "Reconhecimento do navegador na trilha do VOID (Fase 3)",
 };
 
 export const defaultVoiceFlags: VoiceFlags = { pcm: false, micAberto: false, metricas: false, vad: false, bargeEstrito: false,
-  ecoTotal: false };
+  ecoTotal: false, fimDeTurno: false, trilhaUnica: false };
 
 export function parseVoiceFlags(stored: string | null | undefined): VoiceFlags {
   try {

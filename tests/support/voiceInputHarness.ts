@@ -9,13 +9,19 @@ export class RecognitionMock {
   static starts = 0;
   /** Thrown by start(), once, when set (a browser that refuses to start a second recognizer too soon). */
   static startError: string | null = null;
+  /** start(track) throws, as a browser service that only knows the default microphone. */
+  static refuseTrack = false;
+  /** What each start() was given. */
+  static tracks: unknown[] = [];
   lang = ""; processLocally = false; continuous = false; interimResults = false; maxAlternatives = 1;
   onstart: (() => void) | null = null;
   onend: (() => void) | null = null;
   onerror: ((event: { error: string }) => void) | null = null;
   onresult: ((event: { resultIndex: number; results: ArrayLike<Result> }) => void) | null = null;
   static async available() { return "available" as const; }
-  start() {
+  start(track?: unknown) {
+    RecognitionMock.tracks.push(track);
+    if (track && RecognitionMock.refuseTrack) throw new TypeError("start() takes no track");
     if (RecognitionMock.startError) {
       const name = RecognitionMock.startError;
       RecognitionMock.startError = null;
@@ -47,10 +53,15 @@ export function voiceInputHarness(t: TestContext, options: {
   vad?: { prob: () => number } | "fail";
   /** VOID's voice can be lowered (ElevenLabs) or not (the system voice). */
   duckable?: () => boolean;
+  /** Smart Turn: the probability each judgment gets (with the audio it was given), or a load that fails. */
+  turn?: { prob: (audio: Float32Array) => number; ms?: number } | "fail";
+  /** The recognizer refuses a track in start() (an older browser service). */
+  refuseTrack?: boolean;
 } = {}) {
   RecognitionMock.current = null;
   RecognitionMock.starts = 0;
   RecognitionMock.startError = null;
+  RecognitionMock.tracks = [];
   let level = 0;
   const document = { hidden: false };
   const track = Object.assign(new EventTarget(), { readyState: "live", stop() {} });
@@ -99,7 +110,13 @@ export function voiceInputHarness(t: TestContext, options: {
   const vad = options.vad;
   const loader = vad === "fail" ? () => Promise.reject(new Error("modelo 404"))
     : vad ? async () => ({ vad: { probability: async () => vad.prob(), reset() {} }, ms: 42 }) : undefined;
-  const input = new VoiceInput(RecognitionMock, (next) => { state = next; }, (text) => { sent.push(text); }, () => {}, voice, loader);
+  const turn = options.turn;
+  const judged: Float32Array[] = [];
+  const turnLoader = turn === "fail" ? () => Promise.reject(new Error("worker: falhou"))
+    : turn ? async () => ({ ms: 7, judge: { judge: async (audio: Float32Array) => { judged.push(audio); return { prob: turn.prob(audio), ms: turn.ms ?? 120 }; } } })
+      : undefined;
+  RecognitionMock.refuseTrack = !!options.refuseTrack;
+  const input = new VoiceInput(RecognitionMock, (next) => { state = next; }, (text) => { sent.push(text); }, () => {}, voice, loader, turnLoader);
   t.after(() => input.dispose());
   input.configureListening({ ...defaultListening(), bargeConfirmMs: 500, ...(options.debug ? { debug: true } : {}), ...options.listening });
   input.configure({ pauseMs: 300, idleMs: options.idleMs ?? 300_000 });
@@ -115,5 +132,5 @@ export function voiceInputHarness(t: TestContext, options: {
     for (const port of ports) port.onmessage?.({ data: { type: "frame", samples: new Float32Array(512).fill(level), rms: level, time: 0 } });
   };
   return { input, ducks, sent, document, say, stops: () => stops, state: () => state, setLevel: (value: number) => { level = value; },
-    frame, constraints };
+    frame, constraints, judged };
 }
