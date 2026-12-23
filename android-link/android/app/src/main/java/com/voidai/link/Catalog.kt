@@ -27,6 +27,21 @@ object Catalog {
     data class Notify(val title: String, val text: String) : Checked
     data class Refused(val reason: String) : Checked
 
+    /** The Android key of each media action: play/pause is one toggle key; 86 (stop) is never sent. */
+    fun mediaKey(key: String): Int = when (key) { "next" -> 87; "previous" -> 88; else -> 85 }
+
+    /** The media volume as the phone reports it, in its own steps. */
+    data class Sound(val step: Int, val max: Int, val muted: Boolean)
+    /** 30% in the phone's steps (0..15, 0..25, 0..150). */
+    fun steps(level: Int, max: Int): Int = Math.round(level * max / 100f)
+    /** Whether the phone really did it. At the top or the bottom there is nothing left to change. */
+    fun volumeTook(change: Volume, before: Sound, after: Sound): Boolean = when (change.change) {
+        "set" -> after.step == steps(change.level!!, after.max)
+        "up" -> after.step > before.step || before.step >= before.max || (before.muted && !after.muted)
+        "down" -> after.step < before.step || before.step <= 0
+        else -> after.muted != before.muted
+    }
+
     /** Line breaks and tabs are fine in a copied or notified text; other control characters are not. */
     private val textControl = Regex("[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f-\\u009f]")
     private fun text(value: Any?, max: Int): String? =

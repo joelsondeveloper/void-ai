@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { HudButton, HudDisclosure, HudStack } from "./hud";
 import { api } from "./session";
 
+type Device = { id: string; name: string; platform: string; lastSeenAt: number | null };
 type Shown = { qr: string[]; expiresAt: number };
 
 /** The QR as one SVG path in the inverted colors of the kit: dark modules on a light square, as cameras read best. */
@@ -18,13 +19,35 @@ function QrCode({ rows }: { rows: readonly string[] }) {
 
 /**
  * "Parear celular" in Avançado (docs/research/android-link.md): a single-use QR, valid for 5 minutes, that the Void
- * Link app reads once. The code inside it is gone after use or when it expires.
+ * Link app reads once. The code inside it is gone after use or when it expires. Below it, the paired devices, each
+ * with a button that revokes it.
  */
 export function PhonePairing() {
   const [shown, setShown] = useState<Shown>();
   const [left, setLeft] = useState(0);
   const [note, setNote] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [removing, setRemoving] = useState<string>();
+
+  const load = async () => {
+    try {
+      const response = await api("/api/desktop/devices");
+      if (response.ok) setDevices((await response.json() as { devices: Device[] }).devices ?? []);
+    } catch { /* The list is extra: pairing works without it. */ }
+  };
+  // On opening, and when the QR goes away (used or expired).
+  useEffect(() => { if (!shown) void load(); }, [shown]);
+
+  const remove = async (id: string) => {
+    if (removing !== id) { setRemoving(id); return; }
+    setRemoving(undefined);
+    try {
+      const response = await api(`/api/desktop/devices/${id}`, { method: "DELETE" });
+      setNote(response.ok ? "Aparelho removido." : "Não consegui remover o aparelho. Tente de novo.");
+    } catch { setNote("Não consegui falar com o servidor."); }
+    await load();
+  };
 
   useEffect(() => {
     if (!shown) return;
@@ -55,6 +78,11 @@ export function PhonePairing() {
       {shown && <QrCode rows={shown.qr}/>}
       {shown && <p className="hud-text" role="status">Vence em {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}.</p>}
       <div><HudButton variant="secondary" disabled={busy} onClick={() => void show()}>{shown ? "Gerar outro QR" : "Mostrar QR"}</HudButton></div>
+      {devices.map(({ id, name, platform, lastSeenAt }) => <div key={id}>
+        <p className="hud-text">{name} ({platform === "android" ? "celular" : "PC"}), {lastSeenAt ? `último contato em ${new Date(lastSeenAt).toLocaleString("pt-BR")}` : "sem contato ainda"}</p>
+        <HudButton variant="secondary" aria-label={`${removing === id ? "Confirmar a remoção de" : "Remover"} ${name}`} onClick={() => void remove(id)}>
+          {removing === id ? "Confirmar remoção" : "Remover"}</HudButton>
+      </div>)}
       {note && <p className="hud-text" role="status">{note}</p>}
     </HudStack>
   </HudDisclosure>;

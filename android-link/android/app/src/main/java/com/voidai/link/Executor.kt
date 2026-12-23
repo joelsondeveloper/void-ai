@@ -22,6 +22,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.Settings
+import android.util.Log
 import android.view.KeyEvent
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -67,26 +68,41 @@ class Executor(private val context: Context) {
     private val audio get() = context.getSystemService(AudioManager::class.java)
 
     private fun media(key: String): Outcome {
-        val code = when (key) { "next" -> KeyEvent.KEYCODE_MEDIA_NEXT; "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS; else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE }
+        val code = Catalog.mediaKey(key)
         val now = SystemClock.uptimeMillis()
         audio.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0))
         audio.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0))
         return Outcome(true, when (key) { "next" -> "Próxima faixa no celular."; "previous" -> "Faixa anterior no celular."; else -> "Tocar/pausar no celular." })
     }
 
-    private fun volume(change: Catalog.Volume): Outcome = try {
+    /**
+     * Changes the volume and reads it back: Android 17 ignores a change from the background without any error, so what
+     * did not take is done again with the app in front for an instant, and a volume that did not change is a failure.
+     */
+    private fun volume(change: Catalog.Volume): Outcome {
         val stream = AudioManager.STREAM_MUSIC
         val max = audio.getStreamMaxVolume(stream)
-        when (change.change) {
-            "set" -> audio.setStreamVolume(stream, Math.round(change.level!! * max / 100f), 0)
-            "up" -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0)
-            "down" -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, 0)
-            else -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_TOGGLE_MUTE, 0)
+        val before = Catalog.Sound(audio.getStreamVolume(stream), max, audio.isStreamMute(stream))
+        val apply = {
+            try {
+                when (change.change) {
+                    "set" -> audio.setStreamVolume(stream, Catalog.steps(change.level!!, max), 0)
+                    "up" -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0)
+                    "down" -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, 0)
+                    else -> audio.adjustStreamVolume(stream, if (before.muted) AudioManager.ADJUST_UNMUTE else AudioManager.ADJUST_MUTE, 0)
+                }
+            } catch (_: SecurityException) {}
         }
+        // The change is asynchronous: the new value may take an instant to be read.
+        val took = { (1..5).any { if (it > 1) Thread.sleep(80); Catalog.volumeTook(change, before, Catalog.Sound(audio.getStreamVolume(stream), max, audio.isStreamMute(stream))) } }
+        apply()
+        if (!took()) { FrontActivity.run(context) { apply() }; if (!took()) return Outcome(false, blocked("mudar o volume")) }
         val level = Math.round(audio.getStreamVolume(stream) * 100f / max)
-        val muted = audio.isStreamMute(stream)
-        Outcome(true, if (change.change == "mute") if (muted) "Celular no mudo." else "Som do celular de volta, em $level." else "Volume do celular em $level.")
-    } catch (_: SecurityException) { Outcome(false, "o Android não deixou mudar o volume agora (Não perturbe?)") }
+        return Outcome(true, if (change.change == "mute") if (audio.isStreamMute(stream)) "Celular no mudo." else "Som do celular de volta, em $level." else "Volume do celular em $level.")
+    }
+
+    private fun blocked(what: String) = "o Android não deixou $what " +
+        if (Settings.canDrawOverlays(context)) "agora" else "com o app fechado. Ligue \"Exibir sobre outros apps\" no app Void Link"
 
     private fun torch(on: Boolean): Outcome = try {
         val cameras = context.getSystemService(CameraManager::class.java)
@@ -116,19 +132,21 @@ class Executor(private val context: Context) {
         return Outcome(true, "$power, $net.")
     }
 
-    /** Writing is allowed in the background; reading is not (and the VOID never asks the phone to read). */
+    /**
+     * Straight from the background, as Android allows for writing; where the phone refuses it, with the app in front for
+     * an instant. The VOID never asks the phone to read the clipboard.
+     */
     private fun clip(text: String): Outcome {
+        val copy = { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("VOID", text)) }
         val done = CountDownLatch(1)
         var ok = false
         Handler(Looper.getMainLooper()).post {
-            try {
-                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("VOID", text))
-                ok = true
-            } catch (_: Exception) {}
+            try { copy(); ok = true } catch (error: Exception) { Log.w("VoidLink", "copy refused: ${error.javaClass.simpleName}") }
             done.countDown()
         }
         done.await(3, TimeUnit.SECONDS)
-        return if (ok) Outcome(true, "Copiei no celular.") else Outcome(false, "o Android não deixou copiar agora")
+        if (!ok) FrontActivity.run(context) { copy(); ok = true }
+        return if (ok) Outcome(true, "Copiei no celular.") else Outcome(false, blocked("copiar"))
     }
 
     private fun notificationsAllowed() = (Build.VERSION.SDK_INT < 33 ||

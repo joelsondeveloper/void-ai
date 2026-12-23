@@ -26,6 +26,26 @@ class CatalogTest {
         )) assertTrue("$name $params", Catalog.check(name, params) is Catalog.Refused)
     }
 
+    @Test fun mediaKeysAreNextPreviousAndToggleNeverStop() {
+        assertEquals(android.view.KeyEvent.KEYCODE_MEDIA_NEXT, Catalog.mediaKey("next"))
+        assertEquals(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS, Catalog.mediaKey("previous"))
+        assertEquals(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, Catalog.mediaKey("playPause"))
+        assertEquals(Catalog.MediaKey("next"), Catalog.check("media.next", emptyMap()))
+    }
+
+    /** Android 17 ignores a volume change from the background in silence: the old volume must not count as done. */
+    @Test fun aVolumeThatDidNotChangeIsNotDone() {
+        val before = Catalog.Sound(10, 15, false)
+        assertEquals(5, Catalog.steps(30, 15))
+        assertTrue(!Catalog.volumeTook(Catalog.Volume("set", 30), before, before))
+        assertTrue(Catalog.volumeTook(Catalog.Volume("set", 30), before, before.copy(step = 5)))
+        assertTrue(!Catalog.volumeTook(Catalog.Volume("up"), before, before))
+        assertTrue(Catalog.volumeTook(Catalog.Volume("up"), before.copy(step = 15), before.copy(step = 15)))
+        assertTrue(!Catalog.volumeTook(Catalog.Volume("down"), before, before))
+        assertTrue(!Catalog.volumeTook(Catalog.Volume("mute"), before, before))
+        assertTrue(Catalog.volumeTook(Catalog.Volume("mute"), before, before.copy(muted = true)))
+    }
+
     @Test fun searchesAreTheSameUrlsAsOnThePc() {
         assertEquals(Catalog.OpenUrl("https://www.youtube.com/results?search_query=lofi%20hip%20hop"),
             Catalog.check("web.search", mapOf("query" to "lofi hip hop", "where" to "youtube")))

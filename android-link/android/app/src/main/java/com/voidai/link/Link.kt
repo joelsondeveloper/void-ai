@@ -57,6 +57,12 @@ class Link(context: Context) {
             .put("capabilities", org.json.JSONArray(Catalog.capabilities))) }
     }
 
+    /** Forgets the pairing here and at the VOID. Without internet only here: pairing again replaces the old record there. */
+    fun forget() {
+        if (state.paired) guarded { api -> api.post("forget", JSONObject()) }
+        state.forget()
+    }
+
     fun setPaused(paused: Boolean) {
         state.paused = paused
         // "hello" tells the server about the pause and takes nothing from the queue; while paused, the VOID answers
