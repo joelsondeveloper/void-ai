@@ -104,6 +104,14 @@ Os métodos são `@SystemApi`. O próprio código avisa que a versão por softwa
 
 **Decisão do dono:** a Fase F vem antes da C, porque a escuta automática depende dela.
 
+**Como ficou na 0.4.41** (`Assistant.kt`):
+
+- O Android exige três nomes no XML do serviço: a sessão, um reconhecedor de fala e `supportsAssist`. O reconhecedor do VOID (`NoRecognition`) não reconhece nada e não é oferecido a outros apps.
+- O papel não pode ser pedido por um app (`requestable="false"`): a linha das configurações abre a tela do Android.
+- `setDisabledShowContext` recusa o texto e a imagem da tela, que o Android entregaria ao assistente.
+- Bloqueado, a `UnlockActivity` pede o desbloqueio e só então abre a escuta: quem segura um celular bloqueado não é o dono.
+- O papel também permite pedir SMS e chamadas. O app não declara essas permissões, então não as recebe.
+
 ### 2.8 Painel ao ouvir "void", sem bolinha
 
 O Android 17 deixa: com "Exibir sobre outros apps", o serviço da escuta pode pôr uma janela sobre o app aberto a qualquer momento. As restrições são estas:
