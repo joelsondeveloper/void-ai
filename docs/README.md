@@ -11,7 +11,7 @@
 | [desktop-link.md](desktop-link.md) | Void Link no Windows: pareamento, push/consulta, comandos, segurança e API | atual |
 | [research/desktop-agent.md](research/desktop-agent.md) | especificação do DesktopAgent e do Void Link, com a conta de uso do transporte | referência |
 | [research/android-link.md](research/android-link.md) | Void Link no Android: especificação, regra de aparelho-alvo, o servidor e o app | atual |
-| [research/desktop-app.md](research/desktop-app.md) | app de PC em Tauri: voz na WebView2 (testada), Link embutido, instalador e fases | proposta, aguardando aprovação |
+| [research/desktop-app.md](research/desktop-app.md) | app de PC em Tauri: voz na WebView2 (testada), Link embutido, instalador e fases | aprovada; em andamento |
 | [personality.md](personality.md) | camadas da personalidade | atual |
 | [voice.md](voice.md) | desenho, variáveis e limites da escuta e da fala | atual |
 | [clean-screen.md](clean-screen.md) | tela limpa: só o núcleo, gestos, atalho `Ctrl+.` e tela cheia | atual |

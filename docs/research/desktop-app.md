@@ -1,6 +1,13 @@
 # App de PC do VOID (Tauri, Windows): especificação
 
-Pedido em 24/12/2026. **Estado: aguardando aprovação; nada foi implementado.** Só soluções grátis.
+Pedido e **aprovado em 24/12/2026**. Só soluções grátis.
+
+**Ajustes do Joelson na aprovação (valem acima do resto):**
+
+1. A reserva no Edge entra já na fase 1 e é **automática**: o app detecta a falha do reconhecimento, abre o VOID numa janela do Edge e avisa na bandeja.
+2. "Void" transcrito como "Voz" **não** vira wake word por texto, porque daria falso disparo. Quem resolve é a wake word acústica (Fase 5 da missão de voz). Registro em [voice.md](../voice.md).
+3. Modelos de voz só carregam com a escuta ligada. Com a janela fechada, o padrão é o **modo bandeja**: `IsVisible=false` e sem partículas. Memória e CPU em repouso são medidas no fim de cada fase.
+4. PRs só de documentação podem seguir sem o preview da Vercel.
 
 Objetivo: instalar uma vez e nunca mais abrir o terminal. O app inicia com o Windows, fica na bandeja, roda o Void Link escondido, abre a interface de produção numa janela e se atualiza sozinho.
 
@@ -9,8 +16,8 @@ Objetivo: instalar uma vez e nunca mais abrir o terminal. O app inicia com o Win
 | Pergunta | Resposta |
 |---|---|
 | A voz funciona na WebView2? | **Sim, com três argumentos de inicialização** (seção 2). A Web Speech transcreveu pt-BR, e AudioWorklet, onnxruntime-web, Silero, Smart Turn e CAM++ rodaram. Falta o teste com microfone real. |
-| Funciona com a janela fechada na bandeja? | **Sim**, se a janela for só escondida. Mas a animação continua gastando CPU, e isso precisa de um ajuste na página. |
-| E se o reconhecimento quebrar? | Reserva: abrir o VOID numa janela do Edge. Whisper local fica para depois: pesa demais num PC de 8 GB. |
+| Funciona com a janela fechada na bandeja? | **Sim**, em modo bandeja: página oculta, sem animação e com os timers mantidos por três flags. A página precisa parar de desligar o microfone quando fica oculta dentro do app. |
+| E se o reconhecimento quebrar? | O app percebe sozinho, abre o VOID numa janela do Edge e avisa. Whisper local fica para depois: pesa demais num PC de 8 GB. |
 | Como embutir o Link? | **O mesmo código TypeScript, num `node.exe` oficial como sidecar.** Sem reescrever em Rust. |
 | Tamanho do instalador | Cerca de **25 a 30 MB** (estimativa; 22,6 MB são o Node, medidos) |
 | Memória em repouso | Link: **~23 MB**. A janela do VOID é o que pesa: ~240 MB, ou ~410 MB com os três modelos de voz. |
@@ -48,10 +55,12 @@ O PC estava com cerca de 565 MB livres. Os tempos dos modelos servem como pior c
 | Janela escondida (`Hide`) | **não** | **funciona** | **~150** |
 | `IsVisible=false` | sim | a API funciona, mas o VOID para de ouvir quando a página fica oculta | ~24, caindo |
 
-Consequências:
+A CPU da tela visível varia com a carga do PC: outra rodada mediu ~52%.
 
-- **Escuta ligada:** esconder só a janela. A página recebe um "modo bandeja" que para as partículas e mantém a voz. Sem isso, o app gastaria mais de um núcleo o dia inteiro.
-- **Escuta desligada:** `IsVisible=false` e, após 10 minutos, destruir a janela para devolver a memória. O Link não depende dela.
+**Modo bandeja.** Com `IsVisible=false`, o Chromium reduz os timers a um por segundo, e a escuta depende deles. Três argumentos resolvem: `--disable-background-timer-throttling`, `--disable-renderer-backgrounding` e `--disable-backgrounding-occluded-windows`. Medido com eles, página oculta: timers em ritmo normal (48 de 60), animação parada, reconhecimento funcionando e ~2% de um núcleo entre GPU e página (mais ~15% do processo principal logo após esconder).
+
+- **Janela fechada, escuta ligada:** modo bandeja; a página continua ouvindo.
+- **Janela fechada, escuta desligada:** a janela é destruída para devolver a memória. O Link não depende dela.
 
 ### Riscos que continuam
 
@@ -64,11 +73,18 @@ Consequências:
 
 | Alternativa | A favor | Contra | Decisão |
 |---|---|---|---|
-| **Janela do Edge** (`msedge --app=…`) | Zero download; voz de hoje; aceita o pacote de fala local | Outro login; a bandeja não controla a escuta; fechar a janela encerra a escuta | **Reserva da v1** |
+| **Janela do Edge** (`msedge --app=…`) | Zero download; voz de hoje; aceita o pacote de fala local | Outro login; a bandeja não controla a escuta; minimizar ou fechar a janela encerra a escuta | **Reserva automática, na fase 1** |
 | **Whisper local** ([whisper.cpp](https://github.com/ggml-org/whisper.cpp), MIT) | Privado, sem depender da Microsoft; serviria ao modo privado do reator | Sem texto parcial nativo. Memória oficial: `base` ~388 MB, `small` ~852 MB. Download: 60 MB (`base-q5_1`), 190 MB (`small-q5_1`). Acerto em pt-BR e latência neste PC não medidos | Fase opcional, com medição antes |
 | **Fala do Windows** (`Windows.Media.SpeechRecognition`) | Já vem no sistema | O ditado também usa serviço remoto e [exige ligar o reconhecimento online](https://learn.microsoft.com/en-us/windows/apps/design/input/speech-recognition); exige código nativo novo | Não |
 | **Runtime fixo antigo** | Contorna a troca de serviço | ~180 MB a mais e sem correções de segurança | Não |
 | **Groq/Cloudflare** (como no reator) | Leve | A regra de áudio só abriu exceção para o reator | Não, sem decisão sua |
+
+**Quando o app troca para o Edge.** Só por falha do reconhecimento, nunca por falha de internet ou de permissão do microfone:
+
+- o serviço recusa ou cai (`network`, que é como o 403 aparece, ou serviço bloqueado) e as três novas tentativas também falham, com o PC conectado;
+- ou várias falas seguidas têm som e nenhum texto: 3 com o VOID acordado, 8 dormindo. Dormindo o limite é maior porque barulho e TV também contam como som.
+
+O app desliga a própria escuta, abre o Edge uma vez e avisa. O menu ganha **Tentar a voz no app de novo**, e o app também tenta sozinho na próxima vez que abrir.
 
 ## 3. O Link embutido
 
@@ -155,12 +171,12 @@ Uma branch e um PR por fase, com merge commit, CI e preview verdes, e a próxima
 
 | Fase | Entrega | Você testa |
 |---|---|---|
-| **1 · Janela e voz** | Projeto Tauri em `desktop-app/`, janela do VOID, os argumentos da seção 2, permissão do microfone, bandeja mínima, instância única e build no Actions | Login e conversa por voz com **microfone real**, com a janela aberta e escondida. **Decide se a WebView2 fica** |
+| **1 · Janela, voz e bandeja** | Projeto Tauri em `desktop-app/`, janela do VOID, argumentos da seção 2, permissão do microfone, instância única, bandeja com **Escuta** liga/desliga, modo bandeja, **reserva automática no Edge** e build no Actions. Muda `web/app` o mínimo | Login e conversa com **microfone real**, com a janela aberta e fechada; simular a falha e ver o Edge abrir. **Decide se a WebView2 fica** |
 | **2 · Link embutido** | Sidecar, reinício, trava, token no cofre com importação, pareamento e status na tela, ícone por estado | Um comando de cada grupo; matar o processo do Link e vê-lo voltar; uma ação que pede "sim" |
 | **3 · Instalar uma vez** | Instalador, início com o Windows, atualização automática e Release `desktop-latest` | Instalar, reiniciar o PC e receber uma atualização de teste |
-| **4 · Escuta na bandeja** | Liga/desliga pelo menu, "modo bandeja" sem animação, liberação de memória. **Muda arquivos de `web/app`** | Dizer "void" com a janela fechada; CPU no Gerenciador de Tarefas |
-| **5 · Reserva** | Aviso claro quando o reconhecimento falha e botão "Abrir no Edge" | Simular a falha |
 | *Opcional* | Whisper local, só depois de medir acerto e latência neste PC | |
+
+As antigas fases 4 (escuta na bandeja) e 5 (reserva) entraram na 1. Cada fase termina com a memória e a CPU em repouso, medidas neste PC.
 
 O terminal deixa de ser necessário no fim da **fase 3**.
 
@@ -170,6 +186,5 @@ O terminal deixa de ser necessário no fim da **fase 3**.
 
 ## 8. O que preciso de você
 
-1. **Aprovar o plano**, ou dizer o que mudar.
-2. **Aceitar o aviso do SmartScreen** na primeira instalação.
-3. **Na fase 3:** guardar a chave de atualização nos Secrets do GitHub. Eu passo o passo a passo; a chave nunca passa pelo chat.
+1. **Aceitar o aviso do SmartScreen** na primeira instalação.
+2. **Na fase 3:** guardar a chave de atualização nos Secrets do GitHub. Eu passo o passo a passo; a chave nunca passa pelo chat.
