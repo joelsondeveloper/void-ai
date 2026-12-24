@@ -9,14 +9,14 @@
  * While running: p pauses or resumes, q quits. It never runs as administrator.
  */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { capabilities } from "../src/desktop/catalog.js";
-import { powershell, SimulatedExecutor, WindowsExecutor, type Executor } from "./executor.js";
-import { LinkClient, LinkError, type SessionState } from "./link-client.js";
+import { type Executor, SimulatedExecutor, WindowsExecutor } from "./executor.js";
+import { claimLink, isAdministrator, linkHome as directory, pairDevice, serverUrl, windowsSession } from "./host.js";
+import { LinkClient, LinkError } from "./link-client.js";
 
-const directory = process.env.VOID_LINK_HOME?.trim() || join(homedir(), ".void-link");
 const file = join(directory, "device.json");
 const defaultServer = process.env.VOID_LINK_SERVER?.trim() || "https://void-ai-roan.vercel.app";
 
@@ -29,38 +29,6 @@ function load(): Saved | undefined {
   } catch { return undefined; }
 }
 
-/** https, or plain http only on this computer (the local server, for development). */
-function serverUrl(text: string): string | undefined {
-  try {
-    const url = new URL(text.trim());
-    const local = url.hostname === "127.0.0.1" || url.hostname === "localhost";
-    if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return;
-    return url.origin;
-  } catch { return undefined; }
-}
-
-const sessionScript = String.raw`
-Add-Type -TypeDefinition @'
-using System; using System.Runtime.InteropServices;
-public static class VoidLinkIdle {
-  [StructLayout(LayoutKind.Sequential)] struct Info { public uint Size; public uint Time; }
-  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref Info info);
-  public static uint Ms() { Info i = new Info(); i.Size = (uint)Marshal.SizeOf(i); GetLastInputInfo(ref i); return (uint)Environment.TickCount - i.Time; }
-}
-'@
-$locked = [bool](Get-Process LogonUI -ErrorAction SilentlyContinue)
-@{ locked = $locked; idleMs = [VoidLinkIdle]::Ms() } | ConvertTo-Json -Compress`;
-
-async function windowsSession(): Promise<SessionState> {
-  const parsed = JSON.parse((await powershell(sessionScript)).trim()) as { locked?: unknown; idleMs?: unknown };
-  return { locked: parsed.locked === true, idleMs: Number(parsed.idleMs) || 0 };
-}
-
-async function isAdministrator(): Promise<boolean> {
-  const out = await powershell("([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)");
-  return out.trim().toLowerCase() === "true";
-}
-
 async function pair() {
   const ask = createInterface({ input: process.stdin, output: process.stdout });
   try {
@@ -68,23 +36,19 @@ async function pair() {
     if (!server) throw new Error("Endereço inválido: use https://… (ou http://127.0.0.1:porta no modo local).");
     const name = (await ask.question(`Nome deste PC [${hostname()}]: `)).trim() || hostname();
     const code = (await ask.question("Código de 6 dígitos que o VOID disse: ")).replace(/\s+/g, "");
-    const response = await fetch(new URL("/api/desktop/link/pair", server), {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code, name: name.slice(0, 60), platform: "windows", capabilities }),
-    });
-    const data = await response.json().catch(() => ({})) as { token?: string; deviceId?: string; name?: string; error?: { message?: string } };
-    if (!response.ok || !data.token || !data.deviceId) throw new Error(data.error?.message ?? `HTTP ${response.status}`);
+    const paired = await pairDevice(fetch, server, code, name);
     mkdirSync(directory, { recursive: true });
-    writeFileSync(file, JSON.stringify({ server, token: data.token, deviceId: data.deviceId, name: data.name ?? name } satisfies Saved, null, 2), { mode: 0o600 });
-    console.log(`Pareado como "${data.name ?? name}". Agora rode: npm run link`);
+    writeFileSync(file, JSON.stringify({ server, ...paired } satisfies Saved, null, 2), { mode: 0o600 });
+    console.log(`Pareado como "${paired.name}". Agora rode: npm run link`);
   } finally { ask.close(); }
 }
 
 async function run(dryRun: boolean) {
   const saved = load();
-  if (!saved) throw new Error("Este PC não está pareado. Diga \"void, pareia o PC\" e rode: npm run link -- pair");
+  if (!saved) throw new Error("Este terminal não tem pareamento (o app do VOID guarda o dele). Diga \"void, pareia o PC\" e rode: npm run link -- pair");
   if (!dryRun && process.platform !== "win32") throw new Error("O executor real é só para Windows. Use --dry-run.");
   if (!dryRun && await isAdministrator()) throw new Error("Não rode o Void Link como administrador: abra um terminal comum.");
+  if (!await claimLink()) throw new Error("Já há um Void Link aberto neste PC, no app do VOID ou em outro terminal.");
   const executor: Executor = dryRun ? new SimulatedExecutor() : new WindowsExecutor();
   const log = (line: string) => console.log(`[${new Date().toLocaleTimeString("pt-BR")}] ${line}`);
   const client = new LinkClient(saved.server, saved.token, { fetch, executor, log, ...(process.platform === "win32" ? { session: windowsSession } : {}) });

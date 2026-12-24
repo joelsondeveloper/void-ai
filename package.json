@@ -33,6 +33,7 @@
     "eval:roles": "node --env-file-if-exists=.env --import tsx scripts/eval-roles.ts",
     "eval:render": "node --import tsx scripts/eval-render.ts",
     "link": "tsx desktop/link.ts",
+    "build:link": "node scripts/build-desktop-link.mjs",
     "reator:sim": "tsx scripts/reactor-sim.ts",
     "reator:stt": "node --env-file-if-exists=.env --import tsx scripts/reactor-stt-bench.ts"
   },

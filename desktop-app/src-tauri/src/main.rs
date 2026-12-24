@@ -2,12 +2,18 @@
 //! docs/research/desktop-app.md
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod link;
+mod link_rules;
 mod rules;
+mod windows;
 
 use std::{fs, path::PathBuf, process::Command, sync::Mutex, thread};
 
+use link::Link;
+use link_rules::Mark;
 use rules::{Closed, Report, Settings, Visit, Voice};
 use tauri::{
+    image::Image,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     webview::NewWindowResponse,
@@ -17,11 +23,15 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 const WINDOW: &str = "main";
+const STATUS: &str = "status";
 
 struct Tray {
     status: MenuItem<Wry>,
     listening: CheckMenuItem<Wry>,
     retry: MenuItem<Wry>,
+    pause: MenuItem<Wry>,
+    /// The dot the icon has now.
+    mark: Mutex<Mark>,
 }
 
 struct Shell {
@@ -30,6 +40,7 @@ struct Shell {
     /// One window at a time, however many clicks ask for it.
     opening: Mutex<()>,
     tray: Tray,
+    link: Link,
 }
 
 fn shell(app: &AppHandle) -> tauri::State<'_, Shell> {
@@ -59,13 +70,27 @@ fn publish(app: &AppHandle) {
         let _ = file.parent().map(fs::create_dir_all);
         let _ = fs::write(file, text);
     }
+    show_state(app);
+}
+
+/// The menu, the tooltip and the icon's dot. Also after every line of the Link.
+fn show_state(app: &AppHandle) {
     let state = shell(app);
-    let _ = state.tray.status.set_text(now.status());
+    let (now, link) = (voice(app, |voice| voice.clone()), state.link.view());
+    let text = format!("{} · {}", now.status(), link.status());
+    let _ = state.tray.status.set_text(&text);
+    let _ = state.tray.pause.set_text(if link.paused { "Retomar Link" } else { "Pausar Link" });
     let _ = state.tray.listening.set_checked(now.listens());
     let _ = state.tray.listening.set_enabled(!now.edge);
     let _ = state.tray.retry.set_enabled(now.edge);
     if let Some(tray) = app.tray_by_id("void") {
-        let _ = tray.set_tooltip(Some(format!("VOID · {}", now.status())));
+        let _ = tray.set_tooltip(Some(format!("VOID · {text}")));
+        let mut shown = state.tray.mark.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let (true, Some(icon)) = (*shown != link.mark(), app.default_window_icon()) {
+            *shown = link.mark();
+            let image = link_rules::badge(icon.rgba(), icon.width(), icon.height(), *shown);
+            let _ = tray.set_icon(Some(Image::new_owned(image, icon.width(), icon.height())));
+        }
     }
 }
 
@@ -201,7 +226,68 @@ fn fall_back(app: &AppHandle, reason: &str) {
          Para voltar, use \"Tentar a voz no app de novo\" no ícone da bandeja.");
 }
 
-/// The only command a page can call, and only the VOID page (capabilities/void-page.json).
+fn pause_link(app: &AppHandle, on: bool) {
+    voice(app, |voice| voice.settings.link_paused = on);
+    shell(app).link.pause(on);
+    publish(app);
+}
+
+/// The app's own page (ui/status.html), never a remote one. Closing it gives its memory back.
+fn open_status(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || {
+        let state = shell(&app);
+        let _one = state.opening.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(window) = app.get_webview_window(STATUS) {
+            return to_front(&window);
+        }
+        let built = WebviewWindowBuilder::new(&app, STATUS, WebviewUrl::App("status.html".into()))
+            .title("VOID · Status")
+            .inner_size(440.0, 640.0)
+            .min_inner_size(360.0, 400.0)
+            .additional_browser_args(rules::BROWSER_ARGS)
+            .on_permission_request(|_, _| tauri::webview::PermissionResponse::Deny)
+            .on_navigation(|url| url.host_str() == Some("tauri.localhost"))
+            .on_new_window(|_, _| NewWindowResponse::Deny)
+            .build();
+        if let Err(error) = built {
+            notify(&app, "O status não abriu", &error.to_string());
+        }
+    });
+}
+
+/// The three commands of the status window (capabilities/status-window.json).
+#[tauri::command]
+async fn link_view(app: AppHandle) -> serde_json::Value {
+    let link = shell(&app).link.view();
+    let mut view = serde_json::json!(link);
+    view["status"] = link.status().into();
+    view["mark"] = match link.mark() {
+        Mark::None => "ok",
+        Mark::Yellow => "yellow",
+        Mark::Red => "red",
+    }
+    .into();
+    view["voice"] = voice(&app, |voice| voice.status()).into();
+    view["app_version"] = env!("CARGO_PKG_VERSION").into();
+    view["computer"] = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into()).into();
+    view
+}
+
+#[tauri::command]
+async fn link_pair(app: AppHandle, code: String, name: String) {
+    match link_rules::pairing_code(&code) {
+        Some(code) => shell(&app).link.pair(&code, name.trim()),
+        None => shell(&app).link.refuse("O código tem 6 dígitos."),
+    }
+}
+
+#[tauri::command]
+async fn link_pause(app: AppHandle, on: bool) {
+    pause_link(&app, on);
+}
+
+/// The only command a remote page can call, and only the VOID page (capabilities/void-page.json).
 #[tauri::command]
 async fn report(app: AppHandle, report: Report) {
     match report {
@@ -218,10 +304,12 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "open", "Abrir VOID", true, None::<&str>)?;
     let listening = CheckMenuItem::with_id(app, "listening", "Escuta", true, true, None::<&str>)?;
     let retry = MenuItem::with_id(app, "retry", "Tentar a voz no app de novo", false, None::<&str>)?;
+    let pause = MenuItem::with_id(app, "pause", "Pausar Link", true, None::<&str>)?;
+    let details = MenuItem::with_id(app, "details", "Ver status", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
     let line = PredefinedMenuItem::separator(app)?;
     let last = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&status, &line, &show, &listening, &retry, &last, &quit])?;
+    let menu = Menu::with_items(app, &[&status, &line, &show, &listening, &retry, &pause, &details, &last, &quit])?;
     let icon = app.default_window_icon().cloned().expect("the icon is part of the program");
     TrayIconBuilder::with_id("void")
         .icon(icon)
@@ -235,6 +323,8 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
                 publish(app);
                 open(app, true);
             }
+            "pause" => pause_link(app, !shell(app).link.view().paused),
+            "details" => open_status(app),
             "quit" => app.exit(0),
             _ => {}
         })
@@ -244,13 +334,17 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
             }
         })
         .build(app)?;
+    let home = rules::home(std::env::var("VOID_DESKTOP_URL").ok().as_deref());
+    let settings = load_settings(app);
     app.manage(Shell {
-        home: rules::home(std::env::var("VOID_DESKTOP_URL").ok().as_deref()),
-        voice: Mutex::new(Voice { settings: load_settings(app), edge: false, muted: false }),
+        link: Link::new(home.clone(), settings.link_paused),
+        home,
+        voice: Mutex::new(Voice { settings, edge: false, muted: false }),
         opening: Mutex::new(()),
-        tray: Tray { status, listening, retry },
+        tray: Tray { status, listening, retry, pause, mark: Mutex::new(Mark::None) },
     });
     publish(app);
+    link::keep_running(app, |app| &app.state::<Shell>().inner().link, show_state);
     open(app, true);
     Ok(())
 }
@@ -258,10 +352,12 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
 fn main() {
     tauri::Builder::default()
         // First of all: a second start only shows the window of the one already running.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| open(app, true)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if args.iter().any(|arg| arg == "--status") { open_status(app) } else { open(app, true) }
+        }))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![report])
+        .invoke_handler(tauri::generate_handler![report, link_view, link_pair, link_pause])
         .setup(|app| Ok(setup(app.handle())?))
         .build(tauri::generate_context!())
         .expect("VOID could not start")

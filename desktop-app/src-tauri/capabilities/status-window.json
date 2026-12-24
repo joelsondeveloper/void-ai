@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "status-window",
+  "description": "The app's own status window (ui/status.html): sees the Link's state, pairs it and pauses it. No remote page has these.",
+  "windows": ["status"],
+  "permissions": ["allow-link-view", "allow-link-pair", "allow-link-pause"]
+}

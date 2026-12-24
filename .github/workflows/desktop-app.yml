@@ -3,10 +3,10 @@ name: App de PC
 # Built here and not on the developer's PC: the Rust release build needs more memory than it has to spare.
 on:
   pull_request:
-    paths: ["desktop-app/**", ".github/workflows/desktop-app.yml"]
+    paths: ["desktop-app/**", "desktop/**", "src/desktop/**", "scripts/build-desktop-link.mjs", ".github/workflows/desktop-app.yml"]
   push:
     branches: [main]
-    paths: ["desktop-app/**", ".github/workflows/desktop-app.yml"]
+    paths: ["desktop-app/**", "desktop/**", "src/desktop/**", "scripts/build-desktop-link.mjs", ".github/workflows/desktop-app.yml"]
 
 permissions:
   contents: read
@@ -28,7 +28,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: desktop-app/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            desktop-app/package-lock.json
       - uses: actions/cache@v4
         with:
           path: |
@@ -37,12 +39,28 @@ jobs:
             desktop-app/src-tauri/target
           key: desktop-app-${{ runner.os }}-${{ hashFiles('desktop-app/src-tauri/Cargo.lock') }}
       - run: npm ci
+      # The Void Link the app carries: a bundle of desktop/ and the official node.exe, which must keep its signature.
+      - run: npm ci --ignore-scripts && npm run build:link
+        working-directory: .
+      - name: node.exe is the signed one
+        run: |
+          $signature = Get-AuthenticodeSignature link/node.exe
+          "$($signature.Status) · $($signature.SignerCertificate.Subject)"
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'OpenJS Foundation') { exit 1 }
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - run: cargo clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
       - run: npm run build -- --no-bundle -- --locked
+      - name: Pack
+        run: |
+          New-Item -ItemType Directory VOID | Out-Null
+          Copy-Item src-tauri/target/release/void-desktop.exe VOID/VOID.exe
+          Copy-Item link VOID/link -Recurse
+      # The real app, with the simulated executor, against a fake VOID.
+      - run: node smoke.mjs VOID
+        timeout-minutes: 5
       - uses: actions/upload-artifact@v4
         with:
           name: void-desktop
-          path: desktop-app/src-tauri/target/release/void-desktop.exe
+          path: desktop-app/VOID
           if-no-files-found: error
           retention-days: 14
