@@ -152,7 +152,7 @@ export class ParticleEngine {
   get materializing(): number { return this.flights.length; }
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly input: () => CoreInput,
-    private readonly options: { reduced: boolean; onMode?: (from: CoreMode, to: CoreMode) => void; random?: () => number;
+    private readonly options: { reduced: boolean; random?: () => number;
       /** Boot (phase 5): start as the sleeping dust, which condenses into the current state. */
       boot?: boolean; adaptive?: boolean }) {
     this.random = options.random ?? Math.random;
@@ -401,11 +401,8 @@ export class ParticleEngine {
     if (!ctx) return;
 
     if (input.mode !== this.mode) {
-      const from = this.mode;
       this.mode = input.mode;
       if (input.mode !== "sleep" && input.mode !== "off") this.kick = 1;
-      // A sound that fails (no Web Audio, a partial implementation) never stops the animation.
-      try { this.options.onMode?.(from, input.mode); } catch { /* Silent. */ }
     }
     // Docked (92 px in the Workspace corner, 40 px on a phone), the off core's small quiet ring shrinks to a few dim
     // pixels. There it becomes a thin ring, wider and brighter, still turning slowly: discreet but clearly visible.

@@ -56,6 +56,8 @@ pub fn permission(kind: PermissionKind) -> PermissionResponse {
 pub enum Report {
     Listening { on: bool },
     RecognitionFailed { reason: String },
+    /// A page that never played anything cannot start while hidden: it must be seen for a moment (bridge.js).
+    Sound { stuck: bool },
 }
 
 /// Kept between runs.
@@ -214,6 +216,7 @@ mod tests {
         let report = |text| serde_json::from_str::<Report>(text);
         assert!(matches!(report(r#"{"type":"listening","on":false}"#), Ok(Report::Listening { on: false })));
         assert!(matches!(report(r#"{"type":"recognition-failed","reason":"network"}"#), Ok(Report::RecognitionFailed { .. })));
+        assert!(matches!(report(r#"{"type":"sound","stuck":true}"#), Ok(Report::Sound { stuck: true })));
         assert!(report(r#"{"type":"run","command":"x"}"#).is_err());
     }
 }

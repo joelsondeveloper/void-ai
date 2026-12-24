@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.39 — App de PC: na bandeja, o mesmo som da janela aberta (2026-12-24)
+
+- **Voz da ElevenLabs na bandeja.** Enquanto a página está escondida e nunca tocou nada, a WebView2 não carrega o áudio: a resposta ficava muda e, quando a janela voltava, a voz do sistema a lia. Agora o app libera o som a cada carregamento da página, com um instante de silêncio, sem mostrar a janela.
+- **Sons de acordar e dormir na bandeja.** Eles dependiam do desenho das partículas, que para com a janela fechada. Agora seguem o estado da voz, também na web com a aba escondida.
+- **Teste no app real:** uma conversa inteira com a janela fechada, depois de recarregar escondida, com a janela aberta e de volta à bandeja. Os sons têm de ser os mesmos, e a voz do sistema não pode falar.
+
 ## 0.4.38 — Android: bolinha mais leve, medida no aparelho (2026-12-24)
 
 - **Medida no celular do dono, a bolinha animada pesava demais:** 49% do tempo de um núcleo. Agora são 160 partículas (eram 240), cerca de 30 quadros por segundo (eram 60), seno por tabela e pontos sem suavização. Os números estão em [docs/parity.md](docs/parity.md).

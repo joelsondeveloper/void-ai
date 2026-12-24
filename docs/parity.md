@@ -35,6 +35,7 @@ A página é a mesma e a WebView2 é o Edge por dentro, então quase tudo já er
 | Zoom com Ctrl | **não existia** | igual |
 | Conectar o Spotify | **falhava** sem login no navegador, e o app não sabia do resultado | usa a sessão do app e atualiza ao voltar |
 | Diagnóstico `?debug=voz` | **sem como abrir** | bandeja → Diagnóstico da voz |
+| Voz da ElevenLabs e sons com a janela fechada | **mudos**; a voz do sistema falava depois | iguais aos da janela aberta (`desktop-app/tray-audio.mjs`) |
 
 As preferências são de cada aparelho e de cada navegador: a tela limpa ligada na web precisa ser ligada uma vez no app.
 

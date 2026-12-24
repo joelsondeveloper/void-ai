@@ -199,6 +199,10 @@ O conjunto ainda não foi medido neste PC: só cabe um VOID aberto por vez, e o 
 
 No CI, com o app real e o executor simulado: conexão, ação, token no cofre, pausa, reinício, revogação, pareamento e fim junto com o app.
 
+### Som na bandeja (medido em 24/12/2026, WebView2 no Windows do CI)
+
+Com `IsVisible=false`: o `AudioContext` continua rodando; `requestAnimationFrame` para (0 quadros); um `<audio>` novo toca se a página já tocou algo antes de ser escondida, e fica pendente, sem carregar, se nunca tocou. O pendente só anda quando a página volta a ser visível. Por isso `bridge.js` toca um instante de silêncio em cada carregamento e, se a página já estiver escondida, pede ao app para deixá-la visível por esse instante, sem mostrar a janela.
+
 ## 7. Plano em fases
 
 Uma branch e um PR por fase, com merge commit, CI e preview verdes, e a próxima versão livre na hora do merge. Trabalho no worktree `void-pc`. **Paro no fim de cada fase para o seu teste.**

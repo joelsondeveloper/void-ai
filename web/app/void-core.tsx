@@ -66,14 +66,7 @@ export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, trem
     window.addEventListener("keydown", unlock, true);
     const hook = window.__VOID_CORE_TEST__;
     const engine = new ParticleEngine(element, () => latest.current, { reduced, boot: booting.current, adaptive: !hook,
-      ...(hook ? { random: seededRandom(hook.seed) } : {}), onMode: (from, to) => {
-      const audio = latest.current.sound ? audioEngine.running : undefined;
-      if (!audio) return;
-      // Resting is asleep or off: waking from either chimes up, going back to either chimes down.
-      const resting = (mode: CoreMode) => mode === "sleep" || mode === "off";
-      if (resting(from) && !resting(to)) chime(audio, true);
-      else if (!resting(from) && resting(to)) chime(audio, false);
-    } });
+      ...(hook ? { random: seededRandom(hook.seed) } : {}) });
     engineRef.current = engine;
     engine.attachSwarm(swarm.current);
     setSwarmEngine(engine);
@@ -102,6 +95,19 @@ export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, trem
       window.removeEventListener("keydown", unlock, true);
     };
   }, []);
+
+  // The wake and sleep sounds follow the state, not the drawing: in the PC app's tray the page is hidden and draws nothing.
+  const heard = useRef(mode);
+  useEffect(() => {
+    const from = heard.current;
+    heard.current = mode;
+    const audio = latest.current.sound ? audioEngine.running : undefined;
+    if (!audio) return;
+    // Resting is asleep or off: waking from either chimes up, going back to either chimes down.
+    const resting = (state: CoreMode) => state === "sleep" || state === "off";
+    // A sound that fails (a partial Web Audio) never breaks the page.
+    try { if (resting(from) !== resting(mode)) chime(audio, resting(from)); } catch { /* Silent. */ }
+  }, [mode]);
 
   useEffect(() => {
     if (tremor > shown.current) engineRef.current?.tremble();
