@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.24 — Android: o VOID inteiro dentro do app (2026-12-24)
+
+Fase A de [docs/research/android-assistant.md](docs/research/android-assistant.md): o app Android passa a abrir a interface completa do VOID, não só o Void Link.
+
+- **Abrir o VOID:** o botão "Abrir o VOID" na tela do app, ou segurar o ícone e escolher "Abrir o VOID", abre a interface do VOID pareado numa tela do próprio app. O login é o de sempre, e o cookie fica no app.
+- **Fechada para o resto:** a página não tem ponte para o código nativo, não abre arquivos, e o microfone e a localização são recusados nesta fase. Links para outros sites abrem fora do app. A tela não pode ser aberta por outros apps.
+- **Voz nesta fase:** a resposta falada funciona como no navegador. Falar com o VOID dentro do app chega na Fase B, com o reconhecimento do próprio aparelho. Até lá, a interface diz "sem reconhecimento" e não sugere abrir no navegador, porque reconhece o app (`VoidApp/` no user agent).
+- O Void Link de ações não mudou.
+
 ## 0.4.23 — Escuta: a voz do dono, só observando (2026-12-22)
 
 Fase 4 da missão "ouvir só o dono", só com soluções gratuitas. Tudo novo fica atrás de uma flag desligada; o comportamento padrão não muda. Detalhes em [docs/voice.md](docs/voice.md#fase-4-voz-do-dono-só-observando-0423).

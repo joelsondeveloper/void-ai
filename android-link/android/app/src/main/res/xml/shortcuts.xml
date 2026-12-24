@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Holding the app's icon: open the VOID itself. Goes through MainActivity, the only exported screen. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="open_void"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/open_void">
+        <intent
+            android:action="com.voidai.link.OPEN_VOID"
+            android:targetPackage="com.voidai.link"
+            android:targetClass="com.voidai.link.MainActivity" />
+    </shortcut>
+</shortcuts>
