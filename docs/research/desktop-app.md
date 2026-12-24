@@ -235,15 +235,27 @@ Pedido em 24/12/2026. Fica depois do Link embutido porque a antiga fase da escut
 
 **Estados do núcleo:** dormindo respira devagar; ouvindo fica agitado; falando pulsa com a voz; desligado fica parado. Usa o mesmo desenho de `particle-core.ts`.
 
-**De onde vem o estado.** A página do VOID já calcula o estado e o volume. Ela passa a avisar o app com mais um tipo de `report`: o estado e um número de volume, no máximo 15 vezes por segundo e só com o mini-VOID visível. Nenhum áudio nem texto passa por aí. O mini-VOID é uma página local do app, sem acesso à internet, à sessão ou aos comandos do Link.
+**De onde vem o estado.** A página do VOID já calcula o estado e o volume. Ela passa a avisar o app com mais um tipo de `report`: o estado e um número de volume, no máximo 15 vezes por segundo e só com o mini-VOID visível. Nenhum áudio nem texto passa por aí. O mini-VOID não é uma página: é uma janela desenhada pelo app (`mini.rs`).
 
 **CPU leve:**
-- canvas pequeno (cerca de 120 px) com menos partículas;
+- janela pequena (112 px) com menos partículas;
 - no máximo 30 quadros por segundo falando ou ouvindo e 10 dormindo;
 - desligado: um quadro e nada mais;
 - escondido: a janela é destruída, e não só ocultada.
 
-**Medições que vou mostrar:** CPU e memória com o mini-VOID visível (dormindo, ouvindo, falando) e escondido. O custo maior deve ser a memória de uma segunda página na WebView2, que ainda não foi medida. Se passar de ~60 MB, comparo com um desenho nativo sem WebView antes de fechar a fase.
+**Medido** no app real, no Windows do CI (24/12/2026, `mini.mjs`). CPU em parte de um núcleo:
+
+| Mini-VOID | `VOID.exe` | App inteiro, com a página avisando |
+|---|---|---|
+| Escondido, janela na bandeja | 0% · 4,6 MB | 0,97% |
+| Desligado | 0% · 5,1 MB | 0% |
+| Dormindo | 0,19% · 5 MB | 0,19% |
+| Ouvindo | 0,78% · 5 MB | 4,1% |
+| Falando | 1,2% · 5 MB | 6,2% |
+
+A página do teste é de mentira: o custo da escuta e da voz não está nesses números. O desenho nativo entrou no lugar da segunda página da WebView2 porque custa 0,5 MB.
+
+**Ficou de fora:** a alça na borda, que era opcional.
 
 **Testes automáticos:** o Link continua com a suíte atual. Entram testes do modo `--embedded`, do reinício, da trava, da importação do token e do bloqueio de navegação. Nada chama modelo pago nem toca o sistema real no CI.
 
