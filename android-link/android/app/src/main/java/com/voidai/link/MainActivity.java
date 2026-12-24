@@ -37,9 +37,15 @@ public class MainActivity extends BridgeActivity {
         openVoid(intent);
     }
 
-    /** The "Abrir o VOID" shortcut of the icon comes here, the app's only open door; the VOID's screen is not exported. */
+    /**
+     * The "Abrir o VOID" shortcut of the icon comes here, the app's only open door; the VOID's screen is not exported.
+     * The icon itself does the same with "Abrir direto no VOID" on; going back from the VOID shows this screen.
+     */
     private void openVoid(Intent intent) {
-        if (intent != null && OPEN_VOID.equals(intent.getAction())) startActivity(new Intent(this, VoidActivity.class));
+        if (intent == null) return;
+        LinkState state = new LinkState(this);
+        boolean icon = Intent.ACTION_MAIN.equals(intent.getAction()) && state.getDirect() && state.getPaired();
+        if (icon || OPEN_VOID.equals(intent.getAction())) startActivity(new Intent(this, VoidActivity.class));
     }
 
     /** The settings may have just given "Exibir sobre outros apps". */

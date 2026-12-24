@@ -34,7 +34,7 @@ class VoidLinkPlugin : Plugin() {
         state.history().forEach { history.put(JSObject().put("at", it.at).put("name", it.name).put("ok", it.ok).put("detail", it.detail)) }
         return JSObject().put("paired", state.paired).put("server", state.server).put("deviceName", state.deviceName)
             .put("model", Build.MODEL ?: "Celular").put("paused", state.paused).put("pushReady", state.fcmSentAt > 0)
-            .put("overlay", Settings.canDrawOverlays(context)).put("bubble", state.bubble)
+            .put("overlay", Settings.canDrawOverlays(context)).put("bubble", state.bubble).put("captions", state.captions).put("direct", state.direct)
             .put("notifications", NotificationManagerCompat.from(context).areNotificationsEnabled()).put("history", history)
     }
 
@@ -82,6 +82,17 @@ class VoidLinkPlugin : Plugin() {
         val on = call.getBoolean("on") ?: return call.reject("on")
         link.state.bubble = on
         BubbleService.back(context)
+        call.resolve(status())
+    }
+
+    /** The other switches of the app's screen. */
+    @PluginMethod fun setOption(call: PluginCall) {
+        val on = call.getBoolean("on") ?: return call.reject("on")
+        when (call.getString("name")) {
+            "captions" -> link.state.captions = on
+            "direct" -> link.state.direct = on
+            else -> return call.reject("name")
+        }
         call.resolve(status())
     }
 

@@ -10,7 +10,7 @@ import { ago, deviceName, parsePairingLink } from "./link";
 interface HistoryItem { at: number; name: string; ok: boolean; detail: string }
 interface Status {
   paired: boolean; server?: string; deviceName?: string; model: string; paused: boolean; pushReady: boolean;
-  overlay: boolean; bubble: boolean; notifications: boolean; history: HistoryItem[];
+  overlay: boolean; bubble: boolean; captions: boolean; direct: boolean; notifications: boolean; history: HistoryItem[];
 }
 interface VoidLinkPlugin {
   status(): Promise<Status>;
@@ -21,6 +21,7 @@ interface VoidLinkPlugin {
   openVoid(options?: { voiceDiagnosis: boolean }): Promise<void>;
   talk(): Promise<void>;
   setBubble(options: { on: boolean }): Promise<Status>;
+  setOption(options: { name: "captions" | "direct"; on: boolean }): Promise<Status>;
   openOverlaySettings(): Promise<void>;
   requestNotifications(): Promise<{ granted: boolean }>;
 }
@@ -76,53 +77,71 @@ function row(label: string, value: string) {
   return element("div", { className: "row" }, element("dt", { textContent: label }), element("dd", { textContent: value }));
 }
 
+/** A choice that applies at once: the whole line is the switch. */
+function toggle(label: string, hint: string, on: boolean, change: () => Promise<unknown>) {
+  const button = element("button", { className: "switch", onclick: () => void change().then(render) },
+    element("span", { className: "switch-text" }, element("span", { textContent: label }), element("span", { className: "hint", textContent: hint })),
+    element("span", { className: "knob", ariaHidden: "true" }));
+  button.setAttribute("role", "switch");
+  button.setAttribute("aria-checked", String(on));
+  return button;
+}
+
+/** What is seldom needed stays folded, and stays as it was when the screen is drawn again. */
+const unfolded = new Set<string>();
+function folded(title: string, ...children: (Node | string)[]) {
+  const node = element("details", { open: unfolded.has(title) }, element("summary", { textContent: title }), ...children);
+  node.addEventListener("toggle", () => { if (node.open) unfolded.add(title); else unfolded.delete(title); });
+  return node;
+}
+
 async function render() {
   const status = await VoidLink.status();
   if (!status.paired) return pairing();
-  const permissions = element("section", {},
-    element("h2", { textContent: "Permissões" }),
-    element("p", { className: "hint", textContent: status.overlay
-      ? "Exibir sobre outros apps: ligada. O VOID abre apps mesmo com este app fechado."
-      : "Exibir sobre outros apps: desligada. Sem ela, o Android não deixa abrir apps com este app fechado, e o pedido vira uma notificação para tocar." }),
-    ...(status.overlay ? [] : [element("button", { textContent: "Permitir exibir sobre outros apps", onclick: () => void VoidLink.openOverlaySettings() })]),
-    element("p", { className: "hint", textContent: status.notifications ? "Notificações: ligadas." : "Notificações: desligadas. Elas mostram o que o VOID não pôde abrir sozinho." }),
-    ...(status.notifications ? [] : [element("button", { textContent: "Permitir notificações", onclick: async () => { await VoidLink.requestNotifications(); await render(); } })]),
-  );
-  const bubble = element("section", {},
-    element("h2", { textContent: "Bolinha" }),
-    element("p", { className: "hint", textContent: status.bubble
-      ? "Ligada. Toque nela para falar, segure para abrir o VOID, arraste até a lixeira para tirar da tela. Ela volta quando você abre este app."
-      : "Um botão sobre qualquer app para falar com o VOID. O microfone só abre quando você toca." }),
-    element("button", { textContent: status.bubble ? "Desligar a bolinha" : "Ligar a bolinha", onclick: async () => {
-      await VoidLink.setBubble({ on: !status.bubble });
-      if (!status.bubble && !status.overlay) await VoidLink.openOverlaySettings();
-      await render();
-    } }),
-    element("p", { className: "hint", textContent: "Sem bolinha: o ícone \"Falar com o VOID\" abre direto a escuta. Dá para pôr no Painel Edge." }));
+  // Only what is missing, each with the button that solves it.
+  const missing = [
+    ...(status.overlay ? [] : [element("div", { className: "missing" },
+      element("p", { textContent: "Permita exibir sobre outros apps: a bolinha precisa disso, e o VOID também, para abrir apps com este fechado." }),
+      element("button", { textContent: "Permitir", onclick: () => void VoidLink.openOverlaySettings() }))]),
+    ...(status.notifications ? [] : [element("div", { className: "missing" },
+      element("p", { textContent: "Permita as notificações: elas mostram o que o VOID não pôde abrir sozinho." }),
+      element("button", { textContent: "Permitir", onclick: async () => { await VoidLink.requestNotifications(); await render(); } }))]),
+  ];
   const history = status.history.length
     ? element("ul", { className: "history" }, ...status.history.map((item) =>
       element("li", { className: item.ok ? "ok" : "failed" }, `${ago(item.at)} · ${labels[item.name] ?? item.name} · ${item.detail}`)))
     : element("p", { className: "hint", textContent: "Nada ainda. Diga ao VOID, falando pelo celular: \"abre o YouTube\"." });
   root.replaceChildren(
     element("h1", { textContent: "VOID" }),
-    element("button", { className: "primary", textContent: "Abrir o VOID", onclick: () => void VoidLink.openVoid() }),
-    element("button", { textContent: "Falar com o VOID", onclick: () => void VoidLink.talk() }),
-    bubble,
-    element("dl", {},
-      row("Estado", status.paused ? "pausado" : "ativo"),
-      row("Aparelho", status.deviceName ?? "—"),
-      row("VOID", status.server?.replace(/^https:\/\//, "") ?? "—"),
-      row("Aviso do Firebase", status.pushReady ? "registrado" : "ainda não registrado")),
-    element("button", { className: status.paused ? "primary" : "", textContent: status.paused ? "Retomar Link" : "Pausar Link",
-      onclick: async () => { await VoidLink.setPaused({ paused: !status.paused }); await render(); } }),
-    permissions,
-    element("section", {}, element("h2", { textContent: "Últimas ações" }), history),
-    element("button", { className: "quiet", textContent: "Diagnóstico da voz", onclick: () => void VoidLink.openVoid({ voiceDiagnosis: true }) }),
-    element("button", { className: "quiet", textContent: "Esquecer este pareamento", onclick: async () => {
-      if (!confirm("Esquecer o pareamento? Para voltar, gere outro QR no VOID.")) return;
-      await VoidLink.forget();
-      await render();
-    } }),
+    element("div", { className: "actions" },
+      element("button", { className: "primary", textContent: "Falar", onclick: () => void VoidLink.talk() }),
+      element("button", { className: "primary", textContent: "Abrir o VOID", onclick: () => void VoidLink.openVoid() })),
+    ...(missing.length ? [element("section", {}, element("h2", { textContent: "Falta permitir" }), ...missing)] : []),
+    element("section", {},
+      element("h2", { textContent: "Configurações" }),
+      toggle("Bolinha", "Toque para falar, segure para abrir o VOID, arraste até a lixeira para tirar da tela.", status.bubble, async () => {
+        await VoidLink.setBubble({ on: !status.bubble });
+        if (!status.bubble && !status.overlay) await VoidLink.openOverlaySettings();
+      }),
+      toggle("Legenda ao lado da bolinha", "Uma linha curta enquanto você fala com ele. Avisos aparecem sempre.", status.captions,
+        () => VoidLink.setOption({ name: "captions", on: !status.captions })),
+      toggle("Abrir direto no VOID", "O ícone do app abre o VOID. Voltar traz esta tela.", status.direct,
+        () => VoidLink.setOption({ name: "direct", on: !status.direct })),
+      toggle("Receber ações do VOID", status.paused ? "Pausado: nada roda neste celular." : "O VOID pode abrir apps, tocar música e o resto do catálogo quando você pedir.",
+        !status.paused, () => VoidLink.setPaused({ paused: !status.paused }))),
+    folded("Últimas ações", history),
+    folded("Aparelho e diagnóstico",
+      element("dl", {},
+        row("Aparelho", status.deviceName ?? "—"),
+        row("VOID", status.server?.replace(/^https:\/\//, "") ?? "—"),
+        row("Aviso do Firebase", status.pushReady ? "registrado" : "ainda não registrado")),
+      element("p", { className: "hint", textContent: "Sem bolinha: o ícone \"Falar com o VOID\" abre direto a escuta. Dá para pôr no Painel Edge." }),
+      element("button", { textContent: "Diagnóstico da voz", onclick: () => void VoidLink.openVoid({ voiceDiagnosis: true }) }),
+      element("button", { className: "quiet", textContent: "Esquecer este pareamento", onclick: async () => {
+        if (!confirm("Esquecer o pareamento? Para voltar, gere outro QR no VOID.")) return;
+        await VoidLink.forget();
+        await render();
+      } })),
   );
 }
 

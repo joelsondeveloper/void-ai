@@ -45,6 +45,14 @@ class LinkState(context: Context) {
     var bubbleHeight: Float
         get() = prefs.getFloat("bubble_height", 0.4f)
         set(value) { prefs.edit().putFloat("bubble_height", value).apply() }
+    /** The short caption beside the core while talking. */
+    var captions: Boolean
+        get() = prefs.getBoolean("captions", true)
+        set(value) { prefs.edit().putBoolean("captions", value).apply() }
+    /** The app's icon opens the whole VOID, and going back from it shows the Void Link. */
+    var direct: Boolean
+        get() = prefs.getBoolean("direct", false)
+        set(value) { prefs.edit().putBoolean("direct", value).apply() }
     /** The conversation last open in the VOID's screen. */
     var webSession: String?
         get() = prefs.getString("web_session", null)
