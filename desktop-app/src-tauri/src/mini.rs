@@ -31,6 +31,8 @@ use windows_sys::Win32::{
 use crate::mini_core::{corner, full_screen, inside, on_cross, Area, Core, Mode, SIDE};
 
 const TITLE: &str = "mini-VOID";
+/// In `Mini::window`, while its thread creates it.
+const CREATING: isize = -1;
 const WM_MOUSELEAVE: u32 = 0x02a3;
 /// The page reported another state.
 const WAKE: u32 = WM_APP + 1;
@@ -74,46 +76,49 @@ struct Face {
     hover: bool,
     /// Behind a full screen window.
     away: bool,
-    /// Where the cursor and the window were when the button went down, and whether it became a drag.
-    held: Option<((i32, i32), (i32, i32), bool)>,
+    /// The button is down: where the cursor and the window were then.
+    held: Option<Held>,
+}
+
+struct Held {
+    cursor: (i32, i32),
+    window: (i32, i32),
+    /// It moved enough to be a drag.
+    dragged: bool,
 }
 
 thread_local! { static FACE: RefCell<Option<Face>> = const { RefCell::new(None) }; }
 
 impl Mini {
-    pub fn shown(&self) -> bool {
-        self.window.load(Ordering::SeqCst) != 0
-    }
-
     pub fn set(&self, mode: Mode, level: f32) {
         let before = std::mem::replace(&mut *self.now.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), (mode, level));
         if before.0 != mode {
-            self.post(WAKE);
+            send(self.window.load(Ordering::SeqCst), WAKE);
         }
     }
 
+    /// Free for another `show` at once, even while the window is still closing.
     pub fn hide(&self) {
-        self.post(WM_CLOSE);
-    }
-
-    fn post(&self, message: u32) {
-        let window = self.window.load(Ordering::SeqCst);
-        if window != 0 {
-            // SAFETY: a message to a window of this process; one that is gone only makes the call fail.
-            unsafe { PostMessageW(window as HWND, message, 0, 0) };
-        }
+        send(self.window.swap(0, Ordering::SeqCst), WM_CLOSE);
     }
 
     pub fn show(&self, at: Option<(i32, i32)>, tell: impl Fn(Event) + Send + 'static) {
-        // -1: being created. Only one at a time.
-        if self.window.compare_exchange(0, -1, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        if self.window.compare_exchange(0, CREATING, Ordering::SeqCst, Ordering::SeqCst).is_err() {
             return;
         }
         let (now, window) = (self.now.clone(), self.window.clone());
         thread::spawn(move || {
-            run(at, now, Box::new(tell), &window);
-            window.store(0, Ordering::SeqCst);
+            let mine = run(at, now, Box::new(tell), &window);
+            let _ = window.compare_exchange(mine, 0, Ordering::SeqCst, Ordering::SeqCst);
         });
+    }
+}
+
+/// A message to a window of this process, if there is one.
+fn send(window: isize, message: u32) {
+    if window != 0 && window != CREATING {
+        // SAFETY: a window that is already gone only makes the call fail.
+        unsafe { PostMessageW(window as HWND, message, 0, 0) };
     }
 }
 
@@ -121,7 +126,7 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-fn run(at: Option<(i32, i32)>, now: Arc<Mutex<(Mode, f32)>>, tell: Listener, shown: &AtomicIsize) {
+fn run(at: Option<(i32, i32)>, now: Arc<Mutex<(Mode, f32)>>, tell: Listener, shown: &AtomicIsize) -> isize {
     let (class, title) = (wide("VoidMini"), wide(TITLE));
     // SAFETY: plain Win32 window creation; the strings live until the loop ends, and the window belongs to this thread.
     unsafe {
@@ -139,7 +144,7 @@ fn run(at: Option<(i32, i32)>, now: Arc<Mutex<(Mode, f32)>>, tell: Listener, sho
         let window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class.as_ptr(), title.as_ptr(),
             WS_POPUP, start.0, start.1, 1, 1, ptr::null_mut(), ptr::null_mut(), module, ptr::null());
         if window.is_null() {
-            return;
+            return CREATING;
         }
         let mode = now.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).0;
         let mut face = Face { window, core: Core::new(mode), now, tell, at: start, side: 1, canvas: None, drawn: Instant::now(),
@@ -150,12 +155,16 @@ fn run(at: Option<(i32, i32)>, now: Arc<Mutex<(Mode, f32)>>, tell: Listener, sho
         (face.tell)(Event::Seen(true));
         FACE.set(Some(face));
         ShowWindow(window, SW_SHOWNOACTIVATE);
-        shown.store(window as isize, Ordering::SeqCst);
+        // Hidden again while it was being created.
+        if shown.compare_exchange(CREATING, window as isize, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+            DestroyWindow(window);
+        }
         let mut message = MSG::default();
         while GetMessageW(&mut message, ptr::null_mut(), 0, 0) > 0 {
             DispatchMessageW(&message);
         }
         FACE.set(None);
+        window as isize
     }
 }
 
@@ -202,14 +211,14 @@ impl Face {
             // SAFETY (all below): calls about this thread's own window.
             WM_LBUTTONDOWN => unsafe {
                 SetCapture(self.window);
-                self.held = Some((cursor(), self.at, false));
+                self.held = Some(Held { cursor: cursor(), window: self.at, dragged: false });
             },
             WM_MOUSEMOVE => self.moved(),
             WM_LBUTTONUP => {
                 let held = self.held.take();
                 unsafe { ReleaseCapture() };
                 match held {
-                    Some((_, _, true)) => {
+                    Some(Held { dragged: true, .. }) => {
                         self.settle(false);
                         self.draw();
                         (self.tell)(Event::Moved(self.at));
@@ -237,12 +246,12 @@ impl Face {
     }
 
     fn moved(&mut self) {
-        if let Some((from, was, dragging)) = self.held {
+        if let Some(held) = &mut self.held {
             let now = cursor();
-            let (dx, dy) = (now.0 - from.0, now.1 - from.1);
-            if dragging || dx.abs().max(dy.abs()) >= DRAG {
-                self.held = Some((from, was, true));
-                self.at = (was.0 + dx, was.1 + dy);
+            let (dx, dy) = (now.0 - held.cursor.0, now.1 - held.cursor.1);
+            if held.dragged || dx.abs().max(dy.abs()) >= DRAG {
+                held.dragged = true;
+                self.at = (held.window.0 + dx, held.window.1 + dy);
                 self.put();
             }
         } else if !self.hover {
@@ -380,9 +389,9 @@ struct Canvas {
 
 impl Canvas {
     fn new(side: i32) -> Option<Self> {
-        let mut info = BITMAPINFO::default();
-        info.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: side, biHeight: -side, biPlanes: 1,
+        let header = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: side, biHeight: -side, biPlanes: 1,
             biBitCount: 32, biCompression: BI_RGB, ..Default::default() };
+        let info = BITMAPINFO { bmiHeader: header, ..Default::default() };
         let mut bits = ptr::null_mut();
         // SAFETY: Windows allocates side × side × 4 bytes at `bits`, valid until the bitmap is deleted (Drop).
         unsafe {

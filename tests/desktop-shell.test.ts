@@ -175,7 +175,7 @@ test("the service refusing every try (the WebView2 403) reaches the watch after 
 test("the mini-VOID gets each state once, and the volume only while it is seen and there is a voice", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const reports: ShellReport[] = [];
-  const shell = (mini?: boolean) => ({ listening: true, mini, report: (report: ShellReport) => { reports.push(report); } });
+  const shell = (mini?: boolean) => ({ listening: true, ...(mini === undefined ? {} : { mini }), report: (report: ShellReport) => { reports.push(report); } });
   const during = (mode: "sleep" | "listen" | "speak", mini?: boolean) => {
     reports.length = 0;
     const stop = followCore(shell(mini), mode, () => 0.5);
