@@ -18,6 +18,7 @@ interface VoidLinkPlugin {
   setPaused(options: { paused: boolean }): Promise<Status>;
   forget(): Promise<Status>;
   checkNow(): Promise<{ ran: number }>;
+  openVoid(): Promise<void>;
   openOverlaySettings(): Promise<void>;
   requestNotifications(): Promise<{ granted: boolean }>;
 }
@@ -91,6 +92,7 @@ async function render() {
     : element("p", { className: "hint", textContent: "Nada ainda. Diga ao VOID, falando pelo celular: \"abre o YouTube\"." });
   root.replaceChildren(
     element("h1", { textContent: "VOID" }),
+    element("button", { className: "primary", textContent: "Abrir o VOID", onclick: () => void VoidLink.openVoid() }),
     element("dl", {},
       row("Estado", status.paused ? "pausado" : "ativo"),
       row("Aparelho", status.deviceName ?? "—"),
