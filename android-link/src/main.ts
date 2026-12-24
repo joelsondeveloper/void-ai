@@ -10,7 +10,7 @@ import { ago, deviceName, parsePairingLink } from "./link";
 interface HistoryItem { at: number; name: string; ok: boolean; detail: string }
 interface Status {
   paired: boolean; server?: string; deviceName?: string; model: string; paused: boolean; pushReady: boolean;
-  overlay: boolean; notifications: boolean; history: HistoryItem[];
+  overlay: boolean; bubble: boolean; notifications: boolean; history: HistoryItem[];
 }
 interface VoidLinkPlugin {
   status(): Promise<Status>;
@@ -19,6 +19,8 @@ interface VoidLinkPlugin {
   forget(): Promise<Status>;
   checkNow(): Promise<{ ran: number }>;
   openVoid(): Promise<void>;
+  talk(): Promise<void>;
+  setBubble(options: { on: boolean }): Promise<Status>;
   openOverlaySettings(): Promise<void>;
   requestNotifications(): Promise<{ granted: boolean }>;
 }
@@ -86,6 +88,17 @@ async function render() {
     element("p", { className: "hint", textContent: status.notifications ? "Notificações: ligadas." : "Notificações: desligadas. Elas mostram o que o VOID não pôde abrir sozinho." }),
     ...(status.notifications ? [] : [element("button", { textContent: "Permitir notificações", onclick: async () => { await VoidLink.requestNotifications(); await render(); } })]),
   );
+  const bubble = element("section", {},
+    element("h2", { textContent: "Bolinha" }),
+    element("p", { className: "hint", textContent: status.bubble
+      ? "Ligada. Toque nela para falar, segure para abrir o VOID, arraste até a lixeira para tirar da tela. Ela volta quando você abre este app."
+      : "Um botão sobre qualquer app para falar com o VOID. O microfone só abre quando você toca." }),
+    element("button", { textContent: status.bubble ? "Desligar a bolinha" : "Ligar a bolinha", onclick: async () => {
+      await VoidLink.setBubble({ on: !status.bubble });
+      if (!status.bubble && !status.overlay) await VoidLink.openOverlaySettings();
+      await render();
+    } }),
+    element("p", { className: "hint", textContent: "Sem bolinha: o ícone \"Falar com o VOID\" abre direto a escuta. Dá para pôr no Painel Edge." }));
   const history = status.history.length
     ? element("ul", { className: "history" }, ...status.history.map((item) =>
       element("li", { className: item.ok ? "ok" : "failed" }, `${ago(item.at)} · ${labels[item.name] ?? item.name} · ${item.detail}`)))
@@ -93,6 +106,8 @@ async function render() {
   root.replaceChildren(
     element("h1", { textContent: "VOID" }),
     element("button", { className: "primary", textContent: "Abrir o VOID", onclick: () => void VoidLink.openVoid() }),
+    element("button", { textContent: "Falar com o VOID", onclick: () => void VoidLink.talk() }),
+    bubble,
     element("dl", {},
       row("Estado", status.paused ? "pausado" : "ativo"),
       row("Aparelho", status.deviceName ?? "—"),

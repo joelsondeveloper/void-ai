@@ -37,6 +37,47 @@
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/AppTheme.NoActionBar" />
 
+        <!-- "Falar com o VOID": the panel that listens. TalkIcon gives it an icon of its own, so it fits where only apps go
+             (Samsung's Edge panel). It is the only way in from outside, and it takes nothing from who opens it. -->
+        <activity
+            android:name=".ListenActivity"
+            android:exported="false"
+            android:label="@string/talk"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:launchMode="singleTask"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density"
+            android:theme="@style/AppTheme.Panel" />
+        <activity-alias
+            android:name=".TalkIcon"
+            android:targetActivity=".ListenActivity"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/talk">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- The floating bubble. No microphone: only the panel above listens. -->
+        <service
+            android:name=".BubbleService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the assistant's floating button on the screen, turned on by the user." />
+        </service>
+        <receiver
+            android:name=".BubbleService$Return"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- For an instant in front, for what Android only lets a visible app do (volume, copy). Not reachable by others. -->
         <activity
             android:name=".FrontActivity"
@@ -86,6 +127,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Talking to the VOID (asked on the first use; the audio stays on the phone), and the floating bubble. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Package visibility: only the apps with a home-screen icon (app.open) and what opens a web address (web.open). -->
     <queries>
@@ -102,6 +147,9 @@
         </intent>
         <intent>
             <action android:name="android.intent.action.SET_TIMER" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
         </intent>
     </queries>
 </manifest>

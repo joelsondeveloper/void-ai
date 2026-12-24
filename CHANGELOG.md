@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.27 — Android: bolinha e "Falar com o VOID" (2026-12-24)
+
+Fase B de [docs/research/android-assistant.md](docs/research/android-assistant.md).
+
+- **Bolinha:** um botão sobre qualquer app. Tocar fala com o VOID, segurar abre a interface, arrastar gruda na borda. Ao arrastar aparece uma lixeira: soltar nela tira a bolinha da tela, sem desligar o app nem o Link. Ela volta ao abrir o app, pelo atalho "Mostrar a bolinha" e pelo botão na tela do app. Vem desligada.
+- **Falar com o VOID:** um painel sobre o app aberto. O reconhecimento é só o do próprio aparelho: sem ele, o painel diz o motivo e nada vai à nuvem. Só o texto sai do celular, como um turno seu, e a resposta é lida com a voz de sempre.
+- **Atalhos:** um ícone próprio "Falar com o VOID" (cabe no Painel Edge da Samsung) e o mesmo atalho ao segurar o ícone do app.
+- **Sem voz em dobro:** a página do VOID aberta por trás do painel mostra o turno e não o lê de novo.
+- **Especificação:** a Fase F (assistente padrão) vem antes da C, e a escuta contínua passa a ser em etapas (volume, Silero, microWakeWord), com a primeira pronta para o DSP.
+
 ## 0.4.26 — App de PC: janela, bandeja e escuta com a janela fechada (2026-12-24)
 
 Fase 1 de [docs/research/desktop-app.md](docs/research/desktop-app.md). O app fica em `desktop-app/` e ainda não tem instalador (fase 3) nem o Void Link embutido (fase 2). No navegador nada muda.
