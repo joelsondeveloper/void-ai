@@ -1,5 +1,6 @@
 # Changelog
 
+<<<<<<< HEAD
 ## 0.4.37 — Login com o Windows Hello e aba Segurança (2026-12-24)
 
 Fase 2 de [docs/research/passkeys.md](docs/research/passkeys.md). Aparece quando `VOID_PASSKEY_HOST` está definida; sem ela, o login é o de sempre.
@@ -7,6 +8,18 @@ Fase 2 de [docs/research/passkeys.md](docs/research/passkeys.md). Aparece quando
 - **Tela de login:** o botão "Entrar com o Windows Hello" no Windows, "com a digital" no Android e "com passkey" no resto. A senha continua sempre à vista, e o sistema só pergunta depois do clique.
 - **Painel → Segurança:** os aparelhos com passkey, com "Remover"; "Cadastrar este aparelho", que pede a senha; as sessões abertas, com "Encerrar todas as outras"; e os acessos recentes.
 - **App do Android:** ainda sem passkey (fase 3). O botão não aparece lá.
+=======
+## 0.4.36 — App de PC: Void Link embutido (2026-12-24)
+
+Fase 2 de [docs/research/desktop-app.md](docs/research/desktop-app.md).
+
+- **O Link roda dentro do app, sem terminal.** É o mesmo programa do `npm run link`, com as mesmas regras de segurança. Se cair, volta sozinho; quando o app sai, ele sai junto, e os programas que ele abriu continuam abertos.
+- **Token no Gerenciador de Credenciais do Windows.** O pareamento que você já tem é importado: depois que o VOID aceita o token e o Windows o guarda, o arquivo em texto puro é apagado.
+- **Ícone com o estado:** sem ponto (conectado), amarelo (pausado, em consulta ou aberto no terminal), vermelho (sem conexão, reiniciando ou sem parear).
+- **Menu:** **Pausar Link**, que continua pausado depois de reabrir, e **Ver status**, com a conexão, as últimas ações e o pareamento por código.
+- **Um Link só por PC:** o app e o terminal dividem uma trava.
+- **Depois que o PC dorme**, o Link refaz a conexão na hora.
+>>>>>>> origin/main
 
 ## 0.4.35 — App de PC igual à web: dormir, acordar e teste de paridade (2026-12-24)
 

@@ -32,6 +32,10 @@ export interface LinkDeps {
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   now?: () => number;
   timings?: Partial<LinkTimings>;
+  /** For the PC app's icon and status window: the mode changed, VOID answered or not, an action ended. */
+  onMode?: (mode: Mode) => void;
+  onReach?: (reached: boolean) => void;
+  onAction?: (ok: boolean, text: string) => void;
 }
 
 export type Mode = "push" | "poll";
@@ -68,6 +72,7 @@ export class LinkClient {
   private setMode(mode: Mode, why?: string) {
     if (mode === this.mode) return;
     this.mode = mode;
+    this.deps.onMode?.(mode);
     this.deps.log(mode === "push" ? "Modo: push (Ably)." : `Modo: consulta${why ? ` (${why})` : ""}.`);
   }
 
@@ -77,7 +82,8 @@ export class LinkClient {
       headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ ...(this.mode ? { mode: this.mode } : {}), paused: this.paused, ...extra }),
       signal: AbortSignal.timeout(20_000),
-    });
+    }).catch((error) => { this.deps.onReach?.(false); throw error; });
+    this.deps.onReach?.(response.status < 500);
     const data = await response.json().catch(() => ({})) as Record<string, unknown>;
     if (!response.ok) {
       const error = data.error as { message?: string } | undefined;
@@ -111,7 +117,9 @@ export class LinkClient {
     else if (!(action.expiresInMs > 0)) result = { ok: false, detail: "pedido vencido" };
     else if (this.paused) result = { ok: false, detail: "Link pausado" };
     else result = await this.deps.executor.run(checked.spec.name, checked.params);
-    this.deps.log(`${result.ok ? "✓" : "✗"} ${action.name}: ${checked.ok && checked.spec.privateResult && result.ok ? "(conteúdo omitido)" : result.detail}`);
+    const text = `${action.name}: ${checked.ok && checked.spec.privateResult && result.ok ? "(conteúdo omitido)" : result.detail}`;
+    this.deps.log(`${result.ok ? "✓" : "✗"} ${text}`);
+    this.deps.onAction?.(result.ok, text);
     await this.call("result", { actionId: action.id, ok: result.ok, detail: result.detail });
   }
 

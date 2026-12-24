@@ -22,7 +22,8 @@ async function serve(port) {
   return child;
 }
 const webPort = 3411, appPort = 3412, home = `http://127.0.0.1:${appPort}/`;
-const open = () => spawn(exe, { stdio: "ignore", env: { ...process.env, VOID_DESKTOP_URL: home, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debug}` } });
+const link = mkdtempSync(join(tmpdir(), "void-parity-link-"));
+const open = () => spawn(exe, { stdio: "ignore", env: { ...process.env, VOID_DESKTOP_URL: home, VOID_LINK_DRY_RUN: "1", VOID_LINK_HOME: link, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debug}` } });
 async function attach() {
   for (let i = 0; i < 80; i++, await wait(500)) {
     const browser = await chromium.connectOverCDP(`http://127.0.0.1:${debug}`).catch(() => undefined);

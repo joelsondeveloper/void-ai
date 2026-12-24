@@ -3,10 +3,10 @@ name: App de PC
 # Built here and not on the developer's PC: the Rust release build needs more memory than it has to spare.
 on:
   pull_request:
-    paths: ["desktop-app/**", "web/**", "src/web/**", ".github/workflows/desktop-app.yml"]
+    paths: ["desktop-app/**", "desktop/**", "src/desktop/**", "web/**", "src/web/**", "scripts/build-desktop-link.mjs", ".github/workflows/desktop-app.yml"]
   push:
     branches: [main]
-    paths: ["desktop-app/**", "web/**", "src/web/**", ".github/workflows/desktop-app.yml"]
+    paths: ["desktop-app/**", "desktop/**", "src/desktop/**", "web/**", "src/web/**", "scripts/build-desktop-link.mjs", ".github/workflows/desktop-app.yml"]
 
 permissions:
   contents: read
@@ -39,29 +39,42 @@ jobs:
             desktop-app/src-tauri/target
           key: desktop-app-${{ runner.os }}-${{ hashFiles('desktop-app/src-tauri/Cargo.lock') }}
       - run: npm ci
+      # The Void Link the app carries: a bundle of desktop/ and the official node.exe, which must keep its signature.
+      - run: npm ci --ignore-scripts && npm run build:link
+        working-directory: .
+      - name: node.exe is the signed one
+        run: |
+          $signature = Get-AuthenticodeSignature link/node.exe
+          "$($signature.Status) · $($signature.SignerCertificate.Subject)"
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'OpenJS Foundation') { exit 1 }
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - run: cargo clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
       - run: npm run build -- --no-bundle -- --locked
-      # Parity with the web: the same script in Edge and in the app that was just built (web/browser/parity.mjs).
-      - run: npm ci && npm run build:web
-        working-directory: .
+      - name: Pack
+        run: |
+          New-Item -ItemType Directory VOID | Out-Null
+          Copy-Item src-tauri/target/release/void-desktop.exe VOID/VOID.exe
+          Copy-Item link VOID/link -Recurse
       # The runner is an administrator, and WebView2 ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS there; the policy works.
       - name: Let the tests into the WebView
         run: |
           $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
           New-Item -Path $key -Force | Out-Null
           Set-ItemProperty -Path $key -Name 'VOID.exe' -Value '--remote-debugging-port=9333'
+      # The real app, with the simulated executor, against a fake VOID.
+      - run: node smoke.mjs VOID
+        timeout-minutes: 5
+      # Parity with the web: the same script in Edge and in the app that was just built (web/browser/parity.mjs).
+      - run: npm ci && npm run build:web
+        working-directory: .
       - name: Parity
-        run: |
-          New-Item -ItemType Directory desktop-app/parity | Out-Null
-          Copy-Item desktop-app/src-tauri/target/release/void-desktop.exe desktop-app/parity/VOID.exe
-          node --import tsx desktop-app/parity.mjs desktop-app/parity
+        run: node --import tsx desktop-app/parity.mjs desktop-app/VOID
         working-directory: .
         timeout-minutes: 10
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: void-desktop
-          path: desktop-app/src-tauri/target/release/void-desktop.exe
+          path: desktop-app/VOID
           if-no-files-found: warn
           retention-days: 14

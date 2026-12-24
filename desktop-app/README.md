@@ -7,16 +7,23 @@ App do Windows em Tauri: a página de produção numa janela, um ícone na bande
 | `src-tauri/src/main.rs` | Janela, bandeja, modo bandeja, troca para o Edge |
 | `src-tauri/src/rules.rs` | O que pode carregar, o que a página pode usar e o estado da voz. Com testes |
 | `src-tauri/src/bridge.js` | `window.voidDesktop`, a ponte com `web/app/desktop-shell.ts` |
-| `src-tauri/capabilities/void-page.json` | O único comando que a página pode chamar: `report` |
+| `src-tauri/capabilities/void-page.json` | O único comando que a página do VOID pode chamar: `report` |
+| `src-tauri/src/link.rs` | O processo do Void Link: início, reinício, token e importação do pareamento do terminal |
+| `src-tauri/src/link_rules.rs` | O estado do Link, o ponto no ícone e as esperas. Com testes |
+| `src-tauri/src/windows.rs` | Gerenciador de Credenciais e Job Object |
+| `ui/` e `capabilities/status-window.json` | A janela **Ver status**, página local do app, e os três comandos dela |
+| `smoke.mjs` | O app empacotado contra um VOID de mentira. Roda no CI |
 
 **Fechar a janela.** Com a escuta ligada, o VOID vai para a bandeja e continua ouvindo, sem partículas. Com a escuta desligada, a janela é destruída e devolve a memória.
 
 **Voz que falha.** Se o reconhecimento desta WebView quebrar, o app abre o VOID numa janela do Edge e avisa. "Tentar a voz no app de novo", na bandeja, volta para o app.
 
+**Void Link.** O app leva `link\node.exe` (oficial, com a assinatura conferida no CI) e `link\link.mjs`, gerado por `npm run build:link` a partir de `desktop/`. Sem a pasta `link` ao lado do `VOID.exe`, a janela funciona e o ícone fica vermelho.
+
 ## Build
 
-Sai do GitHub Actions (workflow **App de PC**, artefato `void-desktop`), porque o build de release do Rust pede mais memória do que o PC tem livre. Para compilar em outro lugar: `npm ci` e `npm run build -- --no-bundle`.
+Sai do GitHub Actions (workflow **App de PC**, artefato `void-desktop`: a pasta com `VOID.exe` e `link`), porque o build de release do Rust pede mais memória do que o PC tem livre. Para compilar em outro lugar: `npm ci` e `npm run build -- --no-bundle`.
 
 ## Testar com um servidor local
 
-`VOID_DESKTOP_URL=http://127.0.0.1:<porta>/` troca a produção por um servidor deste PC. Qualquer outro endereço é ignorado.
+`VOID_DESKTOP_URL=http://127.0.0.1:<porta>/` troca a produção por um servidor deste PC. Qualquer outro endereço é ignorado. `VOID_LINK_DRY_RUN=1` faz o Link só dizer o que faria, e `VOID_LINK_HOME` aponta para outra pasta de pareamento.
