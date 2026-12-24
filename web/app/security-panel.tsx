@@ -84,12 +84,13 @@ export function SecurityPanel({ onDevices }: { onDevices: () => void }) {
     if (asking !== key) { setAsking(key); return; }
     setAsking(undefined);
     setBusy(true);
-    try {
-      const response = await act();
-      setNote(response.ok ? done : "Não consegui concluir. Tente de novo.");
-    } catch { setNote("Não consegui falar com o servidor."); }
-    finally { setBusy(false); }
+    setNote("");
+    let result = "Não consegui falar com o servidor.";
+    try { result = (await act()).ok ? done : "Não consegui concluir. Tente de novo."; } catch { /* Said below. */ }
+    // The list first: it already shows the change when the note says so.
     await load();
+    setBusy(false);
+    setNote(result);
   }
 
   const removePasskey = (id: string) => confirmed("passkey:" + id, async () => {
@@ -123,7 +124,7 @@ export function SecurityPanel({ onDevices }: { onDevices: () => void }) {
       </li>)}</ul>}
       {!passkeys.length && <p className="hud-text">Nenhum aparelho cadastrado.</p>}
       {available && kind && <HudDisclosure key={passkeys.length} summary="Cadastrar este aparelho">
-        <Register kind={kind} onDone={() => { setNote("Aparelho cadastrado. Na próxima vez, entre sem a senha."); void load(); }}/>
+        <Register kind={kind} onDone={() => void load().then(() => setNote("Aparelho cadastrado. Na próxima vez, entre sem a senha."))}/>
       </HudDisclosure>}
       {!available && <p className="hud-text hud-muted">O cadastro está desligado neste endereço. A senha funciona normalmente.</p>}
       {available && !kind && <p className="hud-text hud-muted">Este navegador não consegue cadastrar uma passkey. No PC, configure antes o PIN do Windows Hello; no celular, o bloqueio de tela.</p>}
