@@ -121,6 +121,8 @@ fn create(app: &AppHandle, front: bool) -> tauri::Result<WebviewWindow> {
         .min_inner_size(380.0, 560.0)
         .visible(front)
         .additional_browser_args(rules::BROWSER_ARGS)
+        // Ctrl and +, - or the wheel, as in a browser.
+        .zoom_hotkeys_enabled(true)
         .initialization_script(bridge)
         .on_permission_request(|_, kind| rules::permission(kind))
         .on_navigation(move |url| match rules::visit(&home, url) {
