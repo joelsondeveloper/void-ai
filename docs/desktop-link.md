@@ -1,5 +1,7 @@
 # Void Link (Windows)
 
+> Desde a 0.4.29 o [app de PC](../desktop-app/README.md) roda o Link sozinho, importa este pareamento e guarda o token no Gerenciador de Credenciais do Windows. O que segue é o Link pelo terminal, para desenvolvimento.
+
 O programa que roda no PC e executa as ações de desktop do VOID. Especificação e decisões em [research/desktop-agent.md](research/desktop-agent.md); conta de uso em [deploy.md](deploy.md#void-link-conta-de-uso).
 
 ## Como funciona

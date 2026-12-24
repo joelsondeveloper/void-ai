@@ -105,18 +105,19 @@ O pacote leva o **`node.exe` oficial sem modificação**, que mantém a assinatu
 
 ### Como funciona
 
-- O app inicia `node.exe link.mjs --embedded` sem janela. Os dois conversam por stdin/stdout, uma linha JSON por mensagem: estado, modo (push ou consulta), pausar, retomar e sair. Nenhuma porta é aberta.
-- **Reinício:** se cair, volta em 1, 2, 5, 15 e depois 60 s. Token recusado (401) não reinicia: o ícone pede para parear.
-- **Sem processo órfão:** o Link fica num Job Object do Windows e morre com o app.
-- **Um Link só:** o app e o `npm run link` usam a mesma trava, para não disputarem as ações.
+- O app inicia `link\node.exe link\link.mjs`, ao lado do `VOID.exe`, sem janela. Os dois conversam por stdin/stdout, uma linha JSON por mensagem: estado, modo (push ou consulta), pausar, retomar e sair. Nenhuma porta é aberta.
+- **Reinício:** se cair, volta em 1, 2, 5, 15 e depois 60 s. Token recusado (401) não reinicia: o ícone fica vermelho e **Ver status** pede o código.
+- **Sem processo órfão:** o Link fica num Job Object do Windows e morre com o app. Os programas que ele abriu para você ficam fora do Job e continuam abertos.
+- **Um Link só:** o app e o `npm run link` usam a mesma trava, para não disputarem as ações. A trava existe desde a 0.4.29: um terminal com versão anterior não a conhece e precisa ser fechado à mão.
+- **PC que dormiu:** um salto no relógio refaz a conexão, porque a antiga pode parecer aberta e estar morta.
 
 ### Ícone e menu
 
 | Ícone | Significado |
 |---|---|
 | Normal | Conectado |
-| Amarelo | Pausado, ou em modo consulta |
-| Vermelho | Sem conexão, reiniciando ou precisando parear |
+| Ponto amarelo | Pausado, em modo consulta ou com o Link aberto no terminal |
+| Ponto vermelho | Sem conexão, reiniciando ou precisando parear |
 
 Menu: **Abrir VOID** · **Escuta** (liga/desliga) · **Pausar/Retomar Link** · **Ver status** · **Sair**. Fechar a janela só esconde; "Sair" encerra tudo.
 

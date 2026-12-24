@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.29 — App de PC: Void Link embutido (2026-12-24)
+
+Fase 2 de [docs/research/desktop-app.md](docs/research/desktop-app.md).
+
+- **O Link roda dentro do app, sem terminal.** É o mesmo programa do `npm run link`, com as mesmas regras de segurança. Se cair, volta sozinho; quando o app sai, ele sai junto, e os programas que ele abriu continuam abertos.
+- **Token no Gerenciador de Credenciais do Windows.** O pareamento que você já tem é importado: depois que o VOID aceita o token e o Windows o guarda, o arquivo em texto puro é apagado.
+- **Ícone com o estado:** sem ponto (conectado), amarelo (pausado, em consulta ou aberto no terminal), vermelho (sem conexão, reiniciando ou sem parear).
+- **Menu:** **Pausar Link**, que continua pausado depois de reabrir, e **Ver status**, com a conexão, as últimas ações e o pareamento por código.
+- **Um Link só por PC:** o app e o terminal dividem uma trava.
+- **Depois que o PC dorme**, o Link refaz a conexão na hora.
+
 ## 0.4.28 — Dormir e acordar iguais no app de PC e no navegador (2026-12-24)
 
 - **App de PC sempre abria com o microfone desligado.** Desligar o microfone na página gravava a escolha no app para sempre; no navegador ela só vale até recarregar. Agora também é assim no app: a próxima janela abre dormindo, à espera de "void". Só a **Escuta** da bandeja fica gravada. Quem ficou preso no estado desligado volta sozinho.
