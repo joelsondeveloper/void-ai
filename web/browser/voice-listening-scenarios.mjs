@@ -6,10 +6,13 @@ import { fact, mockInput, openDiagnostics } from "./voice-input-scenarios.mjs";
  * `asleep`: the permission was granted on an earlier visit, so the microphone opens by itself and VOID starts dormindo,
  * listening for its name (a click on the microphone would wake it: docs/voice.md, máquina de estados).
  */
-async function listeningPage(t, open, { system, phrases = false, asleep = false } = {}) {
+export async function listeningPage(t, open, { system, phrases = false, asleep = false, setup } = {}) {
   const sent = [];
   const logs = [];
   const page = await open(t, { width: 390, height: 844 }, async (page) => {
+    // Before the page loads: the microphone may open by itself, and a level meter started on the real clock would not
+    // follow the simulated one (the phrases of talk() would run together).
+    await page.clock.install();
     page.on("request", (request) => {
       if (request.method() === "POST" && request.url().endsWith("/messages") && request.postDataJSON().source === "voice") {
         sent.push(request.postDataJSON().message);
@@ -29,6 +32,7 @@ async function listeningPage(t, open, { system, phrases = false, asleep = false 
         localStorage.setItem("void:voice-hands-free-mic", "granted");
       });
     }
+    if (setup) await page.addInitScript(setup);
     await page.addInitScript(mockInput);
     await page.addInitScript((phrases) => {
       localStorage.setItem("void:voice-idle", "5");
@@ -62,7 +66,6 @@ async function listeningPage(t, open, { system, phrases = false, asleep = false 
     }
     await page.locator('.ws-state[data-voice="idle"]').waitFor();
   };
-  await page.clock.install();
   return { page, mic, sent, logs, live, talk, finishAudio };
 }
 

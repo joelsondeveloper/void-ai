@@ -1,3 +1,4 @@
+import { desktopShell, missMinMs, pageAway, type RecognizerWatch } from "./desktop-shell.ts";
 import { detectBrowser, embeddedAdvice, describePolicy, speechRecognitionOf, type BrowserInfo, type PolicyReport } from "../../src/web/voice-diagnostics.ts";
 import { formatData, type TraceData, type TraceType } from "../../src/web/voice-trace.ts";
 import { maxMuteTurns, SyntheticLevel, withoutWakeWord } from "../../src/web/voice-turns.ts";
@@ -474,7 +475,7 @@ export class VoiceInput {
   /** Why the microphone cannot open now, or empty. */
   private refusal() {
     return this.state.captureIssue ? "captura indisponível" : this.state.mode ? "já ligado" : this.processing ? "processando"
-      : this.playback ? "falando" : document.hidden ? "aba oculta" : this.disposed ? "encerrado"
+      : this.playback ? "falando" : pageAway() ? "aba oculta" : this.disposed ? "encerrado"
         : this.state.status === "checking" ? "verificando pacote" : !this.speech ? "sem reconhecimento" : "";
   }
 
@@ -489,11 +490,22 @@ export class VoiceInput {
    * The user turned the microphone off (a "Desligar microfone" or "Encerrar escuta" control). Nothing reopens it by
    * itself until a click does: not the end of a reply, not the page coming back, not Settings closing (0.3.5).
    */
-  turnOff() {
+  turnOff(by: "pessoa" | "app" = "pessoa") {
     this.offByUser = true;
+    this.watch?.cancel();
+    if (by === "pessoa") desktopShell()?.report({ type: "listening", on: false });
     this.trace("toque", { modo: this.state.mode ?? "nenhum", desligar: true });
     this.stop();
   }
+
+  /** The PC app's tray menu turned the listening on: it may open by itself again (startAutomatically). */
+  allow() {
+    this.offByUser = false;
+    this.watch?.cancel();
+  }
+
+  /** Only inside the PC app: who notices that this WebView's recognizer is broken (desktop-shell.ts). */
+  watch: RecognizerWatch | undefined;
 
   /** Set by turnOff(), cleared by a click that opens the microphone. Blocks startAutomatically(). */
   private offByUser = false;
@@ -527,6 +539,8 @@ export class VoiceInput {
     if (by === "clique") {
       this.trace("toque", { modo: mode, motor: engine ?? "nenhum", recusado: this.refusal() || undefined });
       this.offByUser = false;
+      this.watch?.cancel();
+      desktopShell()?.report({ type: "listening", on: true });
     } else if (this.offByUser) return;
     if (!this.canStart()) return;
     if (!engine && mode === "manual") return;
@@ -740,14 +754,14 @@ export class VoiceInput {
   }
 
   private canOpen() {
-    return !!this.state.mode && !this.disposed && !document.hidden &&
+    return !!this.state.mode && !this.disposed && !pageAway() &&
       !this.capture && !this.processing && (!this.playback || this.bargeIn);
   }
 
   /** A pause of the microphone (hidden tab, settings open, another session): the awake window survives a short one. */
   stopActive() {
     if (this.state.mode) {
-      if (this.awakeUntil) this.suspended = { at: performance.now(), hidden: document.hidden };
+      if (this.awakeUntil) this.suspended = { at: performance.now(), hidden: pageAway() };
       this.halt();
     } else this.generation++;
   }
@@ -788,6 +802,7 @@ export class VoiceInput {
 
   dispose() {
     this.disposed = true;
+    this.watch?.close();
     this.stop();
   }
 
@@ -1176,7 +1191,10 @@ export class VoiceInput {
       this.debug("reconhecimento: " + code + "; trocando para o serviço do navegador");
       this.set({ engine: "browser", phase: "starting", code });
       this.recognize(capture);
-    } else this.stop(message, code);
+    } else {
+      this.stop(message, code);
+      this.watch?.failed(reason);
+    }
   }
 
   private detectWake(capture: Capture) {
@@ -1486,7 +1504,8 @@ export class VoiceInput {
 
   /** Real sound, awake, and nothing recognized, three times in a row: the local engine is struggling. Suggest, never switch. */
   private noteMisses(capture: Capture, recognized: boolean) {
-    if (recognized) { this.emptyEnds = 0; return; }
+    if (recognized) { this.emptyEnds = 0; this.watch?.heard(); return; }
+    if (capture.heardSound && !capture.barge && capture.lastSound - capture.startedAt >= missMinMs) this.watch?.missed(!!this.awakeUntil);
     if (!capture.heardSound || !this.awakeUntil || this.state.engine !== "local" || !this.speech) return;
     this.emptyEnds++;
     this.debug("fala sem transcrição no motor local:", this.emptyEnds);

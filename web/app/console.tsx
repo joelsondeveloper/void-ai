@@ -1,5 +1,6 @@
 "use client";
 
+import { desktopEvent, desktopShell, pageAway, RecognizerWatch, serverAnswers } from "./desktop-shell";
 import { useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { efforts, failureText, type ActionName, type ApiError, type Effort, type Execution, type Extension,
   type SendMessage, type Session, type Snapshot, type SystemInfo } from "../../src/web/contracts";
@@ -550,7 +551,25 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     controller.configure({ pauseMs: pause * 1_000, idleMs: idle * 60_000 });
     const stop = () => controller.stopActive();
     const returned = () => setPageReturn((value) => value + 1);
-    const visibility = () => { if (document.hidden) stop(); else returned(); };
+    // Inside the PC app: the tray menu turns the listening on and off, and a broken recognizer is reported to it.
+    const shell = desktopShell();
+    const listen = (on: boolean) => {
+      if (!on) { controller.turnOff("app"); return; }
+      controller.allow();
+      setInputState((state) => state && { ...state, error: "" });
+      returned();
+    };
+    const command = (event: Event) => {
+      const on = (event as CustomEvent<{ listening?: unknown }>).detail?.listening;
+      if (typeof on === "boolean") listen(on);
+    };
+    if (shell) {
+      controller.watch = new RecognizerWatch({ online: serverAnswers, resume: () => listen(true),
+        report: (reason) => shell.report({ type: "recognition-failed", reason }) });
+      if (!shell.listening) controller.turnOff("app");
+      window.addEventListener(desktopEvent, command);
+    }
+    const visibility = () => { if (pageAway()) stop(); else returned(); };
     document.addEventListener("visibilitychange", visibility);
     window.addEventListener("pagehide", stop);
     window.addEventListener("pageshow", returned);
@@ -558,6 +577,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("pagehide", stop);
       window.removeEventListener("pageshow", returned);
+      window.removeEventListener(desktopEvent, command);
       controller.dispose(); input.current = undefined;
     };
   }, []);
@@ -666,7 +686,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
         void api("/api/auth/session", { cache: "no-store" }).catch(() => {});
       };
     };
-    const wake = () => { wokenAt = Date.now(); if (open && !events && !document.hidden) connect(); };
+    const wake = () => { wokenAt = Date.now(); if (open && !events && !pageAway()) connect(); };
     const woken = [wakeEvent, "focus", "online"];
     for (const name of woken) window.addEventListener(name, wake);
     document.addEventListener("visibilitychange", wake);

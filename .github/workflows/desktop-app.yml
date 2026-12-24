@@ -1,0 +1,48 @@
+name: App de PC
+
+# Built here and not on the developer's PC: the Rust release build needs more memory than it has to spare.
+on:
+  pull_request:
+    paths: ["desktop-app/**", ".github/workflows/desktop-app.yml"]
+  push:
+    branches: [main]
+    paths: ["desktop-app/**", ".github/workflows/desktop-app.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: desktop-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop-app/package-lock.json
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop-app/src-tauri/target
+          key: desktop-app-${{ runner.os }}-${{ hashFiles('desktop-app/src-tauri/Cargo.lock') }}
+      - run: npm ci
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - run: cargo clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
+      - run: npm run build -- --no-bundle -- --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: void-desktop
+          path: desktop-app/src-tauri/target/release/void-desktop.exe
+          if-no-files-found: error
+          retention-days: 14

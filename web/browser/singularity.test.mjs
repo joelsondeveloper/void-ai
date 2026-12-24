@@ -9,6 +9,7 @@ import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
 import { voiceTests } from "./voice-scenarios.mjs";
 import { voiceInputTests } from "./voice-input-scenarios.mjs";
+import { desktopTests } from "./desktop-scenarios.mjs";
 import { voiceListeningTests } from "./voice-listening-scenarios.mjs";
 import { particleTests } from "./particle-scenarios.mjs";
 import { controlPanelTests } from "./control-panel-scenarios.mjs";
@@ -337,6 +338,7 @@ workspaceTests(test, openWorkspace, assert, captures, command);
 displayTests(test, { open, assert, captures, command, enterWorkspace });
 finishTests(test, { open, assert, captures, command, enterWorkspace });
 voiceListeningTests(test, openWorkspace, assert);
+desktopTests(test, openWorkspace, assert);
 
 test("Focus · core only, the Control Panel as a side sheet, windows that move without dragging, and Workspace by command", { timeout: 50_000 }, async (t) => {
   const page = await open(t, { width: 1440, height: 900 });
