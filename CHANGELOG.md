@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.25 — App de PC: janela, bandeja e escuta com a janela fechada (2026-12-24)
+
+Fase 1 de [docs/research/desktop-app.md](docs/research/desktop-app.md). O app fica em `desktop-app/` e ainda não tem instalador (fase 3) nem o Void Link embutido (fase 2). No navegador nada muda.
+
+- **Janela e bandeja:** o VOID de produção numa janela própria, com ícone na bandeja (abrir, escuta liga/desliga, sair). Abrir o app de novo só mostra a janela que já existe.
+- **Modo bandeja:** fechar a janela com a escuta ligada mantém o VOID ouvindo e respondendo, sem partículas. Com a escuta desligada, a janela é destruída e a memória volta para o PC.
+- **Reserva automática no Edge:** se o reconhecimento de fala do app falhar (serviço recusado, ou várias falas com som e sem texto), o VOID abre numa janela do Edge e o app avisa. Sem internet, ele só espera e volta a ouvir.
+- **Fechada para o resto:** a janela só mostra o VOID; outros links abrem no navegador. A página recebe microfone e som, e só pode avisar o app de duas coisas: a escuta mudou ou o reconhecimento falhou.
+
 ## 0.4.24 — Android: o VOID inteiro dentro do app (2026-12-24)
 
 Fase A de [docs/research/android-assistant.md](docs/research/android-assistant.md): o app Android passa a abrir a interface completa do VOID, não só o Void Link.
