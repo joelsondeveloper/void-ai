@@ -1,0 +1,272 @@
+//! VOID on the PC: the production page in a window, a tray icon, and the listening that goes on with the window closed.
+//! docs/research/desktop-app.md
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod rules;
+
+use std::{fs, path::PathBuf, process::Command, sync::Mutex, thread};
+
+use rules::{Closed, Report, Settings, Visit, Voice};
+use tauri::{
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    webview::NewWindowResponse,
+    AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry,
+};
+use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_opener::OpenerExt;
+
+const WINDOW: &str = "main";
+
+struct Tray {
+    status: MenuItem<Wry>,
+    listening: CheckMenuItem<Wry>,
+    retry: MenuItem<Wry>,
+}
+
+struct Shell {
+    home: Url,
+    voice: Mutex<Voice>,
+    /// One window at a time, however many clicks ask for it.
+    opening: Mutex<()>,
+    tray: Tray,
+}
+
+fn shell(app: &AppHandle) -> tauri::State<'_, Shell> {
+    app.state::<Shell>()
+}
+
+/// Reads or changes the state and lets the lock go: nothing below holds it while calling a window.
+fn voice<T>(app: &AppHandle, act: impl FnOnce(&mut Voice) -> T) -> T {
+    act(&mut shell(app).voice.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+}
+
+fn settings_file(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|folder| folder.join("settings.json"))
+}
+
+fn load_settings(app: &AppHandle) -> Settings {
+    settings_file(app)
+        .and_then(|file| fs::read(file).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// After every change of the voice: the file, the menu and the tooltip say the same thing.
+fn publish(app: &AppHandle) {
+    let now = voice(app, |voice| voice.clone());
+    if let (Some(file), Ok(text)) = (settings_file(app), serde_json::to_vec_pretty(&now.settings)) {
+        let _ = file.parent().map(fs::create_dir_all);
+        let _ = fs::write(file, text);
+    }
+    let state = shell(app);
+    let _ = state.tray.status.set_text(now.status());
+    let _ = state.tray.listening.set_checked(now.listens());
+    let _ = state.tray.listening.set_enabled(!now.edge);
+    let _ = state.tray.retry.set_enabled(now.edge);
+    if let Some(tray) = app.tray_by_id("void") {
+        let _ = tray.set_tooltip(Some(format!("VOID · {}", now.status())));
+    }
+}
+
+fn browse(app: &AppHandle, url: &Url) {
+    let _ = app.opener().open_url(url.as_str(), None::<&str>);
+}
+
+/// The window and its page out of sight. The page is hidden too (IsVisible=false): no particles, no painting.
+fn to_tray(window: &WebviewWindow) {
+    let webview: &tauri::Webview = window.as_ref();
+    let _ = webview.hide();
+    let _ = window.hide();
+}
+
+fn to_front(window: &WebviewWindow) {
+    let webview: &tauri::Webview = window.as_ref();
+    let _ = window.show();
+    let _ = webview.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+}
+
+/// Shows VOID, or only gets it listening behind the tray icon. On its own thread: on Windows, creating a window from an
+/// event handler deadlocks (WebviewWindowBuilder's documentation).
+fn open(app: &AppHandle, front: bool) {
+    let app = app.clone();
+    thread::spawn(move || {
+        let state = shell(&app);
+        let _one = state.opening.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let window = match app.get_webview_window(WINDOW) {
+            Some(window) => window,
+            None => match create(&app, front) {
+                Ok(window) => window,
+                Err(error) => return notify(&app, "O VOID não abriu", &error.to_string()),
+            },
+        };
+        if front { to_front(&window) } else { to_tray(&window) }
+    });
+}
+
+fn create(app: &AppHandle, front: bool) -> tauri::Result<WebviewWindow> {
+    let home = shell(app).home.clone();
+    let listening = if voice(app, |voice| voice.listens()) { "\"on\"" } else { "\"off\"" };
+    let bridge = include_str!("bridge.js")
+        .replace("__ORIGIN__", &format!("{:?}", home.origin().ascii_serialization()))
+        .replace("__LISTENING__", listening);
+    let (navigating, linking) = (app.clone(), app.clone());
+    let window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(home.clone()))
+        .title("VOID")
+        .inner_size(1200.0, 800.0)
+        .min_inner_size(380.0, 560.0)
+        .visible(front)
+        .additional_browser_args(rules::BROWSER_ARGS)
+        .initialization_script(bridge)
+        .on_permission_request(|_, kind| rules::permission(kind))
+        .on_navigation(move |url| match rules::visit(&home, url) {
+            Visit::Here => true,
+            Visit::Browser => {
+                browse(&navigating, url);
+                false
+            }
+            Visit::Nowhere => false,
+        })
+        .on_new_window(move |url, _| {
+            if matches!(url.scheme(), "https" | "http") {
+                browse(&linking, &url);
+            }
+            NewWindowResponse::Deny
+        })
+        .build()?;
+    let (app, closing) = (app.clone(), window.clone());
+    window.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            if voice(&app, |voice| voice.closed()) == Closed::Tray {
+                api.prevent_close();
+                to_tray(&closing);
+            }
+        }
+    });
+    Ok(window)
+}
+
+/// The tray's switch. The page is told; with nothing to listen and nothing on screen, it goes away with its memory.
+fn listen(app: &AppHandle, on: bool) {
+    voice(app, |voice| voice.settings.listening = on);
+    publish(app);
+    match app.get_webview_window(WINDOW) {
+        Some(window) if !on && !window.is_visible().unwrap_or(true) => {
+            let _ = window.destroy();
+        }
+        Some(window) => {
+            let _ = window.eval(format!(
+                "window.dispatchEvent(new CustomEvent('void:desktop', {{ detail: {{ listening: {on} }} }}))"
+            ));
+        }
+        None if on => open(app, false),
+        None => {}
+    }
+}
+
+fn notify(app: &AppHandle, title: &str, body: &str) {
+    let _ = app.notification().builder().title(title).body(body).show();
+}
+
+/// VOID in a window of the person's own Edge, whose recognizer is not this WebView's. Without Edge, the default browser.
+fn open_edge(app: &AppHandle) {
+    let home = shell(app).home.clone();
+    let found = ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(|folder| PathBuf::from(folder).join(r"Microsoft\Edge\Application\msedge.exe"))
+        .find(|path| path.is_file());
+    let opened = found.is_some_and(|edge| Command::new(edge).arg(format!("--app={home}")).spawn().is_ok());
+    if !opened {
+        browse(app, &home);
+    }
+}
+
+fn fall_back(app: &AppHandle, reason: &str) {
+    let first = voice(app, |voice| voice.failed(reason));
+    publish(app);
+    if !first {
+        return;
+    }
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let _ = window.destroy();
+    }
+    open_edge(app);
+    notify(app, "A voz passou para o Edge",
+        "O reconhecimento de fala falhou no app. O VOID abriu no Edge: deixe essa janela aberta para ele ouvir. \
+         Para voltar, use \"Tentar a voz no app de novo\" no ícone da bandeja.");
+}
+
+/// The only command a page can call, and only the VOID page (capabilities/void-page.json).
+#[tauri::command]
+async fn report(app: AppHandle, report: Report) {
+    match report {
+        Report::Listening { on } => {
+            voice(&app, |voice| voice.settings.listening = on);
+            publish(&app);
+        }
+        Report::RecognitionFailed { reason } => fall_back(&app, &reason),
+    }
+}
+
+fn setup(app: &AppHandle) -> tauri::Result<()> {
+    let status = MenuItem::with_id(app, "status", "VOID", false, None::<&str>)?;
+    let show = MenuItem::with_id(app, "open", "Abrir VOID", true, None::<&str>)?;
+    let listening = CheckMenuItem::with_id(app, "listening", "Escuta", true, true, None::<&str>)?;
+    let retry = MenuItem::with_id(app, "retry", "Tentar a voz no app de novo", false, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+    let line = PredefinedMenuItem::separator(app)?;
+    let last = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&status, &line, &show, &listening, &retry, &last, &quit])?;
+    let icon = app.default_window_icon().cloned().expect("the icon is part of the program");
+    TrayIconBuilder::with_id("void")
+        .icon(icon)
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => open(app, true),
+            "listening" => listen(app, !voice(app, |voice| voice.settings.listening)),
+            "retry" => {
+                voice(app, |voice| voice.edge = false);
+                publish(app);
+                open(app, true);
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                open(tray.app_handle(), true);
+            }
+        })
+        .build(app)?;
+    app.manage(Shell {
+        home: rules::home(std::env::var("VOID_DESKTOP_URL").ok().as_deref()),
+        voice: Mutex::new(Voice { settings: load_settings(app), edge: false }),
+        opening: Mutex::new(()),
+        tray: Tray { status, listening, retry },
+    });
+    publish(app);
+    open(app, true);
+    Ok(())
+}
+
+fn main() {
+    tauri::Builder::default()
+        // First of all: a second start only shows the window of the one already running.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| open(app, true)))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![report])
+        .setup(|app| Ok(setup(app.handle())?))
+        .build(tauri::generate_context!())
+        .expect("VOID could not start")
+        .run(|_, event| {
+            // The tray outlives the window. `code` is only there when someone asked to quit.
+            if let RunEvent::ExitRequested { api, code: None, .. } = event {
+                api.prevent_exit();
+            }
+        });
+}

@@ -6,7 +6,7 @@ import { fact, mockInput, openDiagnostics } from "./voice-input-scenarios.mjs";
  * `asleep`: the permission was granted on an earlier visit, so the microphone opens by itself and VOID starts dormindo,
  * listening for its name (a click on the microphone would wake it: docs/voice.md, máquina de estados).
  */
-async function listeningPage(t, open, { system, phrases = false, asleep = false } = {}) {
+export async function listeningPage(t, open, { system, phrases = false, asleep = false, setup } = {}) {
   const sent = [];
   const logs = [];
   const page = await open(t, { width: 390, height: 844 }, async (page) => {
@@ -29,6 +29,7 @@ async function listeningPage(t, open, { system, phrases = false, asleep = false 
         localStorage.setItem("void:voice-hands-free-mic", "granted");
       });
     }
+    if (setup) await page.addInitScript(setup);
     await page.addInitScript(mockInput);
     await page.addInitScript((phrases) => {
       localStorage.setItem("void:voice-idle", "5");
