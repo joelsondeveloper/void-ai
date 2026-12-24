@@ -66,9 +66,9 @@ class PageBridge(private val screen: ComponentActivity, private val askMicrophon
     }
 
     /** Closes the microphone; the page already knows, or is told the session was cut. */
-    fun hush(tell: Boolean = false) {
+    fun hush(tell: String? = null) {
         speech.cancel()
-        if (tell && session != 0) say("error", "error" to "aborted")
+        if (tell != null && session != 0) say("error", "error" to tell)
         session = 0
     }
 
