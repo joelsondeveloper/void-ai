@@ -1,4 +1,5 @@
-import { parseVoiceFlags, voiceFlagsKey, type VoiceFlags } from "../../src/web/voice-flags.ts";
+import { calibrationKey, parseCalibration, storeCalibration, type CalibrationRecord } from "../../src/web/voice-calibration.ts";
+import { parseVoiceFlags, storeVoiceFlags, voiceFlagsKey, type VoiceFlags } from "../../src/web/voice-flags.ts";
 import { emptyMetrics, foldMetric, parseMetrics, type VoiceMetrics } from "../../src/web/voice-metrics.ts";
 import { voiceTrace } from "./voice-recorder.ts";
 
@@ -17,7 +18,10 @@ function write(key: string, value: string | null) {
 }
 
 export const loadVoiceFlags = (): VoiceFlags => parseVoiceFlags(read(voiceFlagsKey));
-export function saveVoiceFlags(flags: VoiceFlags) { write(voiceFlagsKey, JSON.stringify(flags)); }
+export function saveVoiceFlags(flags: VoiceFlags) { write(voiceFlagsKey, storeVoiceFlags(flags)); }
+/** The last passive calibration on this device: numbers only (voice-calibration.ts). */
+export const loadCalibration = () => parseCalibration(read(calibrationKey));
+export function saveCalibration(record: CalibrationRecord) { write(calibrationKey, storeCalibration(record)); }
 
 class Telemetry {
   /** This page since it opened. */

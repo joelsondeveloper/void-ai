@@ -50,7 +50,9 @@ after(async () => {
 
 /** A recognizer that starts and hears nothing, and a counter on the real getUserMedia. */
 function quietRecognizer(flags) {
-  localStorage.setItem("void:voz-flags", JSON.stringify(flags));
+  // Version 2: every piece a test does not name is off. `null`: a new device, the defaults.
+  if (flags && !localStorage.getItem("void:voz-flags")) localStorage.setItem("void:voz-flags", JSON.stringify({ v: 2, vad: false, bargeEstrito: false,
+    ecoTotal: false, fimDeTurno: false, trilhaUnica: false, calibracao: false, ...flags }));
   class Recognition {
     constructor() { this.onstart = this.onend = this.onerror = this.onresult = null; }
     start() { setTimeout(() => this.onstart?.(), 10); }
@@ -102,7 +104,7 @@ test("PCM tap: the worklet loads under the production CSP, from the one micropho
   await page.screenshot({ path: join(directory, "pcm.png") });
 });
 
-test("PCM tap off (the default): no worklet, nothing else changes", async (t) => {
+test("PCM tap off: no worklet, nothing else changes", async (t) => {
   const { page } = await open(t, { pcm: false, micAberto: false, metricas: false });
   await page.getByRole("button", { name: "Clique para falar" }).first().click();
   await panel(page).getByText(/mic\.aberto/).waitFor({ timeout: 15_000 });
@@ -115,9 +117,52 @@ test("the panel switches the flags and keeps them per device; the metric lines a
   const flags = panel(page).getByRole("group", { name: "Flags da voz" });
   await flags.getByLabel("Captura PCM 16 kHz (AudioWorklet)").check();
   assert.deepEqual(JSON.parse(await page.evaluate(() => localStorage.getItem("void:voz-flags"))),
-    { pcm: true, micAberto: false, metricas: false, vad: false, bargeEstrito: false, ecoTotal: false, fimDeTurno: false, trilhaUnica: false, vozDoDono: false, wakeAcustico: false });
+    { v: 2, pcm: true, micAberto: false, metricas: false, vad: false, bargeEstrito: false, ecoTotal: false, fimDeTurno: false, trilhaUnica: false, calibracao: false, vozDoDono: false, wakeAcustico: false });
   await panel(page).getByText(/Cortes prematuros: sem medição/).waitFor();
   await panel(page).getByText(/Barge-in: 0 provisórios/).waitFor();
+});
+
+test("a new device: the defaults load the VAD and Smart Turn, the room is calibrated by itself and only numbers are kept", { timeout: 90_000 }, async (t) => {
+  const { page, responses } = await open(t, null);
+  const flags = panel(page).getByRole("group", { name: "Flags da voz" });
+  for (const name of ["VAD neural", "Barge-in estrito", "Cancelar eco", "Smart Turn", "trilha do VOID", "Calibração passiva"]) {
+    assert.equal(await flags.getByRole("checkbox", { name: new RegExp(name, "i") }).isChecked(), true, name);
+  }
+  assert.deepEqual(responses.map((response) => new URL(response.url()).pathname).filter((path) => path.startsWith("/models/")), [], "nothing before the microphone opens");
+  await page.getByRole("button", { name: "Clique para falar" }).first().click();
+  await panel(page).getByText(/vad\.carregado ms=\d+/).waitFor({ timeout: 30_000 });
+  await panel(page).getByText(/turno\.modelo ms=\d+/).waitFor({ timeout: 45_000 });
+  await panel(page).getByText(/calibracao motivo=ambiente/).first().waitFor({ timeout: 45_000 });
+  const line = panel(page).getByRole("group", { name: "Calibração da escuta" }).getByRole("listitem").filter({ hasText: "ambiente" }).last();
+  t.diagnostic(await line.textContent());
+  const kept = JSON.parse(await page.evaluate(() => localStorage.getItem("void:voz-calibracao")));
+  assert.deepEqual(Object.keys(kept), ["v", "ultima"]);
+  for (const [key, value] of Object.entries(kept.ultima)) assert.equal(typeof value, key === "motivo" ? "string" : "number", key);
+  assert.ok(kept.ultima.positivo >= 0.55 && kept.ultima.positivo <= 0.7);
+  assert.equal(await panel(page).getByText(/(vad|turno|pcm)\.erro/).count(), 0);
+  assert.equal(await page.evaluate(() => window.__gum), 1, "one getUserMedia, for all of it");
+  assert.equal((await page.evaluate(() => indexedDB.databases())).some((db) => db.name === "void-voice-owner"), false, "no voiceprint was made");
+  assert.deepEqual([...new Set(responses.map((response) => new URL(response.url()).origin))], [base], "nothing leaves this origin");
+});
+
+test("Settings › Voz: the same switches as the panel, both ways, kept after a reload", { timeout: 60_000 }, async (t) => {
+  const { page } = await open(t, null);
+  const flags = panel(page).getByRole("group", { name: "Flags da voz" });
+  const settings = async () => {
+    if (!await page.locator(".deck").count()) await page.getByRole("button", { name: "Abrir workspace" }).evaluate((node) => node.click());
+    await page.getByRole("group", { name: "Painéis" }).getByRole("button", { name: "Configurações" }).evaluate((node) => node.click());
+    const dialog = page.getByRole("dialog", { name: "Painel de controle" });
+    await dialog.getByRole("tab", { name: "Voz", exact: true }).click();
+    await dialog.locator("summary", { hasText: "Ajustes da escuta" }).click();
+    return dialog;
+  };
+  const dialog = await settings();
+  const names = ["Separar fala de ruído", "Cancelar o som do computador", "Exigir duas palavras para interromper", "Esperar você terminar de pensar", "Um microfone só", "Ajustar ao ambiente sozinho"];
+  for (const name of names) assert.equal(await dialog.getByRole("switch", { name }).isChecked(), true, name);
+  await dialog.getByRole("switch", { name: names[0] }).click();
+  assert.equal(await flags.getByRole("checkbox", { name: /VAD neural/i }).isChecked(), false, "the panel follows");
+  await page.reload();
+  assert.equal(await (await settings()).getByRole("switch", { name: names[0] }).isChecked(), false, "a choice stays");
 });
 
 test("with the voice flags off, nothing of the models is downloaded: no model, no onnxruntime, no worker", { timeout: 60_000 }, async (t) => {

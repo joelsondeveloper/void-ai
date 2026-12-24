@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { defaultVoiceFlags } from "../src/web/voice-flags.ts";
+import { classicVoiceFlags } from "../src/web/voice-flags.ts";
 import { voiceTrace } from "../web/app/voice-recorder.ts";
 import { RecognitionMock, voiceInputHarness } from "./support/voiceInputHarness.js";
 
@@ -67,7 +67,7 @@ test("flag micAberto: the microphone stays open while VOID works (volume only); 
   const clock = fakeClock(t);
   const { of } = traced(t);
   const h = voiceInputHarness(t);
-  h.input.configureFlags({ ...defaultVoiceFlags, pcm: false, micAberto: true });
+  h.input.configureFlags({ ...classicVoiceFlags, pcm: false, micAberto: true });
   await clock.settle();
   h.input.start("hands-free");
   await clock.until(() => h.state().phase === "listening", "listening");
@@ -95,12 +95,12 @@ test("flag micAberto: switched off while VOID works, the held capture is release
   const clock = fakeClock(t);
   const { of } = traced(t);
   const h = voiceInputHarness(t);
-  h.input.configureFlags({ ...defaultVoiceFlags, pcm: false, micAberto: true });
+  h.input.configureFlags({ ...classicVoiceFlags, pcm: false, micAberto: true });
   await clock.settle();
   h.input.start("hands-free");
   await clock.until(() => h.state().phase === "listening", "listening");
   await sendOne(h, clock, "abre o uso");
-  h.input.configureFlags({ ...defaultVoiceFlags, pcm: false, micAberto: false });
+  h.input.configureFlags({ ...classicVoiceFlags, pcm: false, micAberto: false });
   await clock.settle();
   assert.equal(of("mic.fechado").length, 1);
 });
@@ -109,7 +109,7 @@ test("speech after a message is traced once, and not at all after 10 s", async (
   const clock = fakeClock(t);
   const { of } = traced(t);
   const h = voiceInputHarness(t);
-  h.input.configureFlags({ ...defaultVoiceFlags, pcm: false, micAberto: true });
+  h.input.configureFlags({ ...classicVoiceFlags, pcm: false, micAberto: true });
   await clock.settle();
   h.input.start("hands-free");
   await clock.until(() => h.state().phase === "listening", "listening");
@@ -171,7 +171,7 @@ test("flag pcm without AudioWorklet (this harness): the failure is traced and th
   const clock = fakeClock(t);
   const { of } = traced(t);
   const h = voiceInputHarness(t);
-  h.input.configureFlags({ ...defaultVoiceFlags, pcm: true, micAberto: false });
+  h.input.configureFlags({ ...classicVoiceFlags, pcm: true, micAberto: false });
   await clock.settle();
   h.input.start("hands-free");
   await clock.until(() => h.state().phase === "listening", "listening");

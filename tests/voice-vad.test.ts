@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { type TestContext, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import * as ort from "onnxruntime-web/wasm";
-import { defaultVoiceFlags, type VoiceFlags } from "../src/web/voice-flags.ts";
+import { classicVoiceFlags, type VoiceFlags } from "../src/web/voice-flags.ts";
 import { bargeVerdict, NoiseGate } from "../src/web/voice-listening.ts";
 import { decodeWav, pcmFrame } from "../src/web/voice-pcm.ts";
 import { type OrtLike, SileroVad, type VadEvent, VadMachine, vadDefaults, vadFrameMs } from "../src/web/voice-vad.ts";
@@ -170,7 +170,7 @@ async function setup(t: TestContext, flags: Partial<VoiceFlags>, options: Parame
   const clock = fakeClock(t, () => harness);
   const of = traced(t);
   harness = voiceInputHarness(t, { worklet: true, ...options });
-  harness.input.configureFlags({ ...defaultVoiceFlags, ...flags });
+  harness.input.configureFlags({ ...classicVoiceFlags, ...flags });
   await clock.settle();
   return { h: harness, clock, of };
 }
@@ -319,7 +319,7 @@ test("flag ecoTotal: the microphone asks for echoCancellation \"all\" as an idea
   assert.deepEqual((h.constraints[0] as { audio: object }).audio,
     { echoCancellation: { ideal: "all" }, noiseSuppression: true, autoGainControl: true });
   h.input.stop();
-  h.input.configureFlags({ ...defaultVoiceFlags });
+  h.input.configureFlags({ ...classicVoiceFlags });
   h.input.start("hands-free");
   await clock.until(() => h.constraints.length === 2, "the second capture");
   assert.equal((h.constraints[1] as { audio: { echoCancellation: unknown } }).audio.echoCancellation, true);
