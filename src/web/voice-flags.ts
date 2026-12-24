@@ -31,6 +31,9 @@ export type VoiceFlags = {
   /** Phase 4, observing only: after the consent and the enrolment (Settings › Voz), each sentence gets a score of how
    * much it sounds like the owner (on the device, with CAM++). Nothing is blocked yet: the scores choose the threshold. */
   vozDoDono: boolean;
+  /** Phase 5, observing only: an acoustic "void" detector (Hey Buddy, on the device) scores each sentence. It never
+   * wakes VOID: the text wake word still decides. Needs the model trained by scripts/wakeword/ (void-wakeword.onnx). */
+  wakeAcustico: boolean;
 };
 
 export const voiceFlagNames: Record<keyof VoiceFlags, string> = {
@@ -43,10 +46,11 @@ export const voiceFlagNames: Record<keyof VoiceFlags, string> = {
   fimDeTurno: "Fim de frase pelo modelo Smart Turn (Fase 3)",
   trilhaUnica: "Reconhecimento do navegador na trilha do VOID (Fase 3)",
   vozDoDono: "Voz do dono: cadastro e nota de cada frase, sem bloquear (Fase 4)",
+  wakeAcustico: "Wake word acústica “void”, só observando (Fase 5)",
 };
 
 export const defaultVoiceFlags: VoiceFlags = { pcm: false, micAberto: false, metricas: false, vad: false, bargeEstrito: false,
-  ecoTotal: false, fimDeTurno: false, trilhaUnica: false, vozDoDono: false };
+  ecoTotal: false, fimDeTurno: false, trilhaUnica: false, vozDoDono: false, wakeAcustico: false };
 
 export function parseVoiceFlags(stored: string | null | undefined): VoiceFlags {
   try {

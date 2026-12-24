@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -115,13 +115,13 @@ test("the panel switches the flags and keeps them per device; the metric lines a
   const flags = panel(page).getByRole("group", { name: "Flags da voz" });
   await flags.getByLabel("Captura PCM 16 kHz (AudioWorklet)").check();
   assert.deepEqual(JSON.parse(await page.evaluate(() => localStorage.getItem("void:voz-flags"))),
-    { pcm: true, micAberto: false, metricas: false, vad: false, bargeEstrito: false, ecoTotal: false, fimDeTurno: false, trilhaUnica: false, vozDoDono: false });
+    { pcm: true, micAberto: false, metricas: false, vad: false, bargeEstrito: false, ecoTotal: false, fimDeTurno: false, trilhaUnica: false, vozDoDono: false, wakeAcustico: false });
   await panel(page).getByText(/Cortes prematuros: sem medição/).waitFor();
   await panel(page).getByText(/Barge-in: 0 provisórios/).waitFor();
 });
 
 test("with the voice flags off, nothing of the models is downloaded: no model, no onnxruntime, no worker", { timeout: 60_000 }, async (t) => {
-  const { page, responses } = await open(t, { pcm: false, micAberto: false, metricas: false, vad: false, fimDeTurno: false, vozDoDono: false });
+  const { page, responses } = await open(t, { pcm: false, micAberto: false, metricas: false, vad: false, fimDeTurno: false, vozDoDono: false, wakeAcustico: false });
   await page.getByRole("button", { name: "Clique para falar" }).first().click();
   // The fake microphone plays the fixture: speech, pauses, a turn that ends. Long enough for anything lazy to load.
   await panel(page).getByText(/turno\.fim/).first().waitFor({ timeout: 30_000 });
@@ -132,7 +132,7 @@ test("with the voice flags off, nothing of the models is downloaded: no model, n
   const scripts = responses.filter((response) => /\.m?js$/.test(new URL(response.url()).pathname));
   const loaded = await Promise.all(scripts.map(async (response) => (await response.text().catch(() => "")).includes("ort-wasm-simd-threaded")));
   assert.equal(loaded.filter(Boolean).length, 0, "no onnxruntime code");
-  assert.equal(await page.evaluate(() => performance.getEntriesByType("resource").filter((entry) => /turn\.worker|smart-turn/.test(entry.name)).length), 0, "no Smart Turn worker");
+  assert.equal(await page.evaluate(() => performance.getEntriesByType("resource").filter((entry) => /turn\.worker|smart-turn|wake\.worker|owner\.worker/.test(entry.name)).length), 0, "no model worker");
   t.diagnostic(responses.length + " responses, " + scripts.length + " scripts, none of the models");
 });
 
@@ -191,6 +191,30 @@ test("Voz do dono: consent before any download, enrolment from the microphone, a
   assert.equal(await page.evaluate(async () => (await indexedDB.databases()).some((db) => db.name === "void-voice-owner")), false, "nothing left in IndexedDB");
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("void:voz-flags")).vozDoDono), false, "the flag turned off");
   assert.equal(await panel(page).getByRole("checkbox", { name: /Voz do dono/ }).isChecked(), false);
+  assert.deepEqual([...new Set(responses.map((response) => new URL(response.url()).origin))], [base], "nothing leaves this origin");
+});
+
+test("Wake word acústica: without the trained \"void\" model a trace says so; with a head, each sentence gets a peak, on the device", { timeout: 180_000 }, async (t) => {
+  const flags = { pcm: false, micAberto: false, metricas: false, vad: false, fimDeTurno: false, vozDoDono: false, wakeAcustico: true };
+  {
+    const { page } = await open(t, flags, [/void-wakeword\.onnx/, /404/]);
+    await page.getByRole("button", { name: "Clique para falar" }).first().click();
+    await panel(page).getByText(/wake\.erro .*ainda não foi treinado/).first().waitFor({ timeout: 60_000 });
+  }
+  // Hey Buddy's published "hey buddy" head stands in for the "void" one (same input, 16 × 96 embeddings).
+  const { page, responses } = await open(t, flags);
+  await page.route("**/models/void-wakeword.onnx", (route) => route.fulfill({ status: 200, contentType: "application/octet-stream",
+    body: readFileSync("tests/fixtures/voice/hey-buddy-head.onnx") }));
+  await page.getByRole("button", { name: "Clique para falar" }).first().click();
+  await panel(page).getByText(/wake\.modelo/).first().waitFor({ timeout: 60_000 });
+  const score = panel(page).getByText(/wake\.acustico .*pico=[\d.]+/).first();
+  await score.waitFor({ timeout: 90_000 });
+  const text = await score.textContent();
+  t.diagnostic(text);
+  assert.match(text, /passos=\d+/);
+  assert.match(text, /dormindo=false/);
+  const paths = responses.map((response) => new URL(response.url()).pathname);
+  assert.ok(paths.includes("/models/wake-mel-spectrogram.onnx") && paths.includes("/models/wake-speech-embedding.onnx"));
   assert.deepEqual([...new Set(responses.map((response) => new URL(response.url()).origin))], [base], "nothing leaves this origin");
 });
 

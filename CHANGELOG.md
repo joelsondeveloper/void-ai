@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.25 — Escuta: a wake word "void" pelo som, só observando (2026-12-24)
+
+Fase 5 da missão "ouvir só o dono", só com soluções gratuitas. Fica atrás de uma flag desligada, e o comportamento padrão não muda. Detalhes em [docs/voice.md](docs/voice.md#fase-5-wake-word-void-acústica-só-observando-0425).
+
+- **Detector no aparelho** (flag "Wake word acústica"): Hey Buddy (Apache-2.0), três modelos ONNX (~3,5 MB) num worker. Ele roda só em volta de cada frase e dá a chance de ter sido "void", sem nunca acordar o VOID: quem decide continua sendo o texto.
+- **Telemetria:** o pico de cada frase no `?debug=voz` e a linha "Wake acústica", que mostra como o som e o texto concordam.
+- **Treino do "void" no Colab grátis:** um notebook pronto (`scripts/wakeword/`), só com falas sintéticas: três vozes pt-BR do Piper (dados CC0), positivas e negativas parecidas ("vou", "voz", "boi", "evita"), e nenhuma gravação sua. Até o modelo treinado chegar, a flag mostra "ainda não foi treinado".
+
 ## 0.4.23 — Escuta: a voz do dono, só observando (2026-12-22)
 
 Fase 4 da missão "ouvir só o dono", só com soluções gratuitas. Tudo novo fica atrás de uma flag desligada; o comportamento padrão não muda. Detalhes em [docs/voice.md](docs/voice.md#fase-4-voz-do-dono-só-observando-0423).
