@@ -13,10 +13,9 @@ test("the web uses nothing from the browser that nobody decided how the apps giv
   }
 });
 
-test("what the Android app gives in place of the browser is still there", () => {
-  for (const [feature, { android }] of Object.entries(needs)) {
-    if (android === "webview") continue;
-    for (const { file, has } of android) assert.ok(readFileSync(file, "utf8").includes(has), `${feature}: ${file} lost ${has}`);
+test("what the apps give in place of the browser is still there", () => {
+  for (const [feature, { android, pc = [] }] of Object.entries(needs)) {
+    for (const { file, has } of [...android === "webview" ? [] : android, ...pc]) assert.ok(readFileSync(file, "utf8").includes(has), `${feature}: ${file} lost ${has}`);
   }
 });
 

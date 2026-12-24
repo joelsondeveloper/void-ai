@@ -3,10 +3,10 @@ name: App de PC
 # Built here and not on the developer's PC: the Rust release build needs more memory than it has to spare.
 on:
   pull_request:
-    paths: ["desktop-app/**", ".github/workflows/desktop-app.yml"]
+    paths: ["desktop-app/**", "web/**", "src/web/**", ".github/workflows/desktop-app.yml"]
   push:
     branches: [main]
-    paths: ["desktop-app/**", ".github/workflows/desktop-app.yml"]
+    paths: ["desktop-app/**", "web/**", "src/web/**", ".github/workflows/desktop-app.yml"]
 
 permissions:
   contents: read
@@ -28,7 +28,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: desktop-app/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            desktop-app/package-lock.json
       - uses: actions/cache@v4
         with:
           path: |
@@ -40,9 +42,26 @@ jobs:
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - run: cargo clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
       - run: npm run build -- --no-bundle -- --locked
+      # Parity with the web: the same script in Edge and in the app that was just built (web/browser/parity.mjs).
+      - run: npm ci && npm run build:web
+        working-directory: .
+      # The runner is an administrator, and WebView2 ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS there; the policy works.
+      - name: Let the tests into the WebView
+        run: |
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $key -Force | Out-Null
+          Set-ItemProperty -Path $key -Name 'VOID.exe' -Value '--remote-debugging-port=9333'
+      - name: Parity
+        run: |
+          New-Item -ItemType Directory desktop-app/parity | Out-Null
+          Copy-Item desktop-app/src-tauri/target/release/void-desktop.exe desktop-app/parity/VOID.exe
+          node --import tsx desktop-app/parity.mjs desktop-app/parity
+        working-directory: .
+        timeout-minutes: 10
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: void-desktop
           path: desktop-app/src-tauri/target/release/void-desktop.exe
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { HudButton, HudStack, HudSwitch } from "./hud";
 import { appShell } from "./app-shell";
+import { desktopShell } from "./desktop-shell";
 import { api } from "./session";
 
 type Status = { enabled: boolean; connected: boolean };
@@ -35,11 +36,16 @@ export function SpotifySwitch() {
       if (response.ok) setStatus(await response.json() as Status);
     }).catch(() => {});
     load();
-    // In the Android app, Spotify's page opens in the browser: coming back here shows the new state.
-    if (!appShell()) return;
+    // In the apps, Spotify's page opens in the browser: coming back here shows the new state.
+    if (!appShell() && !desktopShell()) return;
     const returnedHere = () => { if (!document.hidden) load(); };
     document.addEventListener("visibilitychange", returnedHere);
-    return () => document.removeEventListener("visibilitychange", returnedHere);
+    // On the PC the window was never hidden: it only gets the focus back.
+    window.addEventListener("focus", returnedHere);
+    return () => {
+      document.removeEventListener("visibilitychange", returnedHere);
+      window.removeEventListener("focus", returnedHere);
+    };
   }, []);
 
   const change = async (init: RequestInit) => {

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.35 — App de PC igual à web: dormir, acordar e teste de paridade (2026-12-24)
+
+- **App de PC sempre abria com o microfone desligado.** Desligar o microfone na página gravava a escolha no app para sempre; no navegador ela só vale até recarregar. Agora também é assim no app: a próxima janela abre dormindo, à espera de "void". Só a **Escuta** da bandeja fica gravada. Quem ficou preso no estado desligado volta sozinho.
+- **"Dorme" é resolvido na página, sem ir ao modelo.** Antes, no app e no navegador, dependia de o modelo chamar uma ferramenta, e às vezes ele só respondia sobre dormir. Vale para a frase que pede só isso ("dorme", "pode dormir", "vai descansar", "modo dormir"). Despedidas e frases maiores continuam com o modelo.
+- **Paridade com a web:** um roteiro único (`web/browser/parity.mjs`) roda no Edge e dentro do app real, no CI, e compara capacidades, controles, telas, preferências e voz. Um controle novo na web entra sozinho na comparação.
+- **Spotify no app:** conectar usa a sua sessão do app, e só a página do Spotify abre no navegador. Antes, o navegador podia não ter a sessão e recusava. Ao voltar, o app mostra o novo estado.
+- **Diagnóstico da voz** no menu da bandeja abre e fecha o que na web se abre com `?debug=voz`.
+- **No app:** F11 alterna a tela cheia, e Ctrl com +, - ou a roda do mouse muda o zoom, como no navegador.
+- **Teste novo** com a ponte real do app e sem pacote de fala local, como na WebView2: abre dormindo, acorda com "void", dorme com "pode dormir" e volta à vigília depois de recarregar.
+
 ## 0.4.34 — Login: o servidor das passkeys e a lista de sessões (2026-12-24)
 
 Fase 1 de [docs/research/passkeys.md](docs/research/passkeys.md), só no servidor. A tela não muda, e as passkeys ficam desligadas até existir `VOID_PASSKEY_HOST`.

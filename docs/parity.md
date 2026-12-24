@@ -22,11 +22,27 @@ O app do Android abre a mesma página da web, então a tela já é a mesma. O qu
 | Conectar o Spotify | abria o navegador e o app não sabia | abre o navegador; ao voltar, o app atualiza sozinho |
 | Gesto de voltar | fechava o app com um painel aberto | fecha o painel antes (só do app) |
 
+### App de PC
+
+A página é a mesma e a WebView2 é o Edge por dentro, então quase tudo já era igual. A comparação roda no CI com o app de verdade (`desktop-app/parity.mjs`): capacidades, controles de cada tela, tela limpa, preferências, conversa, voz e o que continua depois de fechar o app.
+
+| Função da web | No app, antes | No app, agora |
+|---|---|---|
+| Desligado, dormindo e acordado; "void" acorda | **preso em desligado** depois de um clique em "Desligar microfone" | igual |
+| "Dorme" | dependia do modelo, também na web | resolvido na página, nos dois |
+| Tela limpa, Painel de controle e configurações, Workspace, painéis, copiar, confirmações | já funcionava | igual |
+| Tela cheia | só pelo botão | botão e F11 |
+| Zoom com Ctrl | **não existia** | igual |
+| Conectar o Spotify | **falhava** sem login no navegador, e o app não sabia do resultado | usa a sessão do app e atualiza ao voltar |
+| Diagnóstico `?debug=voz` | **sem como abrir** | bandeja → Diagnóstico da voz |
+
+As preferências são de cada aparelho e de cada navegador: a tela limpa ligada na web precisa ser ligada uma vez no app.
+
 ## Diferenças que ficam, e por quê
 
-- **"Como o VOID te escuta" fica fixo em "No próprio aparelho".** Na web dá para escolher o serviço do navegador, que envia o áudio. No app o áudio nunca sai do celular.
+- **No Android, "Como o VOID te escuta" fica fixo em "No próprio aparelho".** Na web dá para escolher o serviço do navegador, que envia o áudio. No app o áudio nunca sai do celular.
 - **"Verificar reconhecimento pt-BR" não aparece com o pacote instalado.** Sem o pacote, aparece "Instalar reconhecimento pt-BR".
-- **"Dormindo", esperando o "void", não existe no celular**, nem na web: lá, depois da conversa, o microfone desliga e o toque acorda. A escuta contínua chega na Fase C.
+- **"Dormindo", esperando o "void", não existe no celular** (no PC existe), nem na web: lá, depois da conversa, o microfone desliga e o toque acorda. A escuta contínua chega na Fase C.
 - **Voz do dono**: a página não cadastra a voz em nenhum celular (web ou app), porque lá ela não recebe o áudio da fala.
 
 ## Como a paridade é cobrada
