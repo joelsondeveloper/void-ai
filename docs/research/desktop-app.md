@@ -145,7 +145,7 @@ As regras da [seção 5 do DesktopAgent](desktop-agent.md#5-segurança-obrigató
 | [SignPath Foundation](https://signpath.org/terms.html) | Grátis para código aberto, e a licença MIT atende. Mas exige reputação do projeto e aprovação manual a cada versão, e a aceitação não é garantida. Mesmo assinado, o aviso pode aparecer até acumular reputação. Fica para depois |
 | Microsoft Store (MSIX) | Assina de graça, mas pede empacotamento e revisão próprios, fora das Releases do GitHub |
 
-O aviso deve aparecer **só na primeira instalação**, porque o arquivo vem do navegador. As atualizações são baixadas pelo próprio app, sem a marca de origem da internet; isso será confirmado na fase 3. O Controle Inteligente de Aplicativos bloquearia um app sem assinatura, mas está **desligado** neste PC. Se for ligado um dia, o app para de abrir.
+O aviso deve aparecer **só na primeira instalação**, porque o arquivo vem do navegador. As atualizações são baixadas pelo próprio app, sem a marca de origem da internet; isso será confirmado na fase 4. O Controle Inteligente de Aplicativos bloquearia um app sem assinatura, mas está **desligado** neste PC. Se for ligado um dia, o app para de abrir.
 
 ### Atualização
 
@@ -235,4 +235,4 @@ Pedido em 24/12/2026. Fica depois do Link embutido porque a antiga fase da escut
 ## 8. O que preciso de você
 
 1. **Aceitar o aviso do SmartScreen** na primeira instalação.
-2. **Na fase 3:** guardar a chave de atualização nos Secrets do GitHub. Eu passo o passo a passo; a chave nunca passa pelo chat.
+2. **Na fase 4:** guardar a chave de atualização nos Secrets do GitHub. Eu passo o passo a passo; a chave nunca passa pelo chat.
