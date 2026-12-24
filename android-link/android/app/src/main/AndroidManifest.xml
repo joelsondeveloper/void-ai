@@ -22,8 +22,20 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Holding the icon: "Abrir o VOID". -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
 
         </activity>
+
+        <!-- The whole VOID in the app: the paired VOID's page, without the native bridge. Reached only from this app. -->
+        <activity
+            android:name=".VoidActivity"
+            android:exported="false"
+            android:label="VOID"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/AppTheme.NoActionBar" />
 
         <!-- For an instant in front, for what Android only lets a visible app do (volume, copy). Not reachable by others. -->
         <activity

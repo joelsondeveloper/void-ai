@@ -4,9 +4,11 @@
  * native part (Kotlin) has its own tests (android-link/android/app/src/test); nothing here touches a phone.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { ago, deviceName, parsePairingLink } from "../android-link/src/link.js";
 import { pairingLink } from "../src/desktop/pairingQr.js";
+import { detectBrowser, embeddedAdvice } from "../src/web/voice-diagnostics.js";
 
 const code = "a".repeat(10) + "B_c-" + "9".repeat(18);
 
@@ -44,4 +46,25 @@ test("history times in words", () => {
   assert.equal(ago(now - 5 * 60_000, now), "há 5 min");
   assert.equal(ago(now - 2 * 3_600_000, now), "há 2 h");
   assert.equal(ago(now - 26 * 3_600_000, now), "há 1 dia");
+});
+
+test("the VOID's screen in the app: not reachable by other apps, no native bridge, no files, no microphone yet", () => {
+  const root = "android-link/android/app/src/main/";
+  const manifest = readFileSync(root + "AndroidManifest.xml", "utf8");
+  const declared = /<activity\s[^>]*android:name="\.VoidActivity"[^>]*>/s.exec(manifest)?.[0] ?? "";
+  assert.match(declared, /android:exported="false"/);
+  const screen = readFileSync(root + "java/com/voidai/link/VoidActivity.kt", "utf8");
+  assert.doesNotMatch(screen, /addJavascriptInterface|BridgeActivity|setWebContentsDebuggingEnabled\(true\)/);
+  for (const rule of ["allowFileAccess = false", "allowContentAccess = false", "MIXED_CONTENT_NEVER_ALLOW", "request.deny()", "VoidPage.inside(url, origin)"]) {
+    assert.ok(screen.includes(rule), rule);
+  }
+  // The icon's shortcut goes through the one exported screen.
+  assert.match(readFileSync(root + "res/xml/shortcuts.xml", "utf8"), /targetClass="com\.voidai\.link\.MainActivity"/);
+});
+
+test("inside the VOID app the page is not taken for another app's browser", () => {
+  const app = detectBrowser("Mozilla/5.0 (Linux; Android 17; SM-S911B Build/BP2A; wv) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36 VoidApp/0.4.24");
+  assert.deepEqual(app, { name: "app do VOID", platform: "Android", embedded: "" });
+  assert.equal(embeddedAdvice(app), "");
+  assert.equal(detectBrowser("Mozilla/5.0 (Linux; Android 17; wv) Chrome/140.0 Mobile").embedded, "navegador embutido de outro app");
 });

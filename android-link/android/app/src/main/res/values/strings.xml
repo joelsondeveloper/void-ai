@@ -4,4 +4,5 @@
     <string name="title_activity_main">Void Link</string>
     <string name="package_name">com.voidai.link</string>
     <string name="custom_url_scheme">com.voidai.link</string>
+    <string name="open_void">Abrir o VOID</string>
 </resources>

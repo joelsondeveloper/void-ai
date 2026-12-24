@@ -70,6 +70,11 @@ class VoidLinkPlugin : Plugin() {
         JSObject().put("ran", link.drain())
     }
 
+    @PluginMethod fun openVoid(call: PluginCall) {
+        context.startActivity(Intent(context, VoidActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        call.resolve()
+    }
+
     @PluginMethod fun openOverlaySettings(call: PluginCall) {
         val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
