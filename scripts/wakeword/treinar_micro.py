@@ -11,11 +11,14 @@ O que muda em relação ao modelo do navegador:
   - Os negativos prontos do microWakeWord são CC-BY-NC e não entram. No lugar deles vão as negativas pt-BR, o ruído e a
     música, e trechos longos com as três coisas misturadas, que também medem os falsos disparos por hora.
 
-Saída: PASTA/void.tflite, PASTA/void.json (manifesto do ESPHome, versão 2) e PASTA/relatorio-micro.json.
+Saída: PASTA/void.tflite, PASTA/void.json (manifesto do ESPHome, versão 2), PASTA/relatorio-micro.json e
+PASTA/void-micro.zip: o modelo, o manifesto, o contrato do front-end e WAVs com a conta esperada em cada passo, para
+conferir um porte (Kotlin/C++, firmware) sem o aparelho.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import multiprocessing
 import os
@@ -24,6 +27,8 @@ import shutil
 import subprocess
 import sys
 import time
+import wave
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -207,6 +212,85 @@ def conferir_tflite(modelo: Path) -> dict:
     return formato
 
 
+def contrato(modelo: Path, corte: float) -> dict:
+    """Tudo o que um porte precisa para chegar às mesmas notas."""
+    from ai_edge_litert.interpreter import Interpreter
+    interprete = Interpreter(model_path=str(modelo))
+    entrada, saida = interprete.get_input_details()[0], interprete.get_output_details()[0]
+    escala, zero = entrada["quantization"]
+    escala_saida, zero_saida = saida["quantization"]
+    return {
+        "modelo": {"arquivo": "void.tflite", "sha256": hashlib.sha256(modelo.read_bytes()).hexdigest(),
+                   "bytes": modelo.stat().st_size, "licenca": "do VOID; treinado com microWakeWord (Apache-2.0)"},
+        "audio": {"taxa_hz": TAXA, "canais": 1, "formato": "PCM int16"},
+        # Os valores de rhasspy/pymicro-features 2.0.2 (src/micro_features.cpp), que é o front-end usado no treino.
+        "front_end": {
+            "codigo": "tensorflow/lite/experimental/microfrontend (Apache-2.0), como em rhasspy/pymicro-features 2.0.2",
+            "janela_ms": 30, "passo_ms": PASSO_MS, "amostras_por_passo": TAXA * PASSO_MS // 1000,
+            "canais_mel": 40, "limite_inferior_hz": 125.0, "limite_superior_hz": 7500.0,
+            "reducao_de_ruido": {"smoothing_bits": 10, "even_smoothing": 0.025, "odd_smoothing": 0.06, "min_signal_remaining": 0.05},
+            "pcan": {"enable_pcan": True, "strength": 0.95, "offset": 80.0, "gain_bits": 21},
+            "log": {"enable_log": True, "scale_shift": 6},
+            "saida": "uint16; valor = uint16 * 0.0390625",
+        },
+        "entrada": {"tipo": "int8", "formato": [1, 3, 40], "escala": float(escala), "zero": int(zero),
+                    "conta": "q = truncar(valor / escala + zero), limitado a -128..127", "quadros_por_inferencia": 3,
+                    "intervalo_ms": 3 * PASSO_MS, "ordem": "quadros sem sobreposição, do mais antigo para o mais novo"},
+        "saida": {"tipo": "uint8", "formato": [1, 1], "escala": float(escala_saida), "zero": int(zero_saida), "nota": "uint8 / 255"},
+        "estado": "fica dentro do modelo (variáveis do TFLite): um interpretador por fluxo; zere-o recriando o interpretador",
+        "disparo": {"corte": corte, "janela_de_media": JANELA_MEDIA, "conta": "média das últimas 5 notas >= corte",
+                    "descanso_ms": 1000},
+        "estado_do_front_end": "a redução de ruído também guarda estado: comece cada WAV de referência com um front-end novo",
+    }
+
+
+def passos(modelo: Path, audio: np.ndarray) -> dict:
+    """A conta inteira de um áudio, etapa por etapa, com o front-end e o modelo começando do zero."""
+    from ai_edge_litert.interpreter import Interpreter
+    from microwakeword.audio.audio_utils import generate_features_for_clip
+    from microwakeword.inference import Model
+    quadros = generate_features_for_clip(audio, PASSO_MS)
+    interprete = Interpreter(model_path=str(modelo))
+    interprete.allocate_tensors()
+    entrada, saida = interprete.get_input_details()[0], interprete.get_output_details()[0]
+    escala, zero = entrada["quantization"]
+    q = np.clip(np.trunc(quadros / np.float32(escala) + zero), -128, 127).astype(np.int8)
+    brutas = []
+    for i in range(0, len(q) - 2, 3):
+        interprete.set_tensor(entrada["index"], q[i: i + 3][None])
+        interprete.invoke()
+        brutas.append(int(interprete.get_tensor(saida["index"])[0][0]))
+    oficiais = np.array(Model(str(modelo), stride=3).predict_spectrogram(quadros))
+    assert np.abs(oficiais - np.array(brutas) / 255).max() < 0.02, "a conta do contrato não bate com a do microWakeWord"
+    medias = np.convolve(np.array(brutas) / 255, np.ones(JANELA_MEDIA) / JANELA_MEDIA, "valid")
+    return {"quadros_uint16": np.rint(quadros / 0.0390625).astype(int).tolist(), "entrada_int8": q.tolist(),
+            "saida_uint8": brutas, "media_de_5": [round(float(x), 5) for x in medias]}
+
+
+def empacotar(modelo: Path, manifesto: dict, falas: dict[str, list[Path]], corte: float, destino: Path) -> None:
+    """void-micro.zip. Os WAVs são falas sintéticas de teste e ruído calculado: nenhum áudio de terceiros vai junto."""
+    rng = np.random.default_rng(5)
+    referencia = {}
+    with zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED) as pacote:
+        pacote.write(modelo, "void.tflite")
+        pacote.writestr("void.json", json.dumps(manifesto, indent=2, ensure_ascii=False))
+        pacote.writestr("contrato.json", json.dumps(contrato(modelo, corte), indent=2, ensure_ascii=False))
+        for nome, arquivo, ruido in [("void-1", falas["void"][0], 0), ("void-2", falas["void"][-1], 0),
+                                     ("void-ruido", falas["void"][0], 0.02), ("parecida-1", falas["parecidas"][0], 0),
+                                     ("parecida-2", falas["parecidas"][-1], 0)]:
+            audio = np.concatenate([np.zeros(TAXA, np.float32), ler_wav(arquivo), np.zeros(TAXA // 2, np.float32)])
+            audio = audio + (rng.standard_normal(audio.size) * ruido).astype(np.float32)
+            temporario = destino.parent / "referencia.wav"
+            salvar_wav(temporario, audio)
+            # A conta sai do WAV já gravado: são exatamente as amostras que o porte vai ler.
+            with wave.open(str(temporario), "rb") as wav:
+                pcm = np.frombuffer(wav.readframes(wav.getnframes()), dtype=np.int16)
+            referencia[nome + ".wav"] = passos(modelo, pcm)
+            pacote.write(temporario, f"referencia/{nome}.wav")
+            temporario.unlink()
+        pacote.writestr("referencia/passos.json", json.dumps(referencia))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--saida", required=True, type=Path, help="a mesma pasta do treinar_void.py")
@@ -322,6 +406,7 @@ def main() -> None:
         "micro": {"probability_cutoff": relatorio["corte"], "sliding_window_size": JANELA_MEDIA,
                   "feature_step_size": PASSO_MS, "tensor_arena_size": 40_000, "minimum_esphome_version": "2024.7.0"},
     }
+    empacotar(gerado, manifesto, {"void": positivas_teste, "parecidas": negativas_teste}, relatorio["corte"], saida / "void-micro.zip")
     shutil.copy(gerado, saida / "void.tflite")
     (saida / "void.json").write_text(json.dumps(manifesto, indent=2, ensure_ascii=False), encoding="utf-8")
     (saida / "relatorio-micro.json").write_text(json.dumps(relatorio, indent=2, ensure_ascii=False), encoding="utf-8")

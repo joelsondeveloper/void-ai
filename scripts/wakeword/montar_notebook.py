@@ -36,7 +36,7 @@ são os mesmos nos dois.
    em `Meu Drive/void-wakeword/`.
 3. Espere. **Estimativa, ainda não medida no Colab: 3 a 5 h** (navegador 2 a 3 h, celular e reator 1 a 2 h). Deixe a aba
    aberta.
-4. No fim, o navegador baixa cinco arquivos: `void.onnx`, `void.tflite`, `void.json` e os dois relatórios. Mande todos
+4. No fim, o navegador baixa seis arquivos: `void.onnx`, `void.tflite`, `void.json`, `void-micro.zip` e os dois relatórios. Mande todos
    para o Claude.
 
 **Se a sessão cair**, abra de novo e **Executar tudo**: o modelo que já terminou é pulado, e as falas pt-BR são
@@ -89,7 +89,7 @@ SAIDA = "/content/drive/MyDrive/void-wakeword"
 # 7. Baixa os modelos e os relatórios (também ficam no Drive, em Meu Drive/void-wakeword/).
 import os
 from google.colab import files
-for nome in ["void.onnx", "relatorio.json", "void.tflite", "void.json", "relatorio-micro.json"]:
+for nome in ["void.onnx", "relatorio.json", "void.tflite", "void.json", "relatorio-micro.json", "void-micro.zip"]:
     if os.path.exists(f"{SAIDA}/{nome}"):
         files.download(f"{SAIDA}/{nome}")
     else:
@@ -101,6 +101,8 @@ for nome in ["void.onnx", "relatorio.json", "void.tflite", "void.json", "relator
 - `void.onnx`: vai para `web/public/models/void-wakeword.onnx`.
 - `void.tflite` e `void.json`: o modelo e o manifesto (formato do ESPHome, versão 2) para o Android e o reator. O
   `probability_cutoff` do manifesto sai da medição em `relatorio-micro.json`.
+- `void-micro.zip`: o mesmo modelo com o contrato do front-end e WAVs sintéticos com a conta esperada em cada passo, para
+  conferir o porte no Android e no firmware.
 - Os dois relatórios medem falas **sintéticas** que ficaram fora do treino. Com a sua voz os números serão outros: o
   modelo do navegador entra só observando, e o do reator ainda precisa do teste com a placa.
 

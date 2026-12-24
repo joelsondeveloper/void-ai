@@ -203,7 +203,9 @@ Os dois scripts vão dentro do notebook (`montar_notebook.py` o gera, e um teste
 3. **Ambiente de execução › Executar tudo**; autorize o Google Drive.
 4. Espere. A estimativa, **ainda não medida no Colab**, é de 3 a 5 h. Se a sessão cair, **Executar tudo** de novo: o
    modelo que já terminou é pulado e as falas são reaproveitadas do Drive.
-5. O navegador baixa `void.onnx`, `void.tflite`, `void.json` e os dois relatórios; mande os cinco.
+5. O navegador baixa `void.onnx`, `void.tflite`, `void.json`, `void-micro.zip` e os dois relatórios; mande os seis. O
+   `.zip` traz o contrato do front-end (`contrato.json`) e WAVs sintéticos com os quadros, a entrada int8, a saída e a
+   média esperados em cada passo, para conferir o porte no Android e no reator.
 
 O que entra nos dois treinos:
 - **Positivas em português:** "void", "vóide", "ei, void"… nas três vozes pt-BR do Piper com dados CC0 (cadu, faber,
