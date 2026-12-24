@@ -32,14 +32,15 @@ import kotlin.math.hypot
 /**
  * The floating bubble over any app: tap = talk, hold = the whole VOID, drag = it sticks to a side, dropped on the
  * trash = gone from the screen (the app and the Void Link go on). It has no microphone: the tap opens ListenActivity,
- * which does. The service only keeps the window alive; standing still it does no work.
+ * which does. The service only keeps the window alive; standing still it does no work. While a talk goes on with that
+ * screen gone (the VOID just opened an app), its core moves as the panel's would.
  */
 class BubbleService : Service() {
     private lateinit var windows: WindowManager
     private lateinit var state: LinkState
-    private var bubble: Dot? = null
-    private var trash: Dot? = null
-    private val size by lazy { dp(58) }
+    private var bubble: CoreView? = null
+    private var trash: Trash? = null
+    private val size by lazy { dp(SIZE) }
     private val trashSize by lazy { dp(76) }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -74,7 +75,7 @@ class BubbleService : Service() {
             Intent(this, BubbleService::class.java).setAction(ACTION_HIDE), PendingIntent.FLAG_IMMUTABLE)).build()
 
     private fun add() {
-        val dot = Dot(this, false).apply { contentDescription = "VOID: toque para falar, segure para abrir" }
+        val dot = CoreView(this).apply { mode = mood; contentDescription = "VOID: toque para falar, segure para abrir" }
         val place = params(size, true)
         val (wide, tall) = usable()
         BubblePlace.edge(state.bubbleRight, state.bubbleHeight, wide, tall, size).let { place.x = it.x; place.y = it.y }
@@ -103,7 +104,7 @@ class BubbleService : Service() {
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
         PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START }
 
-    private inner class Drag(private val dot: Dot, private val place: WindowManager.LayoutParams) : View.OnTouchListener {
+    private inner class Drag(private val dot: View, private val place: WindowManager.LayoutParams) : View.OnTouchListener {
         private val slop = ViewConfiguration.get(this@BubbleService).scaledTouchSlop
         private var downX = 0f
         private var downY = 0f
@@ -167,33 +168,27 @@ class BubbleService : Service() {
             val (wide, tall) = usable()
             val where = params(trashSize, false).apply { x = (wide - trashSize) / 2; y = tall - trashSize - dp(32) }
             target = where
-            trash = Dot(this@BubbleService, true).also { windows.addView(it, where) }
+            trash = Trash(this@BubbleService).also { windows.addView(it, where) }
         }
 
         private fun closeTrash() { trash?.let(windows::removeView); trash = null; target = null }
     }
 
-    /** The bubble (a dark disc with the VOID's ring) or the trash it is dropped on. Drawn once, not animated. */
-    private class Dot(context: Context, private val isTrash: Boolean) : View(context) {
+    /** Where the bubble is dropped to leave the screen. */
+    private class Trash(context: Context) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         var hot = false
             set(value) { field = value; invalidate() }
 
         override fun onDraw(canvas: Canvas) {
             val middle = width / 2f
-            val radius = middle * (if (isTrash && !hot) 0.78f else 0.94f)
+            val radius = middle * (if (hot) 0.94f else 0.78f)
             paint.style = Paint.Style.FILL
             paint.color = if (hot) Color.rgb(176, 32, 32) else Color.argb(232, 12, 12, 12)
             canvas.drawCircle(middle, middle, radius, paint)
             paint.style = Paint.Style.STROKE
             paint.color = Color.rgb(230, 230, 230)
             paint.strokeWidth = width * 0.035f
-            if (!isTrash) {
-                canvas.drawCircle(middle, middle, radius * 0.52f, paint)
-                paint.style = Paint.Style.FILL
-                canvas.drawCircle(middle, middle, radius * 0.16f, paint)
-                return
-            }
             val unit = radius * 0.4f
             canvas.drawLine(middle - unit, middle - unit * 0.7f, middle + unit, middle - unit * 0.7f, paint)
             canvas.drawLine(middle - unit * 0.35f, middle - unit * 1.05f, middle + unit * 0.35f, middle - unit * 1.05f, paint)
@@ -231,6 +226,10 @@ class BubbleService : Service() {
         const val ACTION_HIDE = "com.voidai.link.HIDE_BUBBLE"
         private var live: BubbleService? = null
         private var covers = 0
+        /** What the VOID is doing, kept for a bubble that appears in the middle of a talk. Main thread only. */
+        var mood = MiniCore.Mode.OFF
+            set(value) { field = value; live?.bubble?.mode = value }
+        const val SIZE = 58
 
         fun wanted(context: Context): Boolean = LinkState(context).run { paired && bubble && !bubbleHidden } && Settings.canDrawOverlays(context)
 

@@ -24,6 +24,7 @@
     <style name="AppTheme.Panel" parent="Theme.AppCompat.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
-        <item name="android:windowAnimationStyle">@android:style/Animation.Toast</item>
+        <!-- The core appears where the bubble was: no animation of the window. -->
+        <item name="android:windowAnimationStyle">@null</item>
     </style>
 </resources>

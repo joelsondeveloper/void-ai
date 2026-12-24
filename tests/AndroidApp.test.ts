@@ -106,3 +106,27 @@ test("Falar com o VOID has an icon of its own, for the Edge panel, and a shortcu
   // What the panel is opened with is never read: another app cannot put words in it.
   assert.doesNotMatch(readFileSync(root + "java/com/voidai/link/ListenActivity.kt", "utf8"), /getStringExtra|intent\.(data|extras)|getIntent/);
 });
+
+test("the bubble's core moves with the numbers of the web's core", async () => {
+  const { coreParams, dockedOff } = await import("../web/app/particle-core.ts");
+  const kotlin = readFileSync("android-link/android/app/src/main/java/com/voidai/link/MiniCore.kt", "utf8");
+  const order = ["R", "spread", "spin", "bright", "breathe", "audio", "swirl", "burst", "ripple", "jitter", "size", "pull"] as const;
+  const web = { OFF: dockedOff, LISTEN: coreParams.listen, THINK: coreParams.think, SPEAK: coreParams.speak, ERROR: coreParams.error };
+  for (const [name, params] of Object.entries(web)) {
+    const numbers = new RegExp(name + "\\(([^)]+)\\)").exec(kotlin)?.[1]?.split(",").map(parseFloat);
+    assert.deepEqual(numbers, order.map((key) => params[key]), name);
+  }
+});
+
+test("the talk is quiet: the panel only opens when asked or when a button is needed, and rest draws no frames", () => {
+  const root = "android-link/android/app/src/";
+  const kotlin = (name: string) => readFileSync(root + "main/java/com/voidai/link/" + name, "utf8");
+  const talk = kotlin("ListenActivity.kt");
+  assert.match(talk, /card = LinearLayout\(this\)\.apply \{\s+visibility = View\.GONE/);
+  // The core's tap, the core's swipe, the caption's tap, and the missing permission.
+  assert.equal(talk.match(/(?<!fun )expand\(\)/g)?.length, 4);
+  assert.match(kotlin("CoreView.kt"), /if \(!seen \|\| \(core\.mode == MiniCore\.Mode\.OFF && at > restAt\)\) \{ running = false; return \}/);
+  // The measuring door exists only in the debug build, and only for adb.
+  assert.match(readFileSync(root + "debug/AndroidManifest.xml", "utf8"), /MoodReceiver"[^>]*android:permission="android\.permission\.DUMP"/);
+  assert.doesNotMatch(readFileSync(root + "main/AndroidManifest.xml", "utf8"), /MoodReceiver/);
+});
