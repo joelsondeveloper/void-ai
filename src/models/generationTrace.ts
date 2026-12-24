@@ -9,6 +9,8 @@ export interface GenerationTrace {
   role: "decision" | "specialist" | "synthesis" | "memory" | "summary" | "narration";
   stepId?: string;
   agentId?: string;
+  /** A "decision" turn of free conversation, not a request (src/conversation/turnKind.ts). */
+  talk?: true;
 }
 
 export interface DecisionDiagnostic {

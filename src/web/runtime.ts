@@ -17,8 +17,8 @@ import { freeFallbackModels, liveModelRoutes } from "../models/modelSelection.js
 import { OpenRouterFreeCatalog } from "../models/providers/OpenRouterFreeCatalog.js";
 import { OpenRouterProvider, type OpenRouterDiagnostic } from "../models/providers/OpenRouterProvider.js";
 import { PaidRoutingProvider, withoutFreeAuthor } from "../models/providers/PaidRoutingProvider.js";
-import { keyCreditReader, PaidBudget, type KeyCredit } from "../models/paidBudget.js";
-import { paidModelConfig, type PaidModelConfig } from "../models/paidModels.js";
+import { keyCreditReader, maxCapUsd, PaidBudget, type KeyCredit, type PaidSettings } from "../models/paidBudget.js";
+import { paidModelConfig, priceCap, type PaidModelConfig } from "../models/paidModels.js";
 import { AgentRegistry } from "../runtime/AgentRegistry.js";
 import { AgentRuntime } from "../runtime/AgentRuntime.js";
 import type { ModelProvider, ModelRoutes } from "../types/model.js";
@@ -26,7 +26,7 @@ import { UsageWindows } from "../governance/UsageWindows.js";
 import type { SystemInfo } from "./contracts.js";
 import { ProviderUsage } from "./provider-usage.js";
 import { createAccountReader, emptyAccount } from "./provider-accounts.js";
-import type { ProviderDashboard } from "./provider-contracts.js";
+import type { PaidUsage, ProviderDashboard } from "./provider-contracts.js";
 import { createVoiceService, voiceConfiguration } from "./voice.js";
 import { listeningConfiguration } from "./voice-listening.js";
 
@@ -88,19 +88,21 @@ export function createWebRuntime(options: {
     ...(voiceConfig.key ? { elevenlabs: voiceConfig.key } : {}),
   }, options.accountFetch);
   const voice = voiceEnabled ? createVoiceService(voiceEnv, fetch, Date.now, providerUsage) : undefined;
-  // Paid models: on the roles of src/models/paidModels.ts, only from the allowlist, only while the budget derived from
-  // the key's own limit allows (src/models/paidBudget.ts). Off when no paid model is chosen.
+  // Paid models: on the roles of src/models/paidModels.ts, only from the allowlist, only while the 5-hour and weekly
+  // quotas allow (src/models/paidBudget.ts). Off when no paid model is chosen.
   const paidConfig = options.paid !== undefined ? options.paid?.config : options.live ? paidModelConfig(process.env) : undefined;
   const paidBudget = paidConfig && options.live && options.key ? new PaidBudget({ storage,
     readKey: options.paid?.readKey ?? keyCreditReader(options.key, options.accountFetch),
     ...(options.paid?.now ? { now: options.paid.now } : {}),
-    monthlyCreditUsd: paidConfig.monthlyCreditUsd, sessionShare: paidConfig.sessionShare }) : undefined;
-  const quotaNotices = new Map<string, string>();
+    monthlyCreditUsd: paidConfig.monthlyCreditUsd,
+    ...(paidConfig.sessionUsd === undefined ? {} : { sessionUsd: paidConfig.sessionUsd }),
+    ...(paidConfig.weekUsd === undefined ? {} : { weekUsd: paidConfig.weekUsd }) }) : undefined;
   const recordPaid = (event: Readonly<OpenRouterDiagnostic>) => {
     if (!paidBudget || !event.paid || event.httpStatus === undefined || !paidConfig) return;
     const tokens = event.usage;
     // usage.cost is the real cost. Without it, the price cap gives an upper bound, so the budget never undercounts.
-    const costUsd = event.costUsd ?? (tokens ? (tokens.inputTokens * paidConfig.maxPrice.prompt + tokens.outputTokens * paidConfig.maxPrice.completion) / 1e6 : 0);
+    const price = priceCap(paidConfig, event.requestedModel ?? "");
+    const costUsd = event.costUsd ?? (tokens ? (tokens.inputTokens * price.prompt + tokens.outputTokens * price.completion) / 1e6 : 0);
     void paidBudget.record({ role: event.paid, model: event.returnedModel ?? event.requestedModel ?? "unknown", costUsd,
       ...(event.trace?.executionId ? { turnId: event.trace.executionId } : {}),
       ...(tokens ? { inputTokens: tokens.inputTokens, outputTokens: tokens.outputTokens } : {}),
@@ -115,7 +117,7 @@ export function createWebRuntime(options: {
     }, new OpenRouterFreeCatalog(), freeFallbackModels) : undefined;
   const free = openRouter && withoutFreeAuthor(openRouter);
   const live = free && paidBudget && paidConfig
-    ? new PaidRoutingProvider(free, paidBudget, paidConfig, (text, trace) => { quotaNotices.set(trace.executionId, text); })
+    ? new PaidRoutingProvider(free, paidBudget, paidConfig)
     : free;
   const provider = options.live ? live : local;
   const routes = (effort: ExplicitEffort): ModelRoutes => {
@@ -194,11 +196,7 @@ export function createWebRuntime(options: {
     memoryAgent: !!options.live,
     // The spoken answer to a Void Link, routine or Spotify action comes from the real model (VOID_ACTION_NARRATION=off: the fixed sentences).
     narrateActions: !!options.live && process.env.VOID_ACTION_NARRATION?.trim().toLowerCase() !== "off",
-    quotaNotice: (executionId) => {
-      const text = quotaNotices.get(executionId);
-      quotaNotices.delete(executionId);
-      return text;
-    },
+    ...(paidBudget ? { quotaNotice: () => paidBudget.notice() } : {}),
     specialist: (task, context, maxDelegations) => agentRuntime.execute(task, context, maxDelegations),
     tool: (call, resources, context, maxTasks) => agentRuntime.invokeTool("main-agent", call, resources, context, {
       maxTasks,
@@ -229,6 +227,14 @@ export function createWebRuntime(options: {
       ],
     };
   }
+  /** The paid quotas for the panel, or null when no paid model is configured. */
+  async function paidUsage(): Promise<PaidUsage | null> {
+    if (!paidBudget) return null;
+    let freeModel: string | null = null;
+    try { const free = routes("medium"); freeModel = (free.conversation ?? free.decision).model; }
+    catch { /* Invalid route settings are already reported by system(). */ }
+    return { ...await paidBudget.status(), models: paidConfig?.models ?? {}, freeModel, maxCapUsd };
+  }
   /** Waits for the writes started from callbacks (usage, costs, traces): before a function is suspended or closed. */
   async function flush(): Promise<void> {
     await Promise.all([usage?.flush(), providerUsage.flush(), paidBudget?.flush(), components.flush(), state.flush()]);
@@ -250,9 +256,15 @@ export function createWebRuntime(options: {
     /** VOID_DEBUG_VOICE=1: the API logs each voice request in the server terminal. */
     voiceDebug: listening.debug,
     providerDashboard,
+    /** Saves the caps and the switch of the paid models. undefined: no paid model is configured on this server. */
+    async configurePaid(settings: PaidSettings): Promise<PaidUsage | undefined> {
+      if (!paidBudget) return undefined;
+      await paidBudget.configure(settings);
+      return await paidUsage() ?? undefined;
+    },
     async refreshProviderDashboard(): Promise<ProviderDashboard> {
       const dashboard = await providerDashboard();
-      try { dashboard.paid = paidBudget ? { ...await paidBudget.status(), models: paidConfig?.models ?? {} } : null; }
+      try { dashboard.paid = await paidUsage(); }
       catch { dashboard.paid = null; }
       await Promise.all(dashboard.providers.map(async (report) => {
         try { report.account = await account(report.provider); }

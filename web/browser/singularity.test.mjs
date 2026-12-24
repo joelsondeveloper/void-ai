@@ -246,6 +246,48 @@ test("usage panel renders local telemetry before quota refresh and keeps it on a
   assert.equal(await panel.getByText(/private provider payload/).count(), 0);
 });
 
+test("usage panel · paid quotas: both bars, economy mode, and the caps and the switch are saved, also on mobile", { timeout: 30_000 }, async (t) => {
+  const at = Date.now(), saved = [];
+  let paid = { settings: { enabled: true, sessionUsd: 0.6, weekUsd: 2.25 }, maxCapUsd: 50, freeModel: "vendor/gratis:free",
+    models: { conversation: "vendor/conversa", orchestrator: "vendor/acoes" }, economy: null, balance: { usd: 8.84, low: false },
+    session: { startedAt: at - 3_600_000, endsAt: at + 4 * 3_600_000, spentUsd: 0.51, budgetUsd: 0.6 },
+    week: { startedAt: at - 86_400_000, endsAt: at + 6 * 86_400_000, spentUsd: 0.9, budgetUsd: 2.25 },
+    perRole: { conversation: { calls: 40, costUsd: 0.8 }, orchestrator: { calls: 90, costUsd: 0.1 } },
+    perModel: { "vendor/conversa": { calls: 40, costUsd: 0.8 }, "vendor/acoes": { calls: 90, costUsd: 0.1 } },
+    month: null, perTurnUsd: 0.01 };
+  const page = await open(t, { width: 320, height: 740 }, async (page) => {
+    await page.route("**/api/provider-usage", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), paid } });
+    });
+    await page.route("**/api/paid-settings", async (route) => {
+      const settings = route.request().postDataJSON();
+      saved.push(settings);
+      paid = { ...paid, settings, economy: settings.enabled ? null : { reason: "off", until: null } };
+      await route.fulfill({ json: paid });
+    });
+  });
+  await command(page, "abra uso");
+  const panel = page.getByRole("dialog", { name: "Painel de controle" });
+  const card = panel.getByRole("article", { name: "Modelos pagos" });
+  await card.getByText("85% usada", { exact: true }).waitFor();
+  await card.getByText("40% usada", { exact: true }).waitFor();
+  assert.equal(await card.getByRole("progressbar", { name: "Janela de 5 h" }).getAttribute("value"), "85");
+  await card.getByText(/Em uso agora: vendor\/conversa na conversa livre e vendor\/acoes nas ações/).waitFor();
+  await card.getByText("Conversa livre", { exact: true }).waitFor();
+  assert.equal(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1), true);
+  assert.equal(await noOverflow(page), true);
+
+  const save = card.getByRole("button", { name: "Salvar tetos" });
+  assert.equal(await save.isDisabled(), true, "nothing changed yet");
+  await card.getByLabel("Teto da janela de 5 h (US$)").fill("0.8");
+  await save.click();
+  await card.getByText("Tetos salvos.").waitFor();
+  await card.getByRole("switch", { name: "Usar modelos pagos" }).click();
+  await card.getByText(/Modelos pagos desligados\. Em uso agora: vendor\/gratis:free/).waitFor();
+  assert.deepEqual(saved, [{ enabled: true, sessionUsd: 0.8, weekUsd: 2.25 }, { enabled: false, sessionUsd: 0.8, weekUsd: 2.25 }]);
+});
+
 test("desktop · stop an active turn before a plan exists", { timeout: 30_000 }, async (t) => {
   const page = await openWorkspace(t, { width: 1440, height: 900 });
   const field = page.getByRole("textbox", { name: "Mensagem para o VOID" });

@@ -51,7 +51,7 @@ const protectedRoutes: [string, string][] = [
   ["GET", "/api/memory"], ["DELETE", "/api/memory"], ["DELETE", `/api/memory/${id}`],
   ["GET", "/api/research"], ["DELETE", "/api/research"], ["GET", `/api/research/${id}`], ["DELETE", `/api/research/${id}`],
   ["POST", `/api/research/${id}/pin`], ["POST", "/api/voice/sample"], ["GET", "/api/system"], ["GET", "/api/usage"],
-  ["GET", "/api/provider-usage"], ["POST", "/api/provider-usage"],
+  ["GET", "/api/provider-usage"], ["POST", "/api/provider-usage"], ["POST", "/api/paid-settings"],
   ["GET", "/api"], ["GET", "/api/nada"], ["DELETE", "/api/sessions"], ["GET", "/api/auth"], ["GET", "/api/auth/login/x"],
   ["GET", "/api/health/x"], ["GET", "/api/cron/outra"],
 ];

@@ -63,11 +63,15 @@ export interface ProviderDashboard {
 
 export type PaidUsage = import("../models/paidBudget.js").PaidStatus & {
   models: Partial<Record<import("../models/paidBudget.js").PaidRole, string>>;
+  /** The free conversation model: the one in use in economy mode. */
+  freeModel: string | null;
+  /** The highest cap the panel may save. */
+  maxCapUsd: number;
 };
 
 /** What the usage panel calls each paid role. A new role does not compile without a name here. */
 export const paidRoleLabels: Record<import("../models/paidBudget.js").PaidRole, string> = {
-  orchestrator: "Conversa", research: "Pesquisa", memory: "Memória", summary: "Resumo de sessão", dev: "Código",
+  conversation: "Conversa livre", orchestrator: "Ações e pedidos", research: "Pesquisa", memory: "Memória", summary: "Resumo de sessão", dev: "Código",
   renderer: "Desenho de interface", author: "Autoria de componente", narration: "Fala das ações",
 };
 

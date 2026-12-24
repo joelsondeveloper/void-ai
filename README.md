@@ -39,7 +39,7 @@ Build de produção local: `npm.cmd run build:web` e depois `npm.cmd run start:w
 | `OPENROUTER_API_KEY` | modelos do modo LIVE |
 | `TAVILY_API_KEY` ou `BRAVE_API_KEY` | busca na web (sem elas, o pesquisador só lê URLs que você mandar) |
 | `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `VOID_ELEVENLABS_TTS` | voz externa; pode consumir créditos. Sem elas, vale a voz do sistema |
-| `VOID_PAID`, `VOID_SESSION_SHARE`, `VOID_MONTHLY_CREDIT_USD` | modelos pagos e cotas |
+| `VOID_PAID`, `VOID_PAID_SESSION_USD`, `VOID_PAID_WEEK_USD` | modelos pagos e os tetos de cada janela de 5 h e da semana (o Painel → Uso muda os tetos sem deploy) |
 | `VOID_WEB_DB`, `VOID_WEB_PORT` | arquivo do banco e porta |
 | `DATABASE_URL` | usa Postgres no lugar do SQLite ([docs/storage.md](docs/storage.md)) |
 | `CRON_SECRET`, `VOID_TURN_LIMIT_SECONDS` | hospedagem serverless ([docs/serverless.md](docs/serverless.md)) |

@@ -393,6 +393,7 @@ export class OpenRouterProvider implements ModelProvider {
       if (maxOutputTokens !== undefined) diagnostic.maxOutputTokens = maxOutputTokens;
       if (responseFormat) diagnostic.responseFormat = responseFormat;
       refreshTimeout();
+      const prefixed = request.messages.some(({ cachePrefix }) => cachePrefix);
       startedAt = performance.now();
       const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST", redirect: "error",
@@ -411,8 +412,13 @@ export class OpenRouterProvider implements ModelProvider {
           } : paid && message.role === "system" && explicitCache(request.model)
             // Prompt caching: the system prompt is the stable prefix of every turn. Anthropic needs an explicit
             // breakpoint; OpenAI, DeepSeek, Gemini and the others cache a repeated prefix on their own.
-            ? { role: "system", content: [{ type: "text", text: message.content, cache_control: { type: "ephemeral" } }] }
-            : message),
+            // With a prefix there are two: the tools and the persona, which never change, and the whole prompt, which
+            // changes with the memory. The guidance of the turn, after the history, is never written to the cache.
+            ? { role: "system", content: message.cachePrefix && message.cachePrefix < message.content.length
+              ? [{ type: "text", text: message.content.slice(0, message.cachePrefix), cache_control: { type: "ephemeral" } },
+                { type: "text", text: message.content.slice(message.cachePrefix), cache_control: { type: "ephemeral" } }]
+              : [{ type: "text", text: message.content, ...(prefixed ? {} : { cache_control: { type: "ephemeral" } }) }] }
+            : { role: message.role, content: message.content }),
           max_tokens: maxOutputTokens,
           ...(tools ? {
             tools: tools.map(({ name, description, parameters }) => ({ type: "function", function: { name, description, parameters } })),

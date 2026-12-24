@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.35 — Conversa de verdade e cotas por janela e semana (2026-12-24)
+
+- **Cotas em duas janelas:** 5 horas (US$ 0,60, começa no primeiro pedido pago) e semana (US$ 2,25, vira na segunda à 00h de Recife). Substituem a divisão antiga do crédito mensal (`VOID_SESSION_SHARE`).
+- **Modo econômico:** bateu um teto, o VOID inteiro passa para os modelos grátis até renovar, e volta sozinho. Ele avisa aos 80% e na troca, na tela e na voz ("modo econômico até 18:40").
+- **Exceção:** criar componente interativo não tem modelo grátis à altura. No modo econômico, o VOID abre um display do catálogo no lugar.
+- **Painel → Uso:** barras da janela e da semana, modelo em uso, custo por modelo e por tipo de turno, tetos editáveis e a chave que desliga os pagos.
+- **Saldo do OpenRouter:** abaixo de US$ 2, avisa e corta os tetos pela metade.
+- **Modo conversa:** quando você está conversando, e não pedindo algo, as respostas ficam mais elaboradas, com opinião, humor seco e perguntas de volta. Ações continuam curtas.
+- **Prompt mais barato:** a parte que não muda fica no cache. O relógio saiu do meio dele, e a memória mantém a mesma ordem entre os turnos.
+- **Correção:** "não tenho isso guardado" era lido como promessa de ter gravado, e a resposta saía trocada.
+- **Eval da conversa:** cinco modelos comparados às cegas em [docs/conversation-model-eval.md](docs/conversation-model-eval.md).
+
 ## 0.4.32 — Android: o app faz tudo o que a web faz (2026-12-24)
 
 A auditoria, item por item, e as diferenças que ficam estão em [docs/parity.md](docs/parity.md).

@@ -17,7 +17,8 @@ Qual modelo responde por cada papel, e por quê. Medido em 4 de dezembro de 2026
 | Revisão de componente e síntese de plano | não | Super VL | — |
 
 - A allowlist não mudou. Cada papel aceita `VOID_PAID_<PAPEL>_MODEL` (`MEMORY`, `SUMMARY`, `DEV`, `RENDERER`, `AUTHOR`); `off` mantém o papel gratuito. Se `VOID_PAID_MODELS` excluir o padrão de um desses papéis, ele fica gratuito.
-- Só a conversa e a pesquisa emitem o aviso de cota esgotada. Os outros papéis rodam sem o usuário esperando e não gastam o aviso único da janela.
+- Desde a 0.4.35, ao bater um teto **todos** os papéis passam para os modelos grátis, e o aviso (80% e modo econômico) sai no fim do turno que você vê, não importa qual papel gastou.
+- A conversa livre tem papel próprio (`VOID_PAID_CONVERSATION_MODEL`); a comparação está em [conversation-model-eval.md](conversation-model-eval.md).
 - O autor de componente nunca roda num modelo grátis (`withoutFreeAuthor`, `src/models/providers/PaidRoutingProvider.ts`). Se o pago falha, está sem cota ou desligado, o AgentRenderer pede ao Super VL, com o marcador `VOID_UI_DISPLAY`, a visualização do catálogo mais próxima e avisa que a versão interativa não saiu.
 - O `cohere/north-mini-code:free` saiu do catálogo gratuito: falhou nas 20 chamadas do eval (`free_price_unverified`). Como a autoria de componente limita a saída e por isso não tem fallback, criar componente falhava no LIVE.
 

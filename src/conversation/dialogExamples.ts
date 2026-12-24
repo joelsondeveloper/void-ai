@@ -5,7 +5,7 @@
  * diferentes, e a escolha gira com o turno; a trava de cópia (styleGuard.ts) pega uma frase longa repetida daqui.
  */
 export type Situation = "saudacao" | "pratica" | "tecnico" | "noticia_ruim" | "conquista" | "opiniao" | "discordancia"
-  | "erro_void" | "interface" | "nao_sei" | "comparacao" | "retorno";
+  | "erro_void" | "interface" | "nao_sei" | "comparacao" | "retorno" | "conversa";
 
 type Example = readonly [user: string, reply: string];
 
@@ -95,6 +95,14 @@ export const dialogBank: Readonly<Record<Situation, readonly Example[]>> = {
     ["sentiu minha falta?", "[tom:neutro] Notei a ausência. Digamos assim. O que trouxe você de volta?"],
     ["sumi, desculpa", "[tom:neutro] Não precisa pedir desculpa. Diga o que precisa."],
   ],
+  // Free conversation (turnKind.ts): the length and the exchange of the conversation mode. Never chosen by a detector.
+  conversa: [
+    ["comecei a correr de manhã", "[tom:neutro] Correr cedo é negociar com um corpo que ainda não acordou, e ele argumenta bem. O que decide não é a primeira semana, movida a entusiasmo, e sim a quarta, quando chove. Eu fixaria um percurso ridiculamente curto para os dias ruins: a estrutura sobrevive, a distância se resolve depois. O que fez você começar agora?"],
+    ["odeio reunião que podia ser um e-mail", "[tom:neutro] A reunião existe porque escrever exige pensar antes, e falar permite pensar às custas dos outros. É um imposto cobrado em conjunto. Pauta obrigatória resolve metade: quem não consegue escrever três linhas descobre sozinho que não tinha assunto. Na sua, quem costuma puxar?"],
+    ["será que a gente ainda vai ler livro de papel daqui a 50 anos?", "[tom:neutro] Vai, e por um motivo pouco romântico: o papel não notifica ninguém. A tela ganhou em tudo, menos em ficar quieta. Imagino menos livros e mais bem feitos, como aconteceu com o vinil. O descartável migra; o que merece estante, fica."],
+    ["tô aprendendo violão e meus dedos doem", "[tom:calmo] Dor na ponta dos dedos é o preço de entrada, e expira em poucas semanas. Quinze minutos por dia valem mais que duas horas no domingo, porque calo e memória muscular ignoram boa intenção. Se doer no punho, aí é postura, e merece correção logo. Qual música convenceu você a sofrer por isso?"],
+    ["minha cidade tá cada vez mais barulhenta", "[tom:neutro] Barulho é o que sobra quando ninguém é dono do silêncio. Cada um acrescenta um pouco, acha que o seu não conta, e a soma vira paisagem. O curioso é que o corpo nunca se acostuma, só para de avisar. Eu começaria pelo quarto: uma boa vedação muda mais que qualquer reclamação."],
+  ],
 };
 
 const start = "(?<![\\p{L}\\p{N}])";
@@ -125,10 +133,15 @@ export function situationsOf(message: string): Situation[] {
 
 /**
  * 2 examples of the main situation (rotated by the turn number, so a long conversation does not see the same pair)
- * plus 1 of the second situation when there is one. Deterministic: no model call.
+ * plus 1 of the second situation when there is one. Deterministic: no model call. In free conversation the short
+ * examples would pull every reply back to one line: two of "conversa" lead, with one of the situation, if it has any.
  */
-export function pickExamples(message: string, turn: number): Example[] {
+export function pickExamples(message: string, turn: number, talk = false): Example[] {
   const [main, second] = situationsOf(message);
+  if (talk && main !== "noticia_ruim" && main !== "saudacao") {
+    const at = (situation: Situation, step = 0) => dialogBank[situation][(Math.abs(turn) + step) % dialogBank[situation].length]!;
+    return [at("conversa"), at("conversa", 1), ...(main && main !== "pratica" ? [at(main)] : [])];
+  }
   const pool = dialogBank[main ?? "pratica"];
   const offset = Math.abs(turn) % pool.length;
   const picked: Example[] = [pool[offset]!, pool[(offset + 1) % pool.length]!];
@@ -137,9 +150,9 @@ export function pickExamples(message: string, turn: number): Example[] {
 }
 
 /** The few-shot block injected near the end of the prompt. */
-export function examplesBlock(message: string, turn: number): string {
+export function examplesBlock(message: string, turn: number, talk = false): string {
   return ["Exemplos de ESTILO, não de texto: nunca repita estas frases; responda à mensagem real com palavras suas.",
-    ...pickExamples(message, turn).flatMap(([user, reply]) => ["Usuário: " + user, "VOID: " + reply])].join("\n");
+    ...pickExamples(message, turn, talk).flatMap(([user, reply]) => ["Usuário: " + user, "VOID: " + reply])].join("\n");
 }
 
 /** Every example reply, without its tone marker: what the copy guard compares a reply against. */

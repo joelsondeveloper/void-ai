@@ -1,4 +1,4 @@
-import type { PaidRole } from "./paidBudget.js";
+import { defaultCaps, maxCapUsd, type PaidRole } from "./paidBudget.js";
 
 /**
  * The paid models VOID may ever call. Nothing outside this list is paid for: no setting, route or fallback can pick
@@ -29,21 +29,21 @@ export interface PaidModelConfig {
   models: Partial<Record<PaidRole, string>>;
   /** USD per million tokens: the most the provider may charge (OpenRouter provider.max_price). */
   maxPrice: { prompt: number; completion: number };
+  /** A model that costs more than maxPrice has its own ceiling here. */
+  prices?: Readonly<Record<string, { prompt: number; completion: number }>>;
   monthlyCreditUsd: number;
-  sessionShare: number;
+  /** The caps while the panel has saved none (src/models/paidBudget.ts). */
+  sessionUsd?: number;
+  weekUsd?: number;
 }
+
+/** The most a model may charge per million tokens. */
+export const priceCap = (config: Pick<PaidModelConfig, "maxPrice" | "prices">, model: string) => config.prices?.[model] ?? config.maxPrice;
 
 const positive = (value: string | undefined, fallback: number) => {
   const number = value === undefined || !value.trim() ? fallback : Number(value);
   return Number.isFinite(number) && number > 0 ? number : fallback;
 };
-
-/** VOID_SESSION_SHARE accepts a fraction ("1/6") or a decimal ("0.2"). */
-export function share(value: string | undefined): number {
-  const match = value?.trim().match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
-  const number = match ? Number(match[1]) / Number(match[2]) : value?.trim() ? Number(value) : NaN;
-  return Number.isFinite(number) && number > 0 && number <= 1 ? number : 1 / 6;
-}
 
 /**
  * The paid routing from the environment, or undefined when it is off (VOID_PAID=off, or no model chosen).
@@ -66,6 +66,12 @@ export function paidModelConfig(env: NodeJS.ProcessEnv, allowlist: readonly stri
     if (!narrowed.includes(model)) throw new Error(`O modelo pago de ${role} não está na allowlist (src/models/paidModels.ts / VOID_PAID_MODELS).`);
     models[role] = model;
   }
+  // Free conversation: its own model (VOID_PAID_CONVERSATION_MODEL), or the orchestrator's. "off" keeps it free.
+  const talk = env.VOID_PAID_CONVERSATION_MODEL?.trim() || defaults.conversation;
+  if (talk && talk.toLowerCase() !== "off") {
+    if (!narrowed.includes(talk)) throw new Error("O modelo pago de conversation não está na allowlist (src/models/paidModels.ts / VOID_PAID_MODELS).");
+    models.conversation = talk;
+  } else if (!talk && models.orchestrator) models.conversation = models.orchestrator;
   // The spoken answer to an action uses the orchestrator's model (VOID_PAID_NARRATION_MODEL may pick another, or "off").
   const narration = env.VOID_PAID_NARRATION_MODEL?.trim();
   if (narration && narration.toLowerCase() !== "off") {
@@ -83,5 +89,7 @@ export function paidModelConfig(env: NodeJS.ProcessEnv, allowlist: readonly stri
   if (!Object.keys(models).length) return undefined;
   return { models,
     maxPrice: { prompt: positive(env.VOID_PAID_MAX_PROMPT_PRICE, 0.5), completion: positive(env.VOID_PAID_MAX_COMPLETION_PRICE, 4) },
-    monthlyCreditUsd: positive(env.VOID_MONTHLY_CREDIT_USD, 10), sessionShare: share(env.VOID_SESSION_SHARE) };
+    monthlyCreditUsd: positive(env.VOID_MONTHLY_CREDIT_USD, 10),
+    sessionUsd: Math.min(maxCapUsd, positive(env.VOID_PAID_SESSION_USD, defaultCaps.sessionUsd)),
+    weekUsd: Math.min(maxCapUsd, positive(env.VOID_PAID_WEEK_USD, defaultCaps.weekUsd)) };
 }

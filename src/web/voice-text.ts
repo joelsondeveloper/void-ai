@@ -227,3 +227,22 @@ export function finalReply(snapshot: Snapshot, turn: Turn): string | undefined {
   if (!body || /^(?:## Resultados dos especialistas$|Nenhuma etapa concluída\.$|Não consegui concluir a síntese automática\.|Os resultados disponíveis estão abaixo\.|O orçamento da execução não permitiu gerar a síntese\.|Os resultados excederam o tamanho aceito pela síntese\.)/u.test(body)) return;
   return turn.response;
 }
+
+/** What the turn has to tell about the paid quotas ("Modo econômico até 14:30: …"), when it has something. */
+const quotaNotice = (snapshot: Snapshot, turn: Turn) =>
+  snapshot.notices.filter((notice) => notice.turnId === turn.id && notice.type === "quota").map(({ text }) => text).join(" ");
+
+/** The final reply with the quota notice after it: the notice is shown under the answer, but heard with it. */
+export function spokenReply(snapshot: Snapshot, turn: Turn): string | undefined {
+  const reply = finalReply(snapshot, turn);
+  const notice = quotaNotice(snapshot, turn);
+  return reply && notice ? reply + "\n\n" + notice : reply;
+}
+
+/** The spoken text of a turn within the per-response limit (voiceScript). A long reply is shortened, never the notice. */
+export function spokenScript(snapshot: Snapshot, turn: Turn, limit: number, summary?: string): string {
+  const whole = speakableText(spokenReply(snapshot, turn) ?? "");
+  const notice = speakableText(quotaNotice(snapshot, turn));
+  if (whole.length <= limit || !notice || notice.length >= limit / 2) return voiceScript(whole, limit, summary);
+  return voiceScript(speakableText(finalReply(snapshot, turn) ?? ""), limit - notice.length - 1, summary) + " " + notice;
+}
