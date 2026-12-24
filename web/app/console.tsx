@@ -15,6 +15,7 @@ import { ProviderPanel } from "./provider-panel";
 import { MemoryPanel } from "./memory-panel";
 import { ResearchPanel } from "./research-panel";
 import { SpotifySwitch } from "./spotify-switch";
+import { StrongConversation } from "./strong-conversation";
 import { PhonePairing } from "./phone-pairing";
 import { browserVoice, spokenReply, type VoiceController, type VoiceState } from "./voice-controller";
 import { probeVoice } from "./voice-probe";
@@ -1035,6 +1036,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const advancedTab = <HudStack gap={4}>
     <p className="hud-text hud-muted">Detalhes técnicos para quando algo não funciona. Nada aqui precisa ser mudado no uso normal.</p>
     <SpotifySwitch/>
+    <StrongConversation/>
     <PhonePairing/>
     <HudDisclosure summary="Diagnóstico da escuta">
       <HudStack gap={3}>

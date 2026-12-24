@@ -38,14 +38,14 @@ test("each paid role is told by its trace and, where one trace does two jobs, by
 });
 
 /** A routing provider over a recording one, with a budget that always answers the same way. */
-function routed(allowed: boolean, fail = false) {
+function routed(allowed: boolean, fail = false, strong = false) {
   const requests: ModelRequest[] = [];
   const inner = { id: "openrouter", async generate(request: ModelRequest) {
     requests.push(request);
     if (fail && request.paid) throw new Error("upstream");
     return { content: "ok", model: request.model };
   } };
-  const budget = { allow: async () => allowed ? { allowed: true as const } : { allowed: false as const, reason: "session" as const, renewsAt: 0 } };
+  const budget = { allow: async () => allowed ? { allowed: true as const, strong } : { allowed: false as const, reason: "session" as const, renewsAt: 0 } };
   const provider = new PaidRoutingProvider(withoutFreeAuthor(inner), budget, paidModelConfig({})!);
   const run = (at: GenerationTrace, prompt: string, model: string) => withGenerationTrace(at, () =>
     provider.generate({ model, maxOutputTokens: 300, ...opening(prompt) }));
@@ -60,6 +60,19 @@ test("a support role runs on Luna with its own reasoning, and falls back to the 
     ["openai/gpt-6-luna", { effort: "none" }, "memory"], [freeModelIds.ultra, undefined, undefined],
     ["openai/gpt-6-luna", { effort: "low" }, "dev"], [freeModelIds.particle, undefined, undefined],
   ]);
+});
+
+test("free conversation: Haiku 5.5 without reasoning; the switch puts Sonnet 5.5 there, only there and only within the quota", async () => {
+  const talk = trace("decision", { talk: true });
+  const seen = async (allowed: boolean, strong: boolean) => {
+    const { requests, run } = routed(allowed, false, strong);
+    for (const at of [talk, trace("decision")]) await run(at, "", freeModelIds.superVl);
+    return requests.map(({ model, reasoning, paid: isPaid }) => [model, reasoning, isPaid?.maxPrice]);
+  };
+  const usual = { prompt: 0.5, completion: 4 }, luna = ["openai/gpt-6-luna", undefined, usual], free = [freeModelIds.superVl, undefined, undefined];
+  assert.deepEqual(await seen(true, false), [["anthropic/claude-haiku-5.5", { effort: "none" }, usual], luna]);
+  assert.deepEqual(await seen(true, true), [["anthropic/claude-sonnet-5.5", { effort: "none" }, { prompt: 2, completion: 10 }], luna]);
+  assert.deepEqual(await seen(false, true), [free, free]);
 });
 
 test("the component author has no free reserve: with the paid model failing or out of quota, no free model is asked", async () => {
@@ -88,12 +101,15 @@ test("economy mode: with the quota out, every role goes to its free model and no
   assert.ok(back.requests.every(({ paid: isPaid }) => isPaid), "and with quota all of them are paid");
 });
 
-test("the chosen defaults: DeepSeek V4.1 Flash on the research, GPT-6 Luna on every other paid role, both allowlisted", () => {
+test("the chosen defaults: Claude Haiku 5.5 on the conversation, DeepSeek V4.1 Flash on the research, GPT-6 Luna on the rest", () => {
   const luna = "openai/gpt-6-luna";
   const support = { memory: luna, summary: luna, dev: luna, renderer: luna, author: luna, narration: luna };
-  assert.deepEqual(paidModelConfig({})?.models, { conversation: luna, orchestrator: luna, research: "deepseek/deepseek-v4.1-flash", ...support });
+  assert.deepEqual(paidModelConfig({})?.models, { conversation: "anthropic/claude-haiku-5.5", orchestrator: luna, research: "deepseek/deepseek-v4.1-flash", ...support });
   assert.deepEqual(paidModelConfig({ VOID_PAID_MODELS: luna, VOID_PAID_RESEARCH_MODEL: luna })?.models,
     { conversation: luna, orchestrator: luna, research: luna, ...support });
+  assert.equal(paidModelConfig({})?.strong, "anthropic/claude-sonnet-5.5");
+  assert.equal(paidModelConfig({ VOID_PAID_MODELS: luna, VOID_PAID_RESEARCH_MODEL: luna })?.strong, undefined, "narrowed away: no switch");
+  assert.equal(paidModelConfig({ VOID_PAID_CONVERSATION_MODEL: "off" })?.strong, undefined);
   const narrow = "deepseek/deepseek-v4.1-flash";
   assert.deepEqual(paidModelConfig({ VOID_PAID_MODELS: narrow, VOID_PAID_ORCHESTRATOR_MODEL: narrow, VOID_PAID_MEMORY_MODEL: narrow })?.models,
     { conversation: narrow, orchestrator: narrow, research: narrow, memory: narrow, narration: narrow },
@@ -278,8 +294,8 @@ test("LIVE: 80% is told, the cap switches everything to the free models, and the
 
 test("LIVE: the panel turns the paid models off and changes the caps", async (t) => {
   const { runtime, calls, ask } = liveRuntime(t, config(), { limit: 10, remaining: 10, reset: "monthly" });
-  const saved = await runtime.configurePaid({ enabled: false, sessionUsd: 1, weekUsd: 4 });
-  assert.deepEqual([saved?.settings, saved?.economy, saved?.week.budgetUsd], [{ enabled: false, sessionUsd: 1, weekUsd: 4 }, { reason: "off", until: null }, 4]);
+  const saved = await runtime.configurePaid({ enabled: false, sessionUsd: 1, weekUsd: 4, strong: false });
+  assert.deepEqual([saved?.settings, saved?.economy, saved?.week.budgetUsd], [{ enabled: false, sessionUsd: 1, weekUsd: 4, strong: false }, { reason: "off", until: null }, 4]);
   await ask("oi");
   assert.ok(calls.every(({ paid: isPaid }) => !isPaid));
 });

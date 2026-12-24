@@ -32,7 +32,7 @@ test("the 5-hour window starts at the first paid call, not before, and the next 
   assert.equal((await budget.status()).session, null, "looking at the panel opens nothing");
   assert.equal(await budget.notice(), undefined);
   assert.equal((await budget.status()).session, null);
-  assert.deepEqual(await budget.allow(), { allowed: true });
+  assert.deepEqual(await budget.allow(), { allowed: true, strong: false });
   assert.deepEqual((await budget.status()).session, { startedAt: start, endsAt: start + sessionMs, budgetUsd: 0.6, spentUsd: 0 });
   advance(sessionMs - 1);
   await budget.allow();
@@ -52,7 +52,7 @@ test("80% of the window: told once, still paid; at the cap: everything free, tol
   await spend(0.01);
   assert.equal(await budget.notice(), "Já foram 80% da cota paga das 5 horas; ela renova às 14:30.");
   assert.equal(await budget.notice(), undefined, "once");
-  assert.deepEqual(await budget.allow(), { allowed: true });
+  assert.deepEqual(await budget.allow(), { allowed: true, strong: false });
   await spend(0.12);
   assert.deepEqual(await budget.allow(), { allowed: false, reason: "session", renewsAt: start + sessionMs });
   assert.equal(await budget.notice(), "Modo econômico até 14:30: a cota paga das 5 horas acabou, sigo nos modelos grátis.");
@@ -61,7 +61,7 @@ test("80% of the window: told once, still paid; at the cap: everything free, tol
   advance(sessionMs - 1);
   assert.equal((await budget.allow()).allowed, false);
   go(start + sessionMs);
-  assert.deepEqual(await budget.allow(), { allowed: true }, "back to the paid models by itself");
+  assert.deepEqual(await budget.allow(), { allowed: true, strong: false }, "back to the paid models by itself");
   const status = await budget.status();
   assert.equal(status.economy, null);
   assert.equal(status.session?.spentUsd, 0);
@@ -96,7 +96,7 @@ test("the week turns on Monday 00:00 in Recife, whenever its first call was", as
   go(recife(28) - 1);
   assert.equal((await budget.allow()).allowed, false);
   go(recife(28));
-  assert.deepEqual(await budget.allow(), { allowed: true });
+  assert.deepEqual(await budget.allow(), { allowed: true, strong: false });
   const { week } = await budget.status();
   assert.deepEqual(week, { startedAt: recife(28), endsAt: recife(35), budgetUsd: 2.25, spentUsd: 0 });
 });
@@ -110,7 +110,7 @@ test("with the window and the week both out, the paid models only come back when
   go(recife(28, 1));
   assert.deepEqual(await budget.allow(), { allowed: false, reason: "session", renewsAt: recife(28, 3) }, "the window crosses the turn of the week");
   go(recife(28, 3));
-  assert.deepEqual(await budget.allow(), { allowed: true });
+  assert.deepEqual(await budget.allow(), { allowed: true, strong: false });
 });
 
 test("under US$ 2 of balance: told once, both caps halved until the recharge", async (t) => {
@@ -125,7 +125,7 @@ test("under US$ 2 of balance: told once, both caps halved until the recharge", a
   assert.equal((await budget.allow()).allowed, false, "the halved cap is in force");
   key.credit = { limit: 10, remaining: 9, reset: "monthly", account: 11 };
   advance(5 * 60_000);
-  assert.deepEqual(await budget.allow(), { allowed: true });
+  assert.deepEqual(await budget.allow(), { allowed: true, strong: false });
   assert.equal((await budget.status()).session?.budgetUsd, 0.6);
   await budget.notice();
   key.credit = { limit: 10, remaining: 1.5, reset: "monthly", account: 11 };
@@ -145,24 +145,27 @@ test("no credit at all: free models, told once, until the key renews or the acco
 
 test("the panel's caps and switch: saved, in force at once, and off means nothing paid and nothing to tell", async (t) => {
   const { budget, spend } = fixture(t, { sessionUsd: 0.4, weekUsd: 3 });
-  assert.deepEqual((await budget.status()).settings, { enabled: true, sessionUsd: 0.4, weekUsd: 3 }, "the environment's defaults");
+  assert.deepEqual((await budget.status()).settings, { enabled: true, sessionUsd: 0.4, weekUsd: 3, strong: false }, "the environment's defaults");
   await budget.allow();
   await spend(0.5);
   assert.equal((await budget.allow()).allowed, false);
   await budget.notice();
-  await budget.configure({ enabled: true, sessionUsd: 1, weekUsd: 3 });
-  assert.deepEqual(await budget.allow(), { allowed: true }, "a higher cap reopens the window");
+  await budget.configure({ enabled: true, sessionUsd: 1, weekUsd: 3, strong: false });
+  assert.deepEqual(await budget.allow(), { allowed: true, strong: false }, "a higher cap reopens the window");
   await spend(0.3);
   assert.match(await budget.notice() ?? "", /^Já foram 80%/, "the new caps tell from the start");
-  await budget.configure({ enabled: false, sessionUsd: 1, weekUsd: 3 });
+  await budget.configure({ enabled: false, sessionUsd: 1, weekUsd: 3, strong: false });
   assert.deepEqual(await budget.allow(), { allowed: false, reason: "off", renewsAt: null });
   assert.equal(await budget.notice(), undefined);
   assert.deepEqual((await budget.status()).economy, { reason: "off", until: null });
-  await assert.rejects(budget.configure({ enabled: true, sessionUsd: 0, weekUsd: 3 }));
-  for (const bad of [null, [], {}, { enabled: 1, sessionUsd: 1, weekUsd: 1 }, { enabled: true, sessionUsd: 51, weekUsd: 1 },
-    { enabled: true, sessionUsd: 1, weekUsd: "2" }, { enabled: true, sessionUsd: 1, weekUsd: 1, extra: 1 }]) {
+  await assert.rejects(budget.configure({ enabled: true, sessionUsd: 0, weekUsd: 3, strong: false }));
+  for (const bad of [null, [], {}, { enabled: 1, sessionUsd: 1, weekUsd: 1, strong: false }, { enabled: true, sessionUsd: 51, weekUsd: 1, strong: false },
+    { enabled: true, sessionUsd: 1, weekUsd: "2", strong: false }, { enabled: true, sessionUsd: 1, weekUsd: 1, strong: false, extra: 1 }]) {
     assert.equal(parsePaidSettings(bad), undefined, JSON.stringify(bad));
   }
+  assert.equal(parsePaidSettings({ enabled: true, sessionUsd: 1, weekUsd: 1 }), undefined, "the stronger model is never on by omission");
+  await budget.configure({ enabled: true, sessionUsd: 1, weekUsd: 3, strong: true });
+  assert.deepEqual(await budget.allow(), { allowed: true, strong: true });
 });
 
 test("/key is read at most once every 5 minutes; a failed read keeps the last known credit and balance", async (t) => {

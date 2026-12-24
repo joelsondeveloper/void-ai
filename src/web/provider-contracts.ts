@@ -63,6 +63,8 @@ export interface ProviderDashboard {
 
 export type PaidUsage = import("../models/paidBudget.js").PaidStatus & {
   models: Partial<Record<import("../models/paidBudget.js").PaidRole, string>>;
+  /** The conversation model the switch in Avançado turns on, or null when this server does not offer it. */
+  strongModel: string | null;
   /** The free conversation model: the one in use in economy mode. */
   freeModel: string | null;
   /** The highest cap the panel may save. */

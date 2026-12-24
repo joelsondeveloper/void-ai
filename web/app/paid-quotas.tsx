@@ -77,7 +77,7 @@ export function PaidQuotas({ paid: initial, onChange }: { paid: PaidUsage; onCha
       <Costs title="Custo por tipo de turno na semana" groups={initial.perRole as PaidUsage["perModel"]} name={(id) => roleLabels[id] ?? id}/>
     </div>
     <p className="muted">Custo médio por turno: {usd(initial.perTurnUsd)}.</p>
-    <form onSubmit={(event) => { event.preventDefault(); void save({ enabled: settings.enabled, sessionUsd, weekUsd }, "Tetos salvos."); }}>
+    <form onSubmit={(event) => { event.preventDefault(); void save({ ...settings, sessionUsd, weekUsd }, "Tetos salvos."); }}>
       <HudStack gap={3}>
         <HudSwitch label="Usar modelos pagos" checked={settings.enabled} disabled={busy}
           onChange={(enabled) => void save({ ...settings, enabled }, enabled ? "Modelos pagos ligados." : "Modelos pagos desligados.")}

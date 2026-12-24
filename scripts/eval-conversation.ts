@@ -11,6 +11,9 @@
  *    A, B, C… in an order shuffled by a fixed seed, never with a model name.
  * 3. Latency is the whole turn as the user waits it; cost is OpenRouter's own usage.cost for the conversation's calls.
  *
+ * A candidate may name its reasoning effort: "anthropic/claude-haiku-5.5#none" (VOID_EVAL_MODELS). The turns are
+ * streamed, as in the app, so the time to the first word is measured too.
+ *
  * Every request passes one spending guard that reserves its worst case first. Never prints the key.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -35,9 +38,12 @@ const prices: Record<string, { prompt: number; completion: number }> = {
   "x-ai/grok-4.3": { prompt: 1.25, completion: 2.5 },
   "deepseek/deepseek-v4-pro-0813": { prompt: 0.66, completion: 1.98 },
 };
-const candidates = ["openai/gpt-6-luna", "anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5",
+const defaultCandidates = ["openai/gpt-6-luna", "anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5",
   "google/gemini-3.8-flash", "z-ai/glm-5.3"];
-const judges = ["x-ai/grok-4.3", "deepseek/deepseek-v4-pro-0813"];
+const only = process.env.VOID_EVAL_MODELS?.split(",").map((model) => model.trim());
+const candidates = only ?? defaultCandidates;
+const modelOf = (candidate: string) => candidate.split("#")[0]!;
+const judges = process.env.VOID_EVAL_JUDGES?.split(",") ?? ["x-ai/grok-4.3", "deepseek/deepseek-v4-pro-0813"];
 
 const conversations: { id: string; kind: string; turns: string[] }[] = [
   { id: "bom-dia", kind: "bate-papo", turns: ["bom dia, void. dormi mal mas tô de pé"] },
@@ -75,46 +81,72 @@ globalThis.fetch = async (input, init) => {
   const worst = (Buffer.byteLength(String(init?.body)) / 3 * price.prompt * 1.25 + body.max_tokens * price.completion) / 1e6;
   if (spent + reserved + worst > maxUsd) throw new OverBudget(`teto de US$ ${maxUsd}: gasto ${spent.toFixed(4)}, reservado ${reserved.toFixed(4)}`);
   reserved += worst;
-  let cost: number | undefined;
+  let cost: number | undefined, streamed = false;
+  const close = (usd: number) => { reserved -= worst; spent += usd; writeFileSync(ledgerFile, JSON.stringify({ usd: spent })); };
   try {
     const response = await realFetch(input, { ...init, body: JSON.stringify(body) });
+    if (body.stream && response.ok && response.body) {
+      // Streamed: the text goes through as it arrives, and the reservation is settled at the end.
+      streamed = true;
+      const decoder = new TextDecoder();
+      let seen = "", settled = false;
+      const settle = () => {
+        if (settled) return;
+        settled = true;
+        const found = [...seen.matchAll(/"cost":\s*([\d.eE+-]+)/g)].map((match) => Number(match[1])).filter(Number.isFinite);
+        close(found.at(-1) ?? worst);
+      };
+      init?.signal?.addEventListener("abort", settle, { once: true });
+      return new Response(response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) { 
+          seen += decoder.decode(chunk, { stream: true });
+          controller.enqueue(chunk);
+          // The reader stops at the end mark, so the stream is never flushed: the cost comes just before it.
+          if (seen.includes("data: [DONE]")) settle();
+        }, flush: settle })),
+        { status: response.status, headers: { "content-type": response.headers.get("content-type") ?? "text/event-stream" } });
+    }
     const text = await response.text();
     // The last cost reported in the body, streamed or not. Without one, the worst case is charged.
     const costs = [...text.matchAll(/"cost":\s*([\d.eE+-]+)/g)].map((match) => Number(match[1])).filter(Number.isFinite);
     cost = response.ok ? costs.at(-1) ?? worst : costs.at(-1) ?? 0;
     return new Response(text, { status: response.status, headers: { "content-type": response.headers.get("content-type") ?? "application/json" } });
   } finally {
-    reserved -= worst;
-    spent += cost ?? worst;
-    writeFileSync(ledgerFile, JSON.stringify({ usd: spent }));
+    if (!streamed) close(cost ?? worst);
   }
 };
 
 // ---------- 1. the answers ----------
 
-interface Answer { model: string; id: string; replies: string[]; ms: number[]; usd: number; paidOnly: boolean; actions: string[] }
+interface Answer { model: string; id: string; replies: string[]; ms: number[]; first?: number[]; usd: number; paidOnly: boolean; actions: string[] }
 let answers: Answer[] = existsSync(answersFile) ? JSON.parse(readFileSync(answersFile, "utf8")) as Answer[] : [];
 
 /** One lane: its own runtime and database, so the conversations of a model can run side by side. */
-async function answerLane(model: string, own: typeof conversations) {
+async function answerLane(candidate: string, own: typeof conversations) {
+  const model = modelOf(candidate), effort = /#(none|low)$/.exec(candidate)?.[1] as "none" | "low" | undefined;
   const { mkdtempSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const filename = join(mkdtempSync(join(tmpdir(), "void-conversation-")), "c.sqlite");
   const runtime = createWebRuntime({ filename, database: null, live: true, key: key!, researchWeb: null, spotify: null,
-    paid: { config: { models: { conversation: model, orchestrator: model }, maxPrice: prices[model]!, monthlyCreditUsd: 10, sessionUsd: 5, weekUsd: 5 } } });
+    paid: { config: { models: { conversation: model, orchestrator: model }, maxPrice: prices[model]!, ...(effort ? { reasoning: { conversation: { effort } } } : {}), monthlyCreditUsd: 10, sessionUsd: 5, weekUsd: 5 } } });
   try {
     for (const { id, turns } of own) {
-      if (answers.some((answer) => answer.model === model && answer.id === id)) continue;
-      const answer: Answer = { model, id, replies: [], ms: [], usd: 0, paidOnly: true, actions: [] };
+      if (answers.some((answer) => answer.model === candidate && answer.id === id)) continue;
+      const answer: Answer = { model: candidate, id, replies: [], ms: [], first: [], usd: 0, paidOnly: true, actions: [] };
       const before = (await runtime.refreshProviderDashboard()).paid!.perRole;
       const cost = (roles: typeof before) => (roles.conversation?.costUsd ?? 0) + (roles.orchestrator?.costUsd ?? 0);
       const calls = (roles: typeof before) => (roles.conversation?.calls ?? 0) + (roles.orchestrator?.calls ?? 0);
       for (const message of turns) {
         const events: MainMessage[] = [];
         const at = performance.now();
-        await runtime.main.run({ sessionId: id, message, context: { executionId: id + turns.indexOf(message), signal: AbortSignal.timeout(60_000),
-          permissions: runtime.permissions, budgetLimit: 0, metadata: {} } }, (event) => { events.push(event); });
+        let first: number | undefined;
+        await runtime.main.run({ sessionId: id, message, stream: true, context: { executionId: id + turns.indexOf(message), signal: AbortSignal.timeout(60_000),
+          permissions: runtime.permissions, budgetLimit: 0, metadata: {} } }, (event) => {
+          events.push(event);
+          if ((event.type === "draft" || event.type === "final") && event.text.trim()) first ??= performance.now() - at;
+        });
         answer.ms.push(Math.round(performance.now() - at));
+        answer.first!.push(Math.round(first ?? NaN));
         const final = events.find(({ type }) => type === "final"), failed = events.find(({ type }) => type === "error");
         if (!final) { console.log(`${model} ${id}: sem resposta (${failed?.text ?? "?"})`); return; }
         answer.replies.push(final.text);
@@ -183,9 +215,8 @@ async function judgeOne(judge: string, index: number) {
 // ---------- run ----------
 
 if (!process.argv.includes("--judge")) {
-  const only = process.env.VOID_EVAL_MODELS?.split(",").map((model) => model.trim());
   const ids = process.env.VOID_EVAL_IDS?.split(",");
-  await Promise.all(candidates.filter((model) => !only || only.includes(model)).flatMap((model) => {
+  await Promise.all(candidates.flatMap((model) => {
     const missing = conversations.filter(({ id }) => (!ids || ids.includes(id)) && !answers.some((answer) => answer.model === model && answer.id === id));
     return [0, 1].map((lane) => answerLane(model, missing.filter((_, index) => index % 2 === lane)));
   }).map((lane) => lane.catch((error: unknown) => {
@@ -207,16 +238,18 @@ const rows = candidates.map((model) => {
   const own = answers.filter((answer) => answer.model === model && answer.paidOnly);
   const notes = judged.filter((row) => row.model === model);
   const ms = own.flatMap((answer) => answer.ms).sort((a, b) => a - b);
+  const first = own.flatMap((answer) => answer.first ?? []).filter(Number.isFinite).sort((a, b) => a - b);
   const turns = own.reduce((sum, { replies }) => sum + replies.length, 0);
   return { model, turns, score: mean(notes.map(({ scores }) => total(scores))), by: criteria.map((name) => mean(notes.map(({ scores }) => scores[name]))),
     judges: judges.map((judge) => mean(notes.filter((row) => row.judge === judge).map(({ scores }) => total(scores)))),
+    first50: first[Math.floor(first.length / 2)] ?? NaN, first90: first[Math.floor(first.length * 0.9)] ?? NaN,
     p50: ms[Math.floor(ms.length / 2)] ?? NaN, p90: ms[Math.floor(ms.length * 0.9)] ?? NaN,
     usd: own.reduce((sum, { usd }) => sum + usd, 0) / turns, words: mean(own.flatMap(({ replies }) => replies.map((reply) => reply.split(/\s+/).length))) };
 }).sort((a, b) => b.score - a.score);
 const n = (value: number, digits = 1) => Number.isFinite(value) ? value.toFixed(digits).replace(".", ",") : "—";
-console.log(`\n| Modelo | Preço (entrada/saída por 1M) | Nota | ${criteria.join(" | ")} | ${judges.map((judge) => judge.split("/")[1]).join(" | ")} | p50 | p90 | Palavras | US$/turno | Turnos |`);
-console.log("|" + " --- |".repeat(8 + criteria.length + judges.length));
-for (const row of rows) console.log(`| ${row.model} | ${n(prices[row.model]!.prompt, 2)} / ${n(prices[row.model]!.completion, 2)} | **${n(row.score, 2)}** | ${row.by.map((value) => n(value)).join(" | ")} | ${
-  row.judges.map((value) => n(value, 2)).join(" | ")} | ${n(row.p50 / 1000)} s | ${n(row.p90 / 1000)} s | ${n(row.words, 0)} | ${n(row.usd, 5)} | ${row.turns} |`);
+console.log(`\n| Modelo | Preço (entrada/saída por 1M) | Nota | ${criteria.join(" | ")} | ${judges.map((judge) => judge.split("/")[1]).join(" | ")} | 1ª palavra p50 | p90 | Total p50 | p90 | Palavras | US$/turno | Turnos |`);
+console.log("|" + " --- |".repeat(10 + criteria.length + judges.length));
+for (const row of rows) console.log(`| ${row.model} | ${n(prices[modelOf(row.model)]!.prompt, 2)} / ${n(prices[modelOf(row.model)]!.completion, 2)} | **${n(row.score, 2)}** | ${row.by.map((value) => n(value)).join(" | ")} | ${
+  row.judges.map((value) => n(value, 2)).join(" | ")} | ${n(row.first50 / 1000)} s | ${n(row.first90 / 1000)} s | ${n(row.p50 / 1000)} s | ${n(row.p90 / 1000)} s | ${n(row.words, 0)} | ${n(row.usd, 5)} | ${row.turns} |`);
 console.log(`\nGasto do eval: US$ ${spent.toFixed(4)} de ${maxUsd}.`);
 process.exit(0);

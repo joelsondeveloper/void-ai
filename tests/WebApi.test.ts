@@ -405,9 +405,9 @@ test("the paid caps are saved from the panel: valid values only, same origin onl
     ? { total_credits: 10, total_usage: 1 } : { usage: 1, usage_monthly: 1, limit: 10, limit_remaining: 9, limit_reset: "monthly" } });
   const api = await serve(createWebRuntime({ filename: ":memory:", live: true, key: "test-key", accountFetch: account, paid: {
     config: { models: { conversation: "vendor/strong", orchestrator: "vendor/cheap" }, maxPrice: { prompt: 1, completion: 1 },
-      monthlyCreditUsd: 10, sessionUsd: 0.6, weekUsd: 2.25 } } }));
+      monthlyCreditUsd: 10, sessionUsd: 0.6, weekUsd: 2.25, strong: "vendor/strongest" } } }));
   t.after(api.close);
-  const settings = { enabled: false, sessionUsd: 0.4, weekUsd: 1.5 };
+  const settings = { enabled: false, sessionUsd: 0.4, weekUsd: 1.5, strong: true };
   assert.equal((await api.post("/api/paid-settings", settings, "https://example.invalid")).status, 403);
   for (const wrong of [{}, { ...settings, sessionUsd: 0 }, { ...settings, weekUsd: 1_000 }, { ...settings, enabled: "sim" }, { ...settings, extra: 1 }]) {
     assert.equal((await api.post("/api/paid-settings", wrong)).status, 400, JSON.stringify(wrong));
@@ -417,6 +417,7 @@ test("the paid caps are saved from the panel: valid values only, same origin onl
   const usage = await saved.json();
   assert.deepEqual(usage.settings, settings);
   assert.equal(usage.economy.reason, "off");
+  assert.deepEqual([usage.strongModel, usage.models.conversation], ["vendor/strongest", "vendor/strongest"], "the switch shows in the panel");
   assert.deepEqual((await (await api.post("/api/provider-usage", {})).json()).paid.settings, settings, "the panel reads them back");
 
   const free = await serve(createWebRuntime({ filename: ":memory:", live: true, key: "test-key", paid: null }));

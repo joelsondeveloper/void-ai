@@ -54,6 +54,8 @@ export interface PaidSettings {
   enabled: boolean;
   sessionUsd: number;
   weekUsd: number;
+  /** true: the free conversation uses the stronger model (PaidModelConfig.strong), inside the same caps. */
+  strong: boolean;
 }
 
 export interface PaidBudgetOptions {
@@ -105,7 +107,7 @@ export interface PaidStatus {
 }
 
 export type PaidDecision =
-  | { allowed: true }
+  | { allowed: true; strong: boolean }
   | { allowed: false; reason: EconomyReason; renewsAt: number | null };
 
 /** What was already told about a window. */
@@ -136,9 +138,9 @@ const cap = (value: unknown): value is number => finite(value) && value > 0 && v
 /** The settings of a request body, or undefined when any of them is missing or out of range. */
 export function parsePaidSettings(value: unknown): PaidSettings | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const { enabled, sessionUsd, weekUsd, ...others } = value as Record<string, unknown>;
-  if (typeof enabled !== "boolean" || !cap(sessionUsd) || !cap(weekUsd) || Object.keys(others).length) return undefined;
-  return { enabled, sessionUsd, weekUsd };
+  const { enabled, sessionUsd, weekUsd, strong, ...others } = value as Record<string, unknown>;
+  if (typeof enabled !== "boolean" || typeof strong !== "boolean" || !cap(sessionUsd) || !cap(weekUsd) || Object.keys(others).length) return undefined;
+  return { enabled, sessionUsd, weekUsd, strong };
 }
 
 const usd = (value: number) => "US$ " + value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -165,7 +167,7 @@ export class PaidBudget {
     this.now = options.now ?? Date.now;
     this.monthly = finite(options.monthlyCreditUsd) && options.monthlyCreditUsd > 0 ? options.monthlyCreditUsd : 10;
     this.defaults = { enabled: true, sessionUsd: cap(options.sessionUsd) ? options.sessionUsd : defaultCaps.sessionUsd,
-      weekUsd: cap(options.weekUsd) ? options.weekUsd : defaultCaps.weekUsd };
+      weekUsd: cap(options.weekUsd) ? options.weekUsd : defaultCaps.weekUsd, strong: false };
     const { db, close } = openStore(options.storage, (raw) => raw.exec(`
       CREATE TABLE IF NOT EXISTS paid_calls (
         at INTEGER NOT NULL, turn_id TEXT, role TEXT NOT NULL, model TEXT NOT NULL, cost_usd REAL NOT NULL,
@@ -178,7 +180,7 @@ export class PaidBudget {
       );
       CREATE TABLE IF NOT EXISTS paid_settings (
         id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL, session_usd REAL NOT NULL, week_usd REAL NOT NULL,
-        updated_at INTEGER NOT NULL
+        updated_at INTEGER NOT NULL, strong INTEGER NOT NULL DEFAULT 0
       );
     `));
     this.db = db;
@@ -228,9 +230,9 @@ export class PaidBudget {
   }
 
   private async settings(db: Queryable): Promise<PaidSettings> {
-    const row = await db.get("SELECT enabled, session_usd, week_usd FROM paid_settings WHERE id = 1") as
-      { enabled: number; session_usd: number; week_usd: number } | undefined;
-    return row ? { enabled: Number(row.enabled) === 1, sessionUsd: row.session_usd, weekUsd: row.week_usd } : { ...this.defaults };
+    const row = await db.get("SELECT enabled, session_usd, week_usd, strong FROM paid_settings WHERE id = 1") as
+      { enabled: number; session_usd: number; week_usd: number; strong: number } | undefined;
+    return row ? { enabled: Number(row.enabled) === 1, sessionUsd: row.session_usd, weekUsd: row.week_usd, strong: Number(row.strong) === 1 } : { ...this.defaults };
   }
 
   /** Reads the key outside the lock (it is a network call), then runs `action` with the windows locked. */
@@ -276,7 +278,7 @@ export class PaidBudget {
     return this.locked(async (tx, { settings, session, economy }, at): Promise<PaidDecision> => {
       if (economy) return { allowed: false, reason: economy.reason, renewsAt: economy.until };
       if (!session) await this.save(tx, "session", at, told.nothing, settings.sessionUsd);
-      return { allowed: true };
+      return { allowed: true, strong: settings.strong };
     });
   }
 
@@ -321,9 +323,10 @@ export class PaidBudget {
     const valid = parsePaidSettings(settings);
     if (!valid) return Promise.reject(new Error("Invalid paid settings."));
     return this.db.transaction("paid", async (tx) => {
-      await tx.run(`INSERT INTO paid_settings (id, enabled, session_usd, week_usd, updated_at) VALUES (1, ?, ?, ?, ?)
+      await tx.run(`INSERT INTO paid_settings (id, enabled, session_usd, week_usd, updated_at, strong) VALUES (1, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, session_usd = excluded.session_usd, week_usd = excluded.week_usd,
-          updated_at = excluded.updated_at`, [valid.enabled ? 1 : 0, valid.sessionUsd, valid.weekUsd, this.now()]);
+          updated_at = excluded.updated_at, strong = excluded.strong`,
+        [valid.enabled ? 1 : 0, valid.sessionUsd, valid.weekUsd, this.now(), valid.strong ? 1 : 0]);
       await tx.run("UPDATE paid_windows SET notified = 0 WHERE kind IN ('session', 'week')");
       return valid;
     });

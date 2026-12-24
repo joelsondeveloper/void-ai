@@ -6,7 +6,8 @@ Qual modelo responde por cada papel, e por quê. Medido em 4 de dezembro de 2026
 
 | Papel | Pago | Fallback gratuito | Raciocínio na chamada paga |
 | --- | --- | --- | --- |
-| Conversa | GPT-6 Luna | Super VL | padrão do modelo |
+| Conversa livre | Claude Haiku 5.5 ([medição](conversation-model-eval.md)) | Super VL | desligado |
+| Ações e pedidos | GPT-6 Luna | Super VL | padrão do modelo |
 | Pesquisa | DeepSeek V4.1 Flash | Super VL | padrão do modelo |
 | Agente de memória | GPT-6 Luna | Super VL, depois Ultra (nunca Lightning); sem resposta, nada é gravado | desligado |
 | Resumo de sessão | GPT-6 Luna | Super VL | desligado |

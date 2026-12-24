@@ -233,7 +233,9 @@ export function createWebRuntime(options: {
     let freeModel: string | null = null;
     try { const free = routes("medium"); freeModel = (free.conversation ?? free.decision).model; }
     catch { /* Invalid route settings are already reported by system(). */ }
-    return { ...await paidBudget.status(), models: paidConfig?.models ?? {}, freeModel, maxCapUsd };
+    const status = await paidBudget.status(), strongModel = paidConfig?.strong ?? null;
+    const models = { ...paidConfig?.models, ...(status.settings.strong && strongModel ? { conversation: strongModel } : {}) };
+    return { ...status, models, strongModel, freeModel, maxCapUsd };
   }
   /** Waits for the writes started from callbacks (usage, costs, traces): before a function is suspended or closed. */
   async function flush(): Promise<void> {

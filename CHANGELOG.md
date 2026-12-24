@@ -8,6 +8,8 @@
 - **Painel → Uso:** barras da janela e da semana, modelo em uso, custo por modelo e por tipo de turno, tetos editáveis e a chave que desliga os pagos.
 - **Saldo do OpenRouter:** abaixo de US$ 2, avisa e corta os tetos pela metade.
 - **Modo conversa:** quando você está conversando, e não pedindo algo, as respostas ficam mais elaboradas, com opinião, humor seco e perguntas de volta. Ações continuam curtas.
+- **Claude Haiku 5.5 na conversa livre**, sem raciocínio: no eval, a primeira palavra saiu em 2,8 s, contra 5,1 s com ele ligado, com a mesma nota geral. Ações e os outros papéis seguem nos modelos de antes.
+- **Conversa com o Sonnet 5.5:** chave em Painel → Avançado, desligada por padrão, para testar dentro das mesmas cotas.
 - **Prompt mais barato:** a parte que não muda fica no cache. O relógio saiu do meio dele, e a memória mantém a mesma ordem entre os turnos.
 - **Correção:** "não tenho isso guardado" era lido como promessa de ter gravado, e a resposta saía trocada.
 - **Eval da conversa:** cinco modelos comparados às cegas em [docs/conversation-model-eval.md](docs/conversation-model-eval.md).

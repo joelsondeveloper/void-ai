@@ -30,10 +30,12 @@ export function paidRole(trace: GenerationTrace | undefined, request?: Pick<Mode
 
 /**
  * The reasoning each paid call asks for, as eval:roles measured it: off on the short capped calls, where thinking
- * would eat the whole output cap, and low on code. The conversation and the research keep the model's own default.
+ * would eat the whole output cap, and low on code. Off on the free conversation too: Haiku 5.5 scored the same without
+ * it and says the first word in about half the time (docs/conversation-model-eval.md). Requests and research keep the
+ * model's own default.
  */
 const paidReasoning: Partial<Record<PaidRole, ModelReasoning>> = {
-  memory: { effort: "none" }, summary: { effort: "none" }, renderer: { effort: "none" }, narration: { effort: "none" },
+  conversation: { effort: "none" }, memory: { effort: "none" }, summary: { effort: "none" }, renderer: { effort: "none" }, narration: { effort: "none" },
   dev: { effort: "low" }, author: { effort: "low" },
 };
 
@@ -69,14 +71,15 @@ export class PaidRoutingProvider implements ModelProvider {
 
   async generate(request: ModelRequest): Promise<ModelResponse> {
     const role = paidRole(currentGenerationTrace(), request);
-    const model = role && this.config.models[role];
-    if (!role || !model) return this.inner.generate(request);
+    const standard = role && this.config.models[role];
+    if (!role || !standard) return this.inner.generate(request);
     // Out of quota (or the quota cannot be read), everything goes to the free models, the narration included: it has
     // its own short deadline and a fixed sentence behind it (src/desktop/narration.ts).
-    const allowed = await this.budget.allow().then((decision) => decision.allowed, () => false);
-    if (!allowed) return this.inner.generate(request);
+    const decision = await this.budget.allow().catch(() => undefined);
+    if (!decision?.allowed) return this.inner.generate(request);
+    const model = role === "conversation" && decision.strong && this.config.strong || standard;
     const { fallbackModels: _free, reasoning: _reasoning, ...rest } = request;
-    const reasoning = paidReasoning[role];
+    const reasoning = this.config.reasoning?.[role] ?? paidReasoning[role];
     try {
       // No free fallbacks inside the paid call and no reasoning settings measured for the free routes.
       return await this.inner.generate({ ...rest, model, ...(reasoning ? { reasoning } : {}), paid: { role, maxPrice: priceCap(this.config, model) } });

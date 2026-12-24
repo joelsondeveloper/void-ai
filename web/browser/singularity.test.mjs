@@ -248,7 +248,7 @@ test("usage panel renders local telemetry before quota refresh and keeps it on a
 
 test("usage panel · paid quotas: both bars, economy mode, and the caps and the switch are saved, also on mobile", { timeout: 30_000 }, async (t) => {
   const at = Date.now(), saved = [];
-  let paid = { settings: { enabled: true, sessionUsd: 0.6, weekUsd: 2.25 }, maxCapUsd: 50, freeModel: "vendor/gratis:free",
+  let paid = { settings: { enabled: true, sessionUsd: 0.6, weekUsd: 2.25, strong: false }, maxCapUsd: 50, strongModel: "vendor/forte", freeModel: "vendor/gratis:free",
     models: { conversation: "vendor/conversa", orchestrator: "vendor/acoes" }, economy: null, balance: { usd: 8.84, low: false },
     session: { startedAt: at - 3_600_000, endsAt: at + 4 * 3_600_000, spentUsd: 0.51, budgetUsd: 0.6 },
     week: { startedAt: at - 86_400_000, endsAt: at + 6 * 86_400_000, spentUsd: 0.9, budgetUsd: 2.25 },
@@ -285,7 +285,17 @@ test("usage panel · paid quotas: both bars, economy mode, and the caps and the 
   await card.getByText("Tetos salvos.").waitFor();
   await card.getByRole("switch", { name: "Usar modelos pagos" }).click();
   await card.getByText(/Modelos pagos desligados\. Em uso agora: vendor\/gratis:free/).waitFor();
-  assert.deepEqual(saved, [{ enabled: true, sessionUsd: 0.8, weekUsd: 2.25 }, { enabled: false, sessionUsd: 0.8, weekUsd: 2.25 }]);
+  // The stronger conversation model is a switch in Avançado, off by default; it keeps the caps saved in Uso.
+  await panel.getByRole("tab", { name: "Avançado", exact: true }).click();
+  const strong = panel.getByRole("switch", { name: "Conversa com o Sonnet 5.5" });
+  await strong.waitFor();
+  assert.equal(await strong.getAttribute("aria-checked"), "false");
+  await strong.click();
+  await panel.locator('[role="switch"][aria-checked="true"]', { hasText: "Conversa com o Sonnet 5.5" }).or(
+    panel.getByRole("switch", { name: "Conversa com o Sonnet 5.5", checked: true })).first().waitFor();
+  assert.equal(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1), true);
+  assert.deepEqual(saved, [{ enabled: true, sessionUsd: 0.8, weekUsd: 2.25, strong: false }, { enabled: false, sessionUsd: 0.8, weekUsd: 2.25, strong: false },
+    { enabled: false, sessionUsd: 0.8, weekUsd: 2.25, strong: true }]);
 });
 
 test("desktop · stop an active turn before a plan exists", { timeout: 30_000 }, async (t) => {

@@ -193,7 +193,7 @@ contract("paid budget: two instances spend one budget and the user is told once"
     readKey: async () => ({ limit: 10, remaining: 10, reset: "monthly" }) }));
   const first = make(), second = make();
   const opened = await Promise.all([first.allow(), second.allow()]);
-  assert.deepEqual(opened, [{ allowed: true }, { allowed: true }]);
+  assert.deepEqual(opened, [{ allowed: true, strong: false }, { allowed: true, strong: false }]);
   assert.equal((await first.status()).session?.startedAt, at);
   await first.record({ role: "orchestrator", model: "paid/model", costUsd: 0.6, turnId: "t" });
   const denied = await Promise.all([first.flush().then(() => second.allow()), first.allow(), second.allow()]);
@@ -202,9 +202,9 @@ contract("paid budget: two instances spend one budget and the user is told once"
   assert.equal(told.filter((text) => text?.startsWith("Modo econômico até")).length, 1);
   assert.equal(told.filter((text) => !text).length, 2);
   assert.equal((await second.status()).session?.spentUsd, 0.6);
-  await first.configure({ enabled: true, sessionUsd: 1, weekUsd: 4.5 });
+  await first.configure({ enabled: true, sessionUsd: 1, weekUsd: 4.5, strong: true });
   const status = await second.status();
-  assert.deepEqual([status.settings.sessionUsd, status.week.budgetUsd, status.economy], [1, 4.5, null], "the panel's caps reach every instance");
+  assert.deepEqual([status.settings.sessionUsd, status.settings.strong, status.week.budgetUsd, status.economy], [1, true, 4.5, null], "the panel's caps reach every instance");
   assert.deepEqual(status.perModel["paid/model"], { calls: 1, costUsd: 0.6, averageUsd: 0.6 });
 });
 
