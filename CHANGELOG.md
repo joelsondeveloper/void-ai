@@ -1,10 +1,20 @@
 # Changelog
 
-## 0.4.27 — Dormir e acordar iguais no app de PC e no navegador (2026-12-24)
+## 0.4.28 — Dormir e acordar iguais no app de PC e no navegador (2026-12-24)
 
 - **App de PC sempre abria com o microfone desligado.** Desligar o microfone na página gravava a escolha no app para sempre; no navegador ela só vale até recarregar. Agora também é assim no app: a próxima janela abre dormindo, à espera de "void". Só a **Escuta** da bandeja fica gravada. Quem ficou preso no estado desligado volta sozinho.
 - **"Dorme" é resolvido na página, sem ir ao modelo.** Antes, no app e no navegador, dependia de o modelo chamar uma ferramenta, e às vezes ele só respondia sobre dormir. Vale para a frase que pede só isso ("dorme", "pode dormir", "vai descansar", "modo dormir"). Despedidas e frases maiores continuam com o modelo.
 - **Teste novo** com a ponte real do app e sem pacote de fala local, como na WebView2: abre dormindo, acorda com "void", dorme com "pode dormir" e volta à vigília depois de recarregar.
+
+## 0.4.27 — Android: bolinha e "Falar com o VOID" (2026-12-24)
+
+Fase B de [docs/research/android-assistant.md](docs/research/android-assistant.md).
+
+- **Bolinha:** um botão sobre qualquer app. Tocar fala com o VOID, segurar abre a interface, arrastar gruda na borda. Ao arrastar aparece uma lixeira: soltar nela tira a bolinha da tela, sem desligar o app nem o Link. Ela volta ao abrir o app, pelo atalho "Mostrar a bolinha" e pelo botão na tela do app. Vem desligada.
+- **Falar com o VOID:** um painel sobre o app aberto. O reconhecimento é só o do próprio aparelho: sem ele, o painel diz o motivo e nada vai à nuvem. Só o texto sai do celular, como um turno seu, e a resposta é lida com a voz de sempre.
+- **Atalhos:** um ícone próprio "Falar com o VOID" (cabe no Painel Edge da Samsung) e o mesmo atalho ao segurar o ícone do app.
+- **Sem voz em dobro:** a página do VOID aberta por trás do painel mostra o turno e não o lê de novo.
+- **Especificação:** a Fase F (assistente padrão) vem antes da C, e a escuta contínua passa a ser em etapas (volume, Silero, microWakeWord), com a primeira pronta para o DSP.
 
 ## 0.4.26 — App de PC: janela, bandeja e escuta com a janela fechada (2026-12-24)
 

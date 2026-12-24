@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Holding the app's icon: open the VOID itself. Goes through MainActivity, the only exported screen. -->
+<!-- Holding the app's icon. The talk screen opens directly; the others go through MainActivity. -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="talk"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/talk">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="com.voidai.link"
+            android:targetClass="com.voidai.link.TalkIcon" />
+    </shortcut>
     <shortcut
         android:shortcutId="open_void"
         android:enabled="true"
@@ -8,6 +18,16 @@
         android:shortcutShortLabel="@string/open_void">
         <intent
             android:action="com.voidai.link.OPEN_VOID"
+            android:targetPackage="com.voidai.link"
+            android:targetClass="com.voidai.link.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="show_bubble"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/show_bubble">
+        <intent
+            android:action="com.voidai.link.SHOW_BUBBLE"
             android:targetPackage="com.voidai.link"
             android:targetClass="com.voidai.link.MainActivity" />
     </shortcut>

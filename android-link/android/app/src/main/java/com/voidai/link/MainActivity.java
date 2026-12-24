@@ -25,6 +25,7 @@ public class MainActivity extends BridgeActivity {
         });
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        BubbleService.Companion.back(this);
         // Only when really opened: a screen that starts over must not open the VOID again.
         if (savedInstanceState == null) openVoid(getIntent());
     }
@@ -32,12 +33,20 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        BubbleService.Companion.back(this);
         openVoid(intent);
     }
 
     /** The "Abrir o VOID" shortcut of the icon comes here, the app's only open door; the VOID's screen is not exported. */
     private void openVoid(Intent intent) {
         if (intent != null && OPEN_VOID.equals(intent.getAction())) startActivity(new Intent(this, VoidActivity.class));
+    }
+
+    /** The settings may have just given "Exibir sobre outros apps". */
+    @Override
+    public void onResume() {
+        super.onResume();
+        BubbleService.Companion.sync(this);
     }
 
     static final String OPEN_VOID = "com.voidai.link.OPEN_VOID";
