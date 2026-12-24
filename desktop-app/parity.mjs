@@ -52,7 +52,7 @@ try {
   for (const { id, what } of parity) console.log(`${reference[id].ok ? "web ok" : "WEB FALHOU"} · ${inside[id].ok ? "app ok" : "APP FALHOU"} · ${id} · ${what}`);
   const lines = differences(reference, inside, declared);
 
-  // Only in the app: F11 is the browser's own full screen on the web, and what was kept survives closing the program.
+  // Only in the app: the full screen really covers the monitor (Edge under Playwright does not resize), F11 included, and what was kept survives closing the program.
   await shell.page.keyboard.press("F11");
   await shell.page.waitForFunction(() => innerHeight === screen.height, null, { timeout: 8_000 }).catch(() => lines.push("f11: não cobriu a tela"));
   await shell.page.keyboard.press("F11");

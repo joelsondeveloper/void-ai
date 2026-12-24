@@ -87,16 +87,16 @@ export const parity = [
     await page.locator("[data-clean]").waitFor({ state: "detached" });
     return { bare, revealed };
   } },
-  { id: "tela-cheia", what: "o botão Tela cheia cobre o monitor inteiro e volta", check: async (page) => {
+  { id: "tela-cheia", what: "o botão Tela cheia liga e desliga", check: async (page) => {
     await page.keyboard.press("Control+.");
     await shown(page, '[data-clean="true"]');
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Tela cheia" }).click();
-    await page.waitForFunction(() => innerWidth === screen.width && innerHeight === screen.height, null, { timeout: 8_000 });
+    await page.waitForFunction(() => document.fullscreenElement === document.documentElement);
     await page.evaluate(() => document.exitFullscreen());
-    await page.waitForFunction(() => innerHeight < screen.height, null, { timeout: 8_000 });
+    await page.waitForFunction(() => !document.fullscreenElement);
     await page.keyboard.press("Control+.");
-    return "cobre e volta";
+    return "liga e desliga";
   } },
   { id: "workspace", what: "Workspace: controles, conversa, sessões", check: async (page) => {
     await toWorkspace(page);
