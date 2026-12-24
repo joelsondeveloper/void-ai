@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<title>VOID · Status</title>
+<link rel="stylesheet" href="status.css">
+<body>
+<h1 id="state" role="status"></h1>
+<p id="help"></p>
+<form id="pair" hidden>
+  <p>Diga <b>“void, pareia o PC”</b> e digite o código que ele disser.</p>
+  <label>Código <input id="code" inputmode="numeric" autocomplete="off" maxlength="9" required></label>
+  <label>Nome deste PC <input id="name" autocomplete="off" maxlength="60" required></label>
+  <button>Parear</button>
+</form>
+<p id="pairing" role="status"></p>
+<button id="pause" type="button" hidden></button>
+<dl id="facts"></dl>
+<h2>Últimas ações</h2>
+<ul id="actions"></ul>
+<script src="status.js"></script>
+</body>
+</html>

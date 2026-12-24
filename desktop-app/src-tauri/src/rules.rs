@@ -65,13 +65,15 @@ pub struct Settings {
     /// The tray's switch. The page's microphone button is not kept: like a reloaded browser page, a new window waits for
     /// "void" again. (0.4.26 kept both in `listening`, and one click in the page left VOID off for good.)
     pub tray: bool,
+    /// The Link was paused by the person: it stays so until they resume it, even after a restart.
+    pub link_paused: bool,
     /// The last recognizer failure, for diagnosis only.
     pub last_failure: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { tray: true, last_failure: String::new() }
+        Self { tray: true, link_paused: false, last_failure: String::new() }
     }
 }
 
@@ -178,7 +180,7 @@ mod tests {
         assert_eq!(voice.closed(), Closed::Tray);
         assert!(voice.failed("network\n"));
         assert!(!voice.failed("network"));
-        assert_eq!(voice.settings, Settings { tray: true, last_failure: "network".into() });
+        assert_eq!(voice.settings, Settings { last_failure: "network".into(), ..Settings::default() });
         assert!(!voice.listens());
         assert_eq!(voice.closed(), Closed::Gone);
         voice.edge = false;
