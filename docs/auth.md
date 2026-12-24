@@ -20,12 +20,15 @@ Se o login é exigido e falta uma das variáveis, ou ela está malformada, a API
 ## Sessão
 
 - Cookie `HttpOnly`, `Secure`, `SameSite=Strict`, assinado com HMAC-SHA256, válido por 30 dias. Na hospedagem o nome leva o prefixo `__Host-`.
-- **Sair** apaga o cookie e anota a sessão como encerrada no banco: uma cópia do cookie deixa de valer. As outras sessões (o celular, por exemplo) continuam.
+- Cada sessão tem uma linha no banco (`web_auth_sessions`): quando entrou, como, de que aparelho e quando foi vista. Sem a linha, o cookie não vale nada.
+- **Sair** apaga o cookie e a linha: uma cópia do cookie deixa de valer. As outras sessões (o celular, por exemplo) continuam.
+- `GET /api/auth/sessions` lista, `DELETE /api/auth/sessions/:id` encerra uma, e `POST /api/auth/sessions/end-others` encerra todas menos a atual.
+- Os cookies de antes da 0.4.34 valem até vencer e não aparecem na lista. "Encerrar as outras" também os derruba.
 - Quando a sessão acaba com a página aberta, a tela de login volta sozinha.
 
 ## O que fica aberto
 
-Todas as rotas `/api` exigem sessão, inclusive as que não existem, com três exceções: `POST /api/auth/login`, `GET /api/health` e `GET /api/cron/purge`, que exige `CRON_SECRET`.
+Todas as rotas `/api` exigem sessão, inclusive as que não existem. As exceções do login são `POST /api/auth/login`, `POST /api/auth/passkey/options` e `POST /api/auth/passkey/login`. Também ficam fora da sessão `GET /api/health`, `GET /api/cron/purge` (exige `CRON_SECRET`), a volta do Spotify e as rotas do Void Link e do reator, que têm o próprio token.
 
 As escritas continuam exigindo o `Origin` do próprio site, login incluído. A página em si não tem dados: sem sessão ela mostra só o login.
 
@@ -36,6 +39,21 @@ Cada tentativa é contada no banco antes de a senha ser conferida, então pedido
 O endereço é guardado como um resumo (SHA-256). Na hospedagem vem dos cabeçalhos que a Vercel escreve (`x-real-ip`); um bloco IPv6 `/64` conta como um só. Com `VOID_HOSTED=1` fora da Vercel, o proxy da frente precisa sobrescrever esse cabeçalho.
 
 O limite é por endereço. Um atacante com muitos endereços tem mais tentativas: a defesa contra isso é uma senha longa.
+
+## Passkeys
+
+A digital no celular e o Windows Hello no PC, com a senha como reserva. O desenho está em [research/passkeys.md](research/passkeys.md). **Na 0.4.34 só o servidor existe:** a tela de login e o Painel ainda não oferecem passkeys.
+
+- **Ligar:** `VOID_PASSKEY_HOST` com o endereço do VOID, sem `https://` (`localhost` no computador local). Sem ela, ou com um valor inválido, fica só a senha. Não é segredo.
+- **Trocar de endereço exige recadastrar tudo:** uma passkey pertence ao domínio. As prévias da Vercel têm outro endereço e usam só a senha.
+- **O que chega ao servidor** é uma assinatura sobre um desafio de uso único, que vale 5 minutos. A digital, o rosto e o PIN não saem do aparelho. No banco fica a chave pública, que não permite entrar.
+- **Cadastrar** exige a sessão aberta e a senha de novo. **Remover** encerra na hora as sessões abertas por aquela passkey.
+- **Trocar a senha desliga todas as passkeys.** Cada aparelho é cadastrado de novo.
+- **Força bruta:** a passkey tem contagem própria por endereço, com a mesma espera da senha. Errar uma não bloqueia a outra. Cada endereço pede no máximo 30 desafios a cada 10 minutos.
+
+## Registro de acessos
+
+`GET /api/auth/log` devolve os últimos 50: entradas, recusas, o começo de um bloqueio, saídas, passkeys cadastradas ou removidas e sessões encerradas. Cada linha tem a data, o método e o aparelho em palavras fixas ("Edge no Windows"). O endereço fica como um resumo feito com `VOID_SESSION_SECRET`. A senha, o desafio, a assinatura e o cookie nunca são gravados. As linhas somem depois de 90 dias.
 
 ## Cabeçalhos
 

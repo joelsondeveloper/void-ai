@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.34 — Login: o servidor das passkeys e a lista de sessões (2026-12-24)
+
+Fase 1 de [docs/research/passkeys.md](docs/research/passkeys.md), só no servidor. A tela não muda, e as passkeys ficam desligadas até existir `VOID_PASSKEY_HOST`.
+
+- **Passkeys (WebAuthn):** cadastro e entrada com a digital ou o Windows Hello, pela biblioteca SimpleWebAuthn (MIT). Só a assinatura chega ao servidor. Cadastrar pede a senha de novo, e trocar a senha desliga todas as passkeys.
+- **Sessões no banco:** cada entrada aparece em uma lista e pode ser encerrada sozinha ou com "todas as outras". Remover uma passkey encerra as sessões que ela abriu. Quem já está logado continua.
+- **Registro de acessos:** entradas, recusas e bloqueios por 90 dias, sem senha, assinatura nem endereço legível.
+- **Limite de tentativas:** a passkey tem contagem própria, separada da senha.
+
 ## 0.4.32 — Android: o app faz tudo o que a web faz (2026-12-24)
 
 A auditoria, item por item, e as diferenças que ficam estão em [docs/parity.md](docs/parity.md).

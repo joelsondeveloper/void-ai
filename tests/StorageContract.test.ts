@@ -19,7 +19,7 @@ import { AgentRuntime } from "../src/runtime/AgentRuntime.js";
 import type { Database, StorageSource } from "../src/storage/database.js";
 import { migrate } from "../src/storage/migrate.js";
 import { SqliteDatabase } from "../src/storage/sqlite.js";
-import { attempts, SqlAuthStore } from "../src/web/auth.js";
+import { attempts, challenges, SqlAuthStore } from "../src/web/auth.js";
 import { ComponentRegistry } from "../src/web/ComponentRegistry.js";
 import { ProviderUsage } from "../src/web/provider-usage.js";
 import { SqlWebState, turnLeaseMs } from "../src/web/state.js";
@@ -241,10 +241,48 @@ contract("web login: attempts counted across instances, the wait, and sessions s
   assert.equal(await second.reserveAttempt("a"), 0);
   await first.revoke("s1", now + 1_000);
   await second.revoke("s1", now + 1_000);
-  assert.deepEqual([await second.revoked("s1"), await second.revoked("s2")], [true, false]);
+  assert.deepEqual([await second.legacyEnded("s1"), await second.legacyEnded("s2")], [true, false]);
   now += attempts.forgetMs;
   assert.equal(await first.sweep(), 3);
-  assert.equal(await second.revoked("s1"), false);
+  assert.equal(await second.legacyEnded("s1"), false);
+});
+
+contract("passkeys: a challenge taken once, one winner per counter, and removal against a sign-in, across instances", async (_t, db) => {
+  const now = Date.now();
+  const first = db.track(new SqlAuthStore(db.source(), () => now)), second = db.track(new SqlAuthStore(db.source(), () => now));
+  const either = (index: number) => index % 2 ? first : second;
+  const asked = await Promise.all(Array.from({ length: challenges.perWindow + 4 }, (_, index) => either(index).addChallenge("c" + index, "login", null, "a")));
+  assert.equal(asked.filter(Boolean).length, challenges.perWindow);
+  const open = "c" + asked.indexOf(true);
+  const taken = await Promise.all(Array.from({ length: 6 }, (_, index) => either(index).takeChallenge(open, "login", null)));
+  assert.equal(taken.filter(Boolean).length, 1);
+  await first.addChallenge("mine", "register", "s1", "b");
+  assert.equal(await second.takeChallenge("mine", "register", "s2"), false);
+  assert.equal(await second.takeChallenge("mine", "register", "s1"), false, "gone after the first try");
+
+  const key = { id: "k", publicKey: "p", counter: 1, transports: ["internal"], name: "Celular", synced: true };
+  const added = await Promise.all([first.addPasskey(key, "t1", 2), second.addPasskey(key, "t1", 2)]);
+  assert.deepEqual(added.sort(), [false, true]);
+  assert.deepEqual(await second.passkeys("t1"), [{ ...key, createdAt: now, lastUsedAt: null }]);
+  assert.deepEqual(await second.passkeys("t2"), []);
+  const session = (id: string) => ({ id, method: "passkey" as const, device: "teste", expiresAt: now + 1000 });
+  const used = await Promise.all(Array.from({ length: 4 }, (_, index) => either(index).usePasskey(key, { counter: 2, synced: false }, session("u" + index), "t1")));
+  assert.equal(used.filter(Boolean).length, 1);
+  assert.equal((await first.sessions("t1")).length, 1);
+  // Whoever comes first, no session outlives the passkey.
+  await Promise.all([first.usePasskey({ id: "k", counter: 2 }, { counter: 3, synced: false }, session("late"), "t1"), second.removePasskey("k")]);
+  assert.deepEqual([await first.sessions("t1"), await first.passkeys("t1")], [[], []]);
+  assert.equal(await first.addPasskey(key, "t1", 1), true);
+  assert.equal(await first.addPasskey({ ...key, id: "k2" }, "t1", 1), false, "too many");
+  assert.equal(await first.addPasskey({ ...key, id: "k2" }, "t2", 1), true, "those of the old password make room");
+
+  await first.openSession(session("one"), "t2");
+  await second.openSession(session("two"), "t2");
+  assert.equal(await first.endOtherSessions("one"), 1);
+  assert.deepEqual([await second.sessionOpen("one"), await second.sessionOpen("two"), await second.legacyEnded("any")], [true, false, true]);
+  await first.log({ event: "signed_in", method: "passkey", passkey: "Celular", device: "teste", network: "n" });
+  await second.log({ event: "signed_out", method: null, passkey: null, device: "teste", network: "n" });
+  assert.deepEqual((await first.recentLog(5)).map(({ event }) => event), ["signed_out", "signed_in"]);
 });
 
 contract("web state: one running turn per session, requests to stop it, notices, interface actions and voice", async (_t, db) => {

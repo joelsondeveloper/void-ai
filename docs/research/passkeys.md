@@ -1,6 +1,6 @@
 # Login sem senha com passkeys (WebAuthn)
 
-Especificação de 24/12/2026, **aguardando aprovação**. Nada foi implementado. Objetivo: a mesma tela de login em todos os aparelhos, com a digital no celular, o Windows Hello no PC e a senha atual como reserva em qualquer lugar.
+Especificação de 24/12/2026, **aprovada no mesmo dia** com as quatro recomendações da seção 13. Fase 1 (servidor) implementada na 0.4.34. Objetivo: a mesma tela de login em todos os aparelhos, com a digital no celular, o Windows Hello no PC e a senha atual como reserva em qualquer lugar.
 
 Regras da missão, que valem para todas as fases:
 
@@ -55,13 +55,14 @@ Configuração:
 - `residentKey: "required"`: a entrada não pede nome de usuário.
 - `authenticatorAttachment: "platform"` no cadastro: a passkey fica no próprio aparelho ou no gerenciador dele, não em chave USB.
 - `attestationType: "none"`: o servidor não pede marca nem modelo do aparelho.
+- Algoritmos fixos, ES256 e RS256 (o Windows Hello usa o segundo). O padrão da biblioteca muda com a versão do Node.
 - Versões fixas no `package.json`.
 
 ## 4. Domínio e origem
 
 Uma passkey pertence a um domínio (RP ID). O nosso será `void-ai-roan.vercel.app`, inteiro.
 
-- **Trocar de domínio invalida todas as passkeys.** Se você pretende ter um domínio próprio, é melhor trocar antes do cadastro. Depois, basta entrar com a senha e cadastrar de novo.
+- **Trocar de domínio exige recadastrar todas as passkeys.** Elas pertencem ao endereço, e nenhuma acompanha a mudança. O dono decidiu manter `void-ai-roan.vercel.app`, sem plano de troca. Se um dia trocar: mudar `VOID_PASSKEY_HOST`, entrar com a senha no endereço novo e cadastrar de novo cada aparelho.
 - O domínio fica fixo em uma variável, `VOID_PASSKEY_HOST`, que não é segredo. Sem ela, a função fica desligada e o login por senha segue igual. O servidor não deduz o domínio do cabeçalho do pedido.
 - **Previews da Vercel usam só senha.** Cada um tem outro endereço e outro banco.
 - **No computador local**, funciona em `http://localhost:3030`. Em `http://127.0.0.1:3030` o navegador recusa (`SecurityError`, conferido no Edge).
@@ -109,7 +110,7 @@ A página chama o mesmo `navigator.credentials` do navegador, e o Android mostra
 
 O APK do seu celular é assinado com a chave de depuração **deste PC**. Se ela se perder, ou se o app for compilado em outro computador, o certificado muda, você precisa reinstalar e parear de novo, e o `assetlinks.json` precisa do valor novo. Enquanto isso, a senha continua funcionando.
 
-Recomendo seguir com ela agora e **guardar uma cópia do arquivo `debug.keystore`** fora do PC. Quem tiver esse arquivo pode assinar um app que o Android aceita como o VOID, então a cópia é segredo.
+Decidido: seguir com ela e **guardar duas cópias do arquivo**, uma em `C:\dev\segredos` e outra fora do PC, nunca no Git (o `.gitignore` já recusa `*.keystore`). O arquivo é `%USERPROFILE%\.android\debug.keystore`. Quem o tiver pode assinar um app que o Android aceita como o VOID, então as cópias são segredo. Em outro computador, basta pôr a cópia no mesmo lugar antes de compilar.
 
 ### 5.4 Plano B
 
@@ -196,7 +197,7 @@ A chave pública não permite entrar. Um vazamento do banco não dá acesso.
 
 ### 8.4 Limite de tentativas
 
-- Senha: igual a hoje.
+- Senha: igual a hoje. A senha errada no cadastro responde 403, e não 401, que a página entende como sessão encerrada.
 - Passkey: contador separado por endereço, com a mesma regra. Errar um não bloqueia o outro.
 - Pedir desafios: no máximo 30 por endereço a cada 10 minutos, para ninguém encher o banco.
 - Senha pedida no cadastro: usa o mesmo contador da senha de entrada.
@@ -265,12 +266,12 @@ Se o teste do PC falhar na fase 2, ela segue com a senha no app de PC e a passke
 | Android | Respondeu. Só a `VoidActivity` mostra o login, e não há outra tela planejada. Prefere fazer a parte dela depois da PR 71. |
 | PC | Respondeu, a partir do código, sem testar o WebAuthn. A janela principal continua sendo a página real nas próximas fases; as outras janelas são locais e sem login. Não mexe na tela de login nem na API. Mescla antes as PRs 68 e 69, que esperam o seu OK. Se algo for preciso no Rust, prefere fazer ela. |
 
-## 13. Para você decidir
+## 13. Decisões do dono (24/12/2026)
 
-1. **Trocar a senha desliga as passkeys?** Recomendo que sim (seção 8.3).
-2. **Lista de sessões e "Encerrar todas as outras" entram?** Você não pediu. Recomendo que sim, porque sem isso remover um celular perdido não o tira do VOID (seção 2).
-3. **O domínio continua `void-ai-roan.vercel.app`?** Se pretende trocar, melhor antes da fase 2 (seção 4).
-4. **Seguir com a chave de depuração no APK,** com cópia guardada? Recomendo que sim (seção 5.3).
+1. **Trocar a senha desliga todas as passkeys:** sim (seção 8.3).
+2. **Lista de sessões com "Encerrar todas as outras":** sim (seção 9).
+3. **Domínio:** continua `void-ai-roan.vercel.app`. Trocar exige recadastrar as passkeys (seção 4).
+4. **Assinatura do APK:** continua a chave atual, com duas cópias fora do Git (seção 5.3).
 
 ## Fontes
 

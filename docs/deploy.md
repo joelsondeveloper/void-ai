@@ -24,6 +24,7 @@ Só os valores vão para a Vercel (Settings → Environment Variables). Marque a
 | `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `VOID_ELEVENLABS_TTS=1` | sim | não precisa | voz |
 | `VOID_AUTH_PASSWORD_HASH`, `VOID_SESSION_SECRET` | sim | sim | login ([auth.md](auth.md)) |
 | `CRON_SECRET` | sim | não precisa | limpeza diária |
+| `VOID_PASSKEY_HOST` | opcional | não | endereço do VOID, sem `https://`; liga as passkeys ([auth.md](auth.md#passkeys)). Não é segredo |
 | `VOID_MONTHLY_CREDIT_USD`, `VOID_SESSION_SHARE` | opcional | não | cotas dos modelos pagos (padrões: 10 e 1/6) |
 | `VOID_VOICE_DAILY_CHARS`, `VOID_VOICE_RESPONSE_CHARS`, `VOID_VOICE_MINUTE_REQUESTS` | opcional | não | cotas de voz |
 
