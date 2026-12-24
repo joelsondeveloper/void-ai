@@ -3,10 +3,10 @@ name: App de PC
 # Built here and not on the developer's PC: the Rust release build needs more memory than it has to spare.
 on:
   pull_request:
-    paths: ["desktop-app/**", "desktop/**", "src/desktop/**", "scripts/build-desktop-link.mjs", ".github/workflows/desktop-app.yml"]
+    paths: ["desktop-app/**", "desktop/**", "src/desktop/**", "web/**", "src/web/**", "scripts/build-desktop-link.mjs", ".github/workflows/desktop-app.yml"]
   push:
     branches: [main]
-    paths: ["desktop-app/**", "desktop/**", "src/desktop/**", "scripts/build-desktop-link.mjs", ".github/workflows/desktop-app.yml"]
+    paths: ["desktop-app/**", "desktop/**", "src/desktop/**", "web/**", "src/web/**", "scripts/build-desktop-link.mjs", ".github/workflows/desktop-app.yml"]
 
 permissions:
   contents: read
@@ -55,12 +55,26 @@ jobs:
           New-Item -ItemType Directory VOID | Out-Null
           Copy-Item src-tauri/target/release/void-desktop.exe VOID/VOID.exe
           Copy-Item link VOID/link -Recurse
+      # The runner is an administrator, and WebView2 ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS there; the policy works.
+      - name: Let the tests into the WebView
+        run: |
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $key -Force | Out-Null
+          Set-ItemProperty -Path $key -Name 'VOID.exe' -Value '--remote-debugging-port=9333'
       # The real app, with the simulated executor, against a fake VOID.
       - run: node smoke.mjs VOID
         timeout-minutes: 5
+      # Parity with the web: the same script in Edge and in the app that was just built (web/browser/parity.mjs).
+      - run: npm ci && npm run build:web
+        working-directory: .
+      - name: Parity
+        run: node --import tsx desktop-app/parity.mjs desktop-app/VOID
+        working-directory: .
+        timeout-minutes: 10
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: void-desktop
           path: desktop-app/VOID
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14

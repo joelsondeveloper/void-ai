@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.29 — App de PC: Void Link embutido (2026-12-24)
+## 0.4.34 — App de PC: Void Link embutido (2026-12-24)
 
 Fase 2 de [docs/research/desktop-app.md](docs/research/desktop-app.md).
 
@@ -11,11 +11,34 @@ Fase 2 de [docs/research/desktop-app.md](docs/research/desktop-app.md).
 - **Um Link só por PC:** o app e o terminal dividem uma trava.
 - **Depois que o PC dorme**, o Link refaz a conexão na hora.
 
-## 0.4.28 — Dormir e acordar iguais no app de PC e no navegador (2026-12-24)
+## 0.4.33 — App de PC igual à web: dormir, acordar e teste de paridade (2026-12-24)
 
 - **App de PC sempre abria com o microfone desligado.** Desligar o microfone na página gravava a escolha no app para sempre; no navegador ela só vale até recarregar. Agora também é assim no app: a próxima janela abre dormindo, à espera de "void". Só a **Escuta** da bandeja fica gravada. Quem ficou preso no estado desligado volta sozinho.
 - **"Dorme" é resolvido na página, sem ir ao modelo.** Antes, no app e no navegador, dependia de o modelo chamar uma ferramenta, e às vezes ele só respondia sobre dormir. Vale para a frase que pede só isso ("dorme", "pode dormir", "vai descansar", "modo dormir"). Despedidas e frases maiores continuam com o modelo.
+- **Paridade com a web:** um roteiro único (`web/browser/parity.mjs`) roda no Edge e dentro do app real, no CI, e compara capacidades, controles, telas, preferências e voz. Um controle novo na web entra sozinho na comparação.
+- **Spotify no app:** conectar usa a sua sessão do app, e só a página do Spotify abre no navegador. Antes, o navegador podia não ter a sessão e recusava. Ao voltar, o app mostra o novo estado.
+- **Diagnóstico da voz** no menu da bandeja abre e fecha o que na web se abre com `?debug=voz`.
+- **No app:** F11 alterna a tela cheia, e Ctrl com +, - ou a roda do mouse muda o zoom, como no navegador.
 - **Teste novo** com a ponte real do app e sem pacote de fala local, como na WebView2: abre dormindo, acorda com "void", dorme com "pode dormir" e volta à vigília depois de recarregar.
+
+## 0.4.32 — Android: o app faz tudo o que a web faz (2026-12-24)
+
+A auditoria, item por item, e as diferenças que ficam estão em [docs/parity.md](docs/parity.md).
+
+- **Voz dentro do app:** falar, ver o texto enquanto fala, os estados desligado, acordado, pensando e falando, e tocar para interromper. Usa o reconhecimento do próprio celular: o áudio não sai dele, e a opção de usar o serviço do navegador fica bloqueada no app.
+- **Voz do sistema**, com volume e velocidade, pelas vozes do Android que funcionam sem internet. A voz da nuvem começa sem precisar de um toque.
+- **Tela cheia, copiar o diagnóstico e Spotify** funcionam. O login do Spotify abre no navegador, e o app se atualiza quando você volta.
+- **Diagnóstico da voz:** um botão no Void Link abre a página que na web se abre pelo endereço.
+- **Voltar** fecha o painel aberto antes de sair da tela.
+- **Teste de paridade:** compara todos os controles da web e do app, tela por tela, e falha se um sumir. Outro falha se a página passar a usar um recurso do navegador que o app não oferece.
+
+## 0.4.29 — Escuta: a wake word "void" pelo som, só observando (2026-12-24)
+
+Fase 5 da missão "ouvir só o dono", só com soluções gratuitas. Fica atrás de uma flag desligada, e o comportamento padrão não muda. Detalhes em [docs/voice.md](docs/voice.md#fase-5-wake-word-void-acústica-só-observando-0429).
+
+- **Detector no aparelho** (flag "Wake word acústica"): Hey Buddy (Apache-2.0), três modelos ONNX (~3,5 MB) num worker. Ele roda só em volta de cada frase e dá a chance de ter sido "void", sem nunca acordar o VOID: quem decide continua sendo o texto.
+- **Telemetria:** o pico de cada frase no `?debug=voz` e a linha "Wake acústica", que mostra como o som e o texto concordam.
+- **Treino do "void" no Colab grátis:** um notebook pronto (`scripts/wakeword/`) treina dois modelos com as mesmas falas: `void.onnx`, para o navegador, e `void.tflite` (microWakeWord, int8, em fluxo), para o celular e o reator. Só falas sintéticas: três vozes pt-BR do Piper (dados CC0), positivas e negativas parecidas ("vou", "voz", "boi", "evita"), e nenhuma gravação sua. Até o modelo treinado chegar, a flag mostra "ainda não foi treinado".
 
 ## 0.4.27 — Android: bolinha e "Falar com o VOID" (2026-12-24)
 

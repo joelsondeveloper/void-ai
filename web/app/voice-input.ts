@@ -1,3 +1,4 @@
+import { appShell } from "./app-shell.ts";
 import { desktopShell, missMinMs, pageAway, type RecognizerWatch } from "./desktop-shell.ts";
 import { detectBrowser, embeddedAdvice, describePolicy, speechRecognitionOf, type BrowserInfo, type PolicyReport } from "../../src/web/voice-diagnostics.ts";
 import { formatData, type TraceData, type TraceType } from "../../src/web/voice-trace.ts";
@@ -10,6 +11,8 @@ import { loadSilero, VadRunner, type VadLoader } from "./vad.ts";
 import { loadSmartTurn, type TurnJudge, type TurnLoader } from "./turn.ts";
 import { turnStep } from "../../src/web/turn-decision.ts";
 import { loadOwnerModel, type OwnerJudge, type OwnerLoader } from "./owner.ts";
+import { loadWakeModel, type WakeJudge, type WakeLoader } from "./wake.ts";
+import { WakeWindow } from "../../src/web/voice-wake.ts";
 import { cosine } from "../../src/web/voice-owner.ts";
 import { PreRoll, pcmRate } from "../../src/web/voice-pcm.ts";
 import type { VadEvent } from "../../src/web/voice-vad.ts";
@@ -171,6 +174,9 @@ export interface BargeVoice {
 }
 const silentVoice: BargeVoice = { duck() {}, stop() {}, speaking: () => [] };
 
+/** One sentence's acoustic wake word observation; late answers land on their own sentence, never the next. */
+type WakeSentence = { asleep: boolean; peak: number | undefined; steps: number; calls: number; ms: number; chain: Promise<void> };
+
 type Capture = {
   mic: MicSession;
   gate: NoiseGate;
@@ -222,6 +228,9 @@ type Capture = {
    */
   /** Flag vozDoDono with a voiceprint enrolled: the last 8 s of audio and how much belongs to the current utterance. */
   owner?: { ring: PreRoll; samples: number; voiced: number } | undefined;
+  /** Flag wakeAcustico: the 120 ms windows, the last four kept from before the sentence (its first 1.44 s), and the
+   * sentence's peak. `chain` ends when every step sent for this sentence has its answer. */
+  wake?: { window: WakeWindow; before: Float32Array[]; sentence: WakeSentence | undefined } | undefined;
   turn?: { ring: PreRoll; samples: number; running: boolean; answer: number | undefined; stretch: number; lastProb?: number | undefined; inferMs?: number | undefined };
   /** The noise floor's trace window: since when, the RMS sum and count, the peak, and the PCM tap's RMS. */
   noise: { since: number; sum: number; count: number; peak: number; pcmSum: number; pcmCount: number };
@@ -275,6 +284,8 @@ export class VoiceInput {
   /** Flag vozDoDono: the enrolled voiceprint (from owner-store.ts, through the console), and the loaded model. */
   private ownerPrint: Float32Array | undefined;
   private ownerJudge: OwnerJudge | undefined;
+  private wakeJudge: WakeJudge | undefined;
+  private wakeLoading = false;
   /** Flag trilhaUnica: the browser service refused VOID's track once on this page; it is not asked again. */
   private trackRefused = false;
   /** When the last message by voice was sent, until speech starts again: the premature-cut telemetry. */
@@ -293,9 +304,12 @@ export class VoiceInput {
     private readonly turnLoader: TurnLoader = loadSmartTurn,
     /** Flag vozDoDono: where CAM++ comes from (the tests pass a fake). */
     private readonly ownerLoader: OwnerLoader = loadOwnerModel,
+    /** Flag wakeAcustico: where the wake word models come from (the tests pass a fake). */
+    private readonly wakeLoader: WakeLoader = loadWakeModel,
   ) {
     this.set({
-      browserSupported: !!speech,
+      // In the Android app there is no browser service to choose: the recognizer is the phone's, always.
+      browserSupported: !!speech && !appShell(),
       captureIssue: !window.isSecureContext ? "Abra o VOID em localhost ou por HTTPS para usar o microfone."
         : policyBlocks("microphone") ? "A política desta página bloqueia o microfone. Abra o VOID diretamente em uma aba."
           : !navigator.mediaDevices?.getUserMedia || !audioContextClass() ? "Este navegador não oferece captura de áudio compatível." : "",
@@ -486,9 +500,10 @@ export class VoiceInput {
         : this.state.status === "checking" ? "verificando pacote" : !this.speech ? "sem reconhecimento" : "";
   }
 
-  private get touchTurns() { return touchDevice() && this.engine === "browser"; }
+  private get touchTurns() { return touchDevice() && (this.engine === "browser" || (!!appShell() && !!this.engine)); }
 
   private get engine() {
+    if (appShell()) return this.speech && this.state.status === "available" ? "local" : null;
     if (this.preferBrowser && this.speech) return "browser";
     return this.state.status === "available" ? "local" : this.browserFallback ? "browser" : null;
   }
@@ -597,7 +612,7 @@ export class VoiceInput {
     this.trace("sessao.inicio", { modo: mode, motor: "navegador", perfil: "toque", acordado: !!this.awakeUntil });
     this.turns = true;
     this.muteTurns = 0;
-    this.set({ mode, phase: "starting", engine: "browser", error: "", code: "", partial: "" });
+    this.set({ mode, phase: "starting", engine: this.engine ?? "browser", error: "", code: "", partial: "" });
     this.openTurn();
   }
 
@@ -639,7 +654,7 @@ export class VoiceInput {
       error === "start · NotAllowedError";
     if (fatal && !raw) {
       if (error === "not-allowed") this.set({ permission: "denied" });
-      this.stop(error === "not-allowed" ? micDenied : recognitionMessage(error, false), "serviço do navegador · " + error);
+      this.stop(error === "not-allowed" ? micDenied : recognitionMessage(error, this.engine === "local"), (this.engine === "local" ? "reconhecimento local · " : "serviço do navegador · ") + error);
       return;
     }
     // Text that never closed as final is not a message either: three of those also stop with a reason.
@@ -918,7 +933,7 @@ export class VoiceInput {
       }
       capture.openedAt = capture.noise.since = performance.now();
       capture.timer = setInterval(() => this.sample(capture), frameMs);
-      if (this.flags.pcm || this.flags.vad || this.flags.fimDeTurno || this.observingOwner()) this.attachTap(capture, audio.context);
+      if (this.flags.pcm || this.flags.vad || this.flags.fimDeTurno || this.observingOwner() || this.flags.wakeAcustico) this.attachTap(capture, audio.context);
       if (this.playback) this.monitor(capture);
       else this.recognize(capture);
     } catch {
@@ -1285,6 +1300,7 @@ export class VoiceInput {
     this.trace("turno.fim", { por: by ?? (ceiling ? "teto" : "pausa"), forma: ceiling || by ? undefined : shape, pausaMs: ceiling || by ? undefined : pause,
       falaMs: Math.round(capture.lastSound - capture.startedAt), silencioMs: Math.round(performance.now() - capture.lastSound), ...model });
     this.scoreOwner(capture);
+    this.scoreWake(capture);
     if (this.awakeUntil) this.set({ phase: "transcribing" });
     if (!capture.recognition) { this.finish(capture); return; }
     // A recognizer still holding a partial result gets more time to deliver its final one.
@@ -1380,6 +1396,7 @@ export class VoiceInput {
       if (this.flags.vad) this.attachVad(capture, tap);
       if (this.flags.fimDeTurno) this.attachTurn(capture, tap);
       if (this.observingOwner()) this.attachOwner(capture, tap);
+      if (this.flags.wakeAcustico) this.attachWake(capture, tap);
     }, (error: unknown) => {
       if (this.capture === capture) this.trace("pcm.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
     });
@@ -1455,6 +1472,69 @@ export class VoiceInput {
       this.trace("dono.nota", { nota: Number(cosine(print, enrolled).toFixed(3)), ms, audioMs: speech, acordado: awake });
     }, (error: unknown) => {
       this.trace("dono.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
+    });
+  }
+
+  /**
+   * Flag wakeAcustico, observing only (Phase 5): Hey Buddy's "void" detector (once per page) on this capture's audio.
+   * It runs only during a sentence, from the 1.44 s before it, so a slow step delays the score, never the page; it
+   * never wakes VOID.
+   */
+  private attachWake(capture: Capture, tap: PcmTap) {
+    const wake: NonNullable<Capture["wake"]> = { window: new WakeWindow(), before: [], sentence: undefined };
+    capture.wake = wake;
+    tap.onFrame(({ samples }) => {
+      const window = wake.window.push(samples);
+      const judge = this.wakeJudge;
+      if (!window || !judge) return;
+      const speaking = !!capture.startedAt && !capture.closing;
+      if (!speaking) {
+        wake.before.push(window);
+        if (wake.before.length > 4) wake.before.shift();
+        return;
+      }
+      let sentence = wake.sentence;
+      if (!sentence) {
+        sentence = wake.sentence = { asleep: !this.awakeUntil, peak: undefined, steps: 0, calls: 0, ms: 0, chain: Promise.resolve() };
+        judge.reset();
+        for (const earlier of wake.before.splice(0)) this.wakeStep(sentence, judge, earlier);
+      }
+      this.wakeStep(sentence, judge, window);
+    });
+    if (this.wakeJudge || this.wakeLoading) return;
+    this.wakeLoading = true;
+    this.wakeLoader().then(({ judge, ms }) => {
+      this.wakeLoading = false;
+      if (!this.wakeJudge) this.trace("wake.modelo", { ms });
+      this.wakeJudge = judge;
+    }, (error: unknown) => {
+      this.wakeLoading = false;
+      if (this.capture === capture) this.trace("wake.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
+    });
+  }
+
+  private wakeStep(sentence: WakeSentence, judge: WakeJudge, window: Float32Array) {
+    const step = judge.step(window).then(({ prob, ms }) => {
+      sentence.ms += ms;
+      sentence.calls++;
+      if (prob === undefined) return;
+      sentence.steps++;
+      sentence.peak = Math.max(sentence.peak ?? 0, prob);
+    }, () => {});
+    sentence.chain = sentence.chain.then(() => step);
+  }
+
+  /** The sentence's peak in the trace, once its last step is in, next to whether the text wake word woke VOID. */
+  private scoreWake(capture: Capture) {
+    const sentence = capture.wake?.sentence;
+    if (!sentence) return;
+    capture.wake!.sentence = undefined;
+    const { asleep } = sentence;
+    sentence.chain.then(() => {
+      const { steps, peak } = sentence;
+      const ms = sentence.calls ? Math.round(sentence.ms / sentence.calls) : undefined;
+      if (peak === undefined) { this.trace("wake.acustico", { curta: true, dormindo: asleep, ms }); return; }
+      this.trace("wake.acustico", { pico: Number(peak.toFixed(3)), passos: steps, ms, dormindo: asleep, acordou: asleep && !!this.awakeUntil });
     });
   }
 

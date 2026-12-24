@@ -8,6 +8,12 @@
   window.addEventListener("void:desktop", (event) => {
     if (typeof event.detail?.listening === "boolean") remember(event.detail.listening);
   });
+  // F11, which a browser answers by itself: the page's own full screen, so that its button says the same.
+  window.addEventListener("keydown", (event) => {
+    if (event.key !== "F11" || event.repeat) return;
+    event.preventDefault();
+    (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
+  });
   Object.defineProperty(window, "voidDesktop", { value: Object.freeze({
     get listening() { return listening; },
     report(report) {

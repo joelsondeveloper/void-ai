@@ -131,6 +131,27 @@ fn open(app: &AppHandle, front: bool) {
     });
 }
 
+/// The page's voice diagnosis, which the web opens by its address (?debug=voz). Asked again, it goes away.
+fn diagnose(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || {
+        let home = shell(&app).home.clone();
+        let window = {
+            let state = shell(&app);
+            let _one = state.opening.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            match app.get_webview_window(WINDOW).map_or_else(|| create(&app, true), Ok) {
+                Ok(window) => window,
+                Err(error) => return notify(&app, "O VOID não abriu", &error.to_string()),
+            }
+        };
+        let shown = window.url().is_ok_and(|url| url.query() == Some("debug=voz"));
+        let mut target = home;
+        target.set_query((!shown).then_some("debug=voz"));
+        let _ = window.navigate(target);
+        to_front(&window);
+    });
+}
+
 fn create(app: &AppHandle, front: bool) -> tauri::Result<WebviewWindow> {
     let home = shell(app).home.clone();
     voice(app, |voice| voice.muted = false);
@@ -146,6 +167,8 @@ fn create(app: &AppHandle, front: bool) -> tauri::Result<WebviewWindow> {
         .min_inner_size(380.0, 560.0)
         .visible(front)
         .additional_browser_args(rules::BROWSER_ARGS)
+        // Ctrl and +, - or the wheel, as in a browser.
+        .zoom_hotkeys_enabled(true)
         .initialization_script(bridge)
         .on_permission_request(|_, kind| rules::permission(kind))
         .on_navigation(move |url| match rules::visit(&home, url) {
@@ -304,12 +327,13 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "open", "Abrir VOID", true, None::<&str>)?;
     let listening = CheckMenuItem::with_id(app, "listening", "Escuta", true, true, None::<&str>)?;
     let retry = MenuItem::with_id(app, "retry", "Tentar a voz no app de novo", false, None::<&str>)?;
+    let voice_debug = MenuItem::with_id(app, "voice-debug", "Diagnóstico da voz", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "Pausar Link", true, None::<&str>)?;
     let details = MenuItem::with_id(app, "details", "Ver status", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
     let line = PredefinedMenuItem::separator(app)?;
     let last = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&status, &line, &show, &listening, &retry, &pause, &details, &last, &quit])?;
+    let menu = Menu::with_items(app, &[&status, &line, &show, &listening, &retry, &pause, &details, &voice_debug, &last, &quit])?;
     let icon = app.default_window_icon().cloned().expect("the icon is part of the program");
     TrayIconBuilder::with_id("void")
         .icon(icon)
@@ -325,6 +349,7 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
             }
             "pause" => pause_link(app, !shell(app).link.view().paused),
             "details" => open_status(app),
+            "voice-debug" => diagnose(app),
             "quit" => app.exit(0),
             _ => {}
         })

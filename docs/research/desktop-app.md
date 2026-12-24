@@ -108,7 +108,7 @@ O pacote leva o **`node.exe` oficial sem modificação**, que mantém a assinatu
 - O app inicia `link\node.exe link\link.mjs`, ao lado do `VOID.exe`, sem janela. Os dois conversam por stdin/stdout, uma linha JSON por mensagem: estado, modo (push ou consulta), pausar, retomar e sair. Nenhuma porta é aberta.
 - **Reinício:** se cair, volta em 1, 2, 5, 15 e depois 60 s. Token recusado (401) não reinicia: o ícone fica vermelho e **Ver status** pede o código.
 - **Sem processo órfão:** o Link fica num Job Object do Windows e morre com o app. Os programas que ele abriu para você ficam fora do Job e continuam abertos.
-- **Um Link só:** o app e o `npm run link` usam a mesma trava, para não disputarem as ações. A trava existe desde a 0.4.29: um terminal com versão anterior não a conhece e precisa ser fechado à mão.
+- **Um Link só:** o app e o `npm run link` usam a mesma trava, para não disputarem as ações. A trava existe desde a 0.4.34: um terminal com versão anterior não a conhece e precisa ser fechado à mão.
 - **PC que dormiu:** um salto no relógio refaz a conexão, porque a antiga pode parecer aberta e estar morta.
 
 ### Ícone e menu
@@ -181,7 +181,7 @@ A memória com a escuta ligada quase não cai na bandeja: a página continua viv
 
 Também conferido no app real: microfone permitido, câmera e leitura da área de transferência recusadas; outro comando do Tauri recusado; segunda abertura só mostra a janela; todos os itens do menu; timers a 59 de 60 com a página oculta; frase sintética transcrita com a página oculta; reconhecimento recusado leva ao Edge em 3,6 s.
 
-**Testado pelo Joelson com microfone real (24/12/2026):** a voz funciona na WebView2, e a escuta continua na bandeja depois de fechar no X. **A WebView2 fica.** O teste achou o app preso em "microfone desligado" e o "dorme" indo para o modelo; corrigidos na 0.4.28.
+**Testado pelo Joelson com microfone real (24/12/2026):** a voz funciona na WebView2, e a escuta continua na bandeja depois de fechar no X. **A WebView2 fica.** O teste achou o app preso em "microfone desligado" e o "dorme" indo para o modelo; corrigidos na 0.4.33.
 
 **Não testado:** a interface em produção depois do login (memória e CPU), uso por horas.
 

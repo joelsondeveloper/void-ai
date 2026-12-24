@@ -16,6 +16,8 @@ export type VoiceCapabilities = {
   /** navigator.audioSession: today only Apple's browsers have it. */
   audioSession: boolean;
   mediaSource: boolean;
+  /** The VOID's Android app: the local recognizer is the phone's and hears one sentence per session. */
+  oneTurn?: boolean;
   /** The main pointer is a finger. */
   touch: boolean;
   permission: "granted" | "denied" | "prompt" | "unknown";
@@ -77,7 +79,7 @@ export function voiceProfile(able: VoiceCapabilities): VoiceProfile {
   const steps = order.map((kind) => ({ kind, label: stepLabels[kind], skipped: skipReason(kind, asked) }));
   const active = steps.find(({ skipped }) => !skipped)!;
   // One recognizer session per turn: the phone's recognizer does not share the microphone.
-  const turns = able.touch && active.kind === "browser";
+  const turns = able.touch && (active.kind === "browser" || (!!able.oneTurn && active.kind === "local"));
   const name = (able.embedded ? "Navegador embutido (" + able.embedded + ")"
     : able.touch ? (able.audioSession ? "Celular ou tablet da Apple" : "Celular ou tablet")
       : "Computador") + (active.kind === "local" ? " com pacote local" : "");

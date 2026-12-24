@@ -30,9 +30,10 @@ pub enum Visit {
 }
 
 /// The window only shows VOID. Other web pages open in the default browser; anything else opens nowhere.
-/// Connecting Spotify leaves VOID and comes back with its session, so the whole trip is made in the browser.
+/// Connecting Spotify starts here, where the session is; the redirect to Spotify is what opens in the browser, and its way
+/// back needs no session (src/web/api.ts, spotifyRoute).
 pub fn visit(home: &Url, url: &Url) -> Visit {
-    if url.origin() == home.origin() && url.path() != "/api/spotify/connect" {
+    if url.origin() == home.origin() {
         Visit::Here
     } else if matches!(url.scheme(), "https" | "http") {
         Visit::Browser
@@ -152,10 +153,11 @@ mod tests {
     #[test]
     fn the_window_only_shows_void() {
         let home = home(None);
-        assert_eq!(visit(&home, &url("https://void-ai-roan.vercel.app/?x=1")), Visit::Here);
+        for here in ["https://void-ai-roan.vercel.app/?x=1", "https://void-ai-roan.vercel.app/api/spotify/connect"] {
+            assert_eq!(visit(&home, &url(here)), Visit::Here, "{here}");
+        }
         for web in ["https://void-ai-roan.vercel.app.evil.example/", "http://void-ai-roan.vercel.app/",
-            "https://void-ai-roan.vercel.app@evil.example/", "https://accounts.spotify.com/",
-            "https://void-ai-roan.vercel.app/api/spotify/connect"] {
+            "https://void-ai-roan.vercel.app@evil.example/", "https://accounts.spotify.com/authorize?state=x"] {
             assert_eq!(visit(&home, &url(web)), Visit::Browser, "{web}");
         }
         for other in ["file:///c:/windows", "ms-settings:", "javascript:alert(1)", "data:text/html,x"] {
