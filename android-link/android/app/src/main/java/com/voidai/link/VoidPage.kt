@@ -18,6 +18,12 @@ object VoidPage {
     /** A link out of the VOID that may be handed to another app. */
     fun external(url: String): Boolean = parse(url)?.scheme?.lowercase() in setOf("https", "http", "mailto", "tel")
 
+    /** Asked by the page right after signing in and out: by then the session cookie changed, and must reach the disk. */
+    fun session(url: String, origin: String): Boolean = inside(url, origin) && parse(url)?.path == "/api/auth/session"
+
+    /** Whether to open the page again after its process died: once, not in a loop when it dies again within a minute. */
+    fun reopens(lastDeath: Long?, now: Long): Boolean = lastDeath == null || now - lastDeath > 60_000
+
     /** What the page sees: the WebView's own agent plus the app, so the VOID knows it is not another app's browser. */
     fun userAgent(base: String, version: String): String = "$base VoidApp/$version"
 

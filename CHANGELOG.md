@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.25 — Android: o login dentro do app (2026-12-24)
+
+- **O login voltava ao começo dentro do app.** O login dava certo, mas o console, ao abrir, perguntava à WebView do Android se havia reconhecimento de fala local (`SpeechRecognition.available()`). A WebView declara essa função sem ter nada por trás e mata a página que a chama. A tela do Void Link, que divide o mesmo processo, não tratava a queda, e o Android fechava o app inteiro antes de gravar o cookie.
+- **Na página:** o reconhecimento do navegador não é mais tocado dentro de uma WebView do Android, no app do VOID ou no navegador embutido de outro app.
+- **No app:** as duas telas tratam a queda da página sem fechar o app; a do VOID reabre uma vez e, se cair de novo em um minuto, avisa em vez de repetir. O cookie da sessão é gravado logo depois do login.
+
 ## 0.4.24 — Android: o VOID inteiro dentro do app (2026-12-24)
 
 Fase A de [docs/research/android-assistant.md](docs/research/android-assistant.md): o app Android passa a abrir a interface completa do VOID, não só o Void Link.

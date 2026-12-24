@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -37,6 +38,7 @@ class VoidActivity : ComponentActivity() {
     private lateinit var frame: FrameLayout
     private lateinit var notice: TextView
     private var origin = ""
+    private var lastDeath: Long? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -51,9 +53,12 @@ class VoidActivity : ComponentActivity() {
             gravity = Gravity.CENTER
             textSize = 16f
             setPadding(48, 48, 48, 48)
-            text = "Sem conexão com o VOID. Toque para tentar de novo."
             visibility = android.view.View.GONE
-            setOnClickListener { visibility = android.view.View.GONE; web?.reload() }
+            setOnClickListener {
+                visibility = android.view.View.GONE
+                val page = web
+                if (page != null) page.reload() else open(null)
+            }
         }
         setContentView(frame)
         // The page draws under the system bars only where they are not: the insets become padding.
@@ -102,15 +107,23 @@ class VoidActivity : ComponentActivity() {
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) notice.visibility = android.view.View.VISIBLE
+                if (request.isForMainFrame) tell("Sem conexão com o VOID. Toque para tentar de novo.")
+            }
+
+            override fun onLoadResource(view: WebView, url: String) {
+                if (VoidPage.session(url, origin)) CookieManager.getInstance().flush()
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                // The page's process died (memory): a new WebView, never the app down with it.
+                // The page's process died: a new WebView, never the app down with it. Not in a loop: the second time in
+                // a minute the user is told instead.
+                CookieManager.getInstance().flush()
                 frame.removeView(view)
                 view.destroy()
                 web = null
-                open(null)
+                val now = SystemClock.elapsedRealtime()
+                if (VoidPage.reopens(lastDeath, now)) open(null) else tell("A tela do VOID parou de responder. Toque para abrir de novo.")
+                lastDeath = now
                 return true
             }
         }
@@ -122,6 +135,11 @@ class VoidActivity : ComponentActivity() {
         }
         page.setDownloadListener { url, _, _, _, _ -> if (VoidPage.external(url)) try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {} }
         if (saved == null || page.restoreState(saved) == null) page.loadUrl(origin)
+    }
+
+    private fun tell(text: String) {
+        notice.text = text
+        notice.visibility = android.view.View.VISIBLE
     }
 
     private fun version(): String = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "?" } catch (_: Exception) { "?" }

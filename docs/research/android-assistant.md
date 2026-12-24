@@ -175,6 +175,7 @@ A ordem A → B → C entrega algo usável cedo: depois da B, a bolinha já é u
 
 | Ponto | Risco | Como a fase trata |
 |---|---|---|
+| Reconhecimento de fala do navegador na WebView | `SpeechRecognition.available()` mata a página (visto na 0.4.24, WebView 159) | A página nunca o usa numa WebView; o reconhecimento vem do código nativo (0.4.25) |
 | Pacote pt-BR on-device no seu aparelho | Sem pacote não há reconhecimento local | A Fase B confere e baixa; sem pacote, o VOID diz o motivo e nada vai à nuvem |
 | `EXTRA_AUDIO_SOURCE` aceito pelo reconhecedor | Ele pode abrir o microfone por conta própria | Teste na Fase C; se falhar, o VAD solta o microfone para o reconhecedor durante o trecho (perde-se o pré-roll de ~300 ms) |
 | Fabricante matando o serviço (Samsung, Xiaomi) | A escuta some sem aviso | A Fase C mede; a isenção de bateria é instrução para você, não um pedido do app |

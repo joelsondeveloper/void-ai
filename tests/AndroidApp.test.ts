@@ -68,3 +68,12 @@ test("inside the VOID app the page is not taken for another app's browser", () =
   assert.equal(embeddedAdvice(app), "");
   assert.equal(detectBrowser("Mozilla/5.0 (Linux; Android 17; wv) Chrome/140.0 Mobile").embedded, "navegador embutido de outro app");
 });
+
+test("every WebView of the app answers when the page's process dies: one that does not takes the whole app down", () => {
+  const root = "android-link/android/app/src/main/java/com/voidai/link/";
+  const local = readFileSync(root + "MainActivity.java", "utf8");
+  assert.match(local, /addWebViewListener\([\s\S]*onRenderProcessGone[\s\S]*return true;[\s\S]*super\.onCreate/, "registered before the bridge exists");
+  const screen = readFileSync(root + "VoidActivity.kt", "utf8");
+  assert.match(screen, /onRenderProcessGone[\s\S]*?flush\(\)[\s\S]*?VoidPage\.reopens[\s\S]*?return true/);
+  assert.match(screen, /VoidPage\.session\(url, origin\)\) CookieManager\.getInstance\(\)\.flush\(\)/);
+});
