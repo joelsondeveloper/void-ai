@@ -1,10 +1,21 @@
 # Changelog
 
-## 0.4.42 — App de PC: na bandeja, o mesmo som da janela aberta (2026-12-24)
+## 0.4.43 — App de PC: na bandeja, o mesmo som da janela aberta (2026-12-24)
 
 - **Voz da ElevenLabs na bandeja.** Enquanto a página está escondida e nunca tocou nada, a WebView2 não carrega o áudio: a resposta ficava muda e, quando a janela voltava, a voz do sistema a lia. Agora o app libera o som a cada carregamento da página, com um instante de silêncio, sem mostrar a janela.
 - **Sons de acordar e dormir na bandeja.** Eles dependiam do desenho das partículas, que para com a janela fechada. Agora seguem o estado da voz, também na web com a aba escondida.
 - **Teste no app real:** uma conversa inteira com a janela fechada, depois de recarregar escondida, com a janela aberta e de volta à bandeja. Os sons têm de ser os mesmos, e a voz do sistema não pode falar.
+
+## 0.4.42 — Voz: tudo ligado por padrão e calibração passiva (2026-12-24)
+
+- **Ligados por padrão** na web, no app de PC e no Android: VAD neural, cancelar eco de todo o áudio, barge-in estrito, fim de frase pelo Smart Turn e reconhecimento na trilha do VOID. Para desligar: Configurações › Voz › **Ajustes da escuta**, ou `?debug=voz`.
+- **Se um modelo falhar, a escuta volta sozinha ao jeito antigo**, inclusive se ele quebrar ou parar de responder no meio do uso.
+- **Trilha do VOID em 16 kHz:** com a de 48 kHz, o Chrome e o Edge aceitavam o som e não devolviam texto.
+- **Calibração passiva:** ao abrir, o VOID mede o ruído do ambiente; nas suas primeiras frases, mede a sua voz contra ele. Se o ruído mudar, mede de novo. Aparece um **Calibrando** discreto.
+- **Limite de segurança:** a calibração só deixa a escuta mais exigente que o padrão, nunca menos. Guarda só números, por aparelho, e nunca cria nem muda a sua impressão de voz.
+- **Painel `?debug=voz`:** o que foi calibrado, quando e por quê.
+- **No celular** os ajustes existem, mas não têm efeito: o reconhecedor precisa do microfone só para ele, e o VOID não recebe o som.
+- Detalhes e medidas em [docs/voice.md](docs/voice.md#calibração-passiva-e-padrões-ligados).
 
 ## 0.4.41 — Android: o VOID como assistente padrão (2026-12-24)
 

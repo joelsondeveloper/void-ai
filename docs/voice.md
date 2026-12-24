@@ -72,7 +72,7 @@ Roteiro: as "Fases revisadas" do adendo de `docs/research/voice-owner.md`. Nada 
 
 ### Fase 1: fundação (0.4.14)
 
-- **Flags** (Painel `?debug=voz` → "Flags da voz", guardadas por aparelho em `localStorage`, chave `void:voz-flags`; código em `src/web/voice-flags.ts`). Todas desligadas por padrão:
+- **Flags** (Painel `?debug=voz` → "Flags da voz", guardadas por aparelho em `localStorage`, chave `void:voz-flags`; código em `src/web/voice-flags.ts`). Desde a calibração passiva (abaixo), as aprovadas vêm ligadas; `pcm`, `micAberto`, `metricas`, `vozDoDono` e `wakeAcustico` seguem desligadas:
   - **Captura PCM 16 kHz (AudioWorklet)** (`pcm`): `web/public/worklets/pcm-tap.js` roda na thread de áudio, sobre o mesmo nó de origem do medidor de volume (nunca um segundo `getUserMedia`). Filtra (passa-baixa de 4ª ordem em 6,4 kHz), reamostra para 16 kHz e entrega quadros de 512 amostras (32 ms, o quadro do Silero VAD v5) com o RMS. `web/app/pcm-tap.ts` guarda os últimos 2 s (pre-roll) para as próximas fases. Nada é gravado nem enviado. Uma falha (navegador sem AudioWorklet) vira o evento `pcm.erro` e não muda mais nada.
   - **Microfone aberto entre turnos** (`micAberto`): enquanto o VOID trabalha, a captura fica aberta só com o medidor de volume, sem reconhecimento (antes ela fechava e reabria a cada turno). Serve para medir o corte prematuro: fala logo depois do envio. Enquanto o VOID fala sem barge-in, continua fechando como antes.
   - **Guardar as métricas neste aparelho** (`metricas`): os totais (só contagens e milissegundos, nunca texto ou áudio) ficam em `localStorage` (`void:voz-metricas`), mesmo com o painel fechado, para juntar uma semana de números. "Zerar" apaga.
@@ -88,7 +88,7 @@ Roteiro: as "Fases revisadas" do adendo de `docs/research/voice-owner.md`. Nada 
 
 ### Fase 2: VAD, eco e barge-in (0.4.16)
 
-Três flags novas no mesmo painel, todas desligadas por padrão. Sem elas nada muda.
+Três flags novas no mesmo painel, ligadas por padrão desde a calibração passiva.
 
 - **VAD neural Silero** (`vad`): o Silero VAD v6 (16 kHz, opset 15, MIT, 1,25 MB em `web/public/models/`) roda no aparelho com o onnxruntime-web (WebAssembly, uma thread, sem worker) sobre os quadros da captura PCM, que a flag liga sozinha. O modelo carrega uma vez por página (`web/app/vad.ts`); a máquina de estados (`src/web/voice-vad.ts`) segue o algoritmo documentado do vad-web com os limiares do plano: entra em fala com probabilidade ≥ 0,55, sai depois de 700 ms abaixo de 0,40, e menos de 300 ms de fala é um disparo falso. Com a flag:
   - fala precisa da probabilidade **e** do volume acima do piso do `NoiseGate` (0,55 para começar, 0,40 para continuar: uma sílaba fraca no meio da frase conta);
@@ -100,11 +100,11 @@ Três flags novas no mesmo painel, todas desligadas por padrão. Sem elas nada m
 - **Telemetria nova:** `vad.carregado` (tempo de carga, uma vez por página), `vad.erro`, `vad.fim` (cada trecho de fala: real ou curto demais, com a duração) e `vadMs` (ms por quadro, mediana da janela de 5 s) na linha do piso. O painel ganhou a linha "VAD neural".
 - **CSP** (detalhes e impacto em [deploy.md](deploy.md#política-de-conteúdo-csp)): `'wasm-unsafe-eval'` no `script-src` e `worker-src 'self' blob:`.
 - **Números nas fixtures** (Silero real em Node, `tests/voice-vad.test.ts`): silêncio p95 0,013, ventilador p95 0,045 (máx. 0,12, nunca fala), fala sintética p95 0,998. A fala sintética das fixtures basta para o Silero, então não precisamos de gravações de terceiros. TV e eco **são** fala para o VAD: quem os separa é o cancelamento de eco e, na Fase 4, a voz do dono. Em Edge, num PC: carga em ~1,4 s, ~1,4 ms por quadro de 32 ms (~4% de uma thread).
-- **Calibração pendente:** 0,55/0,40/300 ms/700 ms são o ponto de partida do plano (não mudam antes dos números reais). Ajusto com os números de uso real (`?debug=voz` → "Copiar tudo") antes de propor qualquer flag como padrão. Android segue no modo turno: sem captura própria, sem VAD.
+- **Calibração:** 0,55/0,40/300 ms/700 ms são o ponto de partida; a calibração passiva só os torna mais exigentes. Android segue no modo turno: sem captura própria, sem VAD.
 
 ### Fase 3: fim de turno grátis (0.4.20)
 
-Duas flags novas, desligadas por padrão:
+Duas flags novas, ligadas por padrão desde a calibração passiva:
 
 - **Fim de frase pelo modelo Smart Turn** (`fimDeTurno`): o Smart Turn v3.2 (pipecat-ai, BSD-2-Clause, int8, 8,7 MB em `web/public/models/`) ouve **o som** da fala, não o texto, e diz se a pessoa terminou ou só parou para pensar. Roda no aparelho, num worker (`web/app/turn.worker.ts`), com o mesmo onnxruntime-web da Fase 2, sobre os últimos 8 s da captura PCM (a flag liga a captura sozinha). A regra do adendo (`src/web/turn-decision.ts`):
   - só enquanto o VOID está acordado (a frase seria enviada); dormindo, esperando "void", vale a regra da pausa, e o modelo não roda nas pausas da TV;
@@ -124,7 +124,50 @@ Duas flags novas, desligadas por padrão:
 
   O benchmark oficial em português dá 94,5%. Tempo por consulta: ~360 ms em Node com a máquina livre; ~760 ms no Edge com a máquina carregada, no worker (a página não trava). Carga: ~2,4 s, uma vez por página. Na prática a frase fecha ~0,6–1 s depois da fala quando o modelo diz "terminou", contra 1,3–2 s da regra da pausa (250 ms de espera mais o tempo da consulta). Uma hesitação "é... tipo..." só fecha a frase se o modelo ouvir "terminou" nela.
 - **Download:** o Silero (1,25 MB), o Smart Turn (8,7 MB) e o onnxruntime (~15 MB de WebAssembly) só vêm quando a flag que os usa abre o microfone; com as flags desligadas, nada (teste de navegador). Ficam em cache: os `.onnx` 30 dias (um modelo novo entra com outro nome de arquivo), o onnxruntime um dia.
-- **Calibração:** o limiar 0,5 e os 3 s do teto ficam até os números reais (`?debug=voz` → "Copiar tudo"). Android segue no modo turno, sem captura própria.
+- **Calibração:** a passiva sobe o limiar 0,5 até 0,65 numa sala barulhenta; os 3 s do teto não mudam. Android segue no modo turno, sem captura própria.
+
+### Calibração passiva e padrões ligados
+
+VAD neural, eco `all`, barge-in estrito, Smart Turn, trilha do VOID e calibração passiva vêm **ligados por padrão** na web e nos apps, que abrem a mesma página. Os interruptores ficam em Configurações › Voz › **Ajustes da escuta** e no `?debug=voz`; um segue o outro.
+
+- **Quem já usava o painel:** a versão antiga gravava todas as flags, inclusive as que ninguém tocou. Um "desligado" antigo é ignorado uma vez; um "ligado" antigo vale. O que for desligado daqui em diante fica desligado (`v: 2` em `void:voz-flags`).
+- **Se algo falhar, volta ao comportamento antigo sozinho:**
+
+  | Falha | O que acontece |
+  |---|---|
+  | O Silero não carrega, quebra no meio ou passa 2 s sem responder | `vad.erro`; o volume decide sozinho até a próxima captura |
+  | O Smart Turn não carrega ou falha | `turno.erro`; regra da pausa pelo resto da página |
+  | O Smart Turn não responde antes do teto de 3 s, em duas frases seguidas | idem, motivo `sem resposta` |
+  | O navegador recusa a trilha, ou dá erro sem ter reconhecido nada nela | `rec.trilha usada=false`; o serviço volta ao próprio microfone |
+  | Duas frases com som e nenhuma palavra pela trilha | idem, motivo `sem texto` |
+
+- **A trilha vai em 16 kHz.** Medido neste PC em 24/12/2026, com fala sintética passada direto ao `start(track)`, sem microfone:
+
+  | Trilha | Edge | Chrome |
+  |---|---|---|
+  | 48 kHz (a do microfone) | vazio, 2 de 2 | vazio, 2 de 2 |
+  | 16 kHz | frase certa, 3 de 3 | frase certa, 2 de 2 |
+
+  O navegador aceita a trilha de 48 kHz e não devolve texto nem erro. `MicSession.speechTrack` cria a de 16 kHz com um segundo `AudioContext` sobre o mesmo microfone. Celulares não usam: nenhum reconhecedor deles aceita trilha.
+- **Calibração passiva** (`calibracao`, `src/web/voice-calibration.ts`), sem pedir nada:
+  - ao abrir o microfone, **Calibrando** aparece ao lado do estado (some na tela limpa) até juntar 2 s sem fala; daí sai o ruído do ambiente. Com uma TV sempre ligada, o aviso some em 20 s e os padrões valem até haver silêncio;
+  - nas três primeiras frases **enviadas** ao VOID, mede as sílabas mais fracas da sua voz. Fala que não vira mensagem (TV, conversa) não conta. Uma frase da TV que o VOID aceite como sua conta: só o filtro da voz do dono separa isso;
+  - se o ruído muda 1,8 vez ou mais e assim fica por 3 s, mede de novo, e também as próximas frases;
+  - nada é medido enquanto o VOID fala.
+- **Limites:** nenhum limiar fica abaixo do padrão aprovado, só acima.
+
+  | Ajuste | Padrão | Máximo |
+  |---|---|---|
+  | VAD, começar a fala | 0,55 | 0,70 |
+  | VAD, continuar | 0,40 | 0,55 |
+  | Energia mínima | piso do `NoiseGate` | 35% das suas sílabas fracas, até 0,02 |
+  | Smart Turn, limiar | 0,5 | 0,65 |
+  | Smart Turn, espera | 250 ms | 400 ms |
+
+- **O que fica no aparelho:** o último registro, só números e a hora (`void:voz-calibracao`). Nada de áudio. A calibração não tem acesso à impressão de voz e nunca a cria nem altera.
+- **Painel:** o bloco **Calibração** mostra cada uma (quando, por quê, ruído, voz, limiares) e entra no "Copiar tudo". Evento `calibracao`.
+- **Nos WAVs de teste, com o Silero real:** o silêncio mantém os padrões; o ventilador ligado depois recalibra em até 7 s e nunca vira fala; a TV a 35% do volume cai de 35 para 26 quadros aceitos. **Uma TV tão alta quanto você continua sendo fala.**
+- **Celular (web e app do Android):** os padrões e os interruptores são os mesmos, mas não têm efeito. O reconhecedor precisa do microfone só para ele, e o VOID não recebe o som. Depende da captura nativa (Fase C do Android).
 
 ### Fase 4: voz do dono, só observando (0.4.23)
 

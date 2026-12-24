@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultVoiceFlags, parseVoiceFlags } from "../src/web/voice-flags.ts";
+import { classicVoiceFlags, defaultVoiceFlags, parseVoiceFlags, storeVoiceFlags } from "../src/web/voice-flags.ts";
 import { describeMetrics, emptyMetrics, foldMetric, parseMetrics, percentile, type VoiceMetrics } from "../src/web/voice-metrics.ts";
 import type { TraceData, TraceType } from "../src/web/voice-trace.ts";
 import { traceReport, VoiceTrace } from "../src/web/voice-trace.ts";
@@ -76,13 +76,18 @@ test("stored totals: what was saved comes back; anything else starts over", () =
   assert.deepEqual(parseMetrics(null, 5), emptyMetrics(5));
 });
 
-test("the voice plan's flags are all off by default and only booleans are read", () => {
+test("the voice plan's flags: the approved pieces are on by default, what only observes is off, and only booleans are read", () => {
   assert.deepEqual(parseVoiceFlags(null), defaultVoiceFlags);
-  assert.deepEqual(defaultVoiceFlags, { pcm: false, micAberto: false, metricas: false, vad: false, bargeEstrito: false, ecoTotal: false,
-    fimDeTurno: false, trilhaUnica: false, vozDoDono: false, wakeAcustico: false });
+  assert.deepEqual(defaultVoiceFlags, { pcm: false, micAberto: false, metricas: false, vad: true, bargeEstrito: true, ecoTotal: true,
+    fimDeTurno: true, trilhaUnica: true, calibracao: true, vozDoDono: false, wakeAcustico: false });
   assert.deepEqual(parseVoiceFlags(JSON.stringify({ pcm: true, micAberto: "yes", vad: 1, other: true })),
     { ...defaultVoiceFlags, pcm: true });
   assert.deepEqual(parseVoiceFlags("{"), defaultVoiceFlags);
+  // What an older version stored had every key, off by default: only what was turned on is a choice.
+  assert.deepEqual(parseVoiceFlags(JSON.stringify({ ...classicVoiceFlags, vozDoDono: true })), { ...defaultVoiceFlags, vozDoDono: true });
+  // Turned off by the person from now on: it stays off.
+  assert.deepEqual(parseVoiceFlags(storeVoiceFlags({ ...defaultVoiceFlags, vad: false })), { ...defaultVoiceFlags, vad: false });
+  assert.deepEqual(parseVoiceFlags(storeVoiceFlags(classicVoiceFlags)), classicVoiceFlags);
 });
 
 test("the trace hands every event to its taps, only while it is on", () => {

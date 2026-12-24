@@ -6,7 +6,7 @@ import * as ort from "onnxruntime-web/wasm";
 import { centroid, cosine, fbankBins, fbankFrames, kaldiFbank, OwnerModel, unit } from "../src/web/voice-owner.ts";
 import { decodeWav } from "../src/web/voice-pcm.ts";
 import { checkConsistency, checkTake, enrolmentPhrases } from "../src/web/owner-enrolment.ts";
-import { defaultVoiceFlags, type VoiceFlags } from "../src/web/voice-flags.ts";
+import { classicVoiceFlags, type VoiceFlags } from "../src/web/voice-flags.ts";
 import { describeMetrics, emptyMetrics, foldMetric } from "../src/web/voice-metrics.ts";
 import { voiceTrace } from "../web/app/voice-recorder.ts";
 import { RecognitionMock, voiceInputHarness } from "./support/voiceInputHarness.js";
@@ -149,7 +149,7 @@ async function awake(t: TestContext, flags: Partial<VoiceFlags>, options: Parame
   // The user's pause setting (2 s): the old rule closes a complete sentence after it.
   harness = voiceInputHarness(t, { worklet: true, ...options });
   harness.input.configure({ pauseMs: 2_000, idleMs: 300_000 });
-  harness.input.configureFlags({ ...defaultVoiceFlags, ...flags });
+  harness.input.configureFlags({ ...classicVoiceFlags, ...flags });
   await clock.settle();
   harness.input.start("hands-free");
   await clock.until(() => harness.state().phase === "listening", "listening");
@@ -195,7 +195,7 @@ test("a voice unlike the owner's gets a low score and is still sent (observing o
   const of = traced(t);
   harness = voiceInputHarness(t, { worklet: true, owner: { print: () => other } });
   harness.input.configure({ pauseMs: 2_000, idleMs: 300_000 });
-  harness.input.configureFlags({ ...defaultVoiceFlags, vozDoDono: true });
+  harness.input.configureFlags({ ...classicVoiceFlags, vozDoDono: true });
   harness.input.configureOwner(enrolled);
   await clock.settle();
   harness.input.start("hands-free");
@@ -215,7 +215,7 @@ test("nothing of the model is loaded with the flag off, or with the flag on and 
       const of = traced(t);
       harness = voiceInputHarness(t, { worklet: true, owner: { print: () => enrolled } });
       harness.input.configure({ pauseMs: 2_000, idleMs: 300_000 });
-      harness.input.configureFlags({ ...defaultVoiceFlags, ...flags });
+      harness.input.configureFlags({ ...classicVoiceFlags, ...flags });
       harness.input.configureOwner(print);
       await clock.settle();
       harness.input.start("hands-free");
@@ -234,7 +234,7 @@ test("the model fails to load: a trace, and listening goes on as before", async 
   const of = traced(t);
   harness = voiceInputHarness(t, { worklet: true, owner: "fail" });
   harness.input.configure({ pauseMs: 2_000, idleMs: 300_000 });
-  harness.input.configureFlags({ ...defaultVoiceFlags, vozDoDono: true });
+  harness.input.configureFlags({ ...classicVoiceFlags, vozDoDono: true });
   harness.input.configureOwner(enrolled);
   await clock.settle();
   harness.input.start("hands-free");
