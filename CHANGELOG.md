@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.41 — Android: o VOID como assistente padrão (2026-12-24)
+
+- **O VOID pode ser o assistente digital do celular**, no lugar do Gemini. Segurar o botão lateral abre o mesmo "Falar com o VOID" da bolinha, sobre qualquer app, com ou sem a bolinha na tela.
+- **A escolha é sua e volta atrás:** a nova linha "Assistente padrão do celular" abre a tela do Android onde se escolhe. O Android não deixa um app se escolher sozinho.
+- **O conteúdo da tela não é lido.** O Android oferece ao assistente o texto e uma imagem do app aberto; o VOID recusa os dois, sempre.
+- **Com o celular bloqueado, o VOID pede o desbloqueio antes de ouvir.**
+- **O microfone continua fechado** até o painel aparecer. A escuta contínua é a próxima fase.
+- O ditado do teclado e de outros apps fica com o reconhecedor de antes.
+
 ## 0.4.38 — Android: bolinha mais leve, medida no aparelho (2026-12-24)
 
 - **Medida no celular do dono, a bolinha animada pesava demais:** 49% do tempo de um núcleo. Agora são 160 partículas (eram 240), cerca de 30 quadros por segundo (eram 60), seno por tabela e pontos sem suavização. Os números estão em [docs/parity.md](docs/parity.md).

@@ -10,7 +10,7 @@ import { ago, deviceName, parsePairingLink } from "./link";
 interface HistoryItem { at: number; name: string; ok: boolean; detail: string }
 interface Status {
   paired: boolean; server?: string; deviceName?: string; model: string; paused: boolean; pushReady: boolean;
-  overlay: boolean; bubble: boolean; captions: boolean; direct: boolean; notifications: boolean; history: HistoryItem[];
+  overlay: boolean; bubble: boolean; captions: boolean; direct: boolean; assistant: boolean; notifications: boolean; history: HistoryItem[];
 }
 interface VoidLinkPlugin {
   status(): Promise<Status>;
@@ -22,6 +22,7 @@ interface VoidLinkPlugin {
   talk(): Promise<void>;
   setBubble(options: { on: boolean }): Promise<Status>;
   setOption(options: { name: "captions" | "direct"; on: boolean }): Promise<Status>;
+  chooseAssistant(): Promise<void>;
   openOverlaySettings(): Promise<void>;
   requestNotifications(): Promise<{ granted: boolean }>;
 }
@@ -123,6 +124,12 @@ async function render() {
         await VoidLink.setBubble({ on: !status.bubble });
         if (!status.bubble && !status.overlay) await VoidLink.openOverlaySettings();
       }),
+      toggle("Assistente padrão do celular", status.assistant
+        ? "Segure o botão lateral para falar com o VOID. Toque aqui para voltar ao Gemini ou a outro."
+        : "Segurar o botão lateral passa a chamar o VOID. Toque aqui e escolha Void Link como assistente digital.",
+        status.assistant, () => VoidLink.chooseAssistant()),
+      ...(status.assistant ? [element("p", { className: "hint", textContent:
+        "O botão não chama o VOID? Em Configurações do Android → Recursos avançados → Botão lateral → Manter pressionado, escolha Assistente digital." })] : []),
       toggle("Legenda ao lado da bolinha", "Uma linha curta enquanto você fala com ele. Avisos aparecem sempre.", status.captions,
         () => VoidLink.setOption({ name: "captions", on: !status.captions })),
       toggle("Abrir direto no VOID", "O ícone do app abre o VOID. Voltar traz esta tela.", status.direct,
