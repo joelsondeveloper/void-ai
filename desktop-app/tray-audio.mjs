@@ -96,7 +96,7 @@ async function until(what, check, ms = 20_000) {
   for (const end = Date.now() + ms; Date.now() < end; await wait(100)) if (await check()) { console.log("ok ·", what); return; }
   throw new assert.AssertionError({ message: `${what}\n${JSON.stringify(await log())}\n${await page.run("document.body.innerText.slice(0, 900)")}` });
 }
-const says = (text) => () => page.run(`document.body.textContent.includes(${JSON.stringify(text)})`);
+const says = (text) => () => page.run(`!!document.body?.textContent.includes(${JSON.stringify(text)})`);
 async function talk(text) {
   await page.run(`Object.assign(window.inputMock, { pending: ${JSON.stringify(text)}, level: 0.4 }), 0`);
   await wait(900);
