@@ -187,7 +187,7 @@ test("the voice diagnosis of the web opens in the app with the same controls", {
   assert.deepEqual(web.filter((control) => !app.includes(control)), []);
 });
 
-test("in the app the voice has the web's states: off, awake, thinking, speaking, interrupted and off again", { timeout: 60_000 }, async (t) => {
+test("in the app the voice has the web's states: off, awake, thinking, speaking, interrupted and off again", { timeout: 120_000 }, async (t) => {
   const page = await open(t, true);
   const sent = [];
   page.on("request", (request) => { if (request.method() === "POST" && request.url().endsWith("/messages")) sent.push(request.postDataJSON()); });
@@ -215,6 +215,13 @@ test("in the app the voice has the web's states: off, awake, thinking, speaking,
   await page.getByRole("button", { name: "Encerrar escuta" }).tap();
   await last("speech.abort");
   await mode("off");
+  // Another screen of the app took the microphone: the page stops, and does not open it again behind that screen.
+  await talk.tap();
+  await page.waitForFunction(() => window.voidNative.sent.filter(({ t }) => t === "speech.start").length === 3);
+  await say({ t: "speech", id: await last("speech.start"), e: "error", error: "audio-capture" });
+  await mode("off");
+  await page.waitForTimeout(1_500);
+  assert.equal(await page.evaluate(() => window.voidNative.sent.filter(({ t }) => t === "speech.start").length), 3);
   // The back gesture closes a panel instead of the app.
   await page.getByRole("button", { name: "Abrir comando de texto e voz" }).tap();
   assert.equal(await page.evaluate(() => window.voidBack()), true);

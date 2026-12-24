@@ -225,14 +225,14 @@ class VoidActivity : ComponentActivity() {
     override fun onStart() { super.onStart(); BubbleService.cover(1) }
 
     /** Out of sight the microphone is always closed, whatever the page does. */
-    override fun onStop() { super.onStop(); BubbleService.cover(-1); bridge.hush(tell = true) }
+    override fun onStop() { super.onStop(); BubbleService.cover(-1); bridge.hush("aborted") }
 
     companion object {
         const val VOICE_DIAGNOSIS = "com.voidai.link.VOICE_DIAGNOSIS"
         private var live: VoidActivity? = null
 
-        /** Another screen of the app needs the microphone. */
-        fun hush() { live?.bridge?.hush(tell = true) }
+        /** Another screen of the app needs the microphone: "audio-capture" stops the page, "aborted" would make it try again. */
+        fun hush() { live?.bridge?.hush("audio-capture") }
 
         /** Tells the page, when it is open, that the app itself reads this turn aloud. The id is a UUID made here. */
         fun appSpeaks(turn: String) {

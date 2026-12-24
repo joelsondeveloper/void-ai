@@ -180,7 +180,7 @@ A memória com a escuta ligada quase não cai na bandeja: a página continua viv
 
 Também conferido no app real: microfone permitido, câmera e leitura da área de transferência recusadas; outro comando do Tauri recusado; segunda abertura só mostra a janela; todos os itens do menu; timers a 59 de 60 com a página oculta; frase sintética transcrita com a página oculta; reconhecimento recusado leva ao Edge em 3,6 s.
 
-**Testado pelo Joelson com microfone real (24/12/2026):** a voz funciona na WebView2, e a escuta continua na bandeja depois de fechar no X. **A WebView2 fica.** O teste achou o app preso em "microfone desligado" e o "dorme" indo para o modelo; corrigidos na 0.4.33.
+**Testado pelo Joelson com microfone real (24/12/2026):** a voz funciona na WebView2, e a escuta continua na bandeja depois de fechar no X. **A WebView2 fica.** O teste achou o app preso em "microfone desligado" e o "dorme" indo para o modelo; corrigidos na 0.4.34.
 
 **Não testado:** a interface em produção depois do login (memória e CPU), uso por horas.
 

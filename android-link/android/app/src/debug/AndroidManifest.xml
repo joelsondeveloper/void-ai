@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only in the debug build: puts the bubble in a state so its cost can be measured (android-link/measure-bubble.sh).
+     DUMP belongs to adb's shell: no app of the phone can send this. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver android:name=".MoodReceiver" android:exported="true" android:permission="android.permission.DUMP" />
+    </application>
+</manifest>

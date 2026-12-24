@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.33 — App de PC igual à web: dormir, acordar e teste de paridade (2026-12-24)
+## 0.4.34 — App de PC igual à web: dormir, acordar e teste de paridade (2026-12-24)
 
 - **App de PC sempre abria com o microfone desligado.** Desligar o microfone na página gravava a escolha no app para sempre; no navegador ela só vale até recarregar. Agora também é assim no app: a próxima janela abre dormindo, à espera de "void". Só a **Escuta** da bandeja fica gravada. Quem ficou preso no estado desligado volta sozinho.
 - **"Dorme" é resolvido na página, sem ir ao modelo.** Antes, no app e no navegador, dependia de o modelo chamar uma ferramenta, e às vezes ele só respondia sobre dormir. Vale para a frase que pede só isso ("dorme", "pode dormir", "vai descansar", "modo dormir"). Despedidas e frases maiores continuam com o modelo.
@@ -9,6 +9,16 @@
 - **Diagnóstico da voz** no menu da bandeja abre e fecha o que na web se abre com `?debug=voz`.
 - **No app:** F11 alterna a tela cheia, e Ctrl com +, - ou a roda do mouse muda o zoom, como no navegador.
 - **Teste novo** com a ponte real do app e sem pacote de fala local, como na WebView2: abre dormindo, acorda com "void", dorme com "pode dormir" e volta à vigília depois de recarregar.
+
+## 0.4.33 — Android: a bolinha viva e telas mais simples (2026-12-24)
+
+- **A bolinha virou um mini núcleo de partículas**, com os mesmos movimentos do núcleo da web. Ao tocar, ela mesma mostra que está ouvindo, pensando, falando ou que algo falhou. Se o VOID abrir outro app no meio da resposta, ela continua animada por cima dele.
+- **Nada mais abre embaixo.** Aparece só uma legenda curta ao lado da bolinha, que dá para desligar; avisos aparecem sempre. O painel completo abre ao tocar de novo ou deslizar a bolinha. Tocar fora encerra. Se faltar uma permissão, o painel abre sozinho, porque precisa de um botão.
+- **Some mais rápido:** 1,5 s depois de uma resposta ouvida até o fim, em vez de 8 s.
+- **Leve:** parada, a bolinha é uma imagem e não desenha nada. Em uso são 240 partículas, no máximo 60 quadros por segundo, e nada fora da vista. Com as animações do Android desligadas, cada estado é uma imagem parada.
+- **Telas do Void Link:** Falar e Abrir o VOID lado a lado no topo; bolinha, legenda, abrir direto no VOID e receber ações viraram interruptores; permissões só aparecem quando faltam; histórico, aparelho e diagnóstico ficam recolhidos.
+- **Abrir direto no VOID** (opcional): o ícone do app abre a interface sem passar pela tela do Link. Voltar traz a tela do Link.
+- **Medição:** `android-link/measure-bubble.sh` mede CPU e quadros da bolinha em cada estado, com o celular no cabo.
 
 ## 0.4.32 — Android: o app faz tudo o que a web faz (2026-12-24)
 
