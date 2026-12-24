@@ -256,7 +256,7 @@ test("a mixed request: the retry opens the workspace and the final answer tells 
   }, { interfaceIntent, now: clock });
   const messages = await ask("abre o workspace e me diz que horas são");
   assert.deepEqual(messages.flatMap((message) => message.type === "ui" ? [message.action] : []), [{ type: "switch_mode", mode: "workspace" }]);
-  assert.match(requests[0]?.messages[0]?.content ?? "", /Agora: sexta-feira, 20\/11\/2026,? 14:05/);
+  assert.match(requests[0]?.messages.at(-2)?.content ?? "", /Agora: sexta-feira, 20\/11\/2026,? 14:05/);
 });
 
 test("when the retry also answers in text, there is no third call and a claimed success is corrected", async (t) => {

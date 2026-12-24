@@ -219,16 +219,19 @@ export function memoryBlock(memory: { profile: readonly MemoryRecord[]; facts: r
 }
 
 /**
- * Reads the block for this message. Every fact is a candidate in every session: relevance to the message only
- * decides the order (most relevant first, then most recently updated), never whether a fact is sent. With few
- * records everything fits, so nothing disappears because the question used a different word.
+ * Reads the block for this message. Every fact is a candidate in every session. With few records everything fits, the
+ * most recently updated first, so nothing disappears because the question used a different word. When it does not
+ * fit, the facts most relevant to the message come first.
  */
 export async function memoryBlockFor(store: MemoryStore, message: string): Promise<MemoryBlock | undefined> {
   const ranked = await store.search(message, { limit: 50, kinds: ["fact"] });
   const first = new Set(ranked.map(({ id }) => id));
-  const rest = (await store.list("fact")).filter(({ id }) => !first.has(id))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  return memoryBlock({ profile: await store.list("profile"), facts: [...ranked, ...rest], summary: (await store.list("summary")).at(-1) });
+  const latest = (await store.list("fact")).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const profile = await store.list("profile"), summary = (await store.list("summary")).at(-1);
+  // Everything fits: the same order every turn, so the prompt cache holds. The message only decides who stays when it does not.
+  const stable = memoryBlock({ profile, facts: latest, summary });
+  if (!stable || latest.every(({ id }) => stable.ids.includes(id))) return stable;
+  return memoryBlock({ profile, facts: [...ranked, ...latest.filter(({ id }) => !first.has(id))], summary });
 }
 
 /** Memory section for the strict-JSON coordinator, which has no memory tools: the same block, read-only. */
@@ -237,7 +240,7 @@ export function decisionMemoryPrompt(block: MemoryBlock | undefined): string {
 }
 
 /** "sexta-feira, 20/11/2026, 14:05", in the host's own time zone. */
-const clock = (date: Date) => new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric",
+export const clock = (date: Date) => new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric",
   hour: "2-digit", minute: "2-digit" }).format(date);
 
 /** The reply will be read aloud: a voice turn, or a text turn with automatic reading on. */
@@ -247,6 +250,10 @@ export const spokenStyle: readonly string[] = Object.freeze([
   "- Números curtos por extenso (\"três opções\", \"dez minutos\"). Evite símbolos e abreviações que não se falam.",
   "- Falado, seja ainda mais breve que por escrito: uma ou duas frases, a menos que peçam mais.",
 ]);
+
+/** The same for free conversation (turnKind.ts): still for the ear, with room to develop an idea. */
+export const spokenTalkStyle: readonly string[] = Object.freeze([...spokenStyle.slice(0, -1),
+  "- Falado, vá de duas a cinco frases quando o assunto render; menos quando não render."]);
 
 /** How the model gives the tone of its reply: a marker the host removes (src/conversation/tone.ts). */
 export const toneRule = "- Comece toda resposta com o tom dela entre colchetes: " + tones.map((tone) => "[tom:" + tone + "]").join(", ") +
@@ -258,6 +265,8 @@ export function chatSystemPrompt(persona: Persona | undefined, options: { voice:
   now?: Date;
   /** The reply will be read aloud (voice turn or automatic reading). Voice turns are always spoken. */
   spoken?: boolean;
+  /** Free conversation (turnKind.ts). */
+  talk?: boolean;
   /** Present when persistent memory is on. `block` is the per-turn memoryBlock text, if anything is stored. */
   memory?: { block?: string | undefined; tools: boolean };
   /** Today's date (YYYY-MM-DD). Without it a model assumes the year of its training data. */
@@ -311,7 +320,7 @@ export function chatSystemPrompt(persona: Persona | undefined, options: { voice:
       "- A última mensagem é uma transcrição de fala. Interprete prováveis erros de reconhecimento pelo contexto.",
       `- Se a transcrição for claramente ruído de fundo ou fala sem intenção de conversar, responda exatamente ${ignoreSentinel} e nada mais. Respostas curtas e continuações podem ser intencionais.`,
     ] : []),
-    ...(options.voice || options.spoken ? spokenStyle : []),
+    ...(options.voice || options.spoken ? options.talk ? spokenTalkStyle : spokenStyle : []),
     ...(memory ? [
       "",
       "Memória:",

@@ -21,7 +21,8 @@ import { nodeHandler } from "./node-handler.js";
 import type { WebRuntime } from "./runtime.js";
 import type { Control, RunningTurn } from "./state.js";
 import { VoiceError, type VoiceAudio, type VoiceService } from "./voice.js";
-import { finalReply, speakableText, voiceParts, voiceScript } from "./voice-text.js";
+import { finalReply, speakableText, spokenReply, spokenScript, voiceParts } from "./voice-text.js";
+import { parsePaidSettings } from "../models/paidBudget.js";
 
 /** What the voice panel's "ouvir exemplo" speaks. Fixed text: the cache makes repeated tests free. */
 export const voiceSample = "Olá, eu sou o VOID. É assim que eu vou ler as respostas para você.";
@@ -844,8 +845,8 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       if (!reply) return json(200, { id, status: turn.failure ? "failed" : turn.response === null ? "running" : "done", text: "" });
       const service = voice;
       const note = turn.research ? await research.get(turn.research) : undefined;
-      const parts = service ? voiceParts(voiceScript(speakableText(reply), service.caps.perResponse, note?.summary)).length : 0;
-      return json(200, { id, status: "done", text: speakableText(reply), parts });
+      const parts = service ? voiceParts(spokenScript(current, turn, service.caps.perResponse, note?.summary)).length : 0;
+      return json(200, { id, status: "done", text: speakableText(spokenReply(current, turn) ?? reply), parts });
     }
     if (operation === "stop") {
       // Barge-in: the reactor already stopped playing; the turn stops too, if it is still running.
@@ -870,7 +871,7 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
         const reply = current && turn && finalReply(current, turn);
         if (!reply) missing();
         const note = turn.research ? await research.get(turn.research) : undefined;
-        const parts = voiceParts(voiceScript(speakableText(reply), service.caps.perResponse, note?.summary));
+        const parts = voiceParts(spokenScript(current, turn, service.caps.perResponse, note?.summary));
         const text = parts[part];
         if (!text) missing();
         return async (abort) => ({
@@ -1259,6 +1260,9 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     } else if (resource === "provider-usage" && sessionId === undefined) {
       if (method === "POST" && Object.keys(await body(request, 1024)).length) invalid();
       return json(200, method === "GET" ? await runtime.providerDashboard() : await runtime.refreshProviderDashboard());
+    } else if (resource === "paid-settings" && sessionId === undefined && method === "POST") {
+      const settings = parsePaidSettings(await body(request, 1024)) ?? invalid("Informe tetos válidos, em dólares.");
+      return json(200, await runtime.configurePaid(settings) ?? conflict("Nenhum modelo pago está configurado neste servidor."));
     } else if (resource === "sessions" && sessionId === undefined) {
       if (method === "POST") {
         if (Object.keys(await body(request)).length) invalid();
@@ -1343,7 +1347,7 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
             if (!reply) missing();
             // Over the per-response limit, a short summary is spoken (the researcher's RESUMO when there is one).
             const note = turn.research ? await research.get(turn.research) : undefined;
-            script = voiceScript(speakableText(reply), service.caps.perResponse, note?.summary);
+            script = spokenScript(current, turn, service.caps.perResponse, note?.summary);
           }
           const parts = data.ahead ? [script] : voiceParts(script);
           const text = parts[part];

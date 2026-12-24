@@ -83,8 +83,9 @@ test("a conversation turn is free text: no JSON envelope, the v3 personality, an
   // Layers 2 and 3: the situation's examples and the reminder come after the history, right before the message.
   const late = request?.messages.at(-2);
   assert.equal(late?.role, "system");
-  assert.match(late?.content ?? "", /^Exemplos de ESTILO, não de texto[\s\S]*Usuário: (?:bom dia|oi void|e aí, tudo certo\?|boa noite|olá)[\s\S]*Lembrete: /);
-  assert.doesNotMatch(system, /<!--/);
+  assert.match(late?.content ?? "", /^Agora: [^\n]+\n\nExemplos de ESTILO, não de texto[\s\S]*Usuário: (?:bom dia|oi void|e aí, tudo certo\?|boa noite|olá)[\s\S]*Lembrete: /);
+  // The clock is there too: in the system prompt it would undo the prompt cache every minute.
+  assert.doesNotMatch(system, /<!--|Agora: /);
   // 0.2: every paid candidate answered code reviews itself; the rule says when to delegate.
   assert.match(system, /revisar, depurar ou escrever código .*chame ask_dev com o código inteiro/);
   assert.match(system, /pedir para pesquisar, procurar ou buscar .*chame ask_research, mesmo que o assunto seja estável/);
@@ -325,5 +326,5 @@ test("personality layers 3 and 4: a guard cleans the reply and the next turn's r
   await ask(main, "e agora?");
   assert.match(requests.at(-1)?.messages.at(-2)?.content ?? "", /Lembrete: sem emoji; exclamações demais; afirme com calma\.$/);
   await ask(main, "ok");
-  assert.match(requests.at(-1)?.messages.at(-2)?.content ?? "", /Lembrete: frases curtas e afirmativas/, "a clean reply clears the drift");
+  assert.match(requests.at(-1)?.messages.at(-2)?.content ?? "", /Lembrete: mantenha a voz do VOID/, "a clean reply clears the drift");
 });
