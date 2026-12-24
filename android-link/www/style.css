@@ -15,3 +15,17 @@ button.primary { background: var(--fg); color: var(--bg); } button.quiet { borde
 button:focus-visible { outline: 2px solid var(--fg); outline-offset: 3px; }
 .history { list-style: none; padding: 0; margin: 0; font-size: 14px; } .history li { padding: 6px 0; border-bottom: 1px solid var(--line); }
 .history .failed { color: var(--muted); } .message.error { border: 1px solid var(--fg); padding: 10px 12px; }
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } .actions button { min-height: 64px; }
+section { display: flex; flex-direction: column; gap: 8px; }
+.switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; text-align: left; border: 0;
+  border-bottom: 1px solid var(--line); border-radius: 0; padding: 12px 0; }
+.switch-text { display: grid; gap: 2px; }
+.knob { flex: none; width: 48px; height: 28px; border: 1px solid var(--muted); border-radius: 999px; padding: 3px; }
+.knob::before { content: ""; display: block; width: 20px; height: 20px; border-radius: 50%; background: var(--muted); transition: transform .16s; }
+.switch[aria-checked="true"] .knob { background: var(--fg); border-color: var(--fg); }
+.switch[aria-checked="true"] .knob::before { background: var(--bg); transform: translateX(20px); }
+@media (prefers-reduced-motion: reduce) { .knob::before { transition: none; } }
+.missing { display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid var(--fg); padding: 12px; font-size: 14px; }
+details { border-bottom: 1px solid var(--line); padding-bottom: 12px; } details > * + * { margin-top: 12px; }
+summary { min-height: 48px; line-height: 48px; cursor: pointer; } summary:focus-visible { outline: 2px solid var(--fg); }
+details button { width: 100%; }

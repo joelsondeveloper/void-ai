@@ -36,3 +36,7 @@ O app do Android abre a mesma página da web, então a tela já é a mesma. O qu
 3. O app de PC segue o mesmo critério: `web/browser/parity.mjs` e `desktop-app/parity.mjs` (PR joelsondeveloper/void-ai#68) comparam os controles dele com os da web, e uma diferença só passa se estiver declarada com o motivo.
 
 Os testes simulam o celular. Reconhecimento, voz do sistema, tela cheia e Spotify de verdade só o aparelho confirma.
+
+## O que é só do app
+
+A bolinha usa os números do núcleo da web (`MiniCore.kt`; um teste compara com `coreParams`), com menos partículas e sem rastro. O ritmo da fala é simulado: medir a saída de áudio exigiria mais uma captura. Ao ouvir, ela segue o volume real do reconhecedor. O custo em cada estado se mede com `android-link/measure-bubble.sh`; os números do aparelho ainda faltam.
