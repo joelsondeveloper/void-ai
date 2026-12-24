@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.32 — Android: o app faz tudo o que a web faz (2026-12-24)
+
+A auditoria, item por item, e as diferenças que ficam estão em [docs/parity.md](docs/parity.md).
+
+- **Voz dentro do app:** falar, ver o texto enquanto fala, os estados desligado, acordado, pensando e falando, e tocar para interromper. Usa o reconhecimento do próprio celular: o áudio não sai dele, e a opção de usar o serviço do navegador fica bloqueada no app.
+- **Voz do sistema**, com volume e velocidade, pelas vozes do Android que funcionam sem internet. A voz da nuvem começa sem precisar de um toque.
+- **Tela cheia, copiar o diagnóstico e Spotify** funcionam. O login do Spotify abre no navegador, e o app se atualiza quando você volta.
+- **Diagnóstico da voz:** um botão no Void Link abre a página que na web se abre pelo endereço.
+- **Voltar** fecha o painel aberto antes de sair da tela.
+- **Teste de paridade:** compara todos os controles da web e do app, tela por tela, e falha se um sumir. Outro falha se a página passar a usar um recurso do navegador que o app não oferece.
+
 ## 0.4.29 — Escuta: a wake word "void" pelo som, só observando (2026-12-24)
 
 Fase 5 da missão "ouvir só o dono", só com soluções gratuitas. Fica atrás de uma flag desligada, e o comportamento padrão não muda. Detalhes em [docs/voice.md](docs/voice.md#fase-5-wake-word-void-acústica-só-observando-0429).
