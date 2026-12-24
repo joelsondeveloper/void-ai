@@ -58,7 +58,7 @@ test("without internet nothing is reported: the listening comes back when the se
   assert.deepEqual(reports, []);
 });
 
-test("sound without words: three in a row awake, eight asleep, and any text starts over", async () => {
+test("sound without words: three in a row awake, many more asleep, and any text starts over", async () => {
   const { watcher, reports } = watch([true]);
   for (let i = 1; i < missesAwake; i++) watcher.missed(true);
   watcher.heard();

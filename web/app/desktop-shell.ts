@@ -27,7 +27,7 @@ export const pageAway = () => document.hidden && !desktopShell();
 
 /** Awake, the person is certainly talking to VOID. Asleep, noise and TV also count as sound, so it takes many more. */
 export const missesAwake = 3;
-export const missesInARow = 8;
+export const missesInARow = 20;
 /** Sound shorter than this (a click, a cough) says nothing about the recognizer. */
 export const missMinMs = 600;
 export const offlineRetryMs = 30_000;

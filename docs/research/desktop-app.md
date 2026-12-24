@@ -82,7 +82,7 @@ A CPU da tela visível varia com a carga do PC: outra rodada mediu ~52%.
 **Quando o app troca para o Edge.** Só por falha do reconhecimento, nunca por falha de internet ou de permissão do microfone:
 
 - o serviço recusa ou cai (`network`, que é como o 403 aparece, ou serviço bloqueado) e as três novas tentativas também falham, com o PC conectado;
-- ou várias falas seguidas têm som e nenhum texto: 3 com o VOID acordado, 8 dormindo. Dormindo o limite é maior porque barulho e TV também contam como som.
+- ou várias falas seguidas têm som e nenhum texto: 3 com o VOID acordado, 20 dormindo. Dormindo o limite é maior porque barulho e TV também contam como som.
 
 O app desliga a própria escuta, abre o Edge uma vez e avisa. O menu ganha **Tentar a voz no app de novo**, e o app também tenta sozinho na próxima vez que abrir.
 
@@ -164,6 +164,25 @@ O aviso deve aparecer **só na primeira instalação**, porque o arquivo vem do 
 | Página com os três modelos de voz (sonda) | ~410 MB no lugar dos ~240 |
 
 A interface depois do login não foi medida. Para comparar, a sonda sem modelos usou ~130 MB.
+
+### Fase 1: medido no app (24/12/2026)
+
+App real (`void-desktop.exe`, 4,7 MB), interface completa num servidor local em modo MOCK, sem os modelos de voz (flags desligadas), 10 s por medição. O PC tem 12 núcleos lógicos, então 13% de um núcleo é cerca de 1% do total.
+
+| Estado | Memória privada | CPU (% de 1 núcleo) |
+|---|---|---|
+| Janela aberta, escuta ligada | 264 MB | 81 a 123 |
+| **Bandeja, escuta ligada** (22 s depois de fechar) | **255 MB** | **13** |
+| Bandeja, escuta ligada (logo depois de fechar) | 228 MB | 30 |
+| **Bandeja, escuta desligada** | **4 MB** | **0** |
+
+A memória com a escuta ligada quase não cai na bandeja: a página continua viva, só para de desenhar. Os modelos de voz só são carregados quando o microfone abre, com as flags ligadas.
+
+Também conferido no app real: microfone permitido, câmera e leitura da área de transferência recusadas; outro comando do Tauri recusado; segunda abertura só mostra a janela; todos os itens do menu; timers a 59 de 60 com a página oculta; frase sintética transcrita com a página oculta; reconhecimento recusado leva ao Edge em 3,6 s.
+
+**Não testado:** microfone real, eco da fala do VOID, a interface em produção depois do login, uso por horas, suspender e voltar.
+
+**Cuidado ao testar:** `--use-fake-device-for-media-stream` simula o microfone da página, mas não o do reconhecedor de nuvem, que abre o dispositivo padrão. Para não abrir o microfone de verdade, o teste precisa passar uma trilha ao `start()`.
 
 ## 7. Plano em fases
 
