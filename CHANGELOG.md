@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.39 — Voz: tudo ligado por padrão e calibração passiva (2026-12-24)
+
+- **Ligados por padrão** na web, no app de PC e no Android: VAD neural, cancelar eco de todo o áudio, barge-in estrito, fim de frase pelo Smart Turn e reconhecimento na trilha do VOID. Para desligar: Configurações › Voz › **Ajustes da escuta**, ou `?debug=voz`.
+- **Se um modelo falhar, a escuta volta sozinha ao jeito antigo**, inclusive se ele quebrar ou parar de responder no meio do uso.
+- **Trilha do VOID em 16 kHz:** com a de 48 kHz, o Chrome e o Edge aceitavam o som e não devolviam texto.
+- **Calibração passiva:** ao abrir, o VOID mede o ruído do ambiente; nas suas primeiras frases, mede a sua voz contra ele. Se o ruído mudar, mede de novo. Aparece um **Calibrando** discreto.
+- **Limite de segurança:** a calibração só deixa a escuta mais exigente que o padrão, nunca menos. Guarda só números, por aparelho, e nunca cria nem muda a sua impressão de voz.
+- **Painel `?debug=voz`:** o que foi calibrado, quando e por quê.
+- **No celular** os ajustes existem, mas não têm efeito: o reconhecedor precisa do microfone só para ele, e o VOID não recebe o som.
+- Detalhes e medidas em [docs/voice.md](docs/voice.md#calibração-passiva-e-padrões-ligados).
+
 ## 0.4.38 — Android: bolinha mais leve, medida no aparelho (2026-12-24)
 
 - **Medida no celular do dono, a bolinha animada pesava demais:** 49% do tempo de um núcleo. Agora são 160 partículas (eram 240), cerca de 30 quadros por segundo (eram 60), seno por tabela e pontos sem suavização. Os números estão em [docs/parity.md](docs/parity.md).
