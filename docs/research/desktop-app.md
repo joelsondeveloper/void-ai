@@ -105,18 +105,19 @@ O pacote leva o **`node.exe` oficial sem modificação**, que mantém a assinatu
 
 ### Como funciona
 
-- O app inicia `node.exe link.mjs --embedded` sem janela. Os dois conversam por stdin/stdout, uma linha JSON por mensagem: estado, modo (push ou consulta), pausar, retomar e sair. Nenhuma porta é aberta.
-- **Reinício:** se cair, volta em 1, 2, 5, 15 e depois 60 s. Token recusado (401) não reinicia: o ícone pede para parear.
-- **Sem processo órfão:** o Link fica num Job Object do Windows e morre com o app.
-- **Um Link só:** o app e o `npm run link` usam a mesma trava, para não disputarem as ações.
+- O app inicia `link\node.exe link\link.mjs`, ao lado do `VOID.exe`, sem janela. Os dois conversam por stdin/stdout, uma linha JSON por mensagem: estado, modo (push ou consulta), pausar, retomar e sair. Nenhuma porta é aberta.
+- **Reinício:** se cair, volta em 1, 2, 5, 15 e depois 60 s. Token recusado (401) não reinicia: o ícone fica vermelho e **Ver status** pede o código.
+- **Sem processo órfão:** o Link fica num Job Object do Windows e morre com o app. Os programas que ele abriu para você ficam fora do Job e continuam abertos.
+- **Um Link só:** o app e o `npm run link` usam a mesma trava, para não disputarem as ações. A trava existe desde a 0.4.36: um terminal com versão anterior não a conhece e precisa ser fechado à mão.
+- **PC que dormiu:** um salto no relógio refaz a conexão, porque a antiga pode parecer aberta e estar morta.
 
 ### Ícone e menu
 
 | Ícone | Significado |
 |---|---|
 | Normal | Conectado |
-| Amarelo | Pausado, ou em modo consulta |
-| Vermelho | Sem conexão, reiniciando ou precisando parear |
+| Ponto amarelo | Pausado, em modo consulta ou com o Link aberto no terminal |
+| Ponto vermelho | Sem conexão, reiniciando ou precisando parear |
 
 Menu: **Abrir VOID** · **Escuta** (liga/desliga) · **Pausar/Retomar Link** · **Ver status** · **Sair**. Fechar a janela só esconde; "Sair" encerra tudo.
 
@@ -185,6 +186,18 @@ Também conferido no app real: microfone permitido, câmera e leitura da área d
 **Não testado:** a interface em produção depois do login (memória e CPU), uso por horas.
 
 **Cuidado ao testar:** `--use-fake-device-for-media-stream` simula o microfone da página, mas não o do reconhecedor de nuvem, que abre o dispositivo padrão. Para não abrir o microfone de verdade, o teste precisa passar uma trilha ao `start()`.
+
+### Fase 2: medido em partes (24/12/2026)
+
+| Parte, em repouso | Memória privada | CPU (% de 1 núcleo) |
+|---|---|---|
+| Link embutido, sozinho, no modo push | 23,9 MB | 0,07 |
+| App na bandeja, escuta desligada (fase 1) | 4 MB | 0 |
+| **Soma esperada** | **~28 MB** | **~0,1** |
+
+O conjunto ainda não foi medido neste PC: só cabe um VOID aberto por vez, e o do Joelson estava em uso. Entra no teste da fase 2.
+
+No CI, com o app real e o executor simulado: conexão, ação, token no cofre, pausa, reinício, revogação, pareamento e fim junto com o app.
 
 ## 7. Plano em fases
 

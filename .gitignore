@@ -21,6 +21,9 @@ google-services.json
 # Dependencies and build output
 node_modules/
 dist/
+# The Link the PC app carries (scripts/build-desktop-link.mjs)
+desktop-app/link/
+desktop-app/VOID/
 build/
 out/
 .next/
