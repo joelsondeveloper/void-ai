@@ -1,6 +1,6 @@
 "use client";
 
-import { desktopEvent, desktopShell, pageAway, RecognizerWatch, serverAnswers } from "./desktop-shell";
+import { desktopEvent, desktopShell, followCore, pageAway, RecognizerWatch, serverAnswers } from "./desktop-shell";
 import { useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { efforts, failureText, type ActionName, type ApiError, type Effort, type Execution, type Extension,
   type SendMessage, type Session, type Snapshot, type SystemInfo } from "../../src/web/contracts";
@@ -371,6 +371,17 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const coreTone: CoreTone = latestTurn?.tone ?? "neutro";
   const coreLevel = useEffectEvent(() => coreMode === "listen" || coreMode === "sleep" ? input.current?.level() ?? 0
     : coreMode === "speak" ? outputLevel() : 0);
+  // In the PC app: the mini-VOID follows this state, with the window closed too.
+  const [miniSeen, setMiniSeen] = useState(false);
+  useEffect(() => {
+    const shell = desktopShell();
+    if (shell?.mini === undefined) return;
+    const seen = () => setMiniSeen(!!shell.mini);
+    seen();
+    window.addEventListener(desktopEvent, seen);
+    return () => window.removeEventListener(desktopEvent, seen);
+  }, []);
+  useEffect(() => followCore(desktopShell(), coreMode, () => coreLevel()), [coreMode, miniSeen]);
   useEffect(() => {
     setCoreDim(voicePreference(coreDimKey) === "3d" ? "3d" : "2d");
     setCoreSound(voicePreference(coreSoundKey) !== "off");

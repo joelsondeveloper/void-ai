@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { setImmediate, setTimeout as sleep } from "node:timers/promises";
-import { missesAwake, missesInARow, pageAway, RecognizerWatch, type ShellReport } from "../web/app/desktop-shell.js";
+import { followCore, missesAwake, missesInARow, pageAway, RecognizerWatch, type ShellReport } from "../web/app/desktop-shell.js";
+import { coreParams, dockedOff } from "../web/app/particle-core.js";
 import { VoiceInput, type InputState } from "../web/app/voice-input.js";
 
 function globals(t: TestContext, values: Record<string, unknown>) {
@@ -168,4 +170,38 @@ test("the service refusing every try (the WebView2 403) reaches the watch after 
   assert.equal(recognitions.length, 4);
   assert.deepEqual(reports, ["network"]);
   assert.equal(state().mode, null, "the microphone is off");
+});
+
+test("the mini-VOID gets each state once, and the volume only while it is seen and there is a voice", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const reports: ShellReport[] = [];
+  const shell = (mini?: boolean) => ({ listening: true, mini, report: (report: ShellReport) => { reports.push(report); } });
+  const during = (mode: "sleep" | "listen" | "speak", mini?: boolean) => {
+    reports.length = 0;
+    const stop = followCore(shell(mini), mode, () => 0.5);
+    t.mock.timers.tick(1_000);
+    stop();
+    const count = reports.length;
+    t.mock.timers.tick(1_000);
+    assert.equal(reports.length, count, "stopped");
+    return count;
+  };
+  assert.equal(during("speak"), 0, "an app without the mini-VOID");
+  assert.equal(during("speak", false), 1);
+  assert.equal(during("sleep", true), 1);
+  assert.equal(during("listen", true), 16);
+  assert.equal(during("speak", true), 16);
+  assert.deepEqual(reports.at(-1), { type: "core", mode: "speak", level: 0.5 });
+  followCore(undefined, "speak", () => 1)();
+});
+
+test("the mini-VOID draws the same core as the page", () => {
+  const rust = readFileSync("desktop-app/src-tauri/src/mini_core.rs", "utf8");
+  const names = ["R", "spread", "spin", "bright", "breathe", "audio", "swirl", "burst", "ripple", "jitter", "size", "pull"] as const;
+  // Asleep, the web's dust would be a smudge at this size: the mini has a dim ring of its own.
+  const web = { ...coreParams, off: dockedOff };
+  for (const mode of ["off", "listen", "think", "research", "speak", "error"] as const) {
+    const line = new RegExp("Mode::" + mode[0]!.toUpperCase() + mode.slice(1) + " => \\[([^\\]]+)\\]").exec(rust);
+    assert.deepEqual(line?.[1]?.split(",").map(Number), names.map((name) => web[mode][name]), mode);
+  }
 });

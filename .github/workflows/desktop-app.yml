@@ -76,6 +76,17 @@ jobs:
         run: node --import tsx desktop-app/tray-audio.mjs desktop-app/VOID
         working-directory: .
         timeout-minutes: 5
+      # The floating mini-VOID with a real mouse, and what it costs.
+      - name: Mini-VOID
+        run: node mini.mjs VOID mini-pictures
+        timeout-minutes: 6
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mini-pictures
+          path: desktop-app/mini-pictures
+          if-no-files-found: warn
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: always()
         with:
