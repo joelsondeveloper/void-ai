@@ -38,7 +38,7 @@ const edge = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
 let app, web;
 try {
   web = await chromium.launch({ headless: false, ...(existsSync(edge) ? { executablePath: edge } : { channel: "chromium" }),
-    args: ["--window-size=1216,900", "--autoplay-policy=no-user-gesture-required"] });
+    args: ["--window-size=1000,700", "--autoplay-policy=no-user-gesture-required"] });
   const page = await (await web.newContext({ viewport: null, permissions: ["microphone", "clipboard-write"] })).newPage();
   page.setDefaultTimeout(12_000);
   await page.goto(`http://127.0.0.1:${webPort}/`);

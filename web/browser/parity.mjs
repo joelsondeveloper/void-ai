@@ -183,6 +183,7 @@ export const parity = [
 /** id → { ok, value } for each item. An item that breaks says why and the next ones still run. */
 export async function runParity(page, only = parity) {
   const results = {};
+  await ready(page);
   for (const { id, check } of only) {
     try { results[id] = { ok: true, value: await check(page) }; }
     catch (error) {
