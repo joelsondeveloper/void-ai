@@ -6,7 +6,7 @@ Roda no Google Colab grátis (GPU T4) pelo notebook void_wakeword_colab.ipynb, o
 Etapas (cada uma pula o que já existe na pasta de saída, então dá para retomar depois de uma queda):
   1. Falas pt-BR (uma vez só, ficam em PASTA/falas/): três vozes pt_BR do Piper (cadu, faber, jeff; dados CC0)
      dizem "void" do jeito brasileiro (positivas) e palavras parecidas, como "vou", "voz", "boi" e "evita"
-     (negativas). O mesmo conjunto serve para o modelo do reator (microWakeWord).
+     (negativas). O mesmo conjunto treina também o modelo do celular e do reator (treinar_micro.py).
   2. O Hey Buddy gera as falas em inglês ("void" e palavras parecidas) e usa o conjunto de negativos reduzido
      (training-medium, 21,7 GB).
   3. As falas pt-BR passam pelo mesmo aumento (ruído, música, eco de sala) e viram embeddings do Hey Buddy:
@@ -169,10 +169,13 @@ def gerar_falas(saida: Path, por_texto: int, semente: int = 7) -> dict[str, list
                     n += 1
             log(f"{n} falas {grupo}")
         pronto.write_text(json.dumps({"por_texto": por_texto, "vozes": VOZES}))
+    # A separação usa um sorteio próprio: igual ao retomar a sessão e igual nos dois treinos (void.onnx e void.tflite),
+    # para nenhuma fala de teste entrar em treino nenhum.
+    separa = random.Random(semente + 1)
     resultado = {}
     for grupo in grupos:
         arquivos = sorted((falas / grupo).glob("*.wav"))
-        rng.shuffle(arquivos)
+        separa.shuffle(arquivos)
         corte = max(1, len(arquivos) // 10)
         resultado[grupo + "_teste"] = arquivos[:corte]
         resultado[grupo] = arquivos[corte:]
@@ -213,14 +216,36 @@ def embeddings_limpos(arquivos: list[Path]) -> np.ndarray:
 
 # ---------- 2 e 4. treino, conversão, medição ----------
 
+def substitutos() -> None:
+    """Módulos que o Hey Buddy importa sem precisar aqui (antes de qualquer import dele)."""
+    # O Hey Buddy importa o wandb sempre, mas só o usa com uma conta (wandb_entity). Um módulo vazio no lugar:
+    # nada é enviado a serviço nenhum, e não é preciso instalar.
+    import types
+    if "wandb" not in sys.modules:
+        sys.modules["wandb"] = types.ModuleType("wandb")
+    # O monotonic_align (Cython) só serve para treinar a voz inglesa do Piper, e aqui ela só gera falas.
+    try:
+        import monotonic_align  # noqa: F401
+    except ImportError:
+        alinhamento = types.ModuleType("monotonic_align")
+        def maximum_path(*_args, **_kwargs):
+            raise RuntimeError("monotonic_align só é usado para treinar a voz do Piper, o que este script não faz")
+        alinhamento.maximum_path = maximum_path
+        sys.modules["monotonic_align"] = alinhamento
+
+
 def main() -> None:
+    substitutos()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--saida", required=True, type=Path)
     parser.add_argument("--teste-rapido", action="store_true", help="tudo em miniatura, para conferir que roda (CPU)")
     args = parser.parse_args()
-    saida: Path = args.saida
+    saida: Path = args.saida.resolve()
     saida.mkdir(parents=True, exist_ok=True)
     rapido = args.teste_rapido
+    if not rapido and (saida / "void.onnx").exists() and (saida / "relatorio.json").exists():
+        log("void.onnx já treinado: pulando (apague void.onnx e relatorio.json para treinar de novo)")
+        return
     os.chdir(saida)  # o Hey Buddy grava checkpoints e caches na pasta atual
 
     por_texto = 3 if rapido else 120
@@ -238,12 +263,11 @@ def main() -> None:
 
     from heybuddy.dataset.precalculated import PrecalculatedDatasetIterator
     from heybuddy.dataset.training import WakeWordTrainingDatasetIterator
-    from heybuddy.trainer import WakeWordTrainer
-    import torch
 
+    # Cada número vale por frase: "void" e "voyd" geram 30 mil positivas e 30 mil parecidas cada uma.
     log("etapa 2: falas em inglês do Hey Buddy e negativos reduzidos (training-medium)")
-    tamanhos = dict(positive_samples=800, adversarial_samples=800, validation_samples=80, testing=80) if rapido else \
-        dict(positive_samples=60_000, adversarial_samples=60_000, validation_samples=5_000, testing=5_000)
+    tamanhos = dict(positive_samples=48, adversarial_samples=48, validation_samples=16, testing=16) if rapido else \
+        dict(positive_samples=30_000, adversarial_samples=30_000, validation_samples=5_000, testing=5_000)
     training, validation, testing = WakeWordTrainingDatasetIterator.all(
         wake_phrase="void",
         additional_wake_phrases=["voyd"],
@@ -261,7 +285,7 @@ def main() -> None:
     )
 
     log("etapa 3: falas pt-BR com aumento → embeddings")
-    quantos = 400 if rapido else 40_000
+    quantos = 64 if rapido else 40_000
     conjuntos = {}
     for grupo, nome in [("positivas", "ptbr_pos"), ("negativas", "ptbr_neg")]:
         guardado = saida / f"{nome}.npy"  # no Drive: sobrevive a uma queda da sessão
@@ -278,6 +302,8 @@ def main() -> None:
     training.start()
 
     log("etapa 4: treino")
+    import torch
+    from heybuddy.trainer import WakeWordTrainer
     trainer = WakeWordTrainer(checkpoint_dir=str(saida / "checkpoints"))
     if torch.cuda.is_available():
         trainer.to("cuda")

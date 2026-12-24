@@ -156,7 +156,7 @@ tela, frases e plano aprovados em [voice-owner-consent.md](voice-owner-consent.m
   1 s de fala e 0,5% com 2 s; detalhes em [voice-owner-consent.md](voice-owner-consent.md). No teste de navegador, a
   mesma voz do cadastro tirou 0,91–0,93. Tempo: ~550 ms por frase de 1–2 s no Node com a máquina carregada, no worker.
 
-### Fase 5: wake word "void" acústica, só observando (0.4.25)
+### Fase 5: wake word "void" acústica, só observando (0.4.27)
 
 Uma flag nova, desligada por padrão: **Wake word acústica “void”, só observando** (`wakeAcustico`). Ela **nunca acorda o
 VOID**: quem decide continua sendo a palavra "void" no texto do reconhecimento do navegador. As três trancas (só acordar
@@ -181,29 +181,41 @@ com o som e o texto juntos, com a voz do dono, e no lugar do texto) ficam para d
 
 #### Treinar o "void" no Colab grátis (sem nenhuma gravação sua)
 
-[`scripts/wakeword/void_wakeword_colab.ipynb`](../scripts/wakeword/void_wakeword_colab.ipynb), com
-[`treinar_void.py`](../scripts/wakeword/treinar_void.py) dentro (`montar_notebook.py` gera um a partir do outro, e um
-teste confere que estão iguais).
+[`scripts/wakeword/void_wakeword_colab.ipynb`](../scripts/wakeword/void_wakeword_colab.ipynb) treina **dois modelos** com
+as mesmas falas:
+
+| Arquivo | Para quem | Como |
+|---|---|---|
+| `void.onnx` | navegador | Hey Buddy, [`treinar_void.py`](../scripts/wakeword/treinar_void.py) |
+| `void.tflite` + `void.json` | celular (Android) e reator (ESP32-S3) | microWakeWord, [`treinar_micro.py`](../scripts/wakeword/treinar_micro.py): int8, em fluxo |
+
+Os dois scripts vão dentro do notebook (`montar_notebook.py` o gera, e um teste confere que estão iguais).
 
 1. Abra o notebook no GitHub e clique em **Open in Colab** (ou, no Colab, Arquivo › Abrir notebook › GitHub, e cole o
    endereço do arquivo).
 2. **Ambiente de execução › Alterar o tipo de ambiente de execução › GPU T4**, Salvar.
 3. **Ambiente de execução › Executar tudo**; autorize o Google Drive.
-4. Espere de **2 a 3 h**. No fim o navegador baixa `void.onnx` e `relatorio.json`; mande os dois.
+4. Espere. A estimativa, **ainda não medida no Colab**, é de 4 a 6 h. Se a sessão cair, **Executar tudo** de novo: o
+   modelo que já terminou é pulado e as falas são reaproveitadas do Drive.
+5. O navegador baixa `void.onnx`, `void.tflite`, `void.json` e os dois relatórios; mande os cinco.
 
-O que entra no treino:
-- **Positivas em português:** "void", "vóide", "ei, void", "void, abre o YouTube", "void, toca Djavan"… nas três vozes pt-BR
-  do Piper com dados CC0 (cadu, faber, jeff), com variação de velocidade e entonação, ruído, música e eco de sala.
+O que entra nos dois treinos:
+- **Positivas em português:** "void", "vóide", "ei, void"… nas três vozes pt-BR do Piper com dados CC0 (cadu, faber,
+  jeff), com variação de velocidade e entonação, ruído, música e eco de sala.
 - **Negativas em português:** "vou", "voz", "boi", "evita", "void-se", "o vídeo", "avoid", "boy" e comandos comuns sem "void".
-  Funciona, com um limite: são só três vozes masculinas, então o modelo pode ouvir pior vozes muito diferentes. O
-  relatório mede isso nas falas que ficaram fora do treino; as notas da escuta real (só observando) dizem o resto.
-- **Inglês e negativos gerais:** a voz do próprio Hey Buddy e os embeddings prontos dele (conjunto "medium", 21,7 GB, para
-  caber no disco do Colab grátis).
+- **O mesmo teste:** 10% das falas ficam fora dos dois treinos e medem os dois modelos.
 
-**Reator (microWakeWord):** as falas pt-BR ficam no Drive (`void-wakeword/falas/`) e servem também para ele, mas o treino
-fica separado. São outras entradas (o micro_frontend de 40 faixas) e outra biblioteca (TensorFlow). Os negativos prontos
-do microWakeWord são CC-BY-NC. E o plano do reator usa gravações da sua voz, que ficaram fora do Colab. Os dois treinos
-numa sessão grátis também não caberiam no tempo.
+O que muda de um para o outro:
+- **Só no do navegador:** falas em inglês da voz do próprio Hey Buddy e os embeddings prontos dele (conjunto "medium",
+  21,7 GB, feito de áudio público). Não servem ao microWakeWord, que ouve outra coisa: 40 faixas do micro_frontend.
+- **Só no do celular e do reator:** as positivas têm de **terminar** em "void", porque ele dispara no fim da palavra; "void,
+  abre o YouTube" fica de fora. Os negativos longos são as negativas pt-BR com pausas por cima de ruído e música, e medem
+  os falsos disparos por hora. O corte do manifesto (`probability_cutoff`) sai dessa medição.
+
+**Limites:** são só três vozes, então os modelos podem ouvir pior vozes muito diferentes. O do celular e do reator tem um a
+mais: os negativos prontos do microWakeWord, com muitas horas de conversa de verdade, são **CC-BY-NC** e não entram. Sem
+eles, espere mais falsos disparos com TV e conversa do que o relatório mostra. O reator ainda precisa do teste na placa e,
+se for o caso, das gravações do plano dele (`hardware/reator/wakeword/`), que ficam fora do Colab.
 
 ## Máquina de estados da voz (`src/web/voice-state.ts`, 0.3.2)
 
