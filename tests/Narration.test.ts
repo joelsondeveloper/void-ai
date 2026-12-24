@@ -23,7 +23,7 @@ import { ExecutionGovernance } from "../src/governance/ExecutionGovernance.js";
 import { withGenerationTrace, type GenerationTrace } from "../src/models/generationTrace.js";
 import { ModelRouter } from "../src/models/ModelRouter.js";
 import { paidModelConfig } from "../src/models/paidModels.js";
-import { narrationUnavailable, PaidRoutingProvider } from "../src/models/providers/PaidRoutingProvider.js";
+import { PaidRoutingProvider } from "../src/models/providers/PaidRoutingProvider.js";
 import { AgentRegistry } from "../src/runtime/AgentRegistry.js";
 import { AgentRuntime } from "../src/runtime/AgentRuntime.js";
 import type { AgentContext } from "../src/types/context.js";
@@ -272,18 +272,21 @@ test("timeout: past the limit the fixed sentence is said, and the action is neit
   assert.equal(executor.ran.length, 1);
 });
 
-test("quota: once the paid narration is out, the fixed sentence is said and no free model is asked", async (t) => {
+test("quota: once the paid models are out, the free one narrates, and the fixed sentence is said when it is slow or wrong", async (t) => {
   const free: ModelRequest[] = [];
   const config = { ...paidModelConfig({})!, models: { orchestrator: "vendor/paid", narration: "vendor/paid" } };
-  const exhausted = { allow: async () => ({ allowed: false, reason: "session", renewsAt: 0, notice: "Cota paga da sessão esgotada" }) };
-  const { ask, executor } = await voidWith(t, () => new PaidRoutingProvider({ id: providerId, async generate(request) { free.push(request); return { model: request.model, content: "grátis" }; } },
-    exhausted as never, config));
+  const exhausted = { allow: async () => ({ allowed: false, reason: "session", renewsAt: 0 }) };
+  let reply: () => Promise<string> = async () => "Bloco de Notas aberto no PC.";
+  const { ask, executor } = await voidWith(t, () => new PaidRoutingProvider({ id: providerId, async generate(request) { free.push(request); return { model: request.model, content: await reply() }; } },
+    exhausted as never, config), 80);
+  assert.equal(await ask("abre o bloco de notas"), "Bloco de Notas aberto no PC.");
+  assert.ok(free.length === 1 && !free[0]?.paid, "one free call, nothing paid");
+  reply = () => new Promise(() => {});
   assert.match(await ask("abre o bloco de notas") ?? "", /Abri Bloco de Notas/);
-  assert.equal(free.length, 0, "no free model for the narration");
-  assert.equal(executor.ran.length, 1);
+  assert.equal(executor.ran.length, 2);
 });
 
-test("the narration is paid under its own role on the orchestrator's model, and a failed paid call is not retried free", async () => {
+test("the narration is paid under its own role on the orchestrator's model; a failed paid call is not retried free; out of quota it goes to the free model", async () => {
   const seen: ModelRequest[] = [];
   let fail = false;
   const inner: ModelProvider = { id: providerId, async generate(request) {
@@ -304,7 +307,9 @@ test("the narration is paid under its own role on the orchestrator's model, and 
   await assert.rejects(call());
   assert.equal(seen.length, 2, "no free retry");
   const out = new PaidRoutingProvider(inner, { allow: async () => ({ allowed: false, reason: "week", renewsAt: 0 }) } as never, config);
-  await assert.rejects(withGenerationTrace(trace, () => out.generate({ model: "free/model", messages: [] })), (error: Error) => describeFailure(error).code === narrationUnavailable);
+  await withGenerationTrace(trace, () => out.generate({ model: "free/model", messages: [] }));
+  assert.equal(seen.at(-1)?.model, "free/model");
+  assert.equal(seen.at(-1)?.paid, undefined);
 });
 
 // --- The clipboard: the user sees it, no model ever does ------------------------------------------------------------

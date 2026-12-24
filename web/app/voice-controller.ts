@@ -1,8 +1,8 @@
 import type { ApiError, Snapshot, VoiceAvailability } from "../../src/web/contracts.js";
-import { finalReply, sentenceChunks, speakableText, voiceParts } from "../../src/web/voice-text.ts";
+import { finalReply, sentenceChunks, spokenReply, speakableText, voiceParts } from "../../src/web/voice-text.ts";
 import { detach as detachLevel, meterElement, speechBoundary } from "./audio-level.ts";
 import { api } from "./session.ts";
-export { finalReply, speakableText } from "../../src/web/voice-text.ts";
+export { finalReply, speakableText, spokenReply } from "../../src/web/voice-text.ts";
 
 type SpeechEngine = Pick<SpeechSynthesis, "getVoices" | "addEventListener" | "removeEventListener" | "speak" | "cancel">;
 type VoiceProvider = "elevenlabs" | "local";
@@ -182,7 +182,7 @@ export class VoiceController {
     if (snapshot.sessionId !== this.sessionId) return;
     let latest: { id: string; text: string } | undefined;
     for (const turn of snapshot.turns) {
-      const text = finalReply(snapshot, turn);
+      const text = spokenReply(snapshot, turn);
       if (!text || this.handled.has(turn.id) || spokenByApp.has(turn.id)) continue;
       const expected = this.expected.delete(turn.id);
       this.handled.add(turn.id);

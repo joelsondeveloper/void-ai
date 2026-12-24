@@ -105,7 +105,7 @@ async function runtime() {
   const filename = join(mkdtempSync(join(tmpdir(), "void-personality-")), "p.sqlite");
   databases.push(filename);
   const instance = createWebRuntime({ filename, database: null, live: true, key: routerKey, researchWeb: null,
-    paid: { config: { models: { orchestrator: model }, maxPrice, monthlyCreditUsd: 10, sessionShare: 1 } } });
+    paid: { config: { models: { orchestrator: model, conversation: model }, maxPrice, monthlyCreditUsd: 10, sessionUsd: maxUsd, weekUsd: maxUsd } } });
   await instance.memory.add({ kind: "profile", text: "Se chama " + name, origin: "explicit" });
   return instance;
 }

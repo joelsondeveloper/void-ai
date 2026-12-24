@@ -15,11 +15,13 @@ export interface StyleContext {
   nameUsed: boolean;
   /** Research, code or an explicit request for detail: no length cut. */
   allowLong: boolean;
+  /** Free conversation (turnKind.ts): the longer limits. */
+  talk?: boolean;
   /** The previous reply of this conversation, for the repetition check. */
   previous?: string | undefined;
 }
 
-export const lengthLimits = Object.freeze({ text: 110, voice: 45 });
+export const lengthLimits = Object.freeze({ text: 110, voice: 45, talkText: 190, talkVoice: 110 });
 
 const emoji = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u{FE0F}\u{20E3}\u{200D}]/gu;
 const tidy = (text: string) => text.replace(/[ \t]+([.,;:!?…])/g, "$1").replace(/[ \t]{2,}/g, " ").replace(/[ \t]+\n/g, "\n").trim();
@@ -70,7 +72,8 @@ export function guardStyle(reply: string, context: StyleContext): { text: string
     if (named !== text) { drift.push("name"); text = tidy(named); }
   }
   if (!context.allowLong) {
-    const short = cut(text, context.voice ? lengthLimits.voice : lengthLimits.text);
+    const short = cut(text, context.talk ? context.voice ? lengthLimits.talkVoice : lengthLimits.talkText
+      : context.voice ? lengthLimits.voice : lengthLimits.text);
     if (short !== text) { drift.push("long"); text = short; }
   }
   // Detect only: the text stays, the next turn's reminder asks to vary.
@@ -109,8 +112,11 @@ const driftLines: Record<Drift, string> = {
 };
 
 /** Camada 3: one specific line near the end of the prompt, adjusted to the drift from turn 6 or after a guard acted. */
-export function reminderLine(turn: number, drift: readonly Drift[]): string {
-  if (drift.length) return "Lembrete: " + [...new Set(drift)].map((kind) => driftLines[kind]).join("; ") + ".";
+export function reminderLine(turn: number, drift: readonly Drift[], talk = false): string {
+  if (drift.length) {
+    return "Lembrete: " + [...new Set(drift)].map((kind) => talk && kind === "long" ? "a última resposta passou do ponto; corte o que não acrescenta" : driftLines[kind]).join("; ") + ".";
+  }
+  if (talk) return "Lembrete: mantenha a voz do VOID, calma e firme, sem emoji e sem exclamação; ironia só sobre a situação; tema delicado pede calma, sem teatro.";
   if (turn >= 6) return "Lembrete: conversa longa; mantenha a voz do começo: frases curtas, afirmativas e frias, sem emoji e sem exclamação.";
   return "Lembrete: frases curtas e afirmativas; ironia só sobre o problema; tema delicado pede calma, sem teatro.";
 }

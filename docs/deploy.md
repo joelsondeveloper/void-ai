@@ -25,7 +25,7 @@ Só os valores vão para a Vercel (Settings → Environment Variables). Marque a
 | `VOID_AUTH_PASSWORD_HASH`, `VOID_SESSION_SECRET` | sim | sim | login ([auth.md](auth.md)) |
 | `CRON_SECRET` | sim | não precisa | limpeza diária |
 | `VOID_PASSKEY_HOST` | opcional | não | endereço do VOID, sem `https://`; liga as passkeys ([auth.md](auth.md#passkeys)). Não é segredo |
-| `VOID_MONTHLY_CREDIT_USD`, `VOID_SESSION_SHARE` | opcional | não | cotas dos modelos pagos (padrões: 10 e 1/6) |
+| `VOID_PAID_SESSION_USD`, `VOID_PAID_WEEK_USD`, `VOID_MONTHLY_CREDIT_USD` | opcional | não | tetos dos modelos pagos (padrões: 0,60 por janela de 5 h, 2,25 por semana, 10 por mês). O que for salvo em Painel → Uso vale no lugar dos dois primeiros. `VOID_SESSION_SHARE` não é mais lida |
 | `VOID_VOICE_DAILY_CHARS`, `VOID_VOICE_RESPONSE_CHARS`, `VOID_VOICE_MINUTE_REQUESTS` | opcional | não | cotas de voz |
 
 `VERCEL_ENV` vem da própria Vercel (deixe ligada a opção de expor as variáveis de sistema). Sem ela, um deploy é tratado como preview.

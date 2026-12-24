@@ -42,7 +42,7 @@ test("the turn-10 hallucination: told it erred, VOID asks what and checks; neith
 });
 
 test("layer 2: twelve situations, at least five different examples each, every reply with a tone marker and no emoji", () => {
-  assert.equal(Object.keys(dialogBank).length, 12);
+  assert.equal(Object.keys(dialogBank).length, 13);
   for (const [situation, examples] of Object.entries(dialogBank)) {
     assert.ok(examples.length >= 5, situation + " has " + examples.length);
     assert.equal(new Set(examples.map(([, reply]) => reply)).size, examples.length, situation + ": texts differ");
