@@ -1,10 +1,19 @@
 # Changelog
 
-## 0.4.39 — App de PC: na bandeja, o mesmo som da janela aberta (2026-12-24)
+## 0.4.42 — App de PC: na bandeja, o mesmo som da janela aberta (2026-12-24)
 
 - **Voz da ElevenLabs na bandeja.** Enquanto a página está escondida e nunca tocou nada, a WebView2 não carrega o áudio: a resposta ficava muda e, quando a janela voltava, a voz do sistema a lia. Agora o app libera o som a cada carregamento da página, com um instante de silêncio, sem mostrar a janela.
 - **Sons de acordar e dormir na bandeja.** Eles dependiam do desenho das partículas, que para com a janela fechada. Agora seguem o estado da voz, também na web com a aba escondida.
 - **Teste no app real:** uma conversa inteira com a janela fechada, depois de recarregar escondida, com a janela aberta e de volta à bandeja. Os sons têm de ser os mesmos, e a voz do sistema não pode falar.
+
+## 0.4.41 — Android: o VOID como assistente padrão (2026-12-24)
+
+- **O VOID pode ser o assistente digital do celular**, no lugar do Gemini. Segurar o botão lateral abre o mesmo "Falar com o VOID" da bolinha, sobre qualquer app, com ou sem a bolinha na tela.
+- **A escolha é sua e volta atrás:** a nova linha "Assistente padrão do celular" abre a tela do Android onde se escolhe. O Android não deixa um app se escolher sozinho.
+- **O conteúdo da tela não é lido.** O Android oferece ao assistente o texto e uma imagem do app aberto; o VOID recusa os dois, sempre.
+- **Com o celular bloqueado, o VOID pede o desbloqueio antes de ouvir.**
+- **O microfone continua fechado** até o painel aparecer. A escuta contínua é a próxima fase.
+- O ditado do teclado e de outros apps fica com o reconhecedor de antes.
 
 ## 0.4.38 — Android: bolinha mais leve, medida no aparelho (2026-12-24)
 
