@@ -19,7 +19,9 @@ export type TraceType = "toque" | "toque.interrompeu" | "sessao.inicio" | "sessa
   // Phase 4: the owner's voice (the model's load, each sentence's score, enrolment and erasure). Never the voiceprint.
   | `dono.${"modelo" | "nota" | "erro" | "cadastro" | "apagado"}`
   // Phase 5: the acoustic wake word, observing (the models' load, each sentence's peak, failure).
-  | `wake.${"modelo" | "acustico" | "erro"}`;
+  | `wake.${"modelo" | "acustico" | "erro"}`
+  // Passive calibration: each new set of thresholds, and why.
+  | "calibracao";
 export type TraceEvent = { id: number; at: number; type: TraceType; data: TraceData };
 
 /** The recognizer's life, as counters: a phone that loses the microphone shows ends without results and no error. */

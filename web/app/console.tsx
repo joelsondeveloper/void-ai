@@ -23,7 +23,8 @@ import { describeStep, voiceProfile } from "../../src/web/voice-profile";
 import { VoiceDebug, voiceDebugRequested, voiceFlagsEvent } from "./voice-debug";
 import { loadOwnerPrint, OwnerVoice } from "./owner-voice";
 import { voiceTrace } from "./voice-recorder";
-import { loadVoiceFlags, saveVoiceFlags, voiceTelemetry } from "./voice-telemetry";
+import { listeningSwitches, type VoiceFlags } from "../../src/web/voice-flags.ts";
+import { loadCalibration, loadVoiceFlags, saveCalibration, saveVoiceFlags, voiceTelemetry } from "./voice-telemetry";
 import { appShell } from "./app-shell";
 import { browserVoiceInput, localMissesMessage, touchDevice, voiceEnvironment, type InputState, type VoiceEnvironment, type VoiceInput } from "./voice-input";
 import { api } from "./session";
@@ -515,7 +516,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   });
 
   useEffect(() => {
-    // The voice plan's flags (all off by default) and its listening totals (Phase 1 telemetry).
+    // The voice plan's flags and its listening totals (Phase 1 telemetry).
     const flags = loadVoiceFlags();
     voiceTrace.enabled = voiceDebug || flags.metricas;
     if (voiceTrace.enabled) voiceTelemetry.start(flags.metricas);
@@ -530,6 +531,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       duckable: () => voice.current?.duckable() ?? false,
     });
     input.current = controller;
+    controller.configureCalibration(loadCalibration()?.voz, saveCalibration);
     controller.configureFlags(flags);
     // Phase 4: the owner's voiceprint, read from this device only when the flag is on (nothing is downloaded for it).
     if (flags.vozDoDono) void loadOwnerPrint().then((print) => controller.configureOwner(print));
@@ -926,6 +928,16 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       input.current?.configureFlags(next);
       window.dispatchEvent(new Event(voiceFlagsEvent));
     }}/> : ownerErased ? <p className="hud-text" role="status">Sua voz foi apagada deste aparelho.</p> : null;
+  // The same switches in the ?debug=voz panel and here: each one follows the other.
+  const changeFlags = (flags: VoiceFlags) => {
+    saveVoiceFlags(flags);
+    setVoiceFlags(flags);
+    if (flags.vozDoDono) setOwnerErased(false);
+    input.current?.configureFlags(flags);
+    if (flags.vozDoDono) void loadOwnerPrint().then((print) => input.current?.configureOwner(print));
+    voiceTelemetry.start(flags.metricas);
+    window.dispatchEvent(new Event(voiceFlagsEvent));
+  };
   // Painel de controle (docs/design/linguagem-visual.md): plain words only. Environment variables, codes and diagnosis
   // live in Avançado, folded.
   const voiceTab = <HudStack gap={5}>
@@ -957,6 +969,13 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
         setVoiceIdle(value); voicePreference("void:voice-idle", String(value));
         input.current?.configure({ pauseMs: voicePause * 1_000, idleMs: value * 60_000 });
       }}/>
+      <HudDisclosure summary="Ajustes da escuta">
+        <HudStack gap={3}>
+          {touchTalk && <p className="hud-text hud-muted">Neste celular o reconhecimento de fala fica com o microfone só para ele, então o VOID não recebe o som e estes ajustes não têm efeito.</p>}
+          {(Object.keys(listeningSwitches) as (keyof typeof listeningSwitches)[]).map((key) => <HudSwitch key={key} label={listeningSwitches[key][0]}
+            description={listeningSwitches[key][1]} checked={voiceFlags[key]} onChange={(on) => changeFlags({ ...loadVoiceFlags(), [key]: on })}/>)}
+        </HudStack>
+      </HudDisclosure>
       {captureIssue && <p className="hud-text" role="status">{captureIssue}</p>}
       {!localReady && <p className="hud-text hud-muted" role="status">{packLabel}</p>}
       {!localReady && inputState?.status !== "checking" && !captureIssue && <div>
@@ -1117,6 +1136,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       <span role="status">{[micStatus, engineStatus, audioStatus].filter(Boolean).join(" · ")}</span>
       {awakeLabel && <span className="voice-awake" aria-live="off">{awakeLabel}</span>}
       {voiceNotice && voiceNotice !== micStatus && <span className="voice-notice" role="status">{voiceNotice}</span>}
+      {inputState?.calibrating && <span className="voice-calibrating">Calibrando</span>}
       {inputState?.partial && (micPhase === "listening" || micPhase === "wake" || micPhase === "transcribing") &&
         <span className="voice-partial" aria-live="off">“{inputState.partial}”</span>}
       {voiceState?.skipped && voiceSkipNotice}
@@ -1184,14 +1204,8 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
         src={`/api/sessions/${sessionId}/components/${component.id}/${component.version}`}/>}
     </HudWindow>);
 
-  const core = <>{voiceDebug && <VoiceDebug able={capabilities} idle={!playing} state={voiceNow} owner={ownerVoice} onFlags={(flags) => {
-    saveVoiceFlags(flags);
-    setVoiceFlags(flags);
-    if (flags.vozDoDono) setOwnerErased(false);
-    input.current?.configureFlags(flags);
-    if (flags.vozDoDono) void loadOwnerPrint().then((print) => input.current?.configureOwner(print));
-    voiceTelemetry.start(flags.metricas);
-  }} onTest={(running) => {
+  const core = <>{voiceDebug && <VoiceDebug able={capabilities} idle={!playing} state={voiceNow} owner={ownerVoice}
+    calibrations={inputState?.calibrations ?? []} calibrating={!!inputState?.calibrating} onFlags={changeFlags} onTest={(running) => {
     // The test needs the microphone for itself: VOID's own capture goes off and does not come back by itself.
     voiceTesting.current = running;
     if (running) input.current?.stop();
@@ -1293,6 +1307,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
             : <button type="button" className="focus-talk" disabled={talkDisabled} onClick={toggleTalk}>{talkLabel}</button>}
         </> : !barOpen && !commandOpen && <>
           {voiceNotice && <span className="focus-hint focus-notice" role="status">{voiceNotice}</span>}
+          {inputState?.calibrating && <span className="focus-hint voice-calibrating">Calibrando</span>}
           {coreMode === "sleep" && !voiceNotice && <span className="focus-hint">fale “VOID” · ou aperte espaço para escrever</span>}
           {coreMode === "off" && <span className="focus-hint">{inputState?.error || "microfone desligado · ou aperte espaço para escrever"}</span>}
           {(voiceNow === "desligado" || voiceNow === "dormindo" || voiceNow === "acordado") && (micMode || canListen) &&

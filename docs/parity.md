@@ -43,6 +43,7 @@ As preferências são de cada aparelho e de cada navegador: a tela limpa ligada 
 - **No Android, "Como o VOID te escuta" fica fixo em "No próprio aparelho".** Na web dá para escolher o serviço do navegador, que envia o áudio. No app o áudio nunca sai do celular.
 - **"Verificar reconhecimento pt-BR" não aparece com o pacote instalado.** Sem o pacote, aparece "Instalar reconhecimento pt-BR".
 - **"Dormindo", esperando o "void", não existe no celular** (no PC existe), nem na web: lá, depois da conversa, o microfone desliga e o toque acorda. A escuta contínua chega na Fase C.
+- **Ajustes da escuta** (VAD, eco, Smart Turn, trilha, calibração): os interruptores e os padrões são os mesmos nos três. No celular, web ou app, não têm efeito, pelo mesmo motivo da voz do dono, e a tela avisa.
 - **Voz do dono**: a página não cadastra a voz em nenhum celular (web ou app), porque lá ela não recebe o áudio da fala.
 
 ## Como a paridade é cobrada

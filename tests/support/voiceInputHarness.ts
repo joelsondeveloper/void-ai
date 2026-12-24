@@ -1,5 +1,6 @@
 import type { TestContext } from "node:test";
 import { defaultListening, type ListeningConfig } from "../../src/web/voice-listening.js";
+import { classicVoiceFlags } from "../../src/web/voice-flags.js";
 import { VoiceInput, type InputState } from "../../web/app/voice-input.js";
 
 /** A recognizer the test drives: partial and final results, errors, ends. */
@@ -50,7 +51,9 @@ export function voiceInputHarness(t: TestContext, options: {
   /** An AudioWorklet that the test feeds by hand (`frame()`), for the PCM tap and the VAD. */
   worklet?: boolean;
   /** The VAD model: the probability every frame gets (read when the frame is scored), or a load that fails. */
-  vad?: { prob: () => number } | "fail";
+  vad?: { prob: () => number | Promise<number> } | "fail";
+  /** The browser makes a 16 kHz track of the microphone (createMediaStreamDestination). */
+  lowTrack?: boolean;
   /** VOID's voice can be lowered (ElevenLabs) or not (the system voice). */
   duckable?: () => boolean;
   /** Smart Turn: the probability each judgment gets (with the audio it was given), or a load that fails. */
@@ -69,6 +72,7 @@ export function voiceInputHarness(t: TestContext, options: {
   let level = 0;
   const document = { hidden: false };
   const track = Object.assign(new EventTarget(), { readyState: "live", stop() {} });
+  const lowTrack = { readyState: "live", taxa: 16_000, stop() {} };
   const ports: { onmessage: ((event: { data: unknown }) => void) | null }[] = [];
   class WorkletNodeMock {
     port = { onmessage: null as ((event: { data: unknown }) => void) | null, postMessage() {} };
@@ -78,7 +82,12 @@ export function voiceInputHarness(t: TestContext, options: {
   const constraints: unknown[] = [];
   class AudioMock {
     state = "running";
-    sampleRate = 48_000;
+    sampleRate: number;
+    constructor(asked?: { sampleRate?: number }) { this.sampleRate = asked?.sampleRate ?? 48_000; }
+    createMediaStreamDestination() {
+      if (!options.lowTrack) throw new Error("sem trilha de 16 kHz");
+      return { channelCount: 2, stream: { getAudioTracks: () => [lowTrack] } };
+    }
     audioWorklet = options.worklet ? { addModule: async () => {} } : undefined;
     async resume() {} async close() {}
     createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
@@ -116,8 +125,9 @@ export function voiceInputHarness(t: TestContext, options: {
     : vad ? async () => ({ vad: { probability: async () => vad.prob(), reset() {} }, ms: 42 }) : undefined;
   const turn = options.turn;
   const judged: Float32Array[] = [];
+  let hung = false;
   const turnLoader = turn === "fail" ? () => Promise.reject(new Error("worker: falhou"))
-    : turn ? async () => ({ ms: 7, judge: { judge: async (audio: Float32Array) => { judged.push(audio); return { prob: turn.prob(audio), ms: turn.ms ?? 120 }; } } })
+    : turn ? async () => ({ ms: 7, judge: { judge: async (audio: Float32Array) => { judged.push(audio); if (hung) await new Promise(() => {}); return { prob: turn.prob(audio), ms: turn.ms ?? 120 }; } } })
       : undefined;
   RecognitionMock.refuseTrack = !!options.refuseTrack;
   const owner = options.owner;
@@ -142,6 +152,8 @@ export function voiceInputHarness(t: TestContext, options: {
     } : () => { wakeLoads++; return Promise.reject(new Error("no wake model in this test")); };
   const input = new VoiceInput(RecognitionMock, (next) => { state = next; }, (text) => { sent.push(text); }, () => {}, voice, loader, turnLoader, ownerLoader, wakeLoader);
   t.after(() => input.dispose());
+  // The tests turn on one piece at a time; the defaults have tests of their own (voice-calibration.test.ts).
+  input.configureFlags(classicVoiceFlags);
   input.configureListening({ ...defaultListening(), bargeConfirmMs: 500, ...(options.debug ? { debug: true } : {}), ...options.listening });
   input.configure({ pauseMs: 300, idleMs: options.idleMs ?? 300_000 });
   /** Says something: a final result, then silence until the utterance ends. */
@@ -155,6 +167,6 @@ export function voiceInputHarness(t: TestContext, options: {
   const frame = () => {
     for (const port of ports) port.onmessage?.({ data: { type: "frame", samples: new Float32Array(512).fill(level), rms: level, time: 0 } });
   };
-  return { input, ducks, sent, document, say, stops: () => stops, state: () => state, setLevel: (value: number) => { level = value; },
+  return { input, lowTrack, /** Smart Turn stops answering. */ hangTurn: () => { hung = true; }, ducks, sent, document, say, stops: () => stops, state: () => state, setLevel: (value: number) => { level = value; },
     frame, constraints, judged, printed, ownerLoads: () => ownerLoads, windows, wakeLoads: () => wakeLoads };
 }

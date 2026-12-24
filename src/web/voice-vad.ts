@@ -39,7 +39,8 @@ export class VadMachine {
   /** The last probability seen. */
   prob = 0;
 
-  constructor(readonly options: VadOptions = vadDefaults) {}
+  /** `options` may change between frames (the passive calibration). */
+  constructor(public options: VadOptions = vadDefaults) {}
 
   /** Feeds one frame's probability at time `at` (ms); returns what changed. */
   push(prob: number, at: number): VadEvent[] {

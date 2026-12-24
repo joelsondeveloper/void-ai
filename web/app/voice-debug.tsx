@@ -5,10 +5,11 @@ import { detectBrowser } from "../../src/web/voice-diagnostics.ts";
 import { describeProfile, type VoiceCapabilities } from "../../src/web/voice-profile.ts";
 import { describeTest, formatData, testVerdict, traceReport, voiceTests, type VoiceTestKind, type VoiceTestResult } from "../../src/web/voice-trace.ts";
 import { describeMetrics } from "../../src/web/voice-metrics.ts";
+import { type CalibrationRecord, describeCalibration } from "../../src/web/voice-calibration.ts";
 import { voiceFlagNames, type VoiceFlags } from "../../src/web/voice-flags.ts";
 import { runVoiceTest } from "./voice-ab";
 import { voiceTrace } from "./voice-recorder";
-import { loadVoiceFlags, voiceTelemetry } from "./voice-telemetry";
+import { loadCalibration, loadVoiceFlags, voiceTelemetry } from "./voice-telemetry";
 
 export const voiceDebugRequested = () => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("debug") === "voz";
 
@@ -18,7 +19,7 @@ const kinds: VoiceTestKind[] = ["A", "B", "C"];
 /** Sent when a flag changes outside this panel ("Apagar minha voz" turns vozDoDono off). */
 export const voiceFlagsEvent = "void:voz-flags";
 
-export function VoiceDebug({ onTest, onFlags, idle, able, state, owner }: {
+export function VoiceDebug({ onTest, onFlags, idle, able, state, owner, calibrations, calibrating }: {
   onTest: (running: boolean) => void; idle: boolean; able: VoiceCapabilities | undefined;
   /** A flag of the voice plan was switched (saved by the caller). */
   onFlags: (flags: VoiceFlags) => void;
@@ -26,6 +27,8 @@ export function VoiceDebug({ onTest, onFlags, idle, able, state, owner }: {
   state: string;
   /** The owner's voice panel (consent, enrolment, erasure) while vozDoDono is on, or the notice that it was erased. */
   owner?: ReactNode;
+  /** The passive calibrations of this page, newest last, and whether the room is still being measured. */
+  calibrations: readonly CalibrationRecord[]; calibrating: boolean;
 }) {
   const profile = able && describeProfile(able);
   useEffect(() => { if (profile) voiceTrace.add("perfil", { texto: profile.split("\n")[0] }); }, [profile]);
@@ -44,6 +47,10 @@ export function VoiceDebug({ onTest, onFlags, idle, able, state, owner }: {
   }, []);
   const totals = useSyncExternalStore(voiceTelemetry.subscribe, voiceTelemetry.read, voiceTelemetry.read);
   const metrics = describeMetrics(flags.metricas ? totals.device : totals.page);
+  // This page's calibrations, or the last one kept on this device (its room may be another by now).
+  const [kept] = useState(loadCalibration);
+  const calibrated = !flags.calibracao || !flags.vad ? ["desligada"] : [...(calibrating ? ["calibrando agora"] : []),
+    ...(calibrations.length ? [...calibrations].reverse().map(describeCalibration) : kept ? ["da última vez: " + describeCalibration(kept)] : calibrating ? [] : ["ainda não calibrou"])];
   const start = events[0]?.at ?? 0;
   const hints = events.filter(({ type }) => type === "dicas").at(-1);
   const refusals = events.filter(({ type }) => type === "wake.recusado").slice(-5).reverse();
@@ -64,7 +71,7 @@ export function VoiceDebug({ onTest, onFlags, idle, able, state, owner }: {
   async function copy() {
     const browser = detectBrowser(navigator.userAgent);
     const report = traceReport({ browser: browser.name + " em " + browser.platform + " · " + navigator.userAgent, counters, events, tests,
-      ...(profile ? { profile } : {}), metrics: [(flags.metricas ? "Métricas deste aparelho" : "Métricas desta página") + " · flags " + JSON.stringify(flags), ...metrics] });
+      ...(profile ? { profile } : {}), metrics: [(flags.metricas ? "Métricas deste aparelho" : "Métricas desta página") + " · flags " + JSON.stringify(flags), ...metrics, ...calibrated.map((line) => "Calibração: " + line)] });
     try { await navigator.clipboard.writeText(report); setCopied("Copiado."); setManual(""); }
     catch { setCopied("Selecione e copie o texto abaixo."); setManual(report); }
   }
@@ -106,6 +113,10 @@ export function VoiceDebug({ onTest, onFlags, idle, able, state, owner }: {
         <p><b>{flags.metricas ? "Métricas deste aparelho" : "Métricas desta página"}</b>{" "}
           <button type="button" className="button" onClick={() => voiceTelemetry.clear()}>Zerar</button></p>
         <ul>{metrics.map((line) => <li key={line}>{line}</li>)}</ul>
+      </div>
+      <div className="voice-debug-metrics" role="group" aria-label="Calibração da escuta">
+        <p><b>Calibração</b></p>
+        <ul>{calibrated.map((line) => <li key={line}>{line}</li>)}</ul>
       </div>
       {transitions.length > 0 && <div><p>Transições:</p><ol className="voice-debug-transitions">{transitions.map((event) =>
         <li key={event.id}>{((event.at - start) / 1000).toFixed(2)}s {String(event.data.de)} → {String(event.data.para)} · {String(event.data.motivo)}</li>)}</ol></div>}
