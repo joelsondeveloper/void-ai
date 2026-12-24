@@ -1,3 +1,4 @@
+import { appShell } from "./app-shell.ts";
 import { desktopShell, missMinMs, pageAway, type RecognizerWatch } from "./desktop-shell.ts";
 import { detectBrowser, embeddedAdvice, describePolicy, speechRecognitionOf, type BrowserInfo, type PolicyReport } from "../../src/web/voice-diagnostics.ts";
 import { formatData, type TraceData, type TraceType } from "../../src/web/voice-trace.ts";
@@ -294,7 +295,8 @@ export class VoiceInput {
     private readonly ownerLoader: OwnerLoader = loadOwnerModel,
   ) {
     this.set({
-      browserSupported: !!speech,
+      // In the Android app there is no browser service to choose: the recognizer is the phone's, always.
+      browserSupported: !!speech && !appShell(),
       captureIssue: !window.isSecureContext ? "Abra o VOID em localhost ou por HTTPS para usar o microfone."
         : policyBlocks("microphone") ? "A política desta página bloqueia o microfone. Abra o VOID diretamente em uma aba."
           : !navigator.mediaDevices?.getUserMedia || !audioContextClass() ? "Este navegador não oferece captura de áudio compatível." : "",
@@ -479,9 +481,10 @@ export class VoiceInput {
         : this.state.status === "checking" ? "verificando pacote" : !this.speech ? "sem reconhecimento" : "";
   }
 
-  private get touchTurns() { return touchDevice() && this.engine === "browser"; }
+  private get touchTurns() { return touchDevice() && (this.engine === "browser" || (!!appShell() && !!this.engine)); }
 
   private get engine() {
+    if (appShell()) return this.speech && this.state.status === "available" ? "local" : null;
     if (this.preferBrowser && this.speech) return "browser";
     return this.state.status === "available" ? "local" : this.browserFallback ? "browser" : null;
   }
@@ -590,7 +593,7 @@ export class VoiceInput {
     this.trace("sessao.inicio", { modo: mode, motor: "navegador", perfil: "toque", acordado: !!this.awakeUntil });
     this.turns = true;
     this.muteTurns = 0;
-    this.set({ mode, phase: "starting", engine: "browser", error: "", code: "", partial: "" });
+    this.set({ mode, phase: "starting", engine: this.engine ?? "browser", error: "", code: "", partial: "" });
     this.openTurn();
   }
 
@@ -632,7 +635,7 @@ export class VoiceInput {
       error === "start · NotAllowedError";
     if (fatal && !raw) {
       if (error === "not-allowed") this.set({ permission: "denied" });
-      this.stop(error === "not-allowed" ? micDenied : recognitionMessage(error, false), "serviço do navegador · " + error);
+      this.stop(error === "not-allowed" ? micDenied : recognitionMessage(error, this.engine === "local"), (this.engine === "local" ? "reconhecimento local · " : "serviço do navegador · ") + error);
       return;
     }
     // Text that never closed as final is not a message either: three of those also stop with a reason.

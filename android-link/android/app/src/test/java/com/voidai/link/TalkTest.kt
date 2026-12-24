@@ -38,6 +38,11 @@ class TalkTest {
 
     @Test fun aSmallPanelShowsNoMarkdown() = assertEquals("Título\n• um\nveja aqui", Talk.plain("## Título\n- **um**\nveja [aqui](https://a.b)"))
 
+    @Test fun thePageHearsTheWordsOfABrowser() {
+        assertEquals(listOf("available", "downloading", "downloadable", "unavailable"), SpeechPack.entries.map { it.web })
+        assertEquals(listOf("no-speech", "audio-capture", "not-allowed", "language-not-supported", "aborted"), listOf(7, 3, 9, 12, 8).map(SpeechPack::code))
+    }
+
     @Test fun thePackIsUsedOnlyWhenInstalled() {
         assertEquals(SpeechPack.INSTALLED, SpeechPack.of(listOf("en-US", "pt-BR"), emptyList(), listOf("pt-BR")))
         assertEquals(SpeechPack.PENDING, SpeechPack.of(listOf("pt-PT"), listOf("pt_BR"), emptyList()))

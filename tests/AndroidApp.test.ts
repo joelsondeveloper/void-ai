@@ -48,14 +48,15 @@ test("history times in words", () => {
   assert.equal(ago(now - 26 * 3_600_000, now), "há 1 dia");
 });
 
-test("the VOID's screen in the app: not reachable by other apps, no native bridge, no files, no microphone", () => {
+test("the VOID's screen in the app: not reachable by other apps, no native bridge, no files, the microphone only for itself", () => {
   const root = "android-link/android/app/src/main/";
   const manifest = readFileSync(root + "AndroidManifest.xml", "utf8");
   const declared = /<activity\s[^>]*android:name="\.VoidActivity"[^>]*>/s.exec(manifest)?.[0] ?? "";
   assert.match(declared, /android:exported="false"/);
   const screen = readFileSync(root + "java/com/voidai/link/VoidActivity.kt", "utf8");
   assert.doesNotMatch(screen, /addJavascriptInterface|BridgeActivity|setWebContentsDebuggingEnabled\(true\)/);
-  for (const rule of ["allowFileAccess = false", "allowContentAccess = false", "MIXED_CONTENT_NEVER_ALLOW", "request.deny()", "VoidPage.inside(url, origin)"]) {
+  for (const rule of ["allowFileAccess = false", "allowContentAccess = false", "MIXED_CONTENT_NEVER_ALLOW", "request.deny()", "RESOURCE_AUDIO_CAPTURE", "VoidPage.inside(url, origin)", "VoidPage.inside(request.origin.toString()",
+    'addWebMessageListener(page, "voidNative", setOf(origin))', "takeIf { mainFrame }"]) {
     assert.ok(screen.includes(rule), rule);
   }
   // The icon's shortcut goes through the one exported screen.

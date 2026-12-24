@@ -19,19 +19,53 @@ import androidx.annotation.RequiresApi
 class DeviceSpeech(private val context: Context, private val on: Events) {
     interface Events {
         fun ready()
+        /** The person began, or stopped, talking. */
+        fun speaking() {}
+        fun silent() {}
         fun partial(text: String)
         fun heard(text: String)
         /** The pt-BR pack is being installed by Android; null percent = waiting for it. */
         fun downloading(percent: Int?)
-        fun failed(message: String)
+        /** `code`: the same words a browser uses ("no-speech", "not-allowed"…). */
+        fun failed(message: String, code: String)
     }
 
     private var recognizer: SpeechRecognizer? = null
 
+    private fun here() = Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+
+    /** Whether pt-BR is on the phone. Does not open the microphone. */
+    fun pack(answer: (SpeechPack) -> Unit) {
+        if (Build.VERSION.SDK_INT < 33 || !here()) return answer(SpeechPack.MISSING)
+        val speech = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        speech.checkRecognitionSupport(request(), context.mainExecutor, object : RecognitionSupportCallback {
+            override fun onSupportResult(support: RecognitionSupport) {
+                answer(SpeechPack.of(support.installedOnDeviceLanguages, support.pendingOnDeviceLanguages, support.supportedOnDeviceLanguages))
+                speech.destroy()
+            }
+            // The recognizer does not answer this question: trying it is the only way to know.
+            override fun onError(error: Int) { answer(SpeechPack.INSTALLED); speech.destroy() }
+        })
+    }
+
+    /** Asks Android for the pt-BR pack, and answers with where it is when that ends. */
+    fun install(answer: (SpeechPack) -> Unit) {
+        if (Build.VERSION.SDK_INT < 33 || !here()) return answer(SpeechPack.MISSING)
+        val speech = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        fun end(pack: SpeechPack) { answer(pack); speech.destroy() }
+        if (Build.VERSION.SDK_INT < 34) { speech.triggerModelDownload(request()); return end(SpeechPack.PENDING) }
+        speech.triggerModelDownload(request(), context.mainExecutor, object : ModelDownloadListener {
+            override fun onProgress(completedPercent: Int) {}
+            override fun onSuccess() = end(SpeechPack.INSTALLED)
+            override fun onScheduled() = end(SpeechPack.PENDING)
+            override fun onError(error: Int) = end(SpeechPack.AVAILABLE)
+        })
+    }
+
     fun start() {
         cancel()
-        if (Build.VERSION.SDK_INT < 33 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-            return on.failed("Este celular não tem o reconhecimento de fala no aparelho. O VOID não usa o da nuvem.")
+        if (Build.VERSION.SDK_INT < 33 || !here()) {
+            return on.failed("Este celular não tem o reconhecimento de fala no aparelho. O VOID não usa o da nuvem.", "service-not-allowed")
         }
         val speech = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         recognizer = speech
@@ -43,7 +77,7 @@ class DeviceSpeech(private val context: Context, private val on: Events) {
                     SpeechPack.INSTALLED -> speech.startListening(request())
                     SpeechPack.PENDING -> on.downloading(null)
                     SpeechPack.AVAILABLE -> download(speech)
-                    SpeechPack.MISSING -> on.failed("O reconhecimento do aparelho não tem o português do Brasil.")
+                    SpeechPack.MISSING -> on.failed("O reconhecimento do aparelho não tem o português do Brasil.", "language-not-supported")
                 }
             }
 
@@ -60,7 +94,7 @@ class DeviceSpeech(private val context: Context, private val on: Events) {
             override fun onProgress(completedPercent: Int) { if (recognizer === speech) on.downloading(completedPercent) }
             override fun onSuccess() { if (recognizer === speech) speech.startListening(request()) }
             override fun onScheduled() { if (recognizer === speech) on.downloading(null) }
-            override fun onError(error: Int) { if (recognizer === speech) on.failed("O Android não baixou o pacote de fala em português ($error).") }
+            override fun onError(error: Int) { if (recognizer === speech) on.failed("O Android não baixou o pacote de fala em português ($error).", "language-not-supported") }
         })
     }
 
@@ -88,17 +122,17 @@ class DeviceSpeech(private val context: Context, private val on: Events) {
             if (recognizer !== speech) return
             cancel()
             val text = best(results)
-            if (text.isEmpty()) on.failed(SpeechPack.NOTHING) else on.heard(text)
+            if (text.isEmpty()) on.failed(SpeechPack.NOTHING, "no-speech") else on.heard(text)
         }
         override fun onError(error: Int) {
             if (recognizer !== speech) return
             cancel()
-            on.failed(SpeechPack.message(error))
+            on.failed(SpeechPack.message(error), SpeechPack.code(error))
         }
-        override fun onBeginningOfSpeech() {}
+        override fun onBeginningOfSpeech() { if (recognizer === speech) on.speaking() }
         override fun onRmsChanged(rmsdB: Float) {}
         override fun onBufferReceived(buffer: ByteArray?) {}
-        override fun onEndOfSpeech() {}
+        override fun onEndOfSpeech() { if (recognizer === speech) on.silent() }
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 }
@@ -107,12 +141,24 @@ class DeviceSpeech(private val context: Context, private val on: Events) {
 enum class SpeechPack {
     INSTALLED, PENDING, AVAILABLE, MISSING;
 
+    /** The word SpeechRecognition.available() uses for it. */
+    val web: String get() = when (this) { INSTALLED -> "available"; PENDING -> "downloading"; AVAILABLE -> "downloadable"; MISSING -> "unavailable" }
+
     companion object {
         const val NOTHING = "Não ouvi nada. Toque em Falar para tentar de novo."
 
         fun of(installed: List<String>, pending: List<String>, supported: List<String>): SpeechPack {
             fun has(list: List<String>) = list.any { it.replace('_', '-').equals("pt-BR", true) }
             return if (has(installed)) INSTALLED else if (has(pending)) PENDING else if (has(supported)) AVAILABLE else MISSING
+        }
+
+        /** The same refusal in the words of a browser's SpeechRecognition. */
+        fun code(error: Int): String = when (error) {
+            6, 7 -> "no-speech"
+            3 -> "audio-capture"
+            9 -> "not-allowed"
+            12, 13 -> "language-not-supported"
+            else -> "aborted"
         }
 
         /** SpeechRecognizer.ERROR_*; the numbers are part of Android's public API. */

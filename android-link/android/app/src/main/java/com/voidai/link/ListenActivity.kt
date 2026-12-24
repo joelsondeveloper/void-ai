@@ -63,6 +63,8 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
         val server = LinkState(this).server
         if (server == null) return away("Pareie o celular com o VOID primeiro.", MainActivity::class.java)
         if (!VoidApi(server).signedIn) return away("Entre no VOID uma vez para falar com ele.", VoidActivity::class.java)
+        // One owner of the microphone: the page behind lets it go.
+        VoidActivity.hush()
         build()
         begin()
     }
@@ -102,7 +104,7 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
         title.text = "Instalando o português no aparelho" + (percent?.let { " · $it%" } ?: "…")
         show(reply, "É só na primeira vez. O Android pode pedir a sua confirmação.")
     }
-    override fun failed(message: String) = rest(message)
+    override fun failed(message: String, code: String) = rest(message)
 
     override fun heard(text: String) {
         heard.text = text

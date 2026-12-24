@@ -41,6 +41,8 @@ dependencies {
     implementation 'com.google.firebase:firebase-messaging'
     implementation "androidx.core:core-ktx:$rootProject.ext.androidxCoreVersion"
     testImplementation "junit:junit:$junitVersion"
+    // The port between the VOID's page and the app (PageBridge.kt); the same version Capacitor uses.
+    implementation "androidx.webkit:webkit:$rootProject.ext.androidxWebkitVersion"
     // The real org.json: the one in the unit tests' android.jar is empty.
     testImplementation "org.json:json:20240303"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"

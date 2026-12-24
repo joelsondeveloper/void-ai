@@ -1,0 +1,38 @@
+# Paridade entre a web e os apps
+
+A web é a referência: um app mostra **todas** as funções dela e só acrescenta o que é nativo. Uma diferença só vale com o motivo escrito aqui e no teste.
+
+O app do Android abre a mesma página da web, então a tela já é a mesma. O que faltava era o que a página pede ao navegador e a WebView não tem. `web/app/app-shell.ts` devolve isso à página com os nomes de sempre, e `PageBridge.kt` faz a parte do celular, por uma porta que só a origem do VOID pareado recebe (`addWebMessageListener`, quadro principal). Por ela passa só texto, nunca áudio.
+
+## Auditoria (24/12/2026)
+
+| Função da web | No app, antes | No app, agora |
+|---|---|---|
+| Login e sessão, Foco, Workspace, sessões, Operações, aprovações, componentes gerados, memória, pesquisas, uso, pareamento | já funcionava | igual |
+| Tela limpa (só o núcleo, sem títulos), 2D ou 3D, efeitos, sons | já funcionava, mas tocar no núcleo não falava | igual, e o toque no núcleo fala |
+| Falar, texto parcial, estados desligado, acordado, pensando e falando, tocar para interromper | **não funcionava** (reconhecimento desligado na 0.4.25, porque derruba a WebView) | reconhecimento do próprio celular |
+| Mãos livres, pausa, dormir depois de | sem efeito | igual à web no celular |
+| Voz da nuvem | podia ser bloqueada até um toque | começa sozinha |
+| Voz do sistema, volume e velocidade | **não existia** | vozes em português do Android que funcionam sem internet |
+| Permissão do microfone no diagnóstico | errada | a do Android |
+| Diagnóstico `?debug=voz` | **sem como abrir** | Void Link → Diagnóstico da voz |
+| Microfone da página (teste A/B, flags de VAD) | recusado | permitido só para o VOID |
+| Tela cheia | **não existia** | igual, sem as barras do sistema |
+| Copiar o diagnóstico | dependia da WebView | pelo Android |
+| Conectar o Spotify | abria o navegador e o app não sabia | abre o navegador; ao voltar, o app atualiza sozinho |
+| Gesto de voltar | fechava o app com um painel aberto | fecha o painel antes (só do app) |
+
+## Diferenças que ficam, e por quê
+
+- **"Como o VOID te escuta" fica fixo em "No próprio aparelho".** Na web dá para escolher o serviço do navegador, que envia o áudio. No app o áudio nunca sai do celular.
+- **"Verificar reconhecimento pt-BR" não aparece com o pacote instalado.** Sem o pacote, aparece "Instalar reconhecimento pt-BR".
+- **"Dormindo", esperando o "void", não existe no celular**, nem na web: lá, depois da conversa, o microfone desliga e o toque acorda. A escuta contínua chega na Fase C.
+- **Voz do dono**: a página não cadastra a voz em nenhum celular (web ou app), porque lá ela não recebe o áudio da fala.
+
+## Como a paridade é cobrada
+
+1. `src/web/parity.ts` lista o que a página usa do navegador e quem fornece no app. `tests/parity.test.ts` falha quando a página passa a usar algo fora da lista, quando a prova some do app, ou quando a página e o app deixam de falar as mesmas mensagens.
+2. `web/browser/parity.test.mjs` abre a mesma página como navegador de celular e como app e compara todos os controles, tela por tela. Também conduz uma conversa de voz inteira pelo lado do app.
+3. O app de PC segue o mesmo critério: `web/browser/parity.mjs` e `desktop-app/parity.mjs` (PR joelsondeveloper/void-ai#68) comparam os controles dele com os da web, e uma diferença só passa se estiver declarada com o motivo.
+
+Os testes simulam o celular. Reconhecimento, voz do sistema, tela cheia e Spotify de verdade só o aparelho confirma.
