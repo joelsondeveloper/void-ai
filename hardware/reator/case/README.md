@@ -1,71 +1,79 @@
-# Case do reator v1: arquivos de impressão
+# Case do reator v2: arquivos de impressão
 
-Modelo editável e passo a passo de montagem: [3D Builds](https://claude.ai/artifact/76YpQetub8afCQCCkLgfCo), abas Build it e Try it.
+Modelo editável e passo a passo de montagem: [3D Builds](https://claude.ai/artifact/76YpQetub8afCQCCkLgfCo), abas Build it e Try it (versão 1798116123-e47b). A v1 (Ø71, anel de 66 mm) continua no histórico do modelo (versão 1797990608-7c91) e no histórico do git.
 
-## O que imprimir já e o que espera
+![Frente acesa](../imagens/v2-frente-acesa.png)
 
-| Arquivo | Peça | Situação |
-|---|---|---|
-| `placa_peito.stl` | Placa interna do peito: 4 ímãs embutidos e seta para cima | **Já**. Pausa na camada de 3,0 mm |
-| `nucleo.frente.stl` | Frente: 24 janelas, seta do LED 0 às 12 h e 2 furos de microfone na lateral | **Já** |
-| `nucleo.difusor.stl` | Difusor dos segmentos | **Já** |
-| `nucleo.traseira.stl` | Tampa traseira: 4 ímãs embutidos, pogo, canaleta do colar, grade do alto-falante e "VOID" | **Espera**: bateria, plaquinha e pogo reais. Pausa na camada de 3,0 mm |
-| `base.stl` | Base de mesa a 60°: pogo com colar de proteção e espaço para o módulo USB-C | **Espera**: pogo e módulo USB-C reais |
-| `reator-void.3mf` | Todas as peças, já com as configurações por peça | — |
+**Medidas:** Ø85 mm, ~23 mm de profundidade (24,2 mm com os sextavados). Peso estimado no peito: **~111 g** com fios, fitas e silicone. Bateria, placa e anel são palpites: pese as peças reais.
 
-A frente e o difusor dependem só da placa (medida no arquivo 3D oficial da Waveshare) e do anel.
-Quando o anel chegar, confira duas coisas:
-- o diâmetro externo é **no máximo 66,5 mm**;
-- os LEDs ficam num círculo de **~59 mm**, alinhados com as janelas.
+Do centro para fora: tela, aro prateado, halo translúcido, difusor com 12 bobinas de fio prateado sobre o anel de LED (cada vão de luz mostra 2 LEDs), aro preto com 12 sextavados decorativos.
 
-Medidas máximas que a tampa e a base aceitam hoje:
+## Pré-requisito antes de imprimir a frente
 
-| Peça | Máximo |
-|---|---|
-| Bateria (vai em pé, no centro) | 28 × 19 × 5 mm |
-| Plaquinha do MOSFET | 25 × 16 × 6 mm |
-| Pogo | 12 × 6 × 4 mm |
-| Módulo USB-C | 14 × 12 mm |
+O anúncio do anel diz 72 mm por fora e 54 mm por dentro, mas não diz a espessura da placa. **Quando o anel chegar, meça com paquímetro o diâmetro interno, o externo e a espessura da placa.** O modelo usa `ring_od 72`, `ring_id 54` e `pcb_t 1,6`. Se der diferente, peça o ajuste antes de imprimir a frente, o difusor e a tampa.
 
-Se alguma peça real passar disso, peça o ajuste antes de imprimir.
+| Arquivo | Peça | Material | Situação |
+|---|---|---|---|
+| `placa_peito.stl` | Placa interna do peito: 6 ímãs embutidos e rebaixo do silicone | PETG | **Já**. Pausa na camada de 3,0 mm |
+| `bobinas.stl` | 12 carretéis numa peça só | PLA silk prateado | **Já** |
+| `halo.stl` | Halo da borda interna do anel | PETG natural | **Já** |
+| `parafusos_deco.stl` | Anel com os 12 sextavados (opcional) | PLA silk prateado | **Já** |
+| `aro_prateado.stl` | Aro intermediário entre a tela e o anel | PLA silk prateado | **Já** |
+| `aro_frontal.stl` | Aro preto da frente, seta do LED 0 e furos dos microfones | PETG preto | **Espera**: medida do anel |
+| `difusor.stl` | Difusor com 12 apoios no anel | PETG natural | **Espera**: medida do anel |
+| `tampa_traseira.stl` | Tampa: 6 ímãs, pogo, grade lateral do alto-falante, ponte do cabo da bateria | PETG preto | **Espera**: anel, bateria (até 34×50×8), plaquinha (até 16×26×8) e pogo (12×6×4). Pausa na camada de 3,0 mm |
+| `base_mesa.stl` | Base de mesa a 60° | PETG | **Espera**: pogo e módulo USB-C (14×12) |
+| `reator-plate-1-petg.3mf`, `-2-petg`, `-3-pla` | Mesas de impressão já com as configurações por peça, separadas por plástico | — | — |
+
+**Por que o aro é impresso:** o case de alumínio original da 1.75C tem Ø55 e é um copo fechado que envolve a placa. Ele não passa pelo furo de 54 mm do anel e taparia as ilhas de solda. O aro é em PLA silk prateado. Se quiser metal, um torneiro faz um anel fino de alumínio com as medidas do `aro_prateado.stl`.
 
 ## Etapa 1: teste em PLA (antes do PETG)
 
 Imprima **tudo em PLA** comum: camada 0,2 mm, 2 paredes, 15% de preenchimento, sem pausa e sem ímãs.
-O objetivo é conferir o encaixe, não a resistência.
 
-1. A placa entra na frente, com a tela assentada no poço e sem forçar.
-2. O anel e o difusor entram por trás. As janelas ficam alinhadas com os LEDs, e as ilhas de solda do anel ficam **às 6 horas**.
-3. A bateria, a plaquinha e os fios cabem com a tampa fechada. A bateria precisa ficar com folga atrás, porque ela tem que ter espaço para inchar.
-4. Os 3 parafusos M2×5 laterais apertam sem rachar.
-5. O núcleo assenta na base a 60°. O colar do pogo entra na canaleta da tampa e as molas ficam **abaixo da borda do colar**.
-6. **Escuta:** com o firmware de teste de áudio, grave falando de frente e de lado e compare com a placa fora do case. Os microfones ouvem por 2 furos de Ø1,6 na lateral da frente, como no case original. Se o som sair abafado, me avise antes do PETG.
+1. A placa entra na frente sem forçar e o aro prateado segura o vidro.
+2. O anel e o difusor entram por trás. Cada vão entre bobinas mostra 2 LEDs e as ilhas de solda do anel ficam embaixo. O LED 0 fica no vão logo à direita da bobina das 12 h, onde está a seta gravada.
+3. A bateria, colada na tampa, a plaquinha e os fios cabem com a tampa fechada, com ~1 mm de folga entre a bateria e a placa.
+4. Abra a tampa: a bateria sai junto e libera o USB-C e o BOOT **sem puxar os fios da célula**.
+5. Os 3 parafusos M2×5 laterais apertam sem rachar.
+6. O núcleo assenta na base a 60° e o pogo encosta.
+7. **Escuta e som:** grave falando de frente e de lado e compare com a placa fora do case. Toque uma resposta do VOID: o alto-falante agora sai pela grade lateral. Se o som ou a escuta saírem abafados, me avise antes do PETG.
 
-Se tudo encaixar, passe para o PETG. O PLA não serve pro uso no peito: amolece com calor e é mais frágil.
+## Etapa 2: versão final
 
-## Etapa 2: versão final em PETG
+| Peças | Camada | Paredes | Preenchimento | Observações |
+|---|---|---|---|---|
+| Aro frontal, tampa, placa de peito (PETG) | 0,2 mm | 4 | 100% | 235–245 °C / 75–80 °C. Sem suporte. Frente com a face na mesa, tampa com o fundo na mesa, placa com o lado da camisa na mesa |
+| Difusor, halo (PETG natural) | 0,16 mm | 2 | 100% | 230–240 °C / 75 °C, 40 mm/s. Natural sem pigmento espalha a luz melhor |
+| Aro prateado, bobinas, sextavados (PLA silk) | 0,12–0,16 mm | 2 | 100% | Peças pequenas e só decorativas; não vão encostar no corpo |
+| Base (PETG) | 0,2 mm | 3 | 20% giroide | Pé na mesa |
 
-| Peças | Camada | Paredes | Preenchimento | Bico / mesa | Observações |
-|---|---|---|---|---|---|
-| Frente, tampa, placa de peito | 0,2 mm | 4 | 100% | 235–245 °C / 75–80 °C, ventoinha 30–50% | Sem suporte. A frente vai com a face da tela na mesa, a tampa com o fundo na mesa e a placa com o lado da camisa na mesa |
-| Difusor | 0,16 mm | 2 | 100% | 230–240 °C / 75 °C, ventoinha 20–30% | Encaixes para cima, 40 mm/s. Natural sem pigmento espalha a luz melhor que o transparente |
-| Base | 0,2 mm | 3 | 20% giroide | 235–245 °C / 75–80 °C | Imprimir com o pé na mesa. A aba em arco sai sem suporte |
+O fundo da tampa tem 0,8 mm e as paredes laterais 1,2 mm para caber no peso. Ressaltos dos parafusos, casulos dos ímãs e encaixes continuam cheios. Nenhuma peça precisa de suporte.
 
 ### Ímãs embutidos (pausa na impressão)
-Os ímãs são **N52, disco 10×2 mm** (niquelados). A placa de peito tem 3,6 mm de espessura e só 0,6 mm de plástico do lado da camisa. É essa parede fina que mantém a força dos antigos N35 10×3: pela conta, 94–98% (uns 18 N com camisa de 1,5 mm), nada medido. Ímã vendido como N52 às vezes é mais fraco, então teste com uma camiseta antes de usar.
 
-1. Empilhe os 8 ímãs e faça um ponto de caneta na face de cima de cada um. Isso marca o mesmo polo em todos.
-2. No fatiador, ponha uma pausa (Bambu/Orca: "Add pause" na camada; Prusa: "Pause print"):
-   - **Tampa traseira:** na camada de **3,0 mm**. Ímãs com o **ponto para baixo**.
-   - **Placa de peito:** na camada de **3,0 mm**. Ímãs com o **ponto para cima**. Nas duas peças o furo vai de 0,6 a 2,8 mm de altura.
-3. Na pausa, encaixe os 4 ímãs nos furos (pode usar uma gota de cola) e retome. A impressora fecha os furos por cima e os ímãs ficam presos dentro do plástico.
-4. Antes de continuar, confira se a tampa e a placa se atraem. Se elas se repelirem, algum ímã está invertido.
+12 ímãs **N52, disco 10×2 mm**: 6 na tampa, 6 na placa de peito, a r 36 mm. Força estimada ~27–40 N com camiseta, contra ~1,1 N de peso. Nada medido: teste com uma camiseta antes de usar.
 
-O 3MF já carrega as paredes, o preenchimento e a camada de cada peça. No Bambu Studio e no OrcaSlicer, confira em Process > Objects.
-A pausa não vem no arquivo: ponha à mão.
-PETG gruda demais em PEI liso, então use cola bastão ou spray na mesa.
+1. Empilhe os ímãs e faça um ponto de caneta na face de cima de cada um.
+2. No fatiador, pause na camada que começa em **2,8 mm** (a de 3,0 mm, com camada de 0,2) nas duas peças. O furo vai de 0,6 a 2,8 mm.
+   - **Tampa** (fundo na mesa): ímãs com o **ponto para baixo**.
+   - **Placa de peito** (lado da camisa na mesa): ímãs com o **ponto para cima**.
+3. Encaixe os 6 ímãs (pode usar uma gota de cola) e retome.
+4. Confira se a tampa e a placa se atraem. Se repelirem, algum ímã está invertido.
+
+### Anéis de silicone
+
+Corte dois anéis de Ø46/52 mm em silicone adesivo de **~0,6 mm** e cole nos rebaixos da tampa e da placa de peito. Mais grosso afasta os ímãs e enfraquece a fixação. O silicone é o que impede o reator de escorregar na camiseta.
+
+### Bobinas
+
+12 pedaços de 20 cm de fio prateado de 0,3 mm, 15 voltas em cada carretel (~2,3 m no total; compre 3 m). Prenda as pontas por baixo com uma gota de cola.
+
+### Cabo da bateria
+
+A bateria é colada na tampa com espuma dupla face de 1 mm, que também dá folga para ela inchar. O cabo precisa de **pelo menos 100 mm** da célula ao conector: os 2 fios passam pela ponte impressa no fundo da tampa (trave com cola quente), fazem um laço em S na faixa livre ao lado da bateria e vão ao conector da placa. Se o cabo vier curto, emende com fio 28 AWG e termorretrátil. **Confira a polaridade do conector com multímetro antes de ligar.**
 
 ## Cuidados
-- Ímãs de neodímio: longe de quem usa marca-passo e longe de crianças (engolir dois é grave). Os 2 ímãs de reserva também ficam guardados longe delas.
-- A bateria de lítio vai no corpo. O case foi pensado para protegê-la e deixar folga para ela inchar, mas isso não a torna segura. Se ela inchar, esquentar ou cheirar estranho, pare de usar.
-- Peça para alguém com experiência revisar o projeto antes do uso no peito.
+- Ímãs de neodímio: longe de quem usa marca-passo e longe de crianças (engolir dois é grave).
+- A bateria de lítio vai no corpo. O case deixa folga para ela inchar e alivia o cabo, mas isso não a torna segura. Se inchar, esquentar ou cheirar estranho, pare de usar.
+- Peça para alguém com experiência revisar o projeto antes do uso no peito, principalmente a bateria e os ímãs.

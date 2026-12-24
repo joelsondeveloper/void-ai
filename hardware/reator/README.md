@@ -7,7 +7,7 @@ Ele conversa com o backend que já existe. Esta pasta guarda só o hardware: lig
 |---|---|
 | [folha-tecnico.html](folha-tecnico.html) | Folha de 1 página para a loja de conserto de celular: as ilhas, os fios, a plaquinha e a base |
 | [teste-anel/teste-anel.ino](teste-anel/teste-anel.ino) | Firmware de teste depois da solda: anel, MOSFET, bateria e carregamento |
-| [case/](case/README.md) | Case impresso (núcleo, placa de peito, base): STL, 3MF e configurações |
+| [case/](case/README.md) | Case impresso v2 (Ø85, anel de 72 mm, 12 bobinas): STL, 3MF e configurações |
 
 ## Placa e pinos
 
@@ -37,8 +37,9 @@ Por isso o circuito tem três proteções:
 
 | Usa | Comprar | Item | Especificação |
 |---|---|---|---|
-| 1 | 1 | Placa | ESP32-S3-Touch-AMOLED-1.75C **com bateria** (SKU 33691) |
-| 1 | 1 | Anel de LED | SK6812 **RGBW**, 24 LEDs, ~66 mm externo / ~52 mm interno, 5 V, branco frio (plano B abaixo) |
+| 1 | 1 | Placa | ESP32-S3-Touch-AMOLED-1.75C. Pode ser **sem bateria**: a do kit não serve no case v2 |
+| 1 | 1 | Bateria | LiPo **803450, 1500 mAh, 3,7 V, com proteção (PCM)**, ~8×34×50 mm, ~28 g, cabo de **pelo menos 100 mm** (se vier curto, emenda com 28 AWG). Conector **MX1.25 / PH1.25 de 2 pinos**. A polaridade vem trocada em muitas: confira com multímetro contra o + e − da placa antes de ligar e, se precisar, troque os pinos no conector. Não aceite 2000 mAh (estoura o peso) nem célula sem proteção |
+| 1 | 1 | Anel de LED | SK6812 **RGBW 6000K**, 24 LEDs, **72 mm externo / 54 mm interno**, 5 V, opção "5V 6000K RGBCW 72MM" [deste anúncio](https://pt.aliexpress.com/item/1005012383207323.html) (plano B abaixo). **Meça o diâmetro interno e a espessura da placa do anel antes de imprimir a frente** |
 | 1 | 3 | Q1 | MOSFET P **AO3401A**, SOT-23 |
 | 1 | 3 | Q2 | MOSFET N **AO3400A**, SOT-23 |
 | 2 | 4 | R1, R4 | Resistor **10 kΩ** 1/4 W, filme metálico |
@@ -53,17 +54,21 @@ Por isso o circuito tem três proteções:
 | 1 | 1 kit | Fio | Silicone **28 AWG**, 6 cores (vermelho, preto, branco, amarelo, azul, verde), ≥ 1 m de cada |
 | 1 | 1 kit | Termorretrátil | Sortido, 1,5–5 mm |
 | 1 | 1 rolo | Fita | Kapton, 10 mm (verso do anel, embaixo da plaquinha) |
-| 1 | 1 pedaço | Espuma | EVA ou fita dupla face de espuma, **2 mm**, ~20×30 mm (entre a placa e a bateria) |
+| 1 | 1 pedaço | Espuma | Fita dupla face de espuma **1 mm**, ~30×45 mm (cola a bateria na tampa e dá folga para inchar) |
 | 1 | 1 par | Pogo magnético | 2 pinos, macho + fêmea, ≥ 2 A |
 | 1 | 1 | Módulo USB-C fêmea | Só alimentação, com resistores de 5,1 kΩ no CC |
 | 1 | 1 | Carregador | 5 V 2 A + cabo (se não tiver) |
-| 8 | 10 | Ímãs | Neodímio **N52, 10×2 mm** (disco, niquelado) |
+| 12 | 14 | Ímãs | Neodímio **N52, 10×2 mm** (disco, niquelado): 6 na tampa, 6 na placa de peito |
+| 2 | 1 folha | Silicone antiderrapante | Folha de silicone adesiva **~0,6 mm** (no máximo 0,8), para os dois anéis das faces que encostam na camiseta. Mais grosso afasta os ímãs |
+| 1 | 1 rolo | Fio prateado | Cobre prateado (ou arame de bijuteria prateado) **0,3 mm**, 3 m (usa ~2,3 m), para as 12 bobinas decorativas |
+| 1 | 1 | Filamento | PLA **silk prateado** (aro intermediário, bobinas e sextavados), PETG preto (aro frontal, tampa, placa de peito, base) e PETG natural (difusor e halo) |
+| 1 | 1 | Abraçadeira | Abraçadeira de nylon fina (2,5 mm), para o alívio de tensão do cabo da bateria |
 
 ### Plano B do anel
 
-1. **Comprar o SK6812 RGBW de 66 mm no AliExpress, no mesmo pedido da placa.** A placa já vem de lá, então o prazo não muda.
-2. **WS2812B RGB, 24 LEDs, mesmas medidas de 66/52 mm** (o que você já cotou no Mercado Livre). A ligação e os pinos são os mesmos e o case não muda.
+1. **Comprar o SK6812 RGBW de 72 mm no AliExpress, no mesmo pedido da placa.** A placa já vem de lá, então o prazo não muda.
+2. **WS2812B RGB, 24 LEDs, mesmas medidas de 72/54 mm** (o que você já cotou no Mercado Livre). A ligação e os pinos são os mesmos e o case não muda.
    No firmware é só comentar `#define ANEL_RGBW`. O que se perde:
    - o branco é feito de R+G+B, então fica azulado;
    - gasta ~3× mais corrente pelo mesmo brilho, e a autonomia no peito cai.
-3. **Não aceitar:** anel de 85 mm, anel de 16 LEDs, anel de 12 V ou "RGB+W" de 4 fios sem chip (não é endereçável).
+3. **Não aceitar:** anel de 96 mm ou maior, anel de 16 LEDs, anel de 12 V ou "RGB+W" de 4 fios sem chip (não é endereçável).
