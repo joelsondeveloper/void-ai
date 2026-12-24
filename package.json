@@ -1,6 +1,6 @@
 {
   "name": "void-ai",
-  "version": "0.4.34",
+  "version": "0.4.35",
   "description": "**One intelligence. Multiple minds.**",
   "scripts": {
     "test": "node --unhandled-rejections=strict --import tsx --test \"tests/**/*.test.ts\"",
@@ -63,6 +63,7 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
+    "@simplewebauthn/server": "14.2.1",
     "@vercel/functions": "^3.12.1",
     "esbuild": "0.28.2",
     "next": "^16.4.5",

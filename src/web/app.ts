@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { deployment } from "../storage/deploy.js";
 import { createWebHandler } from "./api.js";
 import { createAuth, type AuthSettings } from "./auth.js";
+import { passkeySettings } from "./passkeys.js";
 import { webDatabasePath } from "./paths.js";
 import { createWebRuntime } from "./runtime.js";
 
@@ -74,7 +75,7 @@ function create(env: NodeJS.ProcessEnv, defer: (work: Promise<unknown>) => void)
     console.warn("VOID: login exigido, mas VOID_AUTH_PASSWORD_HASH ou VOID_SESSION_SECRET falta ou está inválida; a API recusa tudo.");
   }
   return createWebHandler(runtime, {
-    hosted, port: () => port, defer, auth,
+    hosted, port: () => port, defer, auth, passkeys: passkeySettings(env, hosted, port),
     turnLimitMs: turnLimit(env.VOID_TURN_LIMIT_SECONDS, hosted),
     cronSecret: env.CRON_SECRET?.trim(),
   });
