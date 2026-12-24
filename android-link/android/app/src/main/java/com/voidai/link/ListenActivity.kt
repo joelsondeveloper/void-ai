@@ -1,6 +1,7 @@
 package com.voidai.link
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -10,8 +11,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
@@ -27,9 +31,12 @@ import androidx.core.view.WindowInsetsCompat
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import kotlin.concurrent.thread
+import kotlin.math.hypot
 
 /**
- * "Falar com o VOID": a panel over whatever is on the screen, opened by a tap (the bubble, the icon, the Edge panel).
+ * "Falar com o VOID", over whatever is on the screen, opened by a tap (the bubble, the icon, the Edge panel). It looks
+ * like the bubble itself: the small core that listens, thinks and speaks, with a short caption by its side. The panel
+ * with the whole text and the buttons only opens when asked: a tap on the core or a swipe. A tap elsewhere ends it.
  * Android only gives the microphone to a visible screen, so this one listens, and leaving it closes the microphone.
  * The audio stays on the phone (DeviceSpeech); the text goes as a turn of the user, and the reply is read aloud.
  * Another app may open it, since it has an icon of its own: it takes nothing from who opened it and returns nothing.
@@ -41,6 +48,15 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
     private lateinit var heard: TextView
     private lateinit var reply: TextView
     private lateinit var main: Button
+    private lateinit var root: FrameLayout
+    private lateinit var core: CoreView
+    private lateinit var caption: TextView
+    private lateinit var card: View
+    private lateinit var small: CoreView
+    private var open = false
+    private var captions = true
+    /** The last reply was heard to the end: nobody needs its text. */
+    private var spoken = false
     private lateinit var speech: DeviceSpeech
     private val handler = Handler(Looper.getMainLooper())
     private val leave = Runnable { finish() }
@@ -53,6 +69,7 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
         if (granted) listen() else {
             rest("O VOID precisa do microfone para ouvir você. O áudio não sai do celular.")
             main.text = "Permitir"
+            expand()
         }
     }
 
@@ -60,6 +77,7 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         speech = DeviceSpeech(this, this)
+        captions = LinkState(this).captions
         val server = LinkState(this).server
         if (server == null) return away("Pareie o celular com o VOID primeiro.", MainActivity::class.java)
         if (!VoidApi(server).signedIn) return away("Entre no VOID uma vez para falar com ele.", VoidActivity::class.java)
@@ -93,23 +111,27 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
         heard.text = ""
         show(reply, "")
         step = Step.LISTENING
-        title.text = "Preparando…"
+        spoken = false
+        mood(MiniCore.Mode.LISTEN)
+        tell("Preparando…")
         main.text = "Pronto"
         speech.start()
     }
 
-    override fun ready() { title.text = "Ouvindo" }
-    override fun partial(text: String) { heard.text = text }
+    override fun ready() = tell("Ouvindo")
+    override fun level(level: Float) { core.level = level; small.level = level }
+    override fun partial(text: String) { heard.text = text; caption(text) }
     override fun downloading(percent: Int?) {
-        title.text = "Instalando o português no aparelho" + (percent?.let { " · $it%" } ?: "…")
+        tell("Instalando o português no aparelho" + (percent?.let { " · $it%" } ?: "…"), true)
         show(reply, "É só na primeira vez. O Android pode pedir a sua confirmação.")
     }
-    override fun failed(message: String, code: String) = rest(message)
+    override fun failed(message: String, code: String) = rest(message, true)
 
     override fun heard(text: String) {
         heard.text = text
         step = Step.WORKING
-        title.text = "Pensando…"
+        mood(MiniCore.Mode.THINK)
+        tell("Pensando…")
         main.text = "Fechar"
         val mine = ++round
         val state = LinkState(this)
@@ -123,20 +145,20 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
                 api.send(session, turn, text)
                 when (val end = api.follow(session, turn, { mine != round }) { draft -> ui(mine) { show(reply, draft) } }) {
                     is Talk.State.Done -> {
-                        ui(mine) { show(reply, end.text) }
+                        ui(mine) { show(reply, end.text); caption(end.text) }
                         if (!end.silent) speak(api, session, turn, mine)
                         ui(mine) { rest(null) }
                     }
                     is Talk.State.Ignored -> ui(mine) { rest("Não entendi como um pedido. Toque em Falar para repetir.") }
-                    is Talk.State.Failed -> ui(mine) { rest(end.text) }
+                    is Talk.State.Failed -> ui(mine) { rest(end.text, true) }
                     is Talk.State.Waiting -> {}
                 }
             } catch (_: VoidApi.SignedOut) {
                 ui(mine) { away("Entre no VOID uma vez para falar com ele.", VoidActivity::class.java) }
             } catch (refused: VoidApi.Refused) {
-                ui(mine) { rest(refused.message) }
+                ui(mine) { rest(refused.message, true) }
             } catch (_: Exception) {
-                ui(mine) { rest("Sem conexão com o VOID. Tente de novo.") }
+                ui(mine) { rest("Sem conexão com o VOID. Tente de novo.", true) }
             }
         }
     }
@@ -153,7 +175,9 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
                 part++
                 val following = part
                 next = if (following < current.parts) CompletableFuture.supplyAsync { api.voice(session, turn, following) } else null
-                if (!voice.play(current.audio) || next == null) break
+                ui(mine) { mood(MiniCore.Mode.SPEAK) }
+                if (!voice.play(current.audio)) break
+                if (next == null) { ui(mine) { spoken = true }; break }
             }
         } catch (_: Exception) {
             ui(mine) { title.text = "VOID (sem voz agora)" }
@@ -162,14 +186,42 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
 
     private fun ui(mine: Int, work: () -> Unit) = runOnUiThread { if (mine == round && !isDestroyed) work() }
 
-    /** Nothing going on: the panel stays a little, or leaves at once if the user already left it. */
-    private fun rest(message: String?) {
+    /** Nothing going on: it stays a little, longer when there is something to read, or leaves at once if the user already left. */
+    private fun rest(message: String?, wrong: Boolean = false) {
         step = Step.RESTING
-        if (message != null) { title.text = "VOID"; show(reply, message) }
+        mood(if (wrong) MiniCore.Mode.ERROR else MiniCore.Mode.OFF)
+        if (message != null) { title.text = "VOID"; show(reply, message); caption(message, true) }
         main.text = "Falar"
         handler.removeCallbacks(leave)
-        if (!shown) finish() else handler.postDelayed(leave, STAY)
+        if (!shown) finish() else handler.postDelayed(leave, if (spoken && !open) BRIEF else STAY)
     }
+
+    private fun mood(mode: MiniCore.Mode) { core.mode = mode; small.mode = mode; BubbleService.mood = mode }
+
+    /** What is going on, in the panel's title and by the core. */
+    private fun tell(text: String, always: Boolean = false) { title.text = text; caption(text, always) }
+
+    /** `always`: also with the caption turned off, because it is the only way to know. */
+    private fun caption(text: String, always: Boolean = false) {
+        caption.text = text
+        caption.visibility = if (!open && text.isNotBlank() && (captions || always)) View.VISIBLE else View.GONE
+    }
+
+    /** The whole panel, only when asked for (or when a button is needed). */
+    private fun expand() {
+        if (open) return
+        open = true
+        core.visibility = View.GONE
+        caption.visibility = View.GONE
+        root.setBackgroundColor(Color.argb(110, 0, 0, 0))
+        card.visibility = View.VISIBLE
+        card.alpha = 0f
+        card.translationY = 40 * resources.displayMetrics.density
+        card.animate().alpha(1f).translationY(0f).setDuration(180).start()
+        if (step == Step.RESTING) { handler.removeCallbacks(leave); handler.postDelayed(leave, STAY * 3) }
+    }
+
+    private fun whole() { startActivity(Intent(this, VoidActivity::class.java)); finish() }
 
     private fun quiet() { speaker?.stop(); speaker = null }
 
@@ -201,15 +253,22 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
         val whole = Button(this).apply {
             isAllCaps = false
             text = "Abrir o VOID"
-            setOnClickListener { startActivity(Intent(this@ListenActivity, VoidActivity::class.java)); finish() }
+            setOnClickListener { whole() }
         }
         val buttons = LinearLayout(this).apply {
             val each = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             addView(main, each)
             addView(whole, each)
         }
-        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(title); addView(heard); addView(reply) }
-        val card = LinearLayout(this).apply {
+        small = CoreView(this, false)
+        val head = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(small, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(8) })
+            addView(title)
+        }
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(head); addView(heard); addView(reply) }
+        card = LinearLayout(this).apply {
+            visibility = View.GONE
             orientation = LinearLayout.VERTICAL
             isClickable = true
             setPadding(dp(20), dp(16), dp(20), dp(12))
@@ -221,10 +280,30 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
             }.apply { addView(texts) })
             addView(buttons)
         }
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.argb(110, 0, 0, 0))
+        val side = dp(BubbleService.SIZE)
+        core = CoreView(this).apply {
+            contentDescription = "VOID: toque para abrir o painel, segure para abrir o VOID"
+            setOnClickListener { expand() }
+            setOnLongClickListener { whole(); true }
+            setOnTouchListener(Swipe(ViewConfiguration.get(context).scaledTouchSlop * 2) { expand() })
+        }
+        caption = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            maxLines = 2
+            maxWidth = dp(230)
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            background = GradientDrawable().apply { setColor(Color.argb(232, 8, 8, 8)); cornerRadius = 16 * unit }
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            visibility = View.GONE
+            setOnClickListener { expand() }
+        }
+        root = FrameLayout(this).apply {
             contentDescription = "Fechar"
             setOnClickListener { finish() }
+            addView(core, FrameLayout.LayoutParams(side, side))
+            addView(caption, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
                 .apply { setMargins(dp(12), dp(12), dp(12), dp(12)) })
         }
@@ -232,6 +311,17 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
+        }
+        // Exactly where the bubble is, which hides meanwhile: the bubble itself seems to answer.
+        val state = LinkState(this)
+        root.viewTreeObserver.addOnGlobalLayoutListener {
+            val wide = root.width - root.paddingLeft - root.paddingRight
+            val tall = root.height - root.paddingTop - root.paddingBottom
+            val at = BubblePlace.edge(state.bubbleRight, state.bubbleHeight, wide, tall, side)
+            core.translationX = at.x.toFloat(); core.translationY = at.y.toFloat()
+            BubblePlace.caption(at, state.bubbleRight, side, caption.width, caption.height, tall, dp(6)).let {
+                caption.translationX = it.x.toFloat(); caption.translationY = it.y.toFloat()
+            }
         }
         setContentView(root)
     }
@@ -257,8 +347,27 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
         handler.removeCallbacks(leave)
         speech.cancel()
         quiet()
+        BubbleService.mood = MiniCore.Mode.OFF
         super.onDestroy()
     }
 
-    private companion object { const val STAY = 8_000L }
+    /** A swipe on the core, in any direction; the taps stay the view's own. */
+    private class Swipe(private val far: Int, private val done: () -> Unit) : View.OnTouchListener {
+        private var x = 0f
+        private var y = 0f
+        private var swiped = false
+
+        @SuppressLint("ClickableViewAccessibility") // The click and the long click are the view's own.
+        override fun onTouch(view: View, event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) { x = event.rawX; y = event.rawY; swiped = false }
+            if (!swiped && event.actionMasked == MotionEvent.ACTION_MOVE && hypot(event.rawX - x, event.rawY - y) > far) {
+                swiped = true
+                view.cancelLongPress()
+                done()
+            }
+            return swiped
+        }
+    }
+
+    private companion object { const val STAY = 8_000L; const val BRIEF = 1_500L }
 }

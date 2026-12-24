@@ -22,6 +22,8 @@ class DeviceSpeech(private val context: Context, private val on: Events) {
         /** The person began, or stopped, talking. */
         fun speaking() {}
         fun silent() {}
+        /** How loud it is, 0 to 1. */
+        fun level(level: Float) {}
         fun partial(text: String)
         fun heard(text: String)
         /** The pt-BR pack is being installed by Android; null percent = waiting for it. */
@@ -130,7 +132,7 @@ class DeviceSpeech(private val context: Context, private val on: Events) {
             on.failed(SpeechPack.message(error), SpeechPack.code(error))
         }
         override fun onBeginningOfSpeech() { if (recognizer === speech) on.speaking() }
-        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onRmsChanged(rmsdB: Float) { if (recognizer === speech) on.level(MiniCore.heard(rmsdB)) }
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() { if (recognizer === speech) on.silent() }
         override fun onEvent(eventType: Int, params: Bundle?) {}
