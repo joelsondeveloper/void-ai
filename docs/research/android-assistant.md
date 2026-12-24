@@ -1,6 +1,6 @@
 # O app Android do VOID como assistente (Android 17)
 
-Especificação de 24/12/2026, antes de qualquer código. Objetivo: uma bolinha flutuante sobre qualquer app, a escuta contínua opcional, a voz processada no próprio aparelho (só o texto vai ao VOID), a resposta falada com a mesma voz da ElevenLabs e a interface inteira do VOID dentro do app. O Void Link de ações continua como está ([android-link.md](android-link.md)).
+Especificação de 24/12/2026, aprovada no mesmo dia com os ajustes da seção 8. Objetivo: uma bolinha flutuante sobre qualquer app, a escuta contínua opcional, a voz processada no próprio aparelho (só o texto vai ao VOID), a resposta falada com a mesma voz da ElevenLabs e a interface inteira do VOID dentro do app. O Void Link de ações continua como está ([android-link.md](android-link.md)).
 
 Regras da missão, que valem para todas as fases:
 
@@ -97,7 +97,7 @@ Um app de terceiros pode declarar um `VoiceInteractionService` e pedir o papel `
 | Wake word | o modelo da Fase 5 quando existir; antes disso, a palavra "void" no texto | — | — | grátis |
 | Voz da resposta | ElevenLabs pela rota de fala que a interface já usa | já contratada | — | o de hoje |
 
-- **Teste alternativo de wake word, sem treino (opcional, depende da sua aprovação).** O spotter de palavras do sherpa-onnx (Apache-2.0) é de vocabulário aberto: a palavra é dada como texto, sem treinar. O modelo inglês GigaSpeech tem ~5 MB em int8. "Void" é palavra inglesa, mas não há medição com sotaque brasileiro nem números de falso alarme, e a licença dos modelos não foi encontrada. Só vale como experimento.
+- **Alternativa observando.** O spotter de palavras do sherpa-onnx (Apache-2.0) é de vocabulário aberto: a palavra é dada como texto, sem treinar. O modelo inglês GigaSpeech tem ~5 MB em int8. Ele roda na Fase E ao lado do modelo da Fase 5, só registrando acertos e alarmes falsos, sem acordar o VOID. Não há medição com sotaque brasileiro, e a licença dos pesos é conferida antes de entrar.
 - O fbank do CAM++ é portado para Kotlin e conferido contra a implementação TypeScript da Fase 4, com as mesmas fixtures e a mesma tolerância: similaridade de cosseno acima de 0,999.
 
 ## 4. Arquitetura
@@ -140,7 +140,21 @@ Nenhuma página oficial dá números de consumo para captura contínua. As conta
 | Escuta contínua com conversa ou TV por perto | o reconhecedor abre a cada trecho de fala | **~3–6%/h** |
 | Com a wake word acústica (Fase E) | o reconhecedor só abre depois do "void" | próximo da linha do silêncio |
 
-Em 16 horas por dia com a escuta ligada, a conta fica entre **25% e 50% da bateria**. Daí o interruptor desligado por padrão e a sugestão de usar a escuta contínua em casa ou no carregador. O que mais pesa não é o modelo, e sim o processador acordado. A Fase C mede as duas coisas separadas.
+Em 16 horas por dia com a escuta ligada, a conta fica entre **25% e 50% da bateria**. Daí o interruptor desligado por padrão, as proteções abaixo e a sugestão de usar a escuta contínua em casa ou no carregador. O que mais pesa não é o modelo, e sim o processador acordado. A Fase C mede as duas coisas separadas.
+
+### 5.1 Proteções automáticas da escuta contínua
+
+A escuta contínua se desliga sozinha em três casos, e cada um tem ajuste na tela do app:
+
+| Proteção | Padrão | Como funciona |
+|---|---|---|
+| Bateria baixa | desliga abaixo de **25%** (ajustável) | O serviço ouve o aviso de bateria do sistema (`ACTION_BATTERY_CHANGED`), sem consultar de tempos em tempos. Ligado no carregador, não desliga. |
+| Horário | **desligado** (opcional, ex.: 00h–06h) | Um alarme inexato do sistema (`setAndAllowWhileIdle`) desliga a escuta no início do intervalo. Dentro do intervalo, o interruptor avisa e não liga. No fim, ela **não volta sozinha**, porque o Android não deixa abrir o microfone em segundo plano; a notificação oferece religar. |
+| Sem "void" | desliga depois de **30 min** sem nenhuma frase com "void" (ajustável; 0 = nunca) | O tempo conta a partir da última frase com "void" ou do momento em que a escuta foi ligada. |
+
+- Quando uma proteção desliga a escuta, ela diz o motivo na notificação ("Escuta desligada: bateria em 24%"). Essa notificação tem o botão "Ligar de novo", que funciona porque o toque numa notificação dá o acesso ao microfone.
+- **A notificação fixa mostra há quanto tempo a escuta está ligada.** É o cronômetro da própria notificação (`setUsesChronometer`), que o sistema atualiza sem acordar o app.
+- As proteções têm testes JUnit com relógio e bateria falsos.
 
 ## 6. Plano em fases pequenas
 
@@ -150,12 +164,12 @@ Cada fase tem uma branch, uma PR, CI e preview verdes, `/api/health` ok, a próx
 |---|---|---|
 | **A. O VOID dentro do app** | `VoidActivity` com WebView, sem ponte do Capacitor, na mesma origem de produção; o login dentro do app; o Void Link sem mudança; um atalho "Abrir o VOID" | A interface completa funciona no app, e os testes do Link passam iguais |
 | **B. Bolinha com toque para falar** | Serviço da bolinha (`specialUse`, com notificação discreta), arrastável e com "fechar"; toque abre a `ListenActivity` transparente, que confere e baixa o pt-BR e usa o reconhecedor on-device; o texto vai ao turno; a resposta é falada com a ElevenLabs; segurar abre o VOID | Pergunta e resposta por voz sobre outro app; nenhum áudio na rede (conferido no trace e no tráfego do app) |
-| **C. Escuta contínua com interruptor** | `ListenService` (`microphone`) ligado pela tela ou pela notificação, nunca no boot; `AudioRecord` próprio, Silero por ONNX Runtime e um trecho por vez no reconhecedor com `EXTRA_AUDIO_SOURCE`; só texto com "void" sai; pausa em chamadas; medição de bateria | 8 horas ligada sem o sistema matar o serviço; números de bateria registrados |
+| **C. Escuta contínua com interruptor** | `ListenService` (`microphone`) ligado pela tela ou pela notificação, nunca no boot; `AudioRecord` próprio, Silero por ONNX Runtime e um trecho por vez no reconhecedor com `EXTRA_AUDIO_SOURCE`; só texto com "void" sai; pausa em chamadas; as proteções da seção 5.1 e o tempo ligado na notificação; medição de bateria | 8 horas ligada sem o sistema matar o serviço; números de bateria registrados |
 | **D. Voz do dono no aparelho** | CAM++ e fbank em Kotlin (paridade com a Fase 4), cadastro de 8 frases no app com a mesma tela de consentimento, guardado cifrado no Keystore, "Apagar minha voz"; primeiro só observando | O filtro só liga depois das suas notas, como na web |
-| **E. Wake word acústica** | O modelo da Fase 5 da missão de voz, ou o teste do sherpa-onnx se você aprovar, antes do reconhecedor | Falso alarme e acerto medidos com a sua voz; bateria perto da linha do silêncio |
-| **F. Assistente padrão (opcional)** | `VoiceInteractionService` e o papel de assistente: segurar o botão liga/desliga abre a escuta | Só se você quiser trocar o assistente do botão |
+| **E. Wake word acústica** | O modelo da Fase 5 da missão de voz (treinado no Colab grátis, com negativos em pt-BR), antes do reconhecedor; o sherpa-onnx KWS roda junto só observando, para comparar | Acerto e falso alarme dos dois medidos com a sua voz e o seu sotaque; bateria perto da linha do silêncio |
+| **F. Assistente padrão** (a última) | `VoiceInteractionService` e o papel de assistente: segurar o botão liga/desliga abre a escuta | O VOID abre pelo botão, e o Gemini pode voltar a ser o assistente quando você quiser |
 
-A ordem A → B → C entrega algo usável cedo: depois da B, a bolinha já é um assistente de toque. A D e a E dependem das notas e do modelo da missão de voz. A F é independente.
+A ordem A → B → C entrega algo usável cedo: depois da B, a bolinha já é um assistente de toque. A D e a E dependem das notas e do modelo da missão de voz. A F vem por último.
 
 ## 7. Riscos e o que não foi verificado
 
@@ -168,3 +182,11 @@ A ordem A → B → C entrega algo usável cedo: depois da B, a bolinha já é u
 | A janela sobre outros apps mantém o processo vivo | A bolinha pode sumir | O serviço `specialUse` segura o processo |
 | Wake word "void" sem treino | Falso alarme com TV ou sotaque | Só como experimento, depois da sua aprovação |
 | Consumo de bateria | As estimativas podem errar para mais ou para menos | Os números da Fase C substituem a tabela da seção 5 |
+
+## 8. Ajustes da aprovação (24/12/2026)
+
+1. **Bateria:** as três proteções automáticas da seção 5.1 e o tempo ligado na notificação, na Fase C.
+2. **Wake word:** é o modelo da Fase 5 da missão de voz, treinado no Colab grátis com negativos em pt-BR. O sherpa-onnx KWS entra só observando, para comparar com o seu sotaque.
+3. **Assistente padrão:** a Fase F entra, como a última.
+4. **Coordenação com a sessão de voz:** ela é dona dos modelos (Silero, CAM++, wake word). O app usa os mesmos arquivos e versões de `web/public/models/`, conferidos pelo SHA-256 da tabela de licenças, e o build do APK copia esses arquivos sem guardar outra cópia no Git. Mudança de modelo é pedida à sessão de voz, nunca feita aqui.
+5. **Versão:** cada fase usa a próxima versão livre na hora do merge.
