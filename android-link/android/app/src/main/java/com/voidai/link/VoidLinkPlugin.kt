@@ -34,7 +34,7 @@ class VoidLinkPlugin : Plugin() {
         state.history().forEach { history.put(JSObject().put("at", it.at).put("name", it.name).put("ok", it.ok).put("detail", it.detail)) }
         return JSObject().put("paired", state.paired).put("server", state.server).put("deviceName", state.deviceName)
             .put("model", Build.MODEL ?: "Celular").put("paused", state.paused).put("pushReady", state.fcmSentAt > 0)
-            .put("overlay", Settings.canDrawOverlays(context))
+            .put("overlay", Settings.canDrawOverlays(context)).put("bubble", state.bubble)
             .put("notifications", NotificationManagerCompat.from(context).areNotificationsEnabled()).put("history", history)
     }
 
@@ -59,7 +59,7 @@ class VoidLinkPlugin : Plugin() {
         background(call) { link.setPaused(paused); status() }
     }
 
-    @PluginMethod fun forget(call: PluginCall) = background(call) { link.forget(); status() }
+    @PluginMethod fun forget(call: PluginCall) = background(call) { link.forget(); BubbleService.sync(context); status() }
 
     /** On opening the app: the queue once, and the Firebase token if it was never sent or is a month old. */
     @PluginMethod fun checkNow(call: PluginCall) = background(call) {
@@ -72,6 +72,19 @@ class VoidLinkPlugin : Plugin() {
 
     @PluginMethod fun openVoid(call: PluginCall) {
         context.startActivity(Intent(context, VoidActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        call.resolve()
+    }
+
+    /** The bubble's switch in the app's screen. */
+    @PluginMethod fun setBubble(call: PluginCall) {
+        val on = call.getBoolean("on") ?: return call.reject("on")
+        link.state.bubble = on
+        BubbleService.back(context)
+        call.resolve(status())
+    }
+
+    @PluginMethod fun talk(call: PluginCall) {
+        context.startActivity(Intent(context, ListenActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         call.resolve()
     }
 
