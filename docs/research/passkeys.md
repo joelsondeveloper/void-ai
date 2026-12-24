@@ -17,7 +17,7 @@ Regras da missão, que valem para todas as fases:
 | --- | --- |
 | Biblioteca | `@simplewebauthn/server` no servidor e `@simplewebauthn/browser` na página (MIT, grátis, Node 22 ou mais novo, que é o nosso). |
 | App Android | A WebView atende o WebAuthn pelo Credential Manager com uma configuração do `androidx.webkit` (que já temos) e um `assetlinks.json` no site. Não precisa de ponte em JavaScript. |
-| App de PC | A janela já abre a página real do VOID, então nenhum código novo é esperado no Rust. A WebView2 deste PC reconhece o Windows Hello; falta testar o cadastro e a entrada completos. |
+| App de PC | A janela já abre a página real do VOID, então o login não deve exigir código novo no Rust. A WebView2 deste PC reconhece o Windows Hello; falta testar o cadastro e a entrada completos. |
 | Perda do aparelho | Entrar com a senha em outro aparelho, remover a passkey e encerrar as sessões. Se a senha também se perder, a raiz é a conta da Vercel, onde se troca o hash. |
 
 Três limites que mudam o que se espera:
@@ -134,7 +134,9 @@ Riscos conhecidos:
 - **Há um relato aberto de Windows Hello que não funciona na WebView2** (WebView2Feedback nº 5663), sem nenhuma resposta até hoje. O sintoma principal dele, a verificação responder `false`, não acontece aqui. Um usuário do Tauri relata que funciona no Windows 11 (tauri nº 7926).
 - **A criação automática de passkey (`mediation: "conditional"` no cadastro) derruba a página na WebView2** (WebView2Feedback nº 5851). O VOID não vai usar esse modo em lugar nenhum.
 - **O Windows 11 pode pedir permissão por app** em Configurações → Privacidade e segurança → Acesso a chaves de acesso [7]. Se for negada, a tela explica onde ligar.
-- **A janela escondida na bandeja** não deve pedir o Windows Hello. A tela só pede depois de um clique.
+- **A janela pode estar escondida na bandeja quando a sessão vence**, e a tela de login aparece sem ninguém ver. Por isso o Windows Hello só é pedido depois de um clique, nunca ao carregar a página.
+- **As permissões do app** negam todo tipo desconhecido. Pela leitura do código, o WebAuthn não passa por ali; o teste real confirma.
+- **O teste automático dentro do app** precisa de `http://localhost`, porque `127.0.0.1` não serve de domínio para passkeys. Hoje o app só aceita `127.0.0.1` nos testes. É a única mudança no Rust prevista, só para teste, e fica com a sessão do PC.
 
 A reserva no Edge, que o app já abre quando a escuta falha, é outro navegador e tem outra sessão. A passkey do Windows Hello é do Windows, então deve servir aos dois.
 
@@ -248,7 +250,7 @@ Uma branch, uma PR e uma versão por fase. Para mesclar: CI verde, preview verde
 
 **Fase 1: servidor.** Biblioteca, migração, rotas, sessões no banco, limites e registro. Sem mudança visível e desligado sem `VOID_PASSKEY_HOST`. Testes nos dois bancos: desafio repetido ou vencido, origem e domínio errados, sem verificação do usuário, contador que volta, passkey removida, cadastro sem senha, troca de senha e cookie antigo.
 
-**Fase 2: tela, Painel e PC.** Botão na tela de login, aba Segurança e `docs/auth.md`. Testes de navegador com autenticador virtual. **Parada:** você cadastra e entra no Edge e no app de PC, com o Windows Hello.
+**Fase 2: tela, Painel e PC.** Botão na tela de login, aba Segurança e `docs/auth.md`. Testes de navegador com autenticador virtual, e o botão entra na comparação entre a web e o app de PC (`web/browser/parity.mjs`, PR 68). Começa depois do merge da PR 68. **Parada:** você cadastra e entra no Edge e no app de PC, com o Windows Hello.
 
 **Fase 3: Android.** O `assetlinks.json` e a origem do app ficam com esta missão. As mudanças na `VoidActivity` e no Gradle ficam com a sessão do Android, depois do merge da PR 71. **Parada:** você instala o APK, cadastra, entra com a digital, fecha o app e confere a bolinha.
 
@@ -261,7 +263,7 @@ Se o teste do PC falhar na fase 2, ela segue com a senha no app de PC e a passke
 | Sessão | Situação em 24/12/2026 |
 | --- | --- |
 | Android | Respondeu. Só a `VoidActivity` mostra o login, e não há outra tela planejada. Prefere fazer a parte dela depois da PR 71. |
-| PC | Perguntas enviadas, sem resposta até o fechamento deste texto. O que está na seção 6 vem do código da branch `feat/desktop-link` e do teste. Nenhuma mudança no Rust é esperada. |
+| PC | Respondeu, a partir do código, sem testar o WebAuthn. A janela principal continua sendo a página real nas próximas fases; as outras janelas são locais e sem login. Não mexe na tela de login nem na API. Mescla antes as PRs 68 e 69, que esperam o seu OK. Se algo for preciso no Rust, prefere fazer ela. |
 
 ## 13. Para você decidir
 
