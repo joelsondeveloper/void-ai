@@ -1,0 +1,7 @@
+{
+  "name": "void-desktop-app",
+  "private": true,
+  "type": "module",
+  "scripts": { "tauri": "tauri", "build": "tauri build" },
+  "devDependencies": { "@tauri-apps/cli": "2.13.1" }
+}

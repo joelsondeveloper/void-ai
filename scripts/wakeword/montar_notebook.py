@@ -34,7 +34,7 @@ são os mesmos nos dois.
 1. Menu **Ambiente de execução → Alterar o tipo de ambiente de execução → GPU T4** → Salvar.
 2. Menu **Ambiente de execução → Executar tudo**. Quando pedir, autorize o Google Drive. As falas e os resultados ficam
    em `Meu Drive/void-wakeword/`.
-3. Espere. **Estimativa, ainda não medida no Colab: 4 a 6 h** (navegador 2 a 3 h, celular e reator 2 a 3 h). Deixe a aba
+3. Espere. **Estimativa, ainda não medida no Colab: 3 a 5 h** (navegador 2 a 3 h, celular e reator 1 a 2 h). Deixe a aba
    aberta.
 4. No fim, o navegador baixa cinco arquivos: `void.onnx`, `void.tflite`, `void.json` e os dois relatórios. Mande todos
    para o Claude.
@@ -64,7 +64,8 @@ SAIDA = "/content/drive/MyDrive/void-wakeword"
 !pip -q install uv
 !uv venv -q -p 3.11 /content/hb
 !uv pip install -q --python /content/hb/bin/python "numpy<2" "torch==2.5.1" "torchaudio==2.5.1" --index-url https://download.pytorch.org/whl/cu124 --extra-index-url https://pypi.org/simple --index-strategy unsafe-best-match
-!uv pip install -q --python /content/hb/bin/python "numpy<2" "heybuddy @ git+https://github.com/painebenjamin/hey-buddy@6e78d26205da8b4c7c5b05be91dde3304e12b837" "piper-phonemize-cross==1.2.1" "onnxruntime<1.21" "datasets>=3.2,<4" "pyarrow<20" scipy
+!uv pip install -q --python /content/hb/bin/python "numpy<2" "torch==2.5.1" "torchaudio==2.5.1" "pandas<2.3" "matplotlib<3.10" "datasets>=3.2,<4" "pyarrow<20" "onnxruntime<1.21" "piper-phonemize-cross==1.2.1" audiomentations torch_audiomentations torchmetrics speechbrain librosa soundfile av onnx pronouncing psutil requests safetensors tokenizers click tqdm scipy
+!uv pip install -q --python /content/hb/bin/python --no-deps "heybuddy @ git+https://github.com/painebenjamin/hey-buddy@6e78d26205da8b4c7c5b05be91dde3304e12b837"
 !/content/hb/bin/python -c "import heybuddy, piper_phonemize, torch; print('pronto, GPU:', torch.cuda.is_available())"
 """),
     code("%%writefile /content/treinar_void.py\n" + SCRIPT),

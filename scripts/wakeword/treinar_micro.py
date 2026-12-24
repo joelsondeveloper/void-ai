@@ -192,7 +192,7 @@ def medir(modelo: Path, positivas: list[Path], parecidas: list[Path], longos: Pa
     bons = [x for x in limiares if tabela[x]["falsos_por_hora"] <= FALSOS_POR_HORA]
     corte = max(bons, key=lambda x: (tabela[x]["acerto_void"] - tabela[x]["falsos_nas_parecidas"], x)) if bons else limiares[-1]
     return {"horas_longas": round(horas, 2), "falas": {"void": len(pos), "parecidas": len(neg)}, "corte": corte,
-            "corte_atinge_a_meta": bool(bons), "no_corte": tabela[corte],
+            "falsos_por_hora_na_meta": bool(bons), "no_corte": tabela[corte],
             "por_limiar": {str(x): tabela[x] for x in (0.5, 0.7, 0.9, 0.97)}}
 
 

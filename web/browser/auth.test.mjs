@@ -143,3 +143,33 @@ test("a session that ends while the console is open brings the login back, on a 
   await signIn(page);
   await entered(page);
 });
+
+/**
+ * Android's WebView declares SpeechRecognition but has nothing behind it: SpeechRecognition.available() makes it kill
+ * the page, and the app with it, right after the login ("No binder found for OnDeviceSpeechRecognition"). Chromium's
+ * headless shell does the same, so with VOID_BROWSER_EXECUTABLE pointing at it this test sees the real crash.
+ */
+test("in the Android app the login stays: the page never asks the WebView for speech recognition", { timeout: 60_000 }, async (t) => {
+  const context = await browser.newContext({ viewport: { width: 412, height: 892 }, reducedMotion: "reduce", hasTouch: true, isMobile: true,
+    userAgent: "Mozilla/5.0 (Linux; Android 17; SM-A566E Build/CP2A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/159.0.0.0 Mobile Safari/537.36 VoidApp/0.4.25" });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  let crashed = false;
+  page.on("crash", () => { crashed = true; });
+  await page.addInitScript(() => {
+    window.speechAsked = [];
+    const Real = window.SpeechRecognition ?? window.webkitSpeechRecognition ?? class {};
+    window.SpeechRecognition = window.webkitSpeechRecognition = class extends Real {
+      constructor() { super(); window.speechAsked.push("new"); }
+      static available(...args) { window.speechAsked.push("available"); return Real.available?.(...args) ?? Promise.resolve("unavailable"); }
+    };
+  });
+  await page.goto(base);
+  await signIn(page);
+  await Promise.race([entered(page), page.waitForEvent("crash", { timeout: 50_000 }).then(() => {}, () => {})]);
+  if (!crashed) await page.waitForTimeout(1_500);
+  assert.equal(crashed, false, "the page was killed after the login");
+  assert.deepEqual(await page.evaluate(() => window.speechAsked), []);
+  await page.reload();
+  await entered(page);
+});

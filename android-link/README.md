@@ -7,6 +7,7 @@ Link do PC ([docs/research/desktop-agent.md](../docs/research/desktop-agent.md))
 | Parte | Onde | O que faz |
 |---|---|---|
 | Telas | `src/` (TypeScript), `www/` | Ler o QR, mostrar estado, pausa, permissões e últimas ações |
+| VOID no app | `android/app/src/main/java/com/voidai/link/VoidActivity.kt` e `VoidPage.kt` | A interface do VOID pareado numa WebView sem ponte nativa; só a origem pareada fica dentro, o resto abre fora |
 | Ponte | `android/app/src/main/java/com/voidai/link/VoidLinkPlugin.kt` | Liga as telas ao código nativo; o token do aparelho nunca passa por ela |
 | Aviso | `VoidMessagingService.kt` | Recebe o `wake` do Firebase com o app fechado |
 | Link | `Link.kt`, `LinkApi.kt`, `LinkState.kt` | Pareamento, fila, resultado, token do Firebase, token do aparelho no Keystore |

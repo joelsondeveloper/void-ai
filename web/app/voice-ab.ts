@@ -1,3 +1,4 @@
+import { speechRecognitionOf } from "../../src/web/voice-diagnostics.ts";
 import type { VoiceTestKind, VoiceTestResult, VoiceTrace } from "../../src/web/voice-trace.ts";
 
 type TestResult = { isFinal: boolean; 0?: { transcript: string; confidence?: number } };
@@ -23,8 +24,7 @@ export const voiceTestMs = 9_000;
 export async function runVoiceTest(kind: VoiceTestKind, trace: VoiceTrace, durationMs = voiceTestMs): Promise<VoiceTestResult> {
   const result: VoiceTestResult = { kind, started: false, results: 0, finals: 0, zeroConfidenceFinals: 0, text: "",
     error: "", sound: false, speech: false, endedAfterMs: 0 };
-  const scope = window as Window & { SpeechRecognition?: TestSpeech; webkitSpeechRecognition?: TestSpeech };
-  const Speech = scope.SpeechRecognition ?? scope.webkitSpeechRecognition;
+  const Speech = speechRecognitionOf<TestSpeech>(window, navigator.userAgent);
   const note = (type: string, data = {}) => trace.add(`teste.${type}`, { teste: kind, ...data });
   if (!Speech) { note("erro", { codigo: "sem-web-speech" }); return { ...result, error: "sem-web-speech" }; }
 

@@ -51,6 +51,12 @@ Candidatos a avaliar (nada escolhido):
 
 Critérios: licença que permita o uso, download aceitável no celular, consumo de bateria com a tela ligada, falsos positivos em frases comuns ("vou lá", "o lava") e latência até soltar o microfone.
 
+### Problema registrado: "Void" transcrito como "Voz" (24/12/2026)
+
+Na WebView2 159, o serviço de fala do navegador transcreveu "Void, que horas são agora em São Paulo?" como "**Voz**, que horas são…", com confiança 1,00, em todas as rodadas com texto. A fala era sintética (voz Maria do Windows); não foi medido com voz humana.
+
+**Decisão do Joelson:** "voz" **não** entra nas variantes da wake word. É uma palavra comum e daria falso disparo. Quem resolve é a wake word acústica (Fase 5 da missão abaixo), que ouve o som em vez do texto.
+
 ## Missão "ouvir só o dono" (só soluções gratuitas, desde 20/12/2026)
 
 Roteiro: as "Fases revisadas" do adendo de `docs/research/voice-owner.md`. Nada pago, nem com crédito grátis; modelos com licença aberta conferida, auto-hospedados em `web/public/models/` (tabela em `web/public/models/LICENSES.md`); nenhum áudio vai a serviço externo além do reconhecimento do navegador de hoje. Cada peça nova fica atrás de uma flag, desligada por padrão, até a fase ser aprovada.
@@ -195,7 +201,7 @@ Os dois scripts vão dentro do notebook (`montar_notebook.py` o gera, e um teste
    endereço do arquivo).
 2. **Ambiente de execução › Alterar o tipo de ambiente de execução › GPU T4**, Salvar.
 3. **Ambiente de execução › Executar tudo**; autorize o Google Drive.
-4. Espere. A estimativa, **ainda não medida no Colab**, é de 4 a 6 h. Se a sessão cair, **Executar tudo** de novo: o
+4. Espere. A estimativa, **ainda não medida no Colab**, é de 3 a 5 h. Se a sessão cair, **Executar tudo** de novo: o
    modelo que já terminou é pulado e as falas são reaproveitadas do Drive.
 5. O navegador baixa `void.onnx`, `void.tflite`, `void.json` e os dois relatórios; mande os cinco.
 

@@ -5,7 +5,7 @@
  */
 
 export type BrowserInfo = {
-  /** "Chrome", "Safari", "Firefox", "Edge", "Samsung Internet" or "desconhecido". */
+  /** "Chrome", "Safari", "Firefox", "Edge", "Samsung Internet", "app do VOID" or "desconhecido". */
   name: string;
   platform: "Android" | "iPhone/iPad" | "computador";
   /** The in-app browser the page was opened in ("WhatsApp", "Instagram"…), or empty. */
@@ -31,6 +31,8 @@ export function detectBrowser(userAgent: string): BrowserInfo {
   const ua = userAgent || "";
   const platform = /iPhone|iPad|iPod/i.test(ua) ? "iPhone/iPad" : /Android/i.test(ua) ? "Android" : "computador";
   let embedded = embeddedBrowsers.find(([pattern]) => pattern.test(ua))?.[1] ?? "";
+  // The VOID's own Android app is not another app's browser.
+  if (/ VoidApp\//.test(ua)) return { name: "app do VOID", platform, embedded: "" };
   // An Android WebView ("; wv)") is any app's own page viewer.
   if (!embedded && platform === "Android" && /; wv\)/.test(ua)) embedded = "navegador embutido de outro app";
   const name = /SamsungBrowser/i.test(ua) ? "Samsung Internet"
@@ -39,6 +41,17 @@ export function detectBrowser(userAgent: string): BrowserInfo {
         : /CriOS|Chrome\//.test(ua) ? "Chrome"
           : /Safari\//.test(ua) ? "Safari" : "desconhecido";
   return { name, platform, embedded };
+}
+
+/**
+ * The browser's speech recognition, or undefined where it must not be touched. Android's WebView (the VOID's app and
+ * other apps' browsers) declares it with nothing behind: SpeechRecognition.available() makes it kill the page, and the
+ * whole app with it. Every use of SpeechRecognition goes through here.
+ */
+export function speechRecognitionOf<T>(scope: object, userAgent: string): T | undefined {
+  if (/Android/i.test(userAgent) && /; wv\)| VoidApp\//.test(userAgent)) return undefined;
+  const browser = scope as { SpeechRecognition?: T; webkitSpeechRecognition?: T };
+  return browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
 }
 
 /** What to do when the page runs inside another app's browser. */

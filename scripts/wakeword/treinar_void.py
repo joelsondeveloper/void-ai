@@ -52,7 +52,7 @@ NEGATIVAS = [
 ]
 
 # Palavras parecidas em inglês, ditas pela voz do Hey Buddy (as dele já incluem as geradas automaticamente).
-ADVERSARIAS_EN = ["avoid", "voice", "boy", "voyage", "voila", "devoid", "vote", "boyd", "floyd", "voyd it"]
+ADVERSARIAS_EN = ["avoid", "voice", "boy", "voyage", "voila", "devoid", "vote", "boyd", "floyd"]
 
 # Fundos de aumento com licença comercial (os mesmos do Hey Buddy, em versões menores para caber no Colab grátis).
 FUNDOS = [
@@ -236,6 +236,7 @@ def substitutos() -> None:
 
 def main() -> None:
     substitutos()
+    os.environ["MPLBACKEND"] = "Agg"  # o do Colab não existe neste ambiente, e o Hey Buddy desenha gráficos
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--saida", required=True, type=Path)
     parser.add_argument("--teste-rapido", action="store_true", help="tudo em miniatura, para conferir que roda (CPU)")
@@ -264,14 +265,15 @@ def main() -> None:
     from heybuddy.dataset.precalculated import PrecalculatedDatasetIterator
     from heybuddy.dataset.training import WakeWordTrainingDatasetIterator
 
-    # Cada número vale por frase: "void" e "voyd" geram 30 mil positivas e 30 mil parecidas cada uma.
     log("etapa 2: falas em inglês do Hey Buddy e negativos reduzidos (training-medium)")
     tamanhos = dict(positive_samples=48, adversarial_samples=48, validation_samples=16, testing=16) if rapido else \
-        dict(positive_samples=30_000, adversarial_samples=30_000, validation_samples=5_000, testing=5_000)
+        dict(positive_samples=60_000, adversarial_samples=60_000, validation_samples=5_000, testing=5_000)
     training, validation, testing = WakeWordTrainingDatasetIterator.all(
         wake_phrase="void",
-        additional_wake_phrases=["voyd"],
+        # Sem frases extras: "voyd" soa igual, e as parecidas geradas para ela incluiriam o próprio "void" como negativa.
         custom_adversarial_phrases=ADVERSARIAS_EN,
+        # Tem de ser MAIOR que a lista acima: com zero por gerar, o gerador do Hey Buddy entra em laço infinito.
+        num_adversarial_phrases=20 if rapido else 250,
         num_positive_samples=tamanhos["positive_samples"],
         num_adversarial_samples=tamanhos["adversarial_samples"],
         validation_num_positive_samples=tamanhos["validation_samples"],
@@ -282,6 +284,8 @@ def main() -> None:
         validation_include_precalculated=not rapido,
         augment_background_dataset=fundos,
         augment_impulse_dataset=ecos,
+        # Na miniatura, os lotes têm de caber no que foi gerado.
+        **(dict(positive_per_batch=10, adversarial_per_batch=10, validation_positive_batch_size=8) if rapido else {}),
     )
 
     log("etapa 3: falas pt-BR com aumento → embeddings")
@@ -297,8 +301,8 @@ def main() -> None:
             np.save(guardado, conjuntos[nome])
     training.stop()
     # from_array grava na pasta do próprio Hey Buddy, onde o iterador procura.
-    training.positive.append((PrecalculatedDatasetIterator.from_array(conjuntos["ptbr_pos"], "ptbr_pos"), 30))
-    training.negative.append((PrecalculatedDatasetIterator.from_array(conjuntos["ptbr_neg"], "ptbr_neg"), 200))
+    training.positive.append((PrecalculatedDatasetIterator.from_array(conjuntos["ptbr_pos"], "ptbr_pos"), 10 if rapido else 30))
+    training.negative.append((PrecalculatedDatasetIterator.from_array(conjuntos["ptbr_neg"], "ptbr_neg"), 40 if rapido else 200))
     training.start()
 
     log("etapa 4: treino")
@@ -307,6 +311,8 @@ def main() -> None:
     trainer = WakeWordTrainer(checkpoint_dir=str(saida / "checkpoints"))
     if torch.cuda.is_available():
         trainer.to("cuda")
+    else:
+        torch.cuda.synchronize = lambda *_: None  # só no ensaio em CPU: o Hey Buddy chama sem conferir se há GPU
     passos = 200 if rapido else 12_500
     trainer(training=training, validation=validation, testing=testing, name="void",
             num_steps=passos, num_stages=1 if rapido else 3,
