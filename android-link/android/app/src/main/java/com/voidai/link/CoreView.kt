@@ -11,7 +11,7 @@ import android.view.View
 
 /**
  * The bubble: a dark disc with the small particle core. At rest it is one still image and costs nothing; it only draws
- * frames (60 a second at most) while listening, thinking or speaking, and never when it cannot be seen. With Android's
+ * frames (about 30 a second) while listening, thinking or speaking, and never when it cannot be seen. With Android's
  * animations turned off each state is a still image.
  */
 @SuppressLint("ViewConstructor")
@@ -49,9 +49,8 @@ class CoreView(context: Context, private val disc: Boolean = true) : View(contex
         override fun doFrame(at: Long) {
             // Back at rest, or out of sight: no more frames.
             if (!seen || (core.mode == MiniCore.Mode.OFF && at > restAt)) { running = false; return }
-            Choreographer.getInstance().postFrameCallback(this)
-            // A 120 Hz screen draws every other frame.
-            if (last != 0L && at - last < FRAME) return
+            // Asleep between two frames, instead of waking at each refresh of the screen.
+            Choreographer.getInstance().postFrameCallbackDelayed(this, WAIT)
             core.step(if (last == 0L) 0.016f else (at - last) / 1e9f, if (core.mode == MiniCore.Mode.SPEAK) MiniCore.voice((at % 1_000_000_000_000L) / 1e9f) else level)
             last = at
             invalidate()
@@ -67,6 +66,7 @@ class CoreView(context: Context, private val disc: Boolean = true) : View(contex
     override fun onDraw(canvas: Canvas) {
         val middle = width / 2f
         if (disc) {
+            paint.isAntiAlias = true
             paint.color = Color.argb(232, 8, 8, 8)
             canvas.drawCircle(middle, middle, middle * 0.96f, paint)
         }
@@ -78,6 +78,8 @@ class CoreView(context: Context, private val disc: Boolean = true) : View(contex
             points[shade][at + 1] = middle + core.y[i] * height
             used[shade] = at + 2
         }
+        // Squares, as on the web: without smoothing they cost the drawing thread much less.
+        paint.isAntiAlias = false
         paint.strokeWidth = core.size * resources.displayMetrics.density * 0.75f
         for (shade in 0 until SHADES) {
             paint.color = Color.argb((shade + 1) * 255 / SHADES, 255, 255, 255)
@@ -87,7 +89,8 @@ class CoreView(context: Context, private val disc: Boolean = true) : View(contex
 
     private companion object {
         const val SHADES = 6
-        const val FRAME = 15_000_000L
+        /** About 30 frames a second on a 60 or 120 Hz screen: half the cost of 60 (docs/parity.md), and so small a core looks the same. */
+        const val WAIT = 25L
         /** The way back to rest, then stillness. */
         const val SETTLE = 1_200_000_000L
     }

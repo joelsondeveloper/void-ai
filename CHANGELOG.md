@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.38 — Android: bolinha mais leve, medida no aparelho (2026-12-24)
+
+- **Medida no celular do dono, a bolinha animada pesava demais:** 49% do tempo de um núcleo. Agora são 160 partículas (eram 240), cerca de 30 quadros por segundo (eram 60), seno por tabela e pontos sem suavização. Os números estão em [docs/parity.md](docs/parity.md).
+- **Parada, ela não custa quase nada**, como esperado: nenhum quadro desenhado.
+- **O ícone na barra de status deixou de ser um microfone.** Ele aparecia com o microfone fechado e confundia. Agora é o anel do VOID.
+- **`measure-bubble.sh` conta ciclos do processador**, e não só tempo: com pouco trabalho o processador fica mais lento, e a porcentagem de tempo engana.
+
 ## 0.4.36 — App de PC: Void Link embutido (2026-12-24)
 
 Fase 2 de [docs/research/desktop-app.md](docs/research/desktop-app.md).
