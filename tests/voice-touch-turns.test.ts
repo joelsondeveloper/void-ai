@@ -93,7 +93,8 @@ test("desktop: the same recognizer keeps the open capture and the wake word", as
   // Opened by itself (permission already granted): dormindo, listening for "void".
   input.start("hands-free", "automatico");
   await until(() => state().phase === "wake", "the wake phase");
-  assert.deepEqual(calls, { contexts: 1, userMedia: 1 });
+  // The second context is the 16 kHz track for the browser's service; there is still one microphone.
+  assert.deepEqual(calls, { contexts: 2, userMedia: 1 });
   assert.equal(Phone.current!.continuous, true);
   assert.equal(state().awakeMs, 0, "opening by itself does not wake VOID");
   assert.equal(state().voice, "dormindo");
@@ -102,7 +103,7 @@ test("desktop: the same recognizer keeps the open capture and the wake word", as
   assert.equal(state().voice, "acordado");
   assert.equal(state().phase, "listening");
   assert.ok(state().awakeMs > 0);
-  assert.deepEqual(calls, { contexts: 1, userMedia: 1 });
+  assert.deepEqual(calls, { contexts: 2, userMedia: 1 });
 });
 
 test("touch: partials are shown and never sent; only a final with confidence is the message", async (t) => {

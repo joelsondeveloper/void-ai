@@ -12,6 +12,7 @@ import { loadSmartTurn, type TurnJudge, type TurnLoader } from "./turn.ts";
 import { turnStep } from "../../src/web/turn-decision.ts";
 import { loadOwnerModel, type OwnerJudge, type OwnerLoader } from "./owner.ts";
 import { loadWakeModel, type WakeJudge, type WakeLoader } from "./wake.ts";
+import { Calibrator, defaultTuning, type CalibrationRecord } from "../../src/web/voice-calibration.ts";
 import { WakeWindow } from "../../src/web/voice-wake.ts";
 import { cosine } from "../../src/web/voice-owner.ts";
 import { PreRoll, pcmRate } from "../../src/web/voice-pcm.ts";
@@ -128,6 +129,10 @@ export type InputState = {
   notice: string;
   /** Phrases heard asleep without "void", counted (the clean screen shivers the particles for each). */
   refusals: number;
+  /** Flag calibracao: the microphone is open and the room is still being measured. */
+  calibrating: boolean;
+  /** Every calibration of this page, newest last (numbers only), for ?debug=voz. */
+  calibrations: readonly CalibrationRecord[];
 };
 type PolicyDocument = Document & {
   permissionsPolicy?: { allowsFeature(feature: string): boolean; features?(): string[] };
@@ -219,8 +224,13 @@ type Capture = {
   heldFrames: number;
   /** Flag pcm: the 16 kHz frames of this same microphone (pcm-tap.ts). */
   tap?: PcmTap;
+  /** Flag trilhaUnica: this same microphone at 16 kHz, for the browser's recognition service. */
+  speechTrack?: MediaStreamTrack;
+  /** The recognizer running now was given `speechTrack`. */
+  onTrack?: boolean;
+  trackAsked?: boolean;
   /** Flag vad: Silero on the tap's frames (vad.ts). Until it loads, or if it fails, the volume alone decides. */
-  vad?: VadRunner;
+  vad?: VadRunner | undefined;
   /**
    * Flag fimDeTurno: the last 8 s of the tap's audio, how much of it belongs to the current utterance, and the model's
    * state for the current stretch of silence. `stretch` counts the times speech came back: an answer about an older
@@ -240,7 +250,7 @@ export class VoiceInput {
   private state: InputState = {
     status: "checking", packError: "", phase: "off", mode: null, engine: null, browserSupported: false,
     captureIssue: "", permission: "unknown", error: "", code: "", partial: "", heard: "", failure: "", suggestBrowser: false,
-    awakeMs: 0, voice: "desligado", notice: "", refusals: 0,
+    awakeMs: 0, voice: "desligado", notice: "", refusals: 0, calibrating: false, calibrations: [],
   };
   private settings: InputSettings = { pauseMs: 2_000, idleMs: 300_000 };
   private listening: ListeningConfig = defaultListening();
@@ -275,10 +285,12 @@ export class VoiceInput {
   private turn: RecognizerTurn | undefined;
   private muteTurns = 0;
   private readonly synthetic = new SyntheticLevel();
-  /** The voice plan's flags (src/web/voice-flags.ts): all off unless switched on in ?debug=voz. */
+  /** The voice plan's flags (src/web/voice-flags.ts). */
   private flags: VoiceFlags = defaultVoiceFlags;
   /** The VAD's load was traced once on this page (the model is loaded once). */
   private vadTraced = false;
+  /** The model failed on the last capture: the volume alone decides, and nothing is calibrated. */
+  private vadFailed = false;
   /** Flag fimDeTurno: the loaded model (one per page); undefined until it loads, or after it failed (pause rule). */
   private turnJudge: TurnJudge | undefined;
   /** Flag vozDoDono: the enrolled voiceprint (from owner-store.ts, through the console), and the loaded model. */
@@ -286,8 +298,20 @@ export class VoiceInput {
   private ownerJudge: OwnerJudge | undefined;
   private wakeJudge: WakeJudge | undefined;
   private wakeLoading = false;
-  /** Flag trilhaUnica: the browser service refused VOID's track once on this page; it is not asked again. */
+  /**
+   * Flag trilhaUnica: the browser service refused VOID's track, failed with it or heard nothing in it, on this page: it
+   * is not asked again. Once a word came through the track, silence is not its fault any more (`trackProven`).
+   */
   private trackRefused = false;
+  private trackProven = false;
+  private trackMisses = 0;
+  /** Smart Turn did not answer before the 3 s ceiling, this many times in a row. */
+  private turnStuck = 0;
+  /** Smart Turn failed while judging: it is not loaded again on this page. */
+  private turnGone = false;
+  /** Flag calibracao: one per page, so a new capture starts from what the last one measured. */
+  private calibrator = new Calibrator((record) => this.calibrated(record));
+  private keepCalibration: ((record: CalibrationRecord) => void) | undefined;
   /** When the last message by voice was sent, until speech starts again: the premature-cut telemetry. */
   private lastSent = 0;
 
@@ -455,15 +479,26 @@ export class VoiceInput {
     if (!config.bargeIn && this.capture?.monitoring) this.reconcile();
   }
 
-  /** The voice plan's flags. Takes effect on the next capture (pcm) or the next turn (micAberto). */
   /** The owner's enrolled voiceprint, or undefined (none, or erased). Used only with the flag vozDoDono. */
   configureOwner(print: Float32Array | undefined) {
     this.ownerPrint = print;
     if (!print && this.capture) this.capture.owner = undefined;
   }
 
+  /** The voice level kept on this device, and where each new calibration is kept (numbers only). */
+  configureCalibration(voice: number | undefined, keep: (record: CalibrationRecord) => void) {
+    this.calibrator = new Calibrator((record) => this.calibrated(record), Date.now, voice);
+    this.keepCalibration = keep;
+  }
+
+  /** The voice plan's flags. Takes effect on the next capture (pcm) or the next turn (micAberto). */
   configureFlags(flags: VoiceFlags) {
     this.flags = flags;
+    const capture = this.capture;
+    // Switched off, a piece stops at once; switched on, it starts with the next capture.
+    if (!flags.vad && capture?.vad) { capture.vad.close(); capture.vad = undefined; }
+    if (capture?.vad) capture.vad.machine.options = this.tuning.vad;
+    this.showCalibrating();
     if (!flags.micAberto && this.capture?.held) this.reconcile();
   }
 
@@ -843,6 +878,7 @@ export class VoiceInput {
     clearTimeout(capture.restartTimer);
     capture.vad?.close();
     capture.mic.close();
+    if (this.state.calibrating) this.set({ calibrating: false });
     if (capture.tap) this.trace("pcm.fechado", { quadros: capture.tap.frames, segundos: Number((capture.tap.frames * 512 / 16_000).toFixed(1)) });
     this.trace("mic.fechado", { abertoMs: Math.round(performance.now() - capture.openedAt) });
     this.detach(capture);
@@ -913,7 +949,7 @@ export class VoiceInput {
           if (this.capture?.mic === mic) this.stop("O microfone foi interrompido. Verifique o dispositivo e tente novamente.", "captura · faixa encerrada");
         },
       });
-      const capture: Capture = { mic, gate: new NoiseGate(),
+      const capture: Capture = { mic, gate: new NoiseGate(undefined, this.flags.calibracao ? this.calibrator.noise : undefined),
         openedAt: performance.now(), text: [], partial: "", startedAt: 0, lastSound: 0, soundFrames: 0, peak: 0, heardSound: false,
         transcribed: false, closing: false, shortEnds: 0, retries: 0, monitoring: false, monitorStart: 0, bargeFrames: 0,
         held: false, heldFrames: 0, noise: { since: performance.now(), sum: 0, count: 0, peak: 0, pcmSum: 0, pcmCount: 0 } };
@@ -933,6 +969,11 @@ export class VoiceInput {
       }
       capture.openedAt = capture.noise.since = performance.now();
       capture.timer = setInterval(() => this.sample(capture), frameMs);
+      this.showCalibrating();
+      if (this.state.engine === "browser") {
+        await this.prepareTrack(capture);
+        if (this.capture !== capture) return;
+      }
       if (this.flags.pcm || this.flags.vad || this.flags.fimDeTurno || this.observingOwner() || this.flags.wakeAcustico) this.attachTap(capture, audio.context);
       if (this.playback) this.monitor(capture);
       else this.recognize(capture);
@@ -1065,6 +1106,7 @@ export class VoiceInput {
       recognition.onresult = ({ resultIndex, results }) => {
         if (this.capture !== capture || capture.recognition !== recognition) return;
         capture.retries = 0;
+        if (capture.onTrack) this.trackProven = true;
         const partial: string[] = [];
         for (let i = resultIndex; i < results.length; i++) {
           const result = results[i];
@@ -1148,6 +1190,12 @@ export class VoiceInput {
           ended(error);
           return;
         }
+        if (capture.onTrack && !this.trackProven) {
+          // It may be the track and not the service: once more, the old way, before anything else.
+          this.refuseTrack(error);
+          ended(error);
+          return;
+        }
         this.recognitionFailed(capture, error, recognitionMessage(error, local),
         // The browser service drops its connection now and then: start again before giving up.
         error === "network" && !local);
@@ -1156,17 +1204,24 @@ export class VoiceInput {
       recognition.onend = () => ended("onend");
       // Older browser-service implementations only support recognition from the default microphone. Flag trilhaUnica:
       // ask the service for VOID's track too; a browser that refuses it is not asked again on this page.
+      const own = this.flags.trilhaUnica && !this.trackRefused && capture.speechTrack?.readyState === "live" ? capture.speechTrack : undefined;
+      capture.onTrack = false;
       if (local) recognition.start(track);
-      else if (this.flags.trilhaUnica && track && !this.trackRefused) {
+      else if (own) {
         try {
-          recognition.start(track);
+          capture.onTrack = true;
+          recognition.start(own);
           this.trace("rec.trilha", { usada: true });
         } catch (error) {
-          this.trackRefused = true;
-          this.trace("rec.trilha", { usada: false, motivo: error instanceof Error ? error.name : "erro" });
+          capture.onTrack = false;
+          this.refuseTrack(error instanceof Error ? error.name : "erro");
           recognition.start();
         }
-      } else recognition.start();
+      } else {
+        recognition.start();
+        // The engine changed to the service while the microphone was open: the next recognizer gets the track.
+        void this.prepareTrack(capture);
+      }
     } catch (error) {
       const name = error instanceof Error ? error.name : "erro desconhecido";
       // A refused start (InvalidStateError: the previous recognizer was not done yet) is retried; a blocked one is not.
@@ -1220,6 +1275,40 @@ export class VoiceInput {
     }
   }
 
+  /** Flag trilhaUnica: the 16 kHz track for the browser's service, asked once per capture. A failure is only traced. */
+  private async prepareTrack(capture: Capture) {
+    // No phone's recognizer takes a track, and phones allow few audio contexts.
+    if (!this.flags.trilhaUnica || this.trackRefused || capture.trackAsked || touchDevice()) return;
+    capture.trackAsked = true;
+    try { capture.speechTrack = await capture.mic.speechTrack(); }
+    catch (error) { if (this.capture === capture) this.trace("rec.trilha", { usada: false, motivo: error instanceof Error ? error.message : "erro" }); }
+  }
+
+  /** Back to the service's own microphone for the rest of the page. */
+  private refuseTrack(reason: string) {
+    this.trackRefused = true;
+    this.trace("rec.trilha", { usada: false, motivo: reason });
+  }
+
+  // ---------- passive calibration (voice-calibration.ts) ----------
+
+  /** The thresholds in use: the calibrated ones, or the defaults with the flag off. */
+  private get tuning() { return this.flags.calibracao ? this.calibrator.tuning : defaultTuning; }
+
+  private calibrated(record: CalibrationRecord) {
+    this.trace("calibracao", { ...record, at: undefined });
+    if (this.capture?.vad) this.capture.vad.machine.options = this.tuning.vad;
+    this.keepCalibration?.(record);
+    this.set({ calibrations: this.calibrator.records });
+    this.showCalibrating();
+  }
+
+  /** Measuring: a microphone of VOID's own is open and the room is not known. Without the VAD there is no calibration. */
+  private showCalibrating() {
+    const calibrating = !!this.capture && this.flags.calibracao && this.flags.vad && !this.vadFailed && this.calibrator.calibrating;
+    if (calibrating !== this.state.calibrating) this.set({ calibrating });
+  }
+
   private detectWake(capture: Capture) {
     if (this.awakeUntil) return;
     const text = capture.text.join(" ");
@@ -1261,6 +1350,10 @@ export class VoiceInput {
       if (capture.bargeFrames * frameMs >= (capture.vad ? vadBargeMs : bargeSustainMs)) this.duck(capture);
       return;
     }
+    if (capture.vad && this.flags.calibracao) {
+      this.calibrator.frame(rms, capture.vad.machine.prob, capture.vad.machine.speaking, frameMs);
+      this.showCalibrating();
+    }
     const voiced = this.voiced(capture, loud, !!capture.startedAt);
     capture.soundFrames = voiced ? capture.soundFrames + 1 : 0;
     if (voiced && (capture.startedAt || capture.soundFrames >= 3)) {
@@ -1276,11 +1369,17 @@ export class VoiceInput {
     const shape = utteranceShape(words, !capture.partial && capture.text.length > 0);
     const pause = pauseFor(shape, this.settings.pauseMs);
     // Flag fimDeTurno, while awake: the model decides, or 3 s of silence; the 45 s ceiling still holds.
-    const judge = this.turnJudge;
+    const judge = this.flags.fimDeTurno ? this.turnJudge : undefined;
     if (capture.startedAt && capture.turn && judge && this.awakeUntil && now - capture.startedAt < 45_000) {
-      const step = turnStep(now - capture.lastSound, capture.turn);
+      const step = turnStep(now - capture.lastSound, capture.turn, this.tuning.turn);
       if (step.action === "perguntar") this.askTurn(capture, judge);
-      else if (step.action === "fechar") this.endUtterance(capture, shape, pause, step.por);
+      else if (step.action === "fechar" && capture.turn.running && ++this.turnStuck >= 2) {
+        // Every sentence would wait for the ceiling: back to the pause rule for the rest of the page.
+        this.turnJudge = undefined;
+        this.turnGone = true;
+        this.trace("turno.erro", { motivo: "sem resposta" });
+        this.endUtterance(capture, shape, pause, step.por);
+      } else if (step.action === "fechar") this.endUtterance(capture, shape, pause, step.por);
       return;
     }
     if (capture.startedAt && (now - capture.lastSound >= pause || now - capture.startedAt >= 45_000)) {
@@ -1327,6 +1426,7 @@ export class VoiceInput {
     const now = performance.now();
     const duplicate = this.previous?.text === key && now - this.previous.at < 2_000;
     this.noteMisses(capture, !!key || capture.transcribed);
+    if (this.awakeUntil && key && !duplicate && this.flags.calibracao) this.calibrator.sent();
     if (this.awakeUntil && key && sleepRequest(text)) {
       this.previous = { text: key, at: now };
       this.sleepNow();
@@ -1357,6 +1457,7 @@ export class VoiceInput {
   private markStart(capture: Capture, now: number) {
     if (capture.startedAt) return;
     capture.startedAt = now;
+    this.calibrator.begin();
     if (capture.owner) capture.owner.samples = capture.owner.voiced = 0;
     if (capture.turn) { capture.turn.samples = 0; capture.turn.answer = capture.turn.lastProb = capture.turn.inferMs = undefined; capture.turn.running = false; capture.turn.stretch++; }
     this.speechAfterSend(now);
@@ -1398,7 +1499,10 @@ export class VoiceInput {
       if (this.observingOwner()) this.attachOwner(capture, tap);
       if (this.flags.wakeAcustico) this.attachWake(capture, tap);
     }, (error: unknown) => {
-      if (this.capture === capture) this.trace("pcm.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
+      if (this.capture !== capture) return;
+      this.vadFailed = true;
+      this.showCalibrating();
+      this.trace("pcm.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
     });
   }
 
@@ -1407,14 +1511,24 @@ export class VoiceInput {
     this.vadLoader().then(({ vad, ms }) => {
       if (this.capture !== capture || capture.vad) return;
       if (!this.vadTraced) { this.vadTraced = true; this.trace("vad.carregado", { ms }); }
-      capture.vad = new VadRunner(vad, tap, (event) => this.vadEvent(capture, event));
-    }, (error: unknown) => {
-      if (this.capture === capture) this.trace("vad.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
-    });
+      this.vadFailed = false;
+      capture.vad = new VadRunner(vad, tap, (event) => this.vadEvent(capture, event), this.tuning.vad, (reason) => this.vadGone(capture, reason));
+      this.showCalibrating();
+    }, (error: unknown) => this.vadGone(capture, error instanceof Error ? error.name + ": " + error.message : String(error)));
+  }
+
+  /** No model, or it broke while listening: the volume alone decides, as before the plan, until the next capture. */
+  private vadGone(capture: Capture, reason: string) {
+    if (this.capture !== capture) return;
+    capture.vad = undefined;
+    this.vadFailed = true;
+    this.trace("vad.erro", { motivo: reason });
+    this.showCalibrating();
   }
 
   /** Flag fimDeTurno: keep the last 8 s of this capture's audio and load Smart Turn (once per page). */
   private attachTurn(capture: Capture, tap: PcmTap) {
+    if (this.turnGone) return;
     const turn = { ring: new PreRoll(8), samples: 0, running: false, answer: undefined, stretch: 0 };
     capture.turn = turn;
     tap.onFrame(({ samples }) => {
@@ -1549,13 +1663,14 @@ export class VoiceInput {
     judge.judge(audio.slice(audio.length - take)).then(({ prob, ms }) => {
       if (this.capture !== capture || capture.closing || turn.stretch !== stretch) return;
       turn.running = false;
+      this.turnStuck = 0;
       turn.answer = turn.lastProb = prob;
       turn.inferMs = ms;
       this.trace("turno.avaliado", { prob: Number(prob.toFixed(3)), ms, silencioMs: silence, audioMs: Math.round((take / pcmRate) * 1000) });
     }, (error: unknown) => {
       turn.running = false;
       // The model failed: back to the pause rule for the rest of the page.
-      if (this.turnJudge === judge) this.turnJudge = undefined;
+      if (this.turnJudge === judge) { this.turnJudge = undefined; this.turnGone = true; }
       this.trace("turno.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
     });
   }
@@ -1577,7 +1692,7 @@ export class VoiceInput {
     const vad = capture.vad;
     if (!vad) return loud;
     const { positive, negative } = vad.machine.options;
-    return loud && vad.machine.prob >= (going ? negative : positive);
+    return loud && this.micLevel.rms >= this.tuning.energy && vad.machine.prob >= (going ? negative : positive);
   }
 
   /** Flag micAberto: VOID is working; the microphone stays open for the volume only. */
@@ -1597,6 +1712,8 @@ export class VoiceInput {
   /** Real sound, awake, and nothing recognized, three times in a row: the local engine is struggling. Suggest, never switch. */
   private noteMisses(capture: Capture, recognized: boolean) {
     if (recognized) { this.emptyEnds = 0; this.watch?.heard(); return; }
+    // Speech twice, and never a word through VOID's track: the service takes it and hears nothing (as Chrome at 48 kHz).
+    if (capture.onTrack && !this.trackProven && capture.heardSound && ++this.trackMisses >= 2) this.refuseTrack("sem texto");
     if (capture.heardSound && !capture.barge && capture.lastSound - capture.startedAt >= missMinMs) this.watch?.missed(!!this.awakeUntil);
     if (!capture.heardSound || !this.awakeUntil || this.state.engine !== "local" || !this.speech) return;
     this.emptyEnds++;

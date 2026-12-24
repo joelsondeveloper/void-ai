@@ -157,7 +157,9 @@ export function applyCorrections(text: string, corrections: readonly (readonly [
 export class NoiseGate {
   private readonly frames: number[] = [];
   private floor: number | undefined;
-  constructor(private readonly options = { calibrationMs: 1_500, fallback: 0.015, min: 0.006, max: 0.08, ratio: 2.5, margin: 0.006 }) {}
+  constructor(private readonly options = { calibrationMs: 1_500, fallback: 0.015, min: 0.006, max: 0.08, ratio: 2.5, margin: 0.006 },
+    /** The room's level, when the passive calibration already knows it: no need to measure it again. */
+    known?: number) { this.floor = known; }
 
   /** The estimated background level, once enough frames were seen. */
   get noise(): number | undefined {

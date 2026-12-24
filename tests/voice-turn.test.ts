@@ -4,7 +4,7 @@ import { type TestContext, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import * as ort from "onnxruntime-web/wasm";
 import { turnDefaults, turnStep } from "../src/web/turn-decision.ts";
-import { defaultVoiceFlags, type VoiceFlags } from "../src/web/voice-flags.ts";
+import { classicVoiceFlags, type VoiceFlags } from "../src/web/voice-flags.ts";
 import { describeMetrics, emptyMetrics, foldMetric } from "../src/web/voice-metrics.ts";
 import { decodeWav } from "../src/web/voice-pcm.ts";
 import { lastEightSeconds, melBands, melFrames, SmartTurn, whisperFeatures } from "../src/web/voice-turn.ts";
@@ -127,7 +127,7 @@ async function awake(t: TestContext, flags: Partial<VoiceFlags>, options: Parame
   // The user's pause setting (2 s): the old rule closes a complete sentence after it.
   harness = voiceInputHarness(t, { worklet: true, ...options });
   harness.input.configure({ pauseMs: 2_000, idleMs: 300_000 });
-  harness.input.configureFlags({ ...defaultVoiceFlags, ...flags });
+  harness.input.configureFlags({ ...classicVoiceFlags, ...flags });
   await clock.settle();
   harness.input.start("hands-free");
   await clock.until(() => harness.state().phase === "listening", "listening");
@@ -211,7 +211,7 @@ test("flag fimDeTurno while asleep (waiting for \"void\"): no judgments, the pau
   const clock = fakeClock(t, () => harness);
   const of = traced(t);
   harness = voiceInputHarness(t, { worklet: true, turn: { prob: () => 0.9 } });
-  harness.input.configureFlags({ ...defaultVoiceFlags, fimDeTurno: true });
+  harness.input.configureFlags({ ...classicVoiceFlags, fimDeTurno: true });
   await clock.settle();
   await harness.input.startAutomatically();
   await clock.until(() => harness.state().phase === "wake", "asleep");
@@ -226,8 +226,8 @@ test("flag trilhaUnica: the browser service gets VOID's track; a browser that re
     await t.test(refuse ? "refused" : "accepted", async (t) => {
       const clock = fakeClock(t);
       const of = traced(t);
-      const h = voiceInputHarness(t, { refuseTrack: refuse });
-      h.input.configureFlags({ ...defaultVoiceFlags, trilhaUnica: true });
+      const h = voiceInputHarness(t, { refuseTrack: refuse, lowTrack: true });
+      h.input.configureFlags({ ...classicVoiceFlags, trilhaUnica: true });
       // The browser service, not the local pack (which always gets the track).
       h.input.configureFallback(true);
       h.input.configureEngine(true);
@@ -242,12 +242,12 @@ test("flag trilhaUnica: the browser service gets VOID's track; a browser that re
         await clock.until(() => RecognitionMock.tracks.length >= 3, "a restart");
         assert.equal(RecognitionMock.tracks.at(-1), undefined, "the restart does not offer the track again");
         assert.equal(of("rec.trilha").length, 1);
-      } else assert.ok(RecognitionMock.tracks.at(-1), "start(track)");
+      } else assert.equal(RecognitionMock.tracks.at(-1), h.lowTrack, "start(track), with the 16 kHz one: at 48 kHz the service hears nothing");
     });
   }
 });
 
-test("flag trilhaUnica off (the default): the browser service starts without a track, as before", async (t) => {
+test("flag trilhaUnica off: the browser service starts without a track, as before", async (t) => {
   const clock = fakeClock(t);
   const of = traced(t);
   const h = voiceInputHarness(t);

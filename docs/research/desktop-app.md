@@ -65,7 +65,7 @@ A CPU da tela visível varia com a carga do PC: outra rodada mediu ~52%.
 ### Riscos que continuam
 
 - **Não testado:** microfone real, cancelamento de eco com a fala do VOID, uso por horas, suspender e voltar.
-- **Trilha própria (`trilhaUnica`):** passar ao reconhecedor uma trilha de 48 kHz devolveu texto vazio ou corrompido; em 16 kHz funcionou. O Edge também devolveu vazio com a trilha de 48 kHz. No app, essa flag fica desligada até um teste próprio.
+- **Trilha própria (`trilhaUnica`):** passar ao reconhecedor uma trilha de 48 kHz devolveu texto vazio ou corrompido; em 16 kHz funcionou. O Edge também devolveu vazio com a trilha de 48 kHz. **Resolvido:** o VOID entrega a trilha em 16 kHz, e volta ao `start()` antigo se nada for reconhecido nela; a flag vem ligada também no app ([voice.md](../voice.md#calibração-passiva-e-padrões-ligados)). Falta o teste com microfone real no app.
 - **Erro `network` depois do resultado:** apareceu após o texto final em várias rodadas. É preciso confirmar que o `VoiceInput` não o trata como falha.
 - **O serviço antigo pode ser desligado** pela Microsoft. Por isso existe a reserva abaixo.
 
