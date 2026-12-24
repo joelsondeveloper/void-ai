@@ -39,6 +39,10 @@ export type VoiceMetrics = {
   turnLoaded: number; turnFailed: number; turnProbs: number[]; turnInferMs: number[]; trackUsed: number; trackRefused: number;
   /** Phase 4, the owner's voice: loads, failures, each sentence's score and ms, enrolments. */
   ownerLoaded: number; ownerFailed: number; ownerScores: number[]; ownerMs: number[]; ownerEnrolled: number;
+  /** Phase 5, the acoustic wake word: loads, failures, each sentence's peak while VOID slept, how the detector and the
+   * text wake word agreed (fired: peak ≥ 0.5), and the ms per 120 ms step. */
+  wakeLoaded: number; wakeFailed: number; wakePeaks: number[]; wakeBoth: number; wakeAcousticOnly: number; wakeTextOnly: number;
+  wakeStepMs: number[];
   since: number;
 };
 
@@ -47,8 +51,12 @@ export function emptyMetrics(now = Date.now()): VoiceMetrics {
     undoneReasons: {}, firstSound: [], floor: [], floorSpeaking: [], endings: {}, speechMs: [], silenceMs: [],
     tapOpened: 0, tapFailed: 0, tapRates: {}, vadLoaded: 0, vadFailed: 0, vadLoadMs: [], vadFrameMs: [], vadReal: 0, vadFalse: 0,
     turnLoaded: 0, turnFailed: 0, turnProbs: [], turnInferMs: [], trackUsed: 0, trackRefused: 0,
-    ownerLoaded: 0, ownerFailed: 0, ownerScores: [], ownerMs: [], ownerEnrolled: 0, since: now };
+    ownerLoaded: 0, ownerFailed: 0, ownerScores: [], ownerMs: [], ownerEnrolled: 0,
+    wakeLoaded: 0, wakeFailed: 0, wakePeaks: [], wakeBoth: 0, wakeAcousticOnly: 0, wakeTextOnly: 0, wakeStepMs: [], since: now };
 }
+
+/** Observing only: the level at which the acoustic detector would have woken VOID (Hey Buddy's default). */
+export const wakeFireLevel = 0.5;
 
 const push = (list: number[], value: unknown) => {
   if (typeof value !== "number" || !Number.isFinite(value)) return list;
@@ -85,6 +93,16 @@ export function foldMetric(metrics: VoiceMetrics, type: TraceType, data: TraceDa
     case "dono.erro": return { ...metrics, ownerFailed: metrics.ownerFailed + 1 };
     case "dono.nota": return { ...metrics, ownerScores: push(metrics.ownerScores, data.nota), ownerMs: push(metrics.ownerMs, data.ms) };
     case "dono.cadastro": return { ...metrics, ownerEnrolled: metrics.ownerEnrolled + 1 };
+    case "wake.modelo": return { ...metrics, wakeLoaded: metrics.wakeLoaded + 1 };
+    case "wake.erro": return { ...metrics, wakeFailed: metrics.wakeFailed + 1 };
+    case "wake.acustico": {
+      const next = { ...metrics, wakeStepMs: push(metrics.wakeStepMs, data.ms) };
+      if (!data.dormindo || typeof data.pico !== "number") return next;
+      const fired = data.pico >= wakeFireLevel;
+      return { ...next, wakePeaks: push(metrics.wakePeaks, data.pico),
+        wakeBoth: next.wakeBoth + (fired && data.acordou ? 1 : 0), wakeAcousticOnly: next.wakeAcousticOnly + (fired && !data.acordou ? 1 : 0),
+        wakeTextOnly: next.wakeTextOnly + (!fired && data.acordou ? 1 : 0) };
+    }
     case "turno.erro": return { ...metrics, turnFailed: metrics.turnFailed + 1 };
     case "turno.avaliado": return { ...metrics, turnProbs: push(metrics.turnProbs, data.prob), turnInferMs: push(metrics.turnInferMs, data.ms) };
     case "rec.trilha": return data.usada ? { ...metrics, trackUsed: metrics.trackUsed + 1 } : { ...metrics, trackRefused: metrics.trackRefused + 1 };
@@ -131,6 +149,10 @@ export function describeMetrics(metrics: VoiceMetrics, now = Date.now()): string
       + metrics.ownerScores.length + " notas (p10 " + (percentile(metrics.ownerScores, 0.1)?.toFixed(2) ?? "—") + ", p50 "
       + (percentile(metrics.ownerScores, 0.5)?.toFixed(2) ?? "—") + ", p90 " + (percentile(metrics.ownerScores, 0.9)?.toFixed(2) ?? "—") + ") · "
       + ms(percentile(metrics.ownerMs, 0.5)) + " por nota (p95 " + ms(percentile(metrics.ownerMs, 0.95)) + ")",
+    "Wake acústica: " + metrics.wakeLoaded + " cargas, " + metrics.wakeFailed + " falhas · " + metrics.wakePeaks.length + " frases dormindo (pico p50 "
+      + (percentile(metrics.wakePeaks, 0.5)?.toFixed(2) ?? "—") + ", p90 " + (percentile(metrics.wakePeaks, 0.9)?.toFixed(2) ?? "—") + ") · com o texto: "
+      + metrics.wakeBoth + " os dois acordariam, " + metrics.wakeAcousticOnly + " só o som, " + metrics.wakeTextOnly + " só o texto · "
+      + ms(percentile(metrics.wakeStepMs, 0.5)) + " por passo (p95 " + ms(percentile(metrics.wakeStepMs, 0.95)) + ")",
   ];
 }
 

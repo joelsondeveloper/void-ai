@@ -59,6 +59,8 @@ export function voiceInputHarness(t: TestContext, options: {
   refuseTrack?: boolean;
   /** CAM++: the voiceprint each sentence gets (with the audio it was given), or a load that fails. */
   owner?: { print: (audio: Float32Array) => Float32Array | undefined; ms?: number } | "fail";
+  /** The acoustic wake word: the probability each 120 ms window gets (after the first three), or a load that fails. */
+  wake?: { prob: (window: Float32Array) => number; ms?: number } | "fail";
 } = {}) {
   RecognitionMock.current = null;
   RecognitionMock.starts = 0;
@@ -126,7 +128,19 @@ export function voiceInputHarness(t: TestContext, options: {
       ownerLoads++;
       return { ms: 9, judge: { voiceprint: async (audio: Float32Array) => { printed.push(audio); return { print: owner.print(audio), ms: owner.ms ?? 300 }; } } };
     } : () => { ownerLoads++; return Promise.reject(new Error("no owner model in this test")); };
-  const input = new VoiceInput(RecognitionMock, (next) => { state = next; }, (text) => { sent.push(text); }, () => {}, voice, loader, turnLoader, ownerLoader);
+  const wake = options.wake;
+  const windows: Float32Array[] = [];
+  let wakeLoads = 0;
+  let wakeSteps = 0;
+  const wakeLoader = wake === "fail" ? () => { wakeLoads++; return Promise.reject(new Error("o modelo “void” ainda não foi treinado (scripts/wakeword/)")); }
+    : wake ? async () => {
+      wakeLoads++;
+      return { ms: 11, judge: {
+        reset: () => { wakeSteps = 0; },
+        step: async (window: Float32Array) => { windows.push(window); wakeSteps++; return { prob: wakeSteps < 4 ? undefined : wake.prob(window), ms: wake.ms ?? 60 }; },
+      } };
+    } : () => { wakeLoads++; return Promise.reject(new Error("no wake model in this test")); };
+  const input = new VoiceInput(RecognitionMock, (next) => { state = next; }, (text) => { sent.push(text); }, () => {}, voice, loader, turnLoader, ownerLoader, wakeLoader);
   t.after(() => input.dispose());
   input.configureListening({ ...defaultListening(), bargeConfirmMs: 500, ...(options.debug ? { debug: true } : {}), ...options.listening });
   input.configure({ pauseMs: 300, idleMs: options.idleMs ?? 300_000 });
@@ -142,5 +156,5 @@ export function voiceInputHarness(t: TestContext, options: {
     for (const port of ports) port.onmessage?.({ data: { type: "frame", samples: new Float32Array(512).fill(level), rms: level, time: 0 } });
   };
   return { input, ducks, sent, document, say, stops: () => stops, state: () => state, setLevel: (value: number) => { level = value; },
-    frame, constraints, judged, printed, ownerLoads: () => ownerLoads };
+    frame, constraints, judged, printed, ownerLoads: () => ownerLoads, windows, wakeLoads: () => wakeLoads };
 }
