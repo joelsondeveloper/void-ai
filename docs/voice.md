@@ -162,6 +162,69 @@ tela, frases e plano aprovados em [voice-owner-consent.md](voice-owner-consent.m
   1 s de fala e 0,5% com 2 s; detalhes em [voice-owner-consent.md](voice-owner-consent.md). No teste de navegador, a
   mesma voz do cadastro tirou 0,91–0,93. Tempo: ~550 ms por frase de 1–2 s no Node com a máquina carregada, no worker.
 
+### Fase 5: wake word "void" acústica, só observando (0.4.29)
+
+Uma flag nova, desligada por padrão: **Wake word acústica “void”, só observando** (`wakeAcustico`). Ela **nunca acorda o
+VOID**: quem decide continua sendo a palavra "void" no texto do reconhecimento do navegador. As três trancas (só acordar
+com o som e o texto juntos, com a voz do dono, e no lugar do texto) ficam para depois da aprovação, com os números.
+
+- **Detector:** o Hey Buddy (Apache-2.0), em três modelos ONNX no aparelho: espectrograma mel, o "speech embedding" do
+  Google (96 números a cada 80 ms) e uma "cabeça" pequena que olha 1,44 s (16 × 96) e dá a chance de ter sido "void".
+  O código é `src/web/voice-wake.ts`, e o worker, `web/app/wake.worker.ts`. A conta no navegador bate com a do Python do
+  Hey Buddy até 1e-3 (`scripts/wakeword-reference.py` gera a referência, `tests/voice-wake.test.ts` confere).
+- **A cabeça "void" ainda não existe:** sai do treino no Colab (abaixo) como `web/public/models/void-wakeword.onnx`. Até lá,
+  com a flag ligada, o `?debug=voz` mostra `wake.erro … ainda não foi treinado` e a escuta segue como antes. Os testes usam a
+  cabeça pública "hey buddy" no lugar dela.
+- **Só em volta da fala:** um passo (a cada 120 ms) custa ~165 ms no Node com a máquina carregada, mais que o próprio
+  intervalo. Por isso o detector só roda durante uma frase (o VAD ou o nível dizem quando), a partir do 1,44 s antes
+  dela, um passo de cada vez no worker. A nota sai um pouco depois do fim da frase, o que só observando não atrapalha.
+- **Telemetria:** `wake.modelo`, `wake.erro` e `wake.acustico` por frase (pico, passos, ms por passo, se estava dormindo
+  e se o texto acordou). A linha "Wake acústica" do painel conta as frases dormindo, o pico p50/p90 e como o som e o texto
+  concordam: "os dois acordariam", "só o som" (alarme falso ou o texto errou) e "só o texto". Limite de disparo
+  observado: 0,5.
+- **Download:** ~3,5 MB (mel 1,1 MB, embedding 1,3 MB, cabeça ~1 MB) mais o onnxruntime, só com a flag ligada, e 30 dias
+  em cache. Com as flags desligadas nada é baixado (teste de navegador).
+
+#### Treinar o "void" no Colab grátis (sem nenhuma gravação sua)
+
+[`scripts/wakeword/void_wakeword_colab.ipynb`](../scripts/wakeword/void_wakeword_colab.ipynb) treina **dois modelos** com
+as mesmas falas:
+
+| Arquivo | Para quem | Como |
+|---|---|---|
+| `void.onnx` | navegador | Hey Buddy, [`treinar_void.py`](../scripts/wakeword/treinar_void.py) |
+| `void.tflite` + `void.json` | celular (Android) e reator (ESP32-S3) | microWakeWord, [`treinar_micro.py`](../scripts/wakeword/treinar_micro.py): int8, em fluxo |
+
+Os dois scripts vão dentro do notebook (`montar_notebook.py` o gera, e um teste confere que estão iguais).
+
+1. Abra o notebook no GitHub e clique em **Open in Colab** (ou, no Colab, Arquivo › Abrir notebook › GitHub, e cole o
+   endereço do arquivo).
+2. **Ambiente de execução › Alterar o tipo de ambiente de execução › GPU T4**, Salvar.
+3. **Ambiente de execução › Executar tudo**; autorize o Google Drive.
+4. Espere. A estimativa, **ainda não medida no Colab**, é de 3 a 5 h. Se a sessão cair, **Executar tudo** de novo: o
+   modelo que já terminou é pulado e as falas são reaproveitadas do Drive.
+5. O navegador baixa `void.onnx`, `void.tflite`, `void.json`, `void-micro.zip` e os dois relatórios; mande os seis. O
+   `.zip` traz o contrato do front-end (`contrato.json`) e WAVs sintéticos com os quadros, a entrada int8, a saída e a
+   média esperados em cada passo, para conferir o porte no Android e no reator.
+
+O que entra nos dois treinos:
+- **Positivas em português:** "void", "vóide", "ei, void"… nas três vozes pt-BR do Piper com dados CC0 (cadu, faber,
+  jeff), com variação de velocidade e entonação, ruído, música e eco de sala.
+- **Negativas em português:** "vou", "voz", "boi", "evita", "void-se", "o vídeo", "avoid", "boy" e comandos comuns sem "void".
+- **O mesmo teste:** 10% das falas ficam fora dos dois treinos e medem os dois modelos.
+
+O que muda de um para o outro:
+- **Só no do navegador:** falas em inglês da voz do próprio Hey Buddy e os embeddings prontos dele (conjunto "medium",
+  21,7 GB, feito de áudio público). Não servem ao microWakeWord, que ouve outra coisa: 40 faixas do micro_frontend.
+- **Só no do celular e do reator:** as positivas têm de **terminar** em "void", porque ele dispara no fim da palavra; "void,
+  abre o YouTube" fica de fora. Os negativos longos são as negativas pt-BR com pausas por cima de ruído e música, e medem
+  os falsos disparos por hora. O corte do manifesto (`probability_cutoff`) sai dessa medição.
+
+**Limites:** são só três vozes, então os modelos podem ouvir pior vozes muito diferentes. O do celular e do reator tem um a
+mais: os negativos prontos do microWakeWord, com muitas horas de conversa de verdade, são **CC-BY-NC** e não entram. Sem
+eles, espere mais falsos disparos com TV e conversa do que o relatório mostra. O reator ainda precisa do teste na placa e,
+se for o caso, das gravações do plano dele (`hardware/reator/wakeword/`), que ficam fora do Colab.
+
 ## Máquina de estados da voz (`src/web/voice-state.ts`, 0.3.2)
 
 Antes a tela tinha dois visuais para três situações e os misturava: com o microfone aberto esperando "void", o núcleo mostrava o anel de escuta, as partículas reagiam e a frase sem "void" era descartada sem aviso. Agora um módulo puro (sem DOM, o tempo vem em cada evento, testado com relógio falso em `tests/voice-state.test.ts`) decide o estado. A animação das partículas e o texto de status vêm **só** dele, nunca de "microfone aberto". O `VoiceInput` alimenta a máquina com eventos e segue o que ela decide.
