@@ -296,10 +296,13 @@ test("without VOID_PASSKEY_HOST, or at another address, there are no passkeys an
   const cookie = await off.signIn();
   assert.deepEqual(await off.read("/api/auth/passkeys", cookie), { available: false, passkeys: [] });
   assert.equal((await off.send("/api/auth/passkey/options", "POST", {})).status, 404);
+  const shows = async (site: ReturnType<typeof host>, headers = {}) => (await (await site.send("/api/auth/session", "GET", undefined, headers)).json() as { passkeys: boolean }).passkeys;
+  assert.equal(await shows(off), false);
   assert.equal((await off.send("/api/auth/passkeys/options", "POST", { password }, { cookie })).status, 404);
   const on = host(t);
   const preview = { host: "previa.example", origin: "https://previa.example" };
   assert.equal((await on.send("/api/auth/passkey/options", "POST", {}, preview)).status, 404);
+  assert.deepEqual([await shows(on), await shows(on, preview)], [true, false]);
   assert.equal((await on.send("/api/auth/login", "POST", { password }, preview)).status, 200);
   assert.equal((await on.send("/api/auth/passkey/options", "POST", {}, { origin: "https://outro.example" })).status, 403);
   assert.equal((await on.send("/api/auth/passkey/options")).status, 404);

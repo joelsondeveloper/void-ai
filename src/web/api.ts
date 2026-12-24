@@ -1152,6 +1152,10 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     if (auth && !open) {
       if (!auth.configured) unprotected();
       current = await auth.session(request);
+      if (!current && resource === "auth" && sessionId === "session" && subresource === undefined && method === "GET") {
+        // The login screen asks this first. `passkeys`: they work at this address, not that any exists.
+        return json(401, { error: { code: "unauthenticated", message: "Entre com a sua senha." }, passkeys: !!passkeys?.serves(host) });
+      }
       if (!current) throw new HttpError(401, "unauthenticated", "Entre com a sua senha.");
     }
     if (api !== "api" || extra.length) missing();

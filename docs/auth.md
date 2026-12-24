@@ -42,7 +42,11 @@ O limite é por endereço. Um atacante com muitos endereços tem mais tentativas
 
 ## Passkeys
 
-A digital no celular e o Windows Hello no PC, com a senha como reserva. O desenho está em [research/passkeys.md](research/passkeys.md). **Na 0.4.34 só o servidor existe:** a tela de login e o Painel ainda não oferecem passkeys.
+A digital no celular e o Windows Hello no PC, com a senha como reserva. O desenho está em [research/passkeys.md](research/passkeys.md). O app do Android ainda não as oferece (fase 3).
+
+- **Na tela de login:** o botão "Entrar com o Windows Hello" (ou "com a digital", ou "com passkey"). Ele vem em destaque onde uma passkey já foi usada, e a senha está sempre ali. O sistema só pergunta depois do clique.
+- **Painel → Segurança:** cadastrar este aparelho, remover, ver e encerrar sessões, e os acessos recentes.
+- **O Windows recusou na hora?** Confira o PIN do Windows Hello e Configurações → Privacidade e segurança → Acesso a chaves de acesso.
 
 - **Ligar:** `VOID_PASSKEY_HOST` com o endereço do VOID, sem `https://` (`localhost` no computador local). Sem ela, ou com um valor inválido, fica só a senha. Não é segredo.
 - **Trocar de endereço exige recadastrar tudo:** uma passkey pertence ao domínio. As prévias da Vercel têm outro endereço e usam só a senha.
