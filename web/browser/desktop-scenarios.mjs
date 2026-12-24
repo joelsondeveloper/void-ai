@@ -1,12 +1,13 @@
+import { readFileSync } from "node:fs";
 import { listeningPage } from "./voice-listening-scenarios.mjs";
 
 /** The page inside the PC app (desktop-app/): the shell the app injects, and the tray mode, where the page is hidden. */
 export function desktopTests(test, open, assert) {
   test("PC app · hidden in the tray, VOID wakes, answers and obeys the listening switch", { timeout: 60_000 }, async (t) => {
-    const { page, sent, live, talk, finishAudio } = await listeningPage(t, open, { asleep: true, setup: () => {
+    const { page, sent, live, talk, finishAudio } = await listeningPage(t, open, { asleep: true, setup: (page) => page.addInitScript(() => {
       window.shellReports = [];
       window.voidDesktop = { listening: true, report: (report) => { window.shellReports.push(report); } };
-    } });
+    }) });
     const until = (check) => page.waitForFunction(check);
     await until(() => window.inputMock.live === 1);
     // The tray mode: IsVisible=false hides the page.
@@ -26,5 +27,43 @@ export function desktopTests(test, open, assert) {
     await page.evaluate(() => window.dispatchEvent(new CustomEvent("void:desktop", { detail: { listening: true } })));
     await until(() => window.inputMock.live === 1);
     assert.deepEqual(await page.evaluate(() => window.shellReports), [], "the tray's own commands are not reported back");
+  });
+
+  test("PC app · without the local speech pack, as in WebView2: it opens asleep, void wakes it, dorme puts it back, and the page's button lasts one page", { timeout: 60_000 }, async (t) => {
+    // The bridge the app really injects, with its IPC replaced.
+    const bridge = readFileSync("desktop-app/src-tauri/src/bridge.js", "utf8").replace("__ORIGIN__", "location.origin").replace("__LISTENING__", '"on"');
+    const { page, sent, live, talk, finishAudio } = await listeningPage(t, open, { asleep: true, setup: async (page) => {
+      await page.addInitScript(() => {
+        sessionStorage.setItem("mic-test-pack", "unavailable");
+        window.shellReports = [];
+        window.__TAURI_INTERNALS__ = { invoke: async (_, { report }) => { window.shellReports.push(report); } };
+      });
+      await page.addInitScript({ content: bridge });
+    } });
+    const asleep = () => page.getByText(/diga “VOID”/).first().waitFor();
+    const reported = () => page.evaluate(() => window.shellReports);
+    await asleep();
+    assert.equal(await live(), 1);
+    await talk("que horas são");
+    assert.deepEqual(sent, [], "asleep, nothing is sent without the name");
+    await talk("void que horas são");
+    for (let i = 0; i < 50 && !sent.length; i++) await page.waitForTimeout(100);
+    assert.deepEqual(sent, ["que horas são"]);
+    const starts = await page.evaluate(() => window.inputMock.starts);
+    await finishAudio();
+    // The recognizer reopens after the reply, and the level meter learns the room again.
+    await page.waitForFunction((before) => window.inputMock.starts > before && window.inputMock.live === 1, starts);
+    await page.clock.runFor(1_600);
+    await talk("pode dormir");
+    await asleep();
+    assert.equal(sent.length, 1, "the page answers it: the model is not asked");
+    assert.equal(await live(), 1, "still waiting for its name");
+    assert.deepEqual(await reported(), [], "sleeping is not turning the listening off");
+    await page.getByRole("button", { name: "Desligar microfone" }).first().click();
+    await page.waitForFunction(() => window.inputMock.live === 0);
+    assert.deepEqual(await reported(), [{ type: "listening", on: false }]);
+    await page.reload();
+    await asleep();
+    assert.equal(await live(), 1, "as in a browser, the next page waits for void again");
   });
 }

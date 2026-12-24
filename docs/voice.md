@@ -186,7 +186,8 @@ Antes a tela tinha dois visuais para três situações e os misturava: com o mic
 | ACORDADO | frase | ACORDADO → PENSANDO | enviada sem precisar de "void" (um "void" no começo sai); a janela renova |
 | PENSANDO / FALANDO | fim da resposta | ACORDADO | janela renovada; enquanto pensa ou fala, a contagem fica parada |
 | ACORDADO | fim da janela (fora do meio de uma frase) | DORMINDO | o microfone continua aberto procurando "void" |
-| qualquer | "pode dormir" (`ui_voiceSleep`) | DORMINDO | depois da despedida falada; falar por cima dela cancela |
+| ACORDADO | "dorme", "pode dormir" e parecidos, como frase inteira (`src/web/voice-sleep.ts`) | DORMINDO | na hora, sem ir ao modelo |
+| qualquer | despedida ou pedido maior (`ui_voiceSleep`) | DORMINDO | depois da despedida falada; falar por cima dela cancela |
 | qualquer | usuário desliga o microfone, ou erro irrecuperável | DESLIGADO | só o usuário desliga o microfone |
 | qualquer | aba oculta ou Configurações abertas | DESLIGADO (pausa) | a janela sobrevive a uma pausa de até 2 min; ao voltar, retoma ACORDADO ou DORMINDO |
 
@@ -296,7 +297,7 @@ Vale quando o ponteiro principal é o dedo (`(pointer: coarse)`) **e** o motor �
 
 ### Encerrar a escuta pelo sentido
 
-- O orquestrador tem a ferramenta `ui_voiceSleep` ("Encerra a escuta contínua: o VOID volta a esperar a palavra de ativação."), nos turnos de voz e de texto. Ele a chama quando o usuário claramente quer encerrar ("valeu void, boa noite", "pode descansar"), não quando "boa noite" ou "tchau" fazem parte de outro pedido. Não há lista de palavras nem atalho fixo.
+- O orquestrador tem a ferramenta `ui_voiceSleep` ("Encerra a escuta contínua: o VOID volta a esperar a palavra de ativação."), nos turnos de voz e de texto. Ele a chama quando o usuário claramente quer encerrar ("valeu void, boa noite", "pode descansar"), não quando "boa noite" ou "tchau" fazem parte de outro pedido. Desde a 0.4.27, a frase que só pede para dormir ("dorme", "pode dormir", "vai descansar") é resolvida pela página, porque o modelo às vezes conversava em vez de chamar a ferramenta. O resto continua sem lista de palavras.
 - A despedida é falada até o fim; depois, a janela fecha e o Void volta a esperar "Void". O microfone continua aberto no modo mãos livres.
 - A trava de honestidade corrige "encerrei a escuta", "desliguei o microfone", "vou descansar" e parecidos quando a ferramenta não rodou no turno ("A escuta continua ligada.").
 

@@ -32,7 +32,7 @@ export async function listeningPage(t, open, { system, phrases = false, asleep =
         localStorage.setItem("void:voice-hands-free-mic", "granted");
       });
     }
-    if (setup) await page.addInitScript(setup);
+    await setup?.(page);
     await page.addInitScript(mockInput);
     await page.addInitScript((phrases) => {
       localStorage.setItem("void:voice-idle", "5");

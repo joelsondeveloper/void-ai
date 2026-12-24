@@ -61,14 +61,16 @@ pub enum Report {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub listening: bool,
+    /// The tray's switch. The page's microphone button is not kept: like a reloaded browser page, a new window waits for
+    /// "void" again. (0.4.26 kept both in `listening`, and one click in the page left VOID off for good.)
+    pub tray: bool,
     /// The last recognizer failure, for diagnosis only.
     pub last_failure: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { listening: true, last_failure: String::new() }
+        Self { tray: true, last_failure: String::new() }
     }
 }
 
@@ -86,12 +88,25 @@ pub struct Voice {
     pub settings: Settings,
     /// The recognizer failed here and VOID went to an Edge window. Not kept: the next run tries the app again.
     pub edge: bool,
+    /// The microphone was turned off in the page that is open now.
+    pub muted: bool,
 }
 
 impl Voice {
     /// Whether the page inside the app should be listening. Never at the same time as the Edge window.
     pub fn listens(&self) -> bool {
-        self.settings.listening && !self.edge
+        self.settings.tray && !self.muted && !self.edge
+    }
+
+    /// The tray's switch, which also overrules the page's button.
+    pub fn switch(&mut self, on: bool) {
+        self.settings.tray = on;
+        self.muted = false;
+    }
+
+    /// The page's microphone button.
+    pub fn page(&mut self, on: bool) {
+        if on { self.switch(true) } else { self.muted = true }
     }
 
     pub fn closed(&self) -> Closed {
@@ -107,7 +122,7 @@ impl Voice {
     pub fn status(&self) -> &'static str {
         if self.edge {
             "Voz no Edge"
-        } else if self.settings.listening {
+        } else if self.listens() {
             "Escuta ligada"
         } else {
             "Escuta desligada"
@@ -161,13 +176,33 @@ mod tests {
         assert_eq!(voice.closed(), Closed::Tray);
         assert!(voice.failed("network\n"));
         assert!(!voice.failed("network"));
-        assert_eq!(voice.settings, Settings { listening: true, last_failure: "network".into() });
+        assert_eq!(voice.settings, Settings { tray: true, last_failure: "network".into() });
         assert!(!voice.listens());
         assert_eq!(voice.closed(), Closed::Gone);
         voice.edge = false;
         assert!(voice.listens());
-        voice.settings.listening = false;
+        voice.switch(false);
         assert_eq!(voice.closed(), Closed::Gone);
+    }
+
+    #[test]
+    fn the_page_button_lasts_as_long_as_the_page_and_the_tray_switch_is_kept() {
+        let mut voice = Voice::default();
+        voice.page(false);
+        assert!(!voice.listens());
+        assert!(voice.settings.tray, "nothing to keep");
+        voice.muted = false;
+        assert!(voice.listens(), "a new window waits for void");
+        voice.switch(false);
+        assert!(!voice.settings.tray);
+        voice.page(true);
+        assert!(voice.listens() && voice.settings.tray, "the click in the page turns the listening back on");
+    }
+
+    #[test]
+    fn a_microphone_left_off_by_0_4_26_comes_back() {
+        let old: Settings = serde_json::from_str(r#"{"listening":false,"last_failure":""}"#).unwrap();
+        assert_eq!(old, Settings::default());
     }
 
     #[test]

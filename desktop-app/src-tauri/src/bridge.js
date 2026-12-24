@@ -11,7 +11,9 @@
   Object.defineProperty(window, "voidDesktop", { value: Object.freeze({
     get listening() { return listening; },
     report(report) {
-      if (report.type === "listening") remember(report.on);
+      // Turning the microphone off in the page lasts until it reloads, as in a browser. Turning it on also undoes the
+      // tray's switch.
+      if (report.type === "listening" && report.on) remember(true);
       window.__TAURI_INTERNALS__.invoke("report", { report }).catch(() => {});
     },
   }) });

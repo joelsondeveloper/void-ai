@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.27 — Dormir e acordar iguais no app de PC e no navegador (2026-12-24)
+
+- **App de PC sempre abria com o microfone desligado.** Desligar o microfone na página gravava a escolha no app para sempre; no navegador ela só vale até recarregar. Agora também é assim no app: a próxima janela abre dormindo, à espera de "void". Só a **Escuta** da bandeja fica gravada. Quem ficou preso no estado desligado volta sozinho.
+- **"Dorme" é resolvido na página, sem ir ao modelo.** Antes, no app e no navegador, dependia de o modelo chamar uma ferramenta, e às vezes ele só respondia sobre dormir. Vale para a frase que pede só isso ("dorme", "pode dormir", "vai descansar", "modo dormir"). Despedidas e frases maiores continuam com o modelo.
+- **Teste novo** com a ponte real do app e sem pacote de fala local, como na WebView2: abre dormindo, acorda com "void", dorme com "pode dormir" e volta à vigília depois de recarregar.
+
 ## 0.4.26 — App de PC: janela, bandeja e escuta com a janela fechada (2026-12-24)
 
 Fase 1 de [docs/research/desktop-app.md](docs/research/desktop-app.md). O app fica em `desktop-app/` e ainda não tem instalador (fase 3) nem o Void Link embutido (fase 2). No navegador nada muda.

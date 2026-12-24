@@ -108,6 +108,8 @@ fn open(app: &AppHandle, front: bool) {
 
 fn create(app: &AppHandle, front: bool) -> tauri::Result<WebviewWindow> {
     let home = shell(app).home.clone();
+    voice(app, |voice| voice.muted = false);
+    publish(app);
     let listening = if voice(app, |voice| voice.listens()) { "\"on\"" } else { "\"off\"" };
     let bridge = include_str!("bridge.js")
         .replace("__ORIGIN__", &format!("{:?}", home.origin().ascii_serialization()))
@@ -150,7 +152,7 @@ fn create(app: &AppHandle, front: bool) -> tauri::Result<WebviewWindow> {
 
 /// The tray's switch. The page is told; with nothing to listen and nothing on screen, it goes away with its memory.
 fn listen(app: &AppHandle, on: bool) {
-    voice(app, |voice| voice.settings.listening = on);
+    voice(app, |voice| voice.switch(on));
     publish(app);
     match app.get_webview_window(WINDOW) {
         Some(window) if !on && !window.is_visible().unwrap_or(true) => {
@@ -204,7 +206,7 @@ fn fall_back(app: &AppHandle, reason: &str) {
 async fn report(app: AppHandle, report: Report) {
     match report {
         Report::Listening { on } => {
-            voice(&app, |voice| voice.settings.listening = on);
+            voice(&app, |voice| voice.page(on));
             publish(&app);
         }
         Report::RecognitionFailed { reason } => fall_back(&app, &reason),
@@ -227,7 +229,7 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => open(app, true),
-            "listening" => listen(app, !voice(app, |voice| voice.settings.listening)),
+            "listening" => listen(app, !voice(app, |voice| voice.listens())),
             "retry" => {
                 voice(app, |voice| voice.edge = false);
                 publish(app);
@@ -244,7 +246,7 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
         .build(app)?;
     app.manage(Shell {
         home: rules::home(std::env::var("VOID_DESKTOP_URL").ok().as_deref()),
-        voice: Mutex::new(Voice { settings: load_settings(app), edge: false }),
+        voice: Mutex::new(Voice { settings: load_settings(app), edge: false, muted: false }),
         opening: Mutex::new(()),
         tray: Tray { status, listening, retry },
     });
