@@ -35,6 +35,7 @@ class VoidLinkPlugin : Plugin() {
         return JSObject().put("paired", state.paired).put("server", state.server).put("deviceName", state.deviceName)
             .put("model", Build.MODEL ?: "Celular").put("paused", state.paused).put("pushReady", state.fcmSentAt > 0)
             .put("overlay", Settings.canDrawOverlays(context)).put("bubble", state.bubble).put("captions", state.captions).put("direct", state.direct)
+            .put("assistant", AssistantService.chosen(context))
             .put("notifications", NotificationManagerCompat.from(context).areNotificationsEnabled()).put("history", history)
     }
 
@@ -107,6 +108,8 @@ class VoidLinkPlugin : Plugin() {
         context.startActivity(intent)
         call.resolve()
     }
+
+    @PluginMethod fun chooseAssistant(call: PluginCall) { AssistantService.choose(context); call.resolve() }
 
     @PluginMethod fun requestNotifications(call: PluginCall) {
         if (Build.VERSION.SDK_INT < 33 || getPermissionState("notifications") == PermissionState.GRANTED) {
