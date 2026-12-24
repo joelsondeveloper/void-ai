@@ -84,6 +84,14 @@ export class RemoteVoiceError extends Error {
 const preferredVoice = /\b(?:male|masculin[oa]|daniel|ricardo|felipe|antonio|antônio|thiago)\b/i;
 const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
 
+/**
+ * Turns the VOID's Android app asks and reads aloud itself (the bubble's panel), told by id before they are sent: this
+ * page, open behind the panel in the same app, shows them and stays silent.
+ */
+const spokenByApp = new Set<string>();
+export const appSpeaks = (turnId: unknown) => { if (typeof turnId === "string") spokenByApp.add(turnId); };
+if (typeof window !== "undefined") window.addEventListener("void:app-speaks", (event) => appSpeaks((event as CustomEvent<unknown>).detail));
+
 export class VoiceController {
   private state: VoiceState;
   private active: VoiceJob | undefined;
@@ -175,7 +183,7 @@ export class VoiceController {
     let latest: { id: string; text: string } | undefined;
     for (const turn of snapshot.turns) {
       const text = finalReply(snapshot, turn);
-      if (!text || this.handled.has(turn.id)) continue;
+      if (!text || this.handled.has(turn.id) || spokenByApp.has(turn.id)) continue;
       const expected = this.expected.delete(turn.id);
       this.handled.add(turn.id);
       if (this.hasSnapshot || expected || this.aheadStarted.has(turn.id)) latest = { id: turn.id, text };
@@ -191,7 +199,7 @@ export class VoiceController {
     const fresh = turnId && (this.expected.has(turnId) || this.hasSnapshot);
     this.hasSnapshot = true;
     if (latest) this.play(latest.id, latest.text);
-    else if (speech && turnId && fresh && !this.handled.has(turnId) && !this.aheadStarted.has(turnId)) this.speakAhead(turnId, speech);
+    else if (speech && turnId && fresh && !this.handled.has(turnId) && !spokenByApp.has(turnId) && !this.aheadStarted.has(turnId)) this.speakAhead(turnId, speech);
     if (!snapshot.active) this.expected.clear();
   }
 

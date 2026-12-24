@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { Execution, Snapshot, Turn } from "../src/web/contracts.js";
-import { finalReply, speakableText, VoiceController, type VoiceState } from "../web/app/voice-controller.js";
+import { appSpeaks, finalReply, speakableText, VoiceController, type VoiceState } from "../web/app/voice-controller.js";
 
 const voice = (name: string, lang = "pt-BR", localService = true): SpeechSynthesisVoice =>
   ({ name, lang, localService, voiceURI: name, default: false });
@@ -281,4 +281,19 @@ test("reports autoplay blocking and permits a manual retry", () => {
   assert.equal(engine.spoken.length, 1, "not retried automatically");
   controller.play("a", "Resposta.", true);
   assert.equal(engine.spoken.length, 2);
+});
+
+test("a reply the Android app reads itself is not read again by the page open behind it", async () => {
+  const asked: string[] = [];
+  const { controller } = setup(async (_session, turnId) => { asked.push(turnId); return audioMock(); });
+  controller.configure({ enabled: true });
+  controller.selectSession("a");
+  controller.observe(snapshot([turn("old", "Histórico.")]));
+  appSpeaks("bubble");
+  controller.observe(snapshot([turn("bubble", "Dita pelo app.")]));
+  await setImmediate();
+  assert.deepEqual(asked, []);
+  controller.observe(snapshot([turn("bubble", "Dita pelo app."), turn("typed", "Dita pela página.")]));
+  await setImmediate();
+  assert.deepEqual(asked, ["typed"]);
 });

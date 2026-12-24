@@ -4,5 +4,7 @@
     <string name="title_activity_main">Void Link</string>
     <string name="package_name">com.voidai.link</string>
     <string name="custom_url_scheme">com.voidai.link</string>
+    <string name="talk">Falar com o VOID</string>
+    <string name="show_bubble">Mostrar a bolinha</string>
     <string name="open_void">Abrir o VOID</string>
 </resources>

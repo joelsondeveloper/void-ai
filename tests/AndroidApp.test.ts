@@ -4,7 +4,7 @@
  * native part (Kotlin) has its own tests (android-link/android/app/src/test); nothing here touches a phone.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { ago, deviceName, parsePairingLink } from "../android-link/src/link.js";
 import { pairingLink } from "../src/desktop/pairingQr.js";
@@ -48,7 +48,7 @@ test("history times in words", () => {
   assert.equal(ago(now - 26 * 3_600_000, now), "há 1 dia");
 });
 
-test("the VOID's screen in the app: not reachable by other apps, no native bridge, no files, no microphone yet", () => {
+test("the VOID's screen in the app: not reachable by other apps, no native bridge, no files, no microphone", () => {
   const root = "android-link/android/app/src/main/";
   const manifest = readFileSync(root + "AndroidManifest.xml", "utf8");
   const declared = /<activity\s[^>]*android:name="\.VoidActivity"[^>]*>/s.exec(manifest)?.[0] ?? "";
@@ -76,4 +76,32 @@ test("every WebView of the app answers when the page's process dies: one that do
   const screen = readFileSync(root + "VoidActivity.kt", "utf8");
   assert.match(screen, /onRenderProcessGone[\s\S]*?flush\(\)[\s\S]*?VoidPage\.reopens[\s\S]*?return true/);
   assert.match(screen, /VoidPage\.session\(url, origin\)\) CookieManager\.getInstance\(\)\.flush\(\)/);
+});
+
+test("talking to the VOID: recognition only on the phone, no recording in the app, the microphone only behind a screen", () => {
+  const root = "android-link/android/app/src/main/";
+  const code = readdirSync(root + "java/com/voidai/link").map((name) => readFileSync(root + "java/com/voidai/link/" + name, "utf8"));
+  const all = code.join("\n");
+  assert.match(all, /createOnDeviceSpeechRecognizer\(/);
+  assert.doesNotMatch(all, /[^e]createSpeechRecognizer\(|AudioRecord\(|MediaRecorder\(/, "the common recognizer may use the cloud");
+  assert.doesNotMatch(all, /force-stop|forceStopPackage/);
+  const panel = readFileSync(root + "java/com/voidai/link/ListenActivity.kt", "utf8");
+  assert.match(panel, /override fun onStop\(\)[\s\S]*?speech\.cancel\(\)/);
+  assert.doesNotMatch(readFileSync(root + "java/com/voidai/link/BubbleService.kt", "utf8"), /DeviceSpeech|SpeechRecognizer/);
+  const manifest = readFileSync(root + "AndroidManifest.xml", "utf8");
+  // Continuous listening is a later phase, with its own switch: no service may hold the microphone yet.
+  assert.doesNotMatch(manifest, /foregroundServiceType="[^"]*microphone|FOREGROUND_SERVICE_MICROPHONE/);
+  assert.match(manifest, /name="\.BubbleService"\s+android:exported="false"\s+android:foregroundServiceType="specialUse"/);
+});
+
+test("Falar com o VOID has an icon of its own, for the Edge panel, and a shortcut on the app's icon", () => {
+  const root = "android-link/android/app/src/main/";
+  const alias = /<activity-alias[\s\S]*?<\/activity-alias>/.exec(readFileSync(root + "AndroidManifest.xml", "utf8"))?.[0] ?? "";
+  assert.match(alias, /targetActivity="\.ListenActivity"/);
+  assert.match(alias, /category\.LAUNCHER/);
+  const shortcuts = readFileSync(root + "res/xml/shortcuts.xml", "utf8");
+  assert.deepEqual([...shortcuts.matchAll(/shortcutId="([^"]+)"/g)].map(([, id]) => id), ["talk", "open_void", "show_bubble"]);
+  assert.match(shortcuts, /targetClass="com\.voidai\.link\.TalkIcon"/);
+  // What the panel is opened with is never read: another app cannot put words in it.
+  assert.doesNotMatch(readFileSync(root + "java/com/voidai/link/ListenActivity.kt", "utf8"), /getStringExtra|intent\.(data|extras)|getIntent/);
 });
