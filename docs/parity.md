@@ -56,4 +56,15 @@ Os testes simulam o celular. Reconhecimento, voz do sistema, tela cheia e Spotif
 
 ## O que é só do app
 
-A bolinha usa os números do núcleo da web (`MiniCore.kt`; um teste compara com `coreParams`), com menos partículas e sem rastro. O ritmo da fala é simulado: medir a saída de áudio exigiria mais uma captura. Ao ouvir, ela segue o volume real do reconhecedor. O custo em cada estado se mede com `android-link/measure-bubble.sh`; os números do aparelho ainda faltam.
+A bolinha usa os números do núcleo da web (`MiniCore.kt`; um teste compara com `coreParams`), com menos partículas e sem rastro. O ritmo da fala é simulado: medir a saída de áudio exigiria mais uma captura. Ao ouvir, ela segue o volume real do reconhecedor. O custo em cada estado se mede com `android-link/measure-bubble.sh`.
+
+Medido no SM-A566E, build de debug, em 24/12/2026:
+
+| Estado | Ciclos por segundo | Tempo de um núcleo | Quadros/s |
+|---|---|---|---|
+| Parada | 1,4 milhão | 0,1% | 0 |
+| Ouvindo | 212 milhões | 32% | 31 |
+| Pensando | 215 milhões | 32% | 32 |
+| Falando | 216 milhões | 31% | 32 |
+
+O tempo parece alto porque o processador estava a 0,67 GHz, perto do mínimo. Na 0.4.33 eram 49% do tempo com um núcleo observado a cerca de 1,5 GHz; os ciclos daquela versão não foram contados. A animação só existe durante a conversa. O gasto de bateria não foi medido: com o cabo ligado o celular carrega.

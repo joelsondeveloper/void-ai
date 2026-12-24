@@ -68,7 +68,7 @@ class BubbleService : Service() {
     private fun notification() = NotificationCompat.Builder(this, CHANNEL.also {
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(it, "Bolinha do VOID", NotificationManager.IMPORTANCE_MIN))
-    }).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Bolinha do VOID")
+    }).setSmallIcon(R.drawable.ic_bubble).setContentTitle("Bolinha do VOID")
         .setContentText("Toque nela para falar, segure para abrir o VOID. O microfone está desligado.")
         .setPriority(NotificationCompat.PRIORITY_MIN).setOngoing(true).setShowWhen(false)
         .addAction(0, "Tirar da tela", PendingIntent.getService(this, 2,
