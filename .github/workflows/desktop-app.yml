@@ -45,6 +45,12 @@ jobs:
       # Parity with the web: the same script in Edge and in the app that was just built (web/browser/parity.mjs).
       - run: npm ci && npm run build:web
         working-directory: .
+      # The runner is an administrator, and WebView2 ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS there; the policy works.
+      - name: Let the tests into the WebView
+        run: |
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $key -Force | Out-Null
+          Set-ItemProperty -Path $key -Name 'VOID.exe' -Value '--remote-debugging-port=9333'
       - name: Parity
         run: |
           New-Item -ItemType Directory desktop-app/parity | Out-Null

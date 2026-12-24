@@ -10,7 +10,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { differences, parity, runParity } from "../web/browser/parity.mjs";
 
-const exe = resolve(process.argv[2] ?? ".", "VOID.exe"), debug = 9334;
+const exe = resolve(process.argv[2] ?? ".", "VOID.exe"), debug = 9333;
 /** The differences that are right, each with its reason. */
 const declared = {};
 
