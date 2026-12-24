@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.25 — App de PC: janela, bandeja e escuta com a janela fechada (2026-12-24)
+## 0.4.26 — App de PC: janela, bandeja e escuta com a janela fechada (2026-12-24)
 
 Fase 1 de [docs/research/desktop-app.md](docs/research/desktop-app.md). O app fica em `desktop-app/` e ainda não tem instalador (fase 3) nem o Void Link embutido (fase 2). No navegador nada muda.
 
@@ -8,6 +8,12 @@ Fase 1 de [docs/research/desktop-app.md](docs/research/desktop-app.md). O app fi
 - **Modo bandeja:** fechar a janela com a escuta ligada mantém o VOID ouvindo e respondendo, sem partículas. Com a escuta desligada, a janela é destruída e a memória volta para o PC.
 - **Reserva automática no Edge:** se o reconhecimento de fala do app falhar (serviço recusado, ou várias falas com som e sem texto), o VOID abre numa janela do Edge e o app avisa. Sem internet, ele só espera e volta a ouvir.
 - **Fechada para o resto:** a janela só mostra o VOID; outros links abrem no navegador. A página recebe microfone e som, e só pode avisar o app de duas coisas: a escuta mudou ou o reconhecimento falhou.
+
+## 0.4.25 — Android: o login dentro do app (2026-12-24)
+
+- **O login voltava ao começo dentro do app.** O login dava certo, mas o console, ao abrir, perguntava à WebView do Android se havia reconhecimento de fala local (`SpeechRecognition.available()`). A WebView declara essa função sem ter nada por trás e mata a página que a chama. A tela do Void Link, que divide o mesmo processo, não tratava a queda, e o Android fechava o app inteiro antes de gravar o cookie.
+- **Na página:** o reconhecimento do navegador não é mais tocado dentro de uma WebView do Android, no app do VOID ou no navegador embutido de outro app.
+- **No app:** as duas telas tratam a queda da página sem fechar o app; a do VOID reabre uma vez e, se cair de novo em um minuto, avisa em vez de repetir. O cookie da sessão é gravado logo depois do login.
 
 ## 0.4.24 — Android: o VOID inteiro dentro do app (2026-12-24)
 

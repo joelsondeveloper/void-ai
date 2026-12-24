@@ -31,6 +31,18 @@ class VoidPageTest {
         assertFalse(VoidPage.external("javascript:alert(1)"))
     }
 
+    @Test fun theSessionCookieIsSavedRightAfterSigningIn() {
+        assertTrue(VoidPage.session("$home/api/auth/session", home))
+        assertFalse(VoidPage.session("$home/api/system?effort=auto", home))
+        assertFalse(VoidPage.session("https://evil.example/api/auth/session", home))
+    }
+
+    @Test fun aPageThatKeepsDyingIsNotReopenedForever() {
+        assertTrue(VoidPage.reopens(null, 5_000))
+        assertFalse(VoidPage.reopens(5_000, 6_000))
+        assertTrue(VoidPage.reopens(5_000, 65_001))
+    }
+
     @Test fun thePageKnowsItIsTheApp() {
         assertEquals("Mozilla/5.0 (Linux; Android 17; wv) Chrome/140 Mobile VoidApp/0.4.24",
             VoidPage.userAgent("Mozilla/5.0 (Linux; Android 17; wv) Chrome/140 Mobile", "0.4.24"))

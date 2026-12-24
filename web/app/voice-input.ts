@@ -1,5 +1,5 @@
 import { desktopShell, missMinMs, pageAway, type RecognizerWatch } from "./desktop-shell.ts";
-import { detectBrowser, embeddedAdvice, describePolicy, type BrowserInfo, type PolicyReport } from "../../src/web/voice-diagnostics.ts";
+import { detectBrowser, embeddedAdvice, describePolicy, speechRecognitionOf, type BrowserInfo, type PolicyReport } from "../../src/web/voice-diagnostics.ts";
 import { formatData, type TraceData, type TraceType } from "../../src/web/voice-trace.ts";
 import { maxMuteTurns, SyntheticLevel, withoutWakeWord } from "../../src/web/voice-turns.ts";
 import { audioContextClass, audioEngine } from "./audio-engine.ts";
@@ -1522,6 +1522,5 @@ export const localMissesMessage = localMisses;
 
 export function browserVoiceInput(update: (state: InputState) => void, submit: (text: string) => void, authorizeHandsFree: () => void,
   voice?: BargeVoice) {
-  const browser = window as Window & { SpeechRecognition?: Speech; webkitSpeechRecognition?: Speech };
-  return new VoiceInput(browser.SpeechRecognition ?? browser.webkitSpeechRecognition, update, submit, authorizeHandsFree, voice);
+  return new VoiceInput(speechRecognitionOf<Speech>(window, navigator.userAgent), update, submit, authorizeHandsFree, voice);
 }

@@ -2,8 +2,11 @@ package com.voidai.link;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
 
 public class MainActivity extends BridgeActivity {
 
@@ -11,9 +14,19 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         // The native Void Link (VoidLinkPlugin.kt): pairing, pause, permissions and the queue.
         registerPlugin(VoidLinkPlugin.class);
+        // Every WebView of the app shares one page process: when it dies, Android kills the whole app unless each of them
+        // answers. This screen just starts over.
+        bridgeBuilder.addWebViewListener(new WebViewListener() {
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                if (!isFinishing() && !isDestroyed()) recreate();
+                return true;
+            }
+        });
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
-        openVoid(getIntent());
+        // Only when really opened: a screen that starts over must not open the VOID again.
+        if (savedInstanceState == null) openVoid(getIntent());
     }
 
     @Override
