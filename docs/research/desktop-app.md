@@ -187,6 +187,18 @@ Também conferido no app real: microfone permitido, câmera e leitura da área d
 
 **Cuidado ao testar:** `--use-fake-device-for-media-stream` simula o microfone da página, mas não o do reconhecedor de nuvem, que abre o dispositivo padrão. Para não abrir o microfone de verdade, o teste precisa passar uma trilha ao `start()`.
 
+### Fase 2: medido em partes (24/12/2026)
+
+| Parte, em repouso | Memória privada | CPU (% de 1 núcleo) |
+|---|---|---|
+| Link embutido, sozinho, no modo push | 23,9 MB | 0,07 |
+| App na bandeja, escuta desligada (fase 1) | 4 MB | 0 |
+| **Soma esperada** | **~28 MB** | **~0,1** |
+
+O conjunto ainda não foi medido neste PC: só cabe um VOID aberto por vez, e o do Joelson estava em uso. Entra no teste da fase 2.
+
+No CI, com o app real e o executor simulado: conexão, ação, token no cofre, pausa, reinício, revogação, pareamento e fim junto com o app.
+
 ## 7. Plano em fases
 
 Uma branch e um PR por fase, com merge commit, CI e preview verdes, e a próxima versão livre na hora do merge. Trabalho no worktree `void-pc`. **Paro no fim de cada fase para o seu teste.**
