@@ -1,6 +1,6 @@
 {
   "name": "void-link-android",
-  "version": "0.4.38",
+  "version": "0.4.41",
   "private": true,
   "type": "module",
   "description": "Void Link for Android: pairing by QR, status and pause in Capacitor; the executor runs natively in Kotlin (docs/research/android-link.md).",

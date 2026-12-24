@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.39 — Voz: tudo ligado por padrão e calibração passiva (2026-12-24)
+## 0.4.42 — Voz: tudo ligado por padrão e calibração passiva (2026-12-24)
 
 - **Ligados por padrão** na web, no app de PC e no Android: VAD neural, cancelar eco de todo o áudio, barge-in estrito, fim de frase pelo Smart Turn e reconhecimento na trilha do VOID. Para desligar: Configurações › Voz › **Ajustes da escuta**, ou `?debug=voz`.
 - **Se um modelo falhar, a escuta volta sozinha ao jeito antigo**, inclusive se ele quebrar ou parar de responder no meio do uso.
@@ -10,6 +10,15 @@
 - **Painel `?debug=voz`:** o que foi calibrado, quando e por quê.
 - **No celular** os ajustes existem, mas não têm efeito: o reconhecedor precisa do microfone só para ele, e o VOID não recebe o som.
 - Detalhes e medidas em [docs/voice.md](docs/voice.md#calibração-passiva-e-padrões-ligados).
+
+## 0.4.41 — Android: o VOID como assistente padrão (2026-12-24)
+
+- **O VOID pode ser o assistente digital do celular**, no lugar do Gemini. Segurar o botão lateral abre o mesmo "Falar com o VOID" da bolinha, sobre qualquer app, com ou sem a bolinha na tela.
+- **A escolha é sua e volta atrás:** a nova linha "Assistente padrão do celular" abre a tela do Android onde se escolhe. O Android não deixa um app se escolher sozinho.
+- **O conteúdo da tela não é lido.** O Android oferece ao assistente o texto e uma imagem do app aberto; o VOID recusa os dois, sempre.
+- **Com o celular bloqueado, o VOID pede o desbloqueio antes de ouvir.**
+- **O microfone continua fechado** até o painel aparecer. A escuta contínua é a próxima fase.
+- O ditado do teclado e de outros apps fica com o reconhecedor de antes.
 
 ## 0.4.38 — Android: bolinha mais leve, medida no aparelho (2026-12-24)
 

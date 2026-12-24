@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- All three are what Android asks of a default assistant. Not offered on the lock screen: the VOID asks to unlock. -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="com.voidai.link.AssistantSessionService"
+    android:recognitionService="com.voidai.link.NoRecognition"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="false" />
