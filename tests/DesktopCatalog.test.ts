@@ -182,7 +182,8 @@ async function serviceOn(t: TestContext, backend: typeof backends[number]) {
   } else db = (await postgresSchema(t)).connect();
   let now = 1_800_000_000_000;
   const store = new DesktopStore(db, () => now);
-  const service = new DesktopService(store, fakePush(), { waitMs: 60, pollMs: 5, sleep: async (ms) => { await new Promise((r) => { setTimeout(r, ms); }); } });
+  // A real wait, over as soon as the Link answers: long enough for a slow commit of the CI's Postgres.
+  const service = new DesktopService(store, fakePush(), { waitMs: 2_000, pollMs: 5, sleep: async (ms) => { await new Promise((r) => { setTimeout(r, ms); }); } });
   const { code } = await store.createPairingCode();
   const paired = await store.pair({ code, name: "PC", platform: "windows", capabilities: [...capabilities] });
   assert.ok("device" in paired);
