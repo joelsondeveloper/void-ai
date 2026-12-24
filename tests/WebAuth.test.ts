@@ -83,7 +83,7 @@ test("the right password opens a 30 day session in a cookie scripts cannot read"
   const accepted = await login(password);
   assert.equal(accepted.status, 200);
   const header = accepted.headers.get("set-cookie")!;
-  assert.match(header, /^__Host-void_session=v1\.\d+\.[\w-]+\.[\w-]+; Path=\/; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000$/);
+  assert.match(header, /^__Host-void_session=v2\.\d+\.[\w-]+\.[\w-]+; Path=\/; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000$/);
   assert.equal(sessionSeconds, 2_592_000);
   const cookie = header.split(";")[0]!;
   assert.deepEqual(await (await send("/api/auth/session", "GET", undefined, { cookie: "outro=1; " + cookie })).json(), { required: true });
@@ -99,7 +99,7 @@ test("a cookie that was altered, or signed with another secret, is refused", asy
   for (const altered of [
     [version, Number(expires) + 3600, sessionId, signature], [version, expires, (sessionId.startsWith("x") ? "y" : "x") + sessionId.slice(1), signature],
     [version, expires, sessionId, signature.slice(0, -2) + (signature.endsWith("AA") ? "BB" : "AA")],
-    [version, expires, sessionId, forged], ["v2", expires, sessionId, signature], [version, expires, sessionId, ""],
+    [version, expires, sessionId, forged], ["v1", expires, sessionId, signature], ["v3", expires, sessionId, signature], [version, expires, sessionId, ""],
     [version, expires, sessionId, signature, "x"],
   ]) {
     const response = await send("/api/sessions", "GET", undefined, { cookie: name + "=" + altered.join(".") });
@@ -123,15 +123,15 @@ test("a session expires, and a new password ends the ones before it", async (t) 
   const store = new SqlAuthStore(database(), () => now);
   t.after(() => store.close());
   const auth = createAuth(settings, store, false, () => now);
-  const result = await auth.login(password, "a");
+  const result = await auth.login(password, { address: "a", device: "teste" });
   assert.ok("cookie" in result);
   assert.match(result.cookie, /^void_session=/, "no __Host- prefix over http");
   const request = new Request("http://127.0.0.1/api/sessions", { headers: { cookie: result.cookie.split(";")[0]! } });
-  assert.equal(await auth.authenticated(request), true);
+  assert.equal(!!await auth.session(request), true);
   const changed = createAuth({ sessionSecret, passwordHash: await hashPassword("outra senha comprida") }, store, false, () => now);
-  assert.equal(await changed.authenticated(request), false);
+  assert.equal(await changed.session(request), undefined);
   now += sessionSeconds * 1000 + 1000;
-  assert.equal(await auth.authenticated(request), false);
+  assert.equal(await auth.session(request), undefined);
 });
 
 test("wrong passwords make the address wait, longer each time, even for the right one", async (t) => {

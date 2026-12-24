@@ -8,7 +8,8 @@ import { positiveInteger, safetyCaps, validateLimits } from "../governance/effor
 import { withTurnDeadline } from "../governance/turnDeadline.js";
 import { failureCategories, isOutputLimit, type ExecutionFailure, type FailureCategory } from "../types/failure.js";
 import { efforts, isFailureDetail, type FailureDetail, type ActionName, type Effort, type Execution, type Extension, type Notice, type Snapshot } from "./contracts.js";
-import { clientAddress, createAuth, maxPasswordLength, type AuthSettings } from "./auth.js";
+import { clientAddress, createAuth, deviceLabel, maxPasswordLength, type AuthSettings, type Session as AuthSession } from "./auth.js";
+import { challengeWaitMs, createPasskeys, passkeyName, type PasskeySettings } from "./passkeys.js";
 import { actionSpec, devicePlatforms, platformCapabilities } from "../desktop/catalog.js";
 import { maxPcmBytes, minPcmBytes, SttError, sttEngines, transcribe, type SpeechToText } from "../reactor/stt.js";
 import { pairingCodePattern } from "../desktop/DesktopStore.js";
@@ -245,6 +246,8 @@ export interface WebHandlerOptions {
   cronSecret?: string | undefined;
   /** The single user's login. Absent: no login (this computer only; the host always has one). */
   auth?: AuthSettings | undefined;
+  /** Signing in with passkeys (VOID_PASSKEY_HOST). Absent, or without `auth`: only the password. */
+  passkeys?: PasskeySettings | undefined;
   timings?: Partial<StreamTimings>;
   /** The reactor's speech-to-text engines, in order (src/reactor/stt.ts). Default: what the environment configures. */
   stt?: readonly SpeechToText[];
@@ -265,6 +268,7 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
   const voiceLog = options.voiceLog ?? (runtime.voiceDebug ? (line: string) => console.log(line) : undefined);
   const timings = { ...streamDefaults, ...options.timings };
   const auth = options.auth && createAuth(options.auth, runtime.auth, hosted);
+  const passkeys = auth?.configured && options.passkeys ? createPasskeys(options.passkeys, auth, runtime.auth) : undefined;
   const stt = options.stt ?? sttEngines(process.env);
   // The turns running in this instance. Their slot, drafts and notices are also in the database (state.ts).
   const jobs = new Map<string, Job>();
@@ -887,12 +891,7 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     if (operation === "pair") {
       const address = "desktop-pair:" + clientAddress(request, hosted);
       const wait = await runtime.auth.reserveAttempt(address);
-      if (wait) {
-        const seconds = Math.ceil(wait / 1000);
-        const response = json(429, { error: { code: "too_many_attempts", message: `Muitas tentativas. Tente de novo em ${seconds} s.` } });
-        response.headers.set("Retry-After", String(seconds));
-        return response;
-      }
+      if (wait) return tooMany(wait);
       const data = await body(request, 6144);
       const { code, name, platform, capabilities: declared, fcmToken } = data;
       // The Android app may send its Firebase token with the pairing; the PC Link never has one.
@@ -1036,6 +1035,99 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     return missing();
   }
 
+  function tooMany(wait: number): Response {
+    const seconds = Math.ceil(wait / 1000);
+    const response = json(429, { error: { code: "too_many_attempts", message: `Muitas tentativas. Tente de novo em ${seconds} s.` } });
+    response.headers.set("Retry-After", String(seconds));
+    return response;
+  }
+
+  /**
+   * /api/auth/*: signing in and out, the open sessions, the passkeys and the log (docs/auth.md). `current` is the session
+   * asking; only signing in goes without one.
+   */
+  async function authRoute(request: Request, method: string, host: string, current: AuthSession | undefined,
+    part: string | undefined, id: string | undefined, extra: string | undefined): Promise<Response> {
+    if (extra !== undefined) missing();
+    if (part === "session" && id === undefined && method === "GET") return json(200, { required: !!auth });
+    if (!auth) missing();
+    if (!auth.configured) unprotected();
+    const visitor = { address: clientAddress(request, hosted), device: deviceLabel(request) };
+    const withCookie = (value: unknown, cookie: string | undefined) => {
+      const response = json(200, value);
+      if (cookie) response.headers.set("Set-Cookie", cookie);
+      return response;
+    };
+    const empty = async () => { if (Object.keys(await body(request, 1024)).length) invalid(); };
+    const password = (value: unknown) => typeof value === "string" && value && value.length <= maxPasswordLength ? value : invalid("Informe a senha.");
+
+    if (part === "login" && id === undefined && method === "POST") {
+      const data = await body(request, 4096);
+      if (Object.keys(data).length !== 1) invalid("Informe a senha.");
+      const result = await auth.login(password(data.password), visitor);
+      if ("wait" in result) return tooMany(result.wait);
+      if ("wrong" in result) throw new HttpError(401, "wrong_password", "Senha incorreta.");
+      return withCookie({ ok: true }, result.cookie);
+    }
+    if (part === "passkey" && method === "POST") {
+      if (!passkeys?.serves(host)) missing();
+      if (id === "options") {
+        await empty();
+        const asked = await passkeys.loginOptions(visitor);
+        return asked ? json(200, { options: asked }) : tooMany(challengeWaitMs);
+      }
+      if (id !== "login") missing();
+      const data = await body(request, 16_384);
+      if (Object.keys(data).length !== 1 || !isRecord(data.response)) invalid();
+      const result = await passkeys.login(data.response, visitor);
+      if ("wait" in result) return tooMany(result.wait);
+      if ("wrong" in result) throw new HttpError(401, "passkey_refused", "Não reconheci esta passkey. Tente de novo ou use a senha.");
+      return withCookie({ ok: true }, result.cookie);
+    }
+
+    // From here on, only with a session: the route already asked for it.
+    if (!current) missing();
+    if (part === "logout" && id === undefined && method === "POST") {
+      await empty();
+      return withCookie({ ok: true }, await auth.logout(request, visitor));
+    }
+    if (part === "log" && id === undefined && method === "GET") return json(200, { log: await auth.recentLog(visitor) });
+    if (part === "sessions") {
+      if (id === undefined && method === "GET") return json(200, { sessions: await auth.sessions(current) });
+      if (id === "end-others" && method === "POST") {
+        await empty();
+        const { ended, cookie } = await auth.endOthers(current, visitor);
+        return withCookie({ ok: true, ended }, cookie);
+      }
+      if (id && sessionPattern.test(id) && method === "DELETE") return json(200, { ok: await auth.endSession(id, visitor) || missing() });
+    }
+    if (part === "passkeys") {
+      // Listing and removing stay even where they cannot be used: a lost device is removed from anywhere.
+      if (id === undefined && method === "GET") return json(200, { available: !!passkeys?.serves(host), passkeys: await passkeys?.list() ?? [] });
+      if (!passkeys) missing();
+      if (id && /^[\w-]{1,1400}$/.test(id) && method === "DELETE") return json(200, { ok: await passkeys.remove(id, visitor) || missing() });
+      if (method !== "POST" || !passkeys.serves(host)) missing();
+      if (id === "options") {
+        const data = await body(request, 4096);
+        if (Object.keys(data).length !== 1) invalid("Informe a senha.");
+        const result = await passkeys.registerOptions(password(data.password), current, visitor);
+        if ("wait" in result) return tooMany(result.wait);
+        // Not 401: the session is fine, and the page takes a 401 as signed out.
+        if ("wrong" in result) throw new HttpError(403, "wrong_password", "Senha incorreta.");
+        return json(200, result);
+      }
+      if (id !== undefined) missing();
+      const data = await body(request, 16_384);
+      const name = passkeyName(data.name) ?? invalid("Dê um nome ao aparelho (até 60 letras e números).");
+      if (Object.keys(data).length !== 2 || !isRecord(data.response)) invalid();
+      const result = await passkeys.register(data.response, name, current, visitor);
+      if ("id" in result) return json(201, { id: result.id, name });
+      if (result.refused === "exists") conflict("Este aparelho já tem uma passkey, ou há passkeys demais.");
+      throw new HttpError(400, "passkey_refused", "O cadastro da passkey não foi aceito ou demorou demais. Tente de novo.");
+    }
+    return missing();
+  }
+
   async function route(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const host = request.headers.get("host") ?? url.host;
@@ -1055,15 +1147,19 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     // scheduler, which has its own secret.
     const open = (resource === "health" && sessionId === undefined) || (resource === "cron" && sessionId === "purge") ||
       (resource === "auth" && sessionId === "login" && subresource === undefined) || link ||
+      (resource === "auth" && sessionId === "passkey" && (subresource === "options" || subresource === "login") && id === undefined) ||
       (resource === "spotify" && sessionId === "callback" && subresource === undefined && method === "GET");
+    let current: AuthSession | undefined;
     if (auth && !open) {
       if (!auth.configured) unprotected();
-      if (!await auth.authenticated(request)) throw new HttpError(401, "unauthenticated", "Entre com a sua senha.");
+      current = await auth.session(request);
+      if (!current) throw new HttpError(401, "unauthenticated", "Entre com a sua senha.");
     }
     if (api !== "api" || extra.length) missing();
     if (method === "DELETE" && resource !== "memory" && resource !== "research" &&
         !(resource === "sessions" && sessionId && subresource === undefined) &&
         !(resource === "desktop" && sessionId === "devices" && subresource && id === undefined) &&
+        !(resource === "auth" && (sessionId === "passkeys" || sessionId === "sessions") && subresource && id === undefined) &&
         !(resource === "spotify" && sessionId === undefined)) {
       throw new HttpError(405, "method_not_allowed", "Método indisponível.");
     }
@@ -1084,34 +1180,7 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       if (link) return desktopLink(request, subresource, id);
       return desktopOwner(request, method, sessionId, subresource, id, host);
     } else if (resource === "auth") {
-      // /api/auth/session, /api/auth/login and /api/auth/logout.
-      if (subresource !== undefined) missing();
-      if (method === "GET" && sessionId === "session") return json(200, { required: !!auth });
-      if (!auth || method !== "POST") missing();
-      if (sessionId === "logout") {
-        if (Object.keys(await body(request, 1024)).length) invalid();
-        const response = json(200, { ok: true });
-        response.headers.set("Set-Cookie", await auth.logout(request));
-        return response;
-      }
-      if (sessionId !== "login") missing();
-      if (!auth.configured) unprotected();
-      const data = await body(request, 4096);
-      const { password } = data;
-      if (typeof password !== "string" || !password || password.length > maxPasswordLength || Object.keys(data).length !== 1) {
-        invalid("Informe a senha.");
-      }
-      const result = await auth.login(password, clientAddress(request, hosted));
-      if ("wait" in result) {
-        const seconds = Math.ceil(result.wait / 1000);
-        const response = json(429, { error: { code: "too_many_attempts", message: `Muitas tentativas. Tente de novo em ${seconds} s.` } });
-        response.headers.set("Retry-After", String(seconds));
-        return response;
-      }
-      if ("wrong" in result) throw new HttpError(401, "wrong_password", "Senha incorreta.");
-      const response = json(200, { ok: true });
-      response.headers.set("Set-Cookie", result.cookie);
-      return response;
+      return authRoute(request, method, host, current, sessionId, subresource, id);
     } else if (resource === "memory") {
       // /api/memory and /api/memory/:id. The memory belongs to the host's user, not to a session.
       const recordId = sessionId;
