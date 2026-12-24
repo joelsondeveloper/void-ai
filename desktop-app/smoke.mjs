@@ -88,6 +88,12 @@ try {
 
   process.kill(app.pid);
   await until("o Link morre com o app", () => links().length === 0);
+} catch (error) {
+  // What the app itself says, before it goes away.
+  if (!await heading().catch(() => {})) { spawn(exe, ["--status"], { env, stdio: "ignore" }); await wait(5_000); }
+  console.error("app:", app.exitCode ?? "aberto", "· Link:", links(), "· páginas:", (await pages()).map(({ url }) => url),
+    "· status:", await run(status, "document.body.innerText").catch(String));
+  throw error;
 } finally {
   try { process.kill(app.pid); } catch { /* already gone */ }
   try { execFileSync("cmdkey", [`/delete:VOID Link/${home}`], { stdio: "ignore" }); } catch { /* never kept */ }

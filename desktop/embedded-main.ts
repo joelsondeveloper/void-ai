@@ -12,7 +12,8 @@ const link = new EmbeddedLink({
   send: (message) => { process.stdout.write(JSON.stringify(message) + "\n"); },
   fetch, executor: simulated ? new SimulatedExecutor() : new WindowsExecutor(),
   version: typeof VOID_VERSION === "string" ? VOID_VERSION : "dev",
-  claim: claimLink, elevated: async () => process.platform === "win32" && await isAdministrator(),
+  // As in link.ts: only the executor that acts on the PC refuses to run as administrator.
+  claim: claimLink, elevated: async () => !simulated && await isAdministrator(),
   ...(process.platform === "win32" ? { session: windowsSession } : {}),
   sleep: (ms, signal) => wait(ms, undefined, { signal }).catch(() => {}),
 });
