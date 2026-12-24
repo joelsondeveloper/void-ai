@@ -216,3 +216,30 @@ Este adendo vale **acima** do adendo de 20/12 **somente para o reator** (`hardwa
 7. **Chaves:** o Joelson cria e põe na Vercel, marcadas como Sensitive: `GROQ_API_KEY`, `CLOUDFLARE_ACCOUNT_ID` e `CLOUDFLARE_AI_TOKEN` (token com permissão Workers AI Read + Edit). Elas nunca aparecem no chat, no repositório ou no reator. O reator só conhece o próprio token de aparelho.
 
 **O que isso não muda:** a regra "ações só a partir do turno do dono", a de que a voz do dono é filtro de atenção e não autenticação, e a de que gravações da voz do Joelson não entram no repositório.
+
+## Adendo (24/12/2026): celular como ponte de STT on-device
+
+Decisão do Joelson, 24/12/2026. Este adendo vale acima do de 22/12 **só no que muda abaixo**; as outras condições continuam.
+
+**O que é.** O celular do Joelson (Android 17) transcreve no próprio aparelho. O reator manda o áudio da frase ao app Void Link do celular pela rede local, o celular devolve só o texto ao reator, e o reator manda o texto ao VOID (`POST /api/reator/turn` com `{id, text}`), como já faz com o PC.
+
+**Ordem dos motores:**
+
+| Modo | Ordem |
+|---|---|
+| Normal | 1. Celular on-device, se estiver por perto → 2. Whisper do PC, só em casa e só se for rápido o bastante → 3. Groq → 4. Cloudflare |
+| Privado | 1. Whisper do PC → 2. Celular on-device → se nenhum dos dois responder, o reator **avisa** pela voz e pelo anel |
+
+**Regras:**
+1. **No modo privado, nunca cai para a nuvem** (Groq ou Cloudflare), nem para repetir uma frase que o celular ou o PC não entenderam. O servidor continua recusando áudio com 409 `private_mode`.
+2. **No modo normal**, se o celular devolver texto vazio ou com confiança baixa, o reator pode reenviar a mesma frase à Groq (e daí à Cloudflare). É a mesma frase já recortada, nunca áudio contínuo.
+3. **Só o reconhecedor que roda no aparelho:** `SpeechRecognizer.createOnDeviceSpeechRecognizer`, com o modelo pt-BR baixado. O reconhecedor comum do Android pode mandar o áudio aos servidores do Google e **não pode ser usado**. Se o pt-BR não estiver disponível no aparelho (`checkRecognitionSupport`), o celular sai da lista em vez de cair para o online.
+4. O celular não guarda o áudio: ele só existe na memória enquanto a frase é transcrita.
+5. O celular não recebe nem guarda impressão de voz (a condição 5 de 22/12 continua).
+
+**Antes de implementar,** um APK de teste confirma no celular real:
+- que o pt-BR aparece como disponível no aparelho e funciona offline;
+- que o reconhecedor aceita o áudio que chega por fluxo (`EXTRA_AUDIO_SOURCE`) dentro de um serviço com o app fechado, iniciado pelo pareamento de "dispositivo companheiro" (o reator anuncia por Bluetooth; o áudio vai pelo Wi-Fi).
+Se algum dos dois falhar, a ordem volta à de 22/12 e o celular fica de fora.
+
+Fontes: [RecognizerIntent](https://developer.android.com/reference/android/speech/RecognizerIntent), [SpeechRecognizer](https://developer.android.com/reference/android/speech/SpeechRecognizer.html).

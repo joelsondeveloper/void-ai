@@ -1,7 +1,7 @@
 # Firmware do reator: arquitetura (item 4)
 
 Estado: proposta de 22/12/2026. Nada foi implementado ainda.
-O STT foi decidido em 22/12/2026: Groq por padrão, Cloudflare como reserva e Whisper no PC como modo privado, com as condições da seção 2.
+O STT foi decidido em 22/12/2026 e revisto em 24/12/2026: o celular transcreve no aparelho quando está por perto, depois Groq e Cloudflare. No modo privado, só o PC e o celular, nunca a nuvem. As condições estão na seção 2.
 
 ## 1. Visão geral
 
@@ -25,7 +25,7 @@ flowchart LR
   end
   subgraph B["Backend VOID atual (Vercel + Neon)"]
     API["/api/reator/* (rotas novas<br/>no mesmo api.ts, token do aparelho)"]
-    STT["STT: Groq → Cloudflare<br/>ou Whisper no PC (modo privado)"]
+    STT["STT: celular on-device → Groq → Cloudflare<br/>privado: PC → celular, nunca nuvem"]
     TURN["Turno normal do VOID<br/>(MainAgent, regras de origem)"]
     TTS["ElevenLabs<br/>(rota de voz atual, saída PCM 16 kHz)"]
     API --> STT --> TURN --> TTS
@@ -75,7 +75,15 @@ A recomendação original era:
 - **A (Groq) como padrão.** O seu uso real cabe com folga: 200 frases de 5 s por dia são ~1.000 s, contra dezenas de milhares de segundos permitidos.
 - **B (Cloudflare) como reserva automática** quando o A falhar ou bater no limite.
 - **C (PC) como modo privado**, que você liga quando quiser e que pode virar o padrão se a privacidade pesar mais.
-- **D fica de fora** enquanto o celular for Android 10.
+- **D fica de fora** enquanto o celular for Android 10. (Corrigido em 24/12: o celular é Android 17, e o D entrou; ver abaixo.)
+
+**Revisão do Joelson (24/12/2026): celular como ponte on-device.**
+- **Normal:** celular on-device (se estiver por perto) → Whisper do PC (só em casa, se rápido) → Groq → Cloudflare. Se o celular devolver vazio ou com confiança baixa, a mesma frase vai à Groq.
+- **Privado:** Whisper do PC → celular on-device → se nenhum responder, o reator avisa. **Nunca cai para a nuvem.**
+- Só `createOnDeviceSpeechRecognizer` com o pt-BR baixado; o reconhecedor comum do Android é proibido porque pode mandar o áudio ao Google.
+- Na rua, o reator usa o roteador do celular, então o celular está por perto justo quando o PC não está.
+- O reator descobre as pontes locais (celular e PC) em vez de ter um endereço fixo, e anuncia por Bluetooth para o Android acordar o app pelo pareamento de dispositivo companheiro.
+- Falta: um APK de teste no celular real (pt-BR offline e áudio por fluxo com o app fechado) antes de implementar. Detalhes no adendo de 24/12 de `docs/research/voice-owner.md`.
 
 O backend esconde tudo atrás de uma interface `SpeechToText`, que já está prevista na Fase 5 do roteiro de voz. O reator nem sabe qual motor foi usado.
 

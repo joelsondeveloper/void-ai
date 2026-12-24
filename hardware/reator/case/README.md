@@ -1,10 +1,10 @@
 # Case do reator v2: arquivos de impressão
 
-Modelo editável e passo a passo de montagem: [3D Builds](https://claude.ai/artifact/76YpQetub8afCQCCkLgfCo), abas Build it e Try it (versão 1798116123-e47b). A v1 (Ø71, anel de 66 mm) continua no histórico do modelo (versão 1797990608-7c91) e no histórico do git.
+Modelo editável e passo a passo de montagem: [3D Builds](https://claude.ai/artifact/76YpQetub8afCQCCkLgfCo), abas Build it e Try it (versão 1798120647-045f). A v1 (Ø71, anel de 66 mm) continua no histórico do modelo (versão 1797990608-7c91) e no histórico do git.
 
 ![Frente acesa](../imagens/v2-frente-acesa.png)
 
-**Medidas:** Ø85 mm, ~23 mm de profundidade (24,2 mm com os sextavados). Peso estimado no peito: **~111 g** com fios, fitas e silicone. Bateria, placa e anel são palpites: pese as peças reais.
+**Medidas:** Ø85 mm, ~23 mm de profundidade (24,2 mm com os sextavados). Peso estimado no peito: **~112 g** com fios, fitas e silicone. Bateria, placa e anel são palpites: pese as peças reais.
 
 Do centro para fora: tela, aro prateado, halo translúcido, difusor com 12 bobinas de fio prateado sobre o anel de LED (cada vão de luz mostra 2 LEDs), aro preto com 12 sextavados decorativos.
 
@@ -35,7 +35,7 @@ Imprima **tudo em PLA** comum: camada 0,2 mm, 2 paredes, 15% de preenchimento, s
 2. O anel e o difusor entram por trás. Cada vão entre bobinas mostra 2 LEDs e as ilhas de solda do anel ficam embaixo. O LED 0 fica no vão logo à direita da bobina das 12 h, onde está a seta gravada.
 3. A bateria, colada na tampa, a plaquinha e os fios cabem com a tampa fechada, com ~1 mm de folga entre a bateria e a placa.
 4. Abra a tampa: a bateria sai junto e libera o USB-C e o BOOT **sem puxar os fios da célula**.
-5. Os 3 parafusos M2×5 laterais apertam sem rachar.
+5. Os 3 parafusos M2×4 de cabeça abaulada (ISO 7380) apertam sem rachar e a cabeça assenta no rebaixo do aro.
 6. O núcleo assenta na base a 60° e o pogo encosta.
 7. **Escuta e som:** grave falando de frente e de lado e compare com a placa fora do case. Toque uma resposta do VOID: o alto-falante agora sai pela grade lateral. Se o som ou a escuta saírem abafados, me avise antes do PETG.
 
@@ -48,7 +48,9 @@ Imprima **tudo em PLA** comum: camada 0,2 mm, 2 paredes, 15% de preenchimento, s
 | Aro prateado, bobinas, sextavados (PLA silk) | 0,12–0,16 mm | 2 | 100% | Peças pequenas e só decorativas; não vão encostar no corpo |
 | Base (PETG) | 0,2 mm | 3 | 20% giroide | Pé na mesa |
 
-O fundo da tampa tem 0,8 mm e as paredes laterais 1,2 mm para caber no peso. Ressaltos dos parafusos, casulos dos ímãs e encaixes continuam cheios. Nenhuma peça precisa de suporte.
+O fundo da tampa tem 1,0 mm e as paredes laterais 1,2 mm para caber no peso. Ressaltos dos parafusos, casulos dos ímãs e encaixes continuam cheios. Nenhuma peça precisa de suporte.
+
+**Paredes finas e bico 0,4:** todas as paredes têm pelo menos **0,8 mm** (duas linhas de um bico de 0,4), menos a **pele de 0,6 mm sobre os ímãs** do lado da camisa, na tampa e na placa de peito. Essa é proposital: mais plástico ali afasta os ímãs e enfraquece a fixação. Mesmo com 0,8 mm, o aro prateado, as bobinas e o anel dos sextavados são **frágeis**: tire da mesa com espátula, sem dobrar, e não aperte na montagem. Use bico 0,4 ou menor, nunca 0,6. O anel dos sextavados é colado no canal do aro com cola gel (não tem pinos).
 
 ### Ímãs embutidos (pausa na impressão)
 
@@ -63,7 +65,7 @@ O fundo da tampa tem 0,8 mm e as paredes laterais 1,2 mm para caber no peso. Res
 
 ### Anéis de silicone
 
-Corte dois anéis de Ø46/52 mm em silicone adesivo de **~0,6 mm** e cole nos rebaixos da tampa e da placa de peito. Mais grosso afasta os ímãs e enfraquece a fixação. O silicone é o que impede o reator de escorregar na camiseta.
+Corte dois anéis de Ø46/52 mm em silicone adesivo de **~0,6 mm** e cole no fundo da tampa (direto, sem rebaixo) e no rebaixo da placa de peito. Mais grosso afasta os ímãs e enfraquece a fixação. O silicone é o que impede o reator de escorregar na camiseta.
 
 ### Bobinas
 
