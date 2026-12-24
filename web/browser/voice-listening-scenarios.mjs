@@ -10,6 +10,9 @@ export async function listeningPage(t, open, { system, phrases = false, asleep =
   const sent = [];
   const logs = [];
   const page = await open(t, { width: 390, height: 844 }, async (page) => {
+    // Before the page loads: the microphone may open by itself, and a level meter started on the real clock would not
+    // follow the simulated one (the phrases of talk() would run together).
+    await page.clock.install();
     page.on("request", (request) => {
       if (request.method() === "POST" && request.url().endsWith("/messages") && request.postDataJSON().source === "voice") {
         sent.push(request.postDataJSON().message);
@@ -63,7 +66,6 @@ export async function listeningPage(t, open, { system, phrases = false, asleep =
     }
     await page.locator('.ws-state[data-voice="idle"]').waitFor();
   };
-  await page.clock.install();
   return { page, mic, sent, logs, live, talk, finishAudio };
 }
 
