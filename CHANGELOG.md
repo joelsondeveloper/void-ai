@@ -1,6 +1,7 @@
 # Changelog
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 ## 0.4.37 — Login com o Windows Hello e aba Segurança (2026-12-24)
 
 Fase 2 de [docs/research/passkeys.md](docs/research/passkeys.md). Aparece quando `VOID_PASSKEY_HOST` está definida; sem ela, o login é o de sempre.
@@ -9,6 +10,22 @@ Fase 2 de [docs/research/passkeys.md](docs/research/passkeys.md). Aparece quando
 - **Painel → Segurança:** os aparelhos com passkey, com "Remover"; "Cadastrar este aparelho", que pede a senha; as sessões abertas, com "Encerrar todas as outras"; e os acessos recentes.
 - **App do Android:** ainda sem passkey (fase 3). O botão não aparece lá.
 =======
+=======
+## 0.4.37 — Conversa de verdade e cotas por janela e semana (2026-12-24)
+
+- **Cotas em duas janelas:** 5 horas (US$ 0,60, começa no primeiro pedido pago) e semana (US$ 2,25, vira na segunda à 00h de Recife). Substituem a divisão antiga do crédito mensal (`VOID_SESSION_SHARE`).
+- **Modo econômico:** bateu um teto, o VOID inteiro passa para os modelos grátis até renovar, e volta sozinho. Ele avisa aos 80% e na troca, na tela e na voz ("modo econômico até 18:40").
+- **Exceção:** criar componente interativo não tem modelo grátis à altura. No modo econômico, o VOID abre um display do catálogo no lugar.
+- **Painel → Uso:** barras da janela e da semana, modelo em uso, custo por modelo e por tipo de turno, tetos editáveis e a chave que desliga os pagos.
+- **Saldo do OpenRouter:** abaixo de US$ 2, avisa e corta os tetos pela metade.
+- **Modo conversa:** quando você está conversando, e não pedindo algo, as respostas ficam mais elaboradas, com opinião, humor seco e perguntas de volta. Ações continuam curtas.
+- **Claude Haiku 5.5 na conversa livre**, sem raciocínio: no eval, a primeira palavra saiu em 2,8 s, contra 5,1 s com ele ligado, com a mesma nota geral. Ações e os outros papéis seguem nos modelos de antes.
+- **Conversa com o Sonnet 5.5:** chave em Painel → Avançado, desligada por padrão, para testar dentro das mesmas cotas.
+- **Prompt mais barato:** a parte que não muda fica no cache. O relógio saiu do meio dele, e a memória mantém a mesma ordem entre os turnos.
+- **Correção:** "não tenho isso guardado" era lido como promessa de ter gravado, e a resposta saía trocada.
+- **Eval da conversa:** cinco modelos comparados às cegas em [docs/conversation-model-eval.md](docs/conversation-model-eval.md).
+
+>>>>>>> origin/main
 ## 0.4.36 — App de PC: Void Link embutido (2026-12-24)
 
 Fase 2 de [docs/research/desktop-app.md](docs/research/desktop-app.md).

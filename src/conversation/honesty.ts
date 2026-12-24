@@ -12,8 +12,9 @@ const start = "(?<![\\p{L}\\p{N}])";
 const memoryClaim = new RegExp(start + "(?:anotei|anotad[oa]|salvei|salv[oa] na mem[óo]ria|guardei|guardad[oa]|gravei|gravad[oa]|memorizei|registrei|registrad[oa]|" +
   "(?:pronto|ok|certo|feito|beleza|combinado)[,!.]?\\s+lembrei|vou (?:me )?lembrar|vou guardar|ficou (?:anotado|salvo|guardado|registrado|gravado)|" +
   "atualizei|atualizad[oa] na mem[óo]ria|esqueci(?!\\s+(?:de|que|o|a|do|da|disso|completamente|totalmente))|apaguei|removi da mem[óo]ria|j[áa] esqueci)" + boundary, "iu");
-// "não anotei", "nunca guardei", "não vou guardar": telling the user nothing was kept is honest.
-const negated = new RegExp(start + "(?:n[ãa]o|nunca|jamais|nem)(?:\\s+(?:\\p{L}+))?\\s+$", "iu");
+// "não anotei", "nunca guardei", "não tenho isso guardado", "não há nenhum restaurante anotado": telling the user nothing
+// was kept is honest. Up to six words in between, never across a comma ("não se preocupe, anotei" is a claim).
+const negated = new RegExp(start + "(?:n[ãa]o|nunca|jamais|nem)(?:\\s+(?!que\\s)\\p{L}+){0,6}\\s+$", "iu");
 
 function claims(pattern: RegExp, sentence: string): boolean {
   for (const match of sentence.matchAll(new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : pattern.flags + "g"))) {

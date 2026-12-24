@@ -16,8 +16,9 @@ import { MemoryPanel } from "./memory-panel";
 import { ResearchPanel } from "./research-panel";
 import { SecurityPanel } from "./security-panel";
 import { SpotifySwitch } from "./spotify-switch";
+import { StrongConversation } from "./strong-conversation";
 import { PhonePairing } from "./phone-pairing";
-import { browserVoice, finalReply, type VoiceController, type VoiceState } from "./voice-controller";
+import { browserVoice, spokenReply, type VoiceController, type VoiceState } from "./voice-controller";
 import { probeVoice } from "./voice-probe";
 import { describeStep, voiceProfile } from "../../src/web/voice-profile";
 import { VoiceDebug, voiceDebugRequested, voiceFlagsEvent } from "./voice-debug";
@@ -319,7 +320,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
 
   // ---------- the particle core (Part D): its state follows the real state of VOID ----------
   const latestTurn = chatTurns.at(-1);
-  const latestReply = latestTurn && current ? finalReply(current, latestTurn) : undefined;
+  const latestReply = latestTurn && current ? spokenReply(current, latestTurn) : undefined;
   const activeDraft = current?.active?.draft ?? "";
   // Researching only from a real event: a research specialist step running in the active execution (never a guess
   // from the words of the draft).
@@ -1036,6 +1037,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const advancedTab = <HudStack gap={4}>
     <p className="hud-text hud-muted">Detalhes técnicos para quando algo não funciona. Nada aqui precisa ser mudado no uso normal.</p>
     <SpotifySwitch/>
+    <StrongConversation/>
     <PhonePairing/>
     <HudDisclosure summary="Diagnóstico da escuta">
       <HudStack gap={3}>
@@ -1201,7 +1203,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
 
   if (mode === "focus") {
     const latest = chatTurns.at(-1);
-    const reply = latest && current ? finalReply(current, latest) : null;
+    const reply = latest && current ? spokenReply(current, latest) : null;
     // Minimal Focus: the core, the current sentence, a discreet hint while sleeping, and the text bar. History,
     // notices and chips live in the Workspace. Two discreet controls keep everything else one step away.
     const textBar = barOpen && <form className="focus-bar" onSubmit={(event) => {
@@ -1316,7 +1318,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
           setSelected(suggestion.id); openPanel("operations");
         }}>Ver execução pendente</button>}
         {latest?.failure && <p role="status">{failureText(latest.failure, latest.failureDetail)}</p>}
-        {latest && current?.notices.filter((notice) => notice.turnId === latest.id && notice.type === "memory").map((notice) =>
+        {latest && current?.notices.filter((notice) => notice.turnId === latest.id && (notice.type === "memory" || notice.type === "quota")).map((notice) =>
           <p className="muted" role="status" key={notice.id}>{notice.text}</p>)}
         {latest && reply && !activeTurnId && <details className="focus-reply"><summary>Última resposta</summary>
           <p className="prewrap">{reply}</p>
@@ -1372,7 +1374,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
               {!current && !optimisticTurn && <p className="muted">Recuperando conversa…</p>}
               {current && !chatTurns.length && !optimisticTurn && <p className="muted">Esta sessão está vazia. Envie uma mensagem para começar.</p>}
               {current && chatTurns.map((turn) => {
-                const reply = finalReply(current, turn);
+                const reply = spokenReply(current, turn);
                 return <article className="turn" key={turn.id}>
                   <div className="user-message"><span className="kicker">Você</span><p className="prewrap">{turn.request}</p></div>
                   {turn.introduction && <div className="assistant-message"><span className="kicker">VOID</span><p>{turn.introduction}</p></div>}

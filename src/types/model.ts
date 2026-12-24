@@ -21,6 +21,8 @@ export interface ModelMessage {
     toolCalls?: readonly ModelToolCall[];
     /** Only on tool messages: the id of the call this result answers. */
     toolCallId?: string;
+    /** Only on a system message: how many of its first characters (the persona) never change. The rest changes less than every turn. */
+    cachePrefix?: number;
 }
 
 export interface ModelRequest {
