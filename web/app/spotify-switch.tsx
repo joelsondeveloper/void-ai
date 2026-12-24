@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { HudButton, HudStack, HudSwitch } from "./hud";
+import { appShell } from "./app-shell";
 import { api } from "./session";
 
 type Status = { enabled: boolean; connected: boolean };
@@ -30,9 +31,15 @@ export function SpotifySwitch() {
       url.searchParams.delete("spotify");
       window.history.replaceState(null, "", url);
     }
-    void api("/api/spotify", { cache: "no-store" }).then(async (response) => {
+    const load = () => void api("/api/spotify", { cache: "no-store" }).then(async (response) => {
       if (response.ok) setStatus(await response.json() as Status);
     }).catch(() => {});
+    load();
+    // In the Android app, Spotify's page opens in the browser: coming back here shows the new state.
+    if (!appShell()) return;
+    const returnedHere = () => { if (!document.hidden) load(); };
+    document.addEventListener("visibilitychange", returnedHere);
+    return () => document.removeEventListener("visibilitychange", returnedHere);
   }, []);
 
   const change = async (init: RequestInit) => {

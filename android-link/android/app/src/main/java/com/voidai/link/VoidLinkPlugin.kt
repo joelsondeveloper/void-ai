@@ -71,7 +71,9 @@ class VoidLinkPlugin : Plugin() {
     }
 
     @PluginMethod fun openVoid(call: PluginCall) {
-        context.startActivity(Intent(context, VoidActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val intent = Intent(context, VoidActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (call.getBoolean("voiceDiagnosis") == true) intent.action = VoidActivity.VOICE_DIAGNOSIS
+        context.startActivity(intent)
         call.resolve()
     }
 

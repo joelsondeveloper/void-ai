@@ -23,6 +23,7 @@ import { VoiceDebug, voiceDebugRequested, voiceFlagsEvent } from "./voice-debug"
 import { loadOwnerPrint, OwnerVoice } from "./owner-voice";
 import { voiceTrace } from "./voice-recorder";
 import { loadVoiceFlags, saveVoiceFlags, voiceTelemetry } from "./voice-telemetry";
+import { appShell } from "./app-shell";
 import { browserVoiceInput, localMissesMessage, touchDevice, voiceEnvironment, type InputState, type VoiceEnvironment, type VoiceInput } from "./voice-input";
 import { api } from "./session";
 import { outputLevel } from "./audio-level";
@@ -279,7 +280,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   // A phone: the session starts from a touch, so the button says so.
   const touchOnly = typeof window !== "undefined" && touchDevice();
   // One recognizer session per turn (voice-input.ts): the touch wakes VOID, and the microphone off is VOID asleep.
-  const touchTalk = touchOnly && handsFree && (preferBrowserEngine || !localReady);
+  const touchTalk = touchOnly && handsFree && (preferBrowserEngine || !localReady || !!appShell());
   const micReady = !!inputState && !captureIssue && inputState.status !== "checking" &&
     (localReady || ((browserRecognition || preferBrowserEngine) && inputState.browserSupported));
   const packLabel = inputState?.status === "checking" || !inputState ? "Verificando reconhecimento local…"

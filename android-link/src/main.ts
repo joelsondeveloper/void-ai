@@ -18,7 +18,7 @@ interface VoidLinkPlugin {
   setPaused(options: { paused: boolean }): Promise<Status>;
   forget(): Promise<Status>;
   checkNow(): Promise<{ ran: number }>;
-  openVoid(): Promise<void>;
+  openVoid(options?: { voiceDiagnosis: boolean }): Promise<void>;
   talk(): Promise<void>;
   setBubble(options: { on: boolean }): Promise<Status>;
   openOverlaySettings(): Promise<void>;
@@ -117,6 +117,7 @@ async function render() {
       onclick: async () => { await VoidLink.setPaused({ paused: !status.paused }); await render(); } }),
     permissions,
     element("section", {}, element("h2", { textContent: "Últimas ações" }), history),
+    element("button", { className: "quiet", textContent: "Diagnóstico da voz", onclick: () => void VoidLink.openVoid({ voiceDiagnosis: true }) }),
     element("button", { className: "quiet", textContent: "Esquecer este pareamento", onclick: async () => {
       if (!confirm("Esquecer o pareamento? Para voltar, gere outro QR no VOID.")) return;
       await VoidLink.forget();

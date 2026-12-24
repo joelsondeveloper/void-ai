@@ -1,11 +1,14 @@
 package com.voidai.link
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
@@ -24,14 +27,19 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 
 /**
- * The whole VOID inside the app: the paired VOID's own page in a WebView. Not the Capacitor bridge: the page is the
- * same one the browser shows and calls nothing native (no JavaScript interface). The sign-in is the page's own, and
- * its cookie stays in this app. Links to other sites open outside. The microphone and the location are refused here:
- * the voice comes from the app itself in the next phases (docs/research/android-assistant.md).
+ * The whole VOID inside the app: the paired VOID's own page in a WebView, the same one the browser shows. What a WebView
+ * lacks comes from PageBridge, a message port only that origin's main frame gets; never the Capacitor bridge or a
+ * JavaScript interface. The sign-in is the page's own, and its cookie stays in this app. Links to other sites open
+ * outside. The page may use the microphone, as in a browser, after Android's permission; the location is refused.
  */
 class VoidActivity : ComponentActivity() {
     private var web: WebView? = null
@@ -39,6 +47,12 @@ class VoidActivity : ComponentActivity() {
     private lateinit var notice: TextView
     private var origin = ""
     private var lastDeath: Long? = null
+    private var fullscreen: Pair<View, WebChromeClient.CustomViewCallback>? = null
+    private var afterMicrophone: ((Boolean) -> Unit)? = null
+    private val microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        afterMicrophone.also { afterMicrophone = null }?.invoke(granted)
+    }
+    private val bridge by lazy { PageBridge(this, ::askMicrophone) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -71,8 +85,12 @@ class VoidActivity : ComponentActivity() {
         open(savedInstanceState)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                val page = web
-                if (page != null && page.canGoBack()) page.goBack() else finish()
+                if (fullscreen != null) return leaveFullscreen()
+                val page = web ?: return finish()
+                // The page closes its own panel first (web/app/app-shell.ts).
+                page.evaluateJavascript("!!window.voidBack?.()") { closed ->
+                    if (closed != "true") { if (page.canGoBack()) page.goBack() else finish() }
+                }
             }
         })
     }
@@ -94,9 +112,16 @@ class VoidActivity : ComponentActivity() {
             javaScriptCanOpenWindowsAutomatically = false
             safeBrowsingEnabled = true
             setGeolocationEnabled(false)
+            // The spoken reply starts by itself, as in a browser the person already touched.
+            mediaPlaybackRequiresUserGesture = false
             userAgentString = VoidPage.userAgent(userAgentString, version())
         }
         CookieManager.getInstance().apply { setAcceptCookie(true); setAcceptThirdPartyCookies(page, false) }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(page, "voidNative", setOf(origin)) { _, message, _, mainFrame, reply ->
+                message.data?.takeIf { mainFrame }?.let { bridge.receive(it, reply) }
+            }
+        }
         page.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url.toString()
@@ -129,13 +154,51 @@ class VoidActivity : ComponentActivity() {
             }
         }
         page.webChromeClient = object : WebChromeClient() {
-            override fun onPermissionRequest(request: PermissionRequest) = request.deny()
+            override fun onPermissionRequest(request: PermissionRequest) {
+                // The microphone only, and only for the VOID itself (the voice tests in ?debug=voz).
+                val sound = arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                if (!VoidPage.inside(request.origin.toString(), this@VoidActivity.origin) || !request.resources.contentEquals(sound)) return request.deny()
+                askMicrophone { granted -> if (granted) request.grant(sound) else request.deny() }
+            }
+            override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                leaveFullscreen()
+                fullscreen = view to callback
+                frame.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                WindowCompat.getInsetsController(window, frame).apply {
+                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+            override fun onHideCustomView() = leaveFullscreen()
             override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) =
                 callback.invoke(origin, false, false)
             override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean = false
         }
         page.setDownloadListener { url, _, _, _, _ -> if (VoidPage.external(url)) try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {} }
-        if (saved == null || page.restoreState(saved) == null) page.loadUrl(origin)
+        if (saved == null || page.restoreState(saved) == null) page.loadUrl(address(intent))
+    }
+
+    /** The VOID, or its voice diagnosis: a browser opens that by the address, and this screen has no address bar. */
+    private fun address(intent: Intent?) = if (intent?.action == VOICE_DIAGNOSIS) "$origin/?debug=voz" else origin
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == VOICE_DIAGNOSIS) web?.loadUrl(address(intent))
+    }
+
+    private fun askMicrophone(answer: (Boolean) -> Unit) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return answer(true)
+        afterMicrophone?.invoke(false)
+        afterMicrophone = answer
+        microphone.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    private fun leaveFullscreen() {
+        val (view, callback) = fullscreen ?: return
+        fullscreen = null
+        frame.removeView(view)
+        WindowCompat.getInsetsController(window, frame).show(WindowInsetsCompat.Type.systemBars())
+        callback.onCustomViewHidden()
     }
 
     private fun tell(text: String) {
@@ -161,10 +224,15 @@ class VoidActivity : ComponentActivity() {
 
     override fun onStart() { super.onStart(); BubbleService.cover(1) }
 
-    override fun onStop() { super.onStop(); BubbleService.cover(-1) }
+    /** Out of sight the microphone is always closed, whatever the page does. */
+    override fun onStop() { super.onStop(); BubbleService.cover(-1); bridge.hush(tell = true) }
 
     companion object {
+        const val VOICE_DIAGNOSIS = "com.voidai.link.VOICE_DIAGNOSIS"
         private var live: VoidActivity? = null
+
+        /** Another screen of the app needs the microphone. */
+        fun hush() { live?.bridge?.hush(tell = true) }
 
         /** Tells the page, when it is open, that the app itself reads this turn aloud. The id is a UUID made here. */
         fun appSpeaks(turn: String) {
@@ -174,6 +242,7 @@ class VoidActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (live === this) live = null
+        bridge.close()
         web?.destroy()
         web = null
         super.onDestroy()
