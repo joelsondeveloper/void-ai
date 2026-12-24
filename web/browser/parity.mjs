@@ -130,6 +130,15 @@ export const parity = [
     await panel.waitFor({ state: "detached" });
     return list;
   } })),
+  { id: "diagnostico", what: "diagnóstico da voz (?debug=voz; no app, pelo menu da bandeja)", check: async (page) => {
+    const home = page.url();
+    await page.goto(new URL("/?debug=voz", home).href);
+    await shown(page, ".voice-debug");
+    const list = await controls(page, ".voice-debug");
+    await page.goto(home);
+    await ready(page);
+    return list;
+  } },
   { id: "preferencias", what: "uma preferência trocada continua depois de recarregar", check: async (page) => {
     const pick = async (name) => { const panel = await controlPanel(page, "Aparência"); await panel.getByRole("radio", { name }).click(); await page.keyboard.press("Escape"); };
     await pick("3D");

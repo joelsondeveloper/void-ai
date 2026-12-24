@@ -46,9 +46,12 @@ export function detectBrowser(userAgent: string): BrowserInfo {
 /**
  * The browser's speech recognition, or undefined where it must not be touched. Android's WebView (the VOID's app and
  * other apps' browsers) declares it with nothing behind: SpeechRecognition.available() makes it kill the page, and the
- * whole app with it. Every use of SpeechRecognition goes through here.
+ * whole app with it. The VOID's app gives its own, over the phone's recognizer (web/app/app-shell.ts), and that one comes
+ * first. Every use of SpeechRecognition goes through here.
  */
 export function speechRecognitionOf<T>(scope: object, userAgent: string): T | undefined {
+  const own = (scope as { voidSpeech?: T }).voidSpeech;
+  if (own) return own;
   if (/Android/i.test(userAgent) && /; wv\)| VoidApp\//.test(userAgent)) return undefined;
   const browser = scope as { SpeechRecognition?: T; webkitSpeechRecognition?: T };
   return browser.SpeechRecognition ?? browser.webkitSpeechRecognition;

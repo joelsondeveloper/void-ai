@@ -360,7 +360,7 @@ Vale quando o ponteiro principal é o dedo (`(pointer: coarse)`) **e** o motor �
 
 ### Encerrar a escuta pelo sentido
 
-- O orquestrador tem a ferramenta `ui_voiceSleep` ("Encerra a escuta contínua: o VOID volta a esperar a palavra de ativação."), nos turnos de voz e de texto. Ele a chama quando o usuário claramente quer encerrar ("valeu void, boa noite", "pode descansar"), não quando "boa noite" ou "tchau" fazem parte de outro pedido. Desde a 0.4.30, a frase que só pede para dormir ("dorme", "pode dormir", "vai descansar") é resolvida pela página, porque o modelo às vezes conversava em vez de chamar a ferramenta. O resto continua sem lista de palavras.
+- O orquestrador tem a ferramenta `ui_voiceSleep` ("Encerra a escuta contínua: o VOID volta a esperar a palavra de ativação."), nos turnos de voz e de texto. Ele a chama quando o usuário claramente quer encerrar ("valeu void, boa noite", "pode descansar"), não quando "boa noite" ou "tchau" fazem parte de outro pedido. Desde a 0.4.33, a frase que só pede para dormir ("dorme", "pode dormir", "vai descansar") é resolvida pela página, porque o modelo às vezes conversava em vez de chamar a ferramenta. O resto continua sem lista de palavras.
 - A despedida é falada até o fim; depois, a janela fecha e o Void volta a esperar "Void". O microfone continua aberto no modo mãos livres.
 - A trava de honestidade corrige "encerrei a escuta", "desliguei o microfone", "vou descansar" e parecidos quando a ferramenta não rodou no turno ("A escuta continua ligada.").
 
