@@ -130,3 +130,25 @@ test("the talk is quiet: the panel only opens when asked or when a button is nee
   assert.match(readFileSync(root + "debug/AndroidManifest.xml", "utf8"), /MoodReceiver"[^>]*android:permission="android\.permission\.DUMP"/);
   assert.doesNotMatch(readFileSync(root + "main/AndroidManifest.xml", "utf8"), /MoodReceiver/);
 });
+
+test("the VOID as the default assistant: only the system connects, no microphone, no screen contents, nothing before unlocking", () => {
+  const root = "android-link/android/app/src/main/";
+  const manifest = readFileSync(root + "AndroidManifest.xml", "utf8");
+  const declared = (name: string) => new RegExp(`<(service|activity)\\s[^>]*android:name="\\.${name}"[^>]*>`, "s").exec(manifest)?.[0] ?? "";
+  for (const name of ["AssistantService", "AssistantSessionService"]) {
+    assert.match(declared(name), /android:permission="android\.permission\.BIND_VOICE_INTERACTION"/, name);
+  }
+  // A recognizer offered to other apps could take the phone's dictation over: ours is only a name.
+  assert.match(declared("NoRecognition"), /android:exported="false" \/>/);
+  const intentFilters = manifest.slice(0, manifest.indexOf("<queries>"));
+  assert.doesNotMatch(intentFilters, /android\.speech\.RecognitionService/);
+  // What Android demands to list an app as an assistant.
+  const info = readFileSync(root + "res/xml/assistant.xml", "utf8");
+  for (const needed of ["AssistantSessionService", "NoRecognition", 'supportsAssist="true"', 'supportsLaunchVoiceAssistFromKeyguard="false"']) assert.ok(info.includes(needed), needed);
+  const code = readFileSync(root + "java/com/voidai/link/Assistant.kt", "utf8");
+  assert.match(code, /setDisabledShowContext\(NO_SCREEN\)/);
+  assert.match(code, /NO_SCREEN = VoiceInteractionSession\.SHOW_WITH_ASSIST or VoiceInteractionSession\.SHOW_WITH_SCREENSHOT/);
+  assert.doesNotMatch(code, /onHandleAssist|onHandleScreenshot|DeviceSpeech/);
+  assert.match(code, /if \(locked\) UnlockActivity::class\.java else ListenActivity::class\.java/);
+  assert.doesNotMatch(readFileSync(root + "java/com/voidai/link/ListenActivity.kt", "utf8"), /setShowWhenLocked/);
+});

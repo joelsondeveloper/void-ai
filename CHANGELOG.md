@@ -1,12 +1,21 @@
 # Changelog
 
-## 0.4.39 — Login com o Windows Hello e aba Segurança (2026-12-24)
+## 0.4.42 — Login com o Windows Hello e aba Segurança (2026-12-24)
 
 Fase 2 de [docs/research/passkeys.md](docs/research/passkeys.md). Aparece quando `VOID_PASSKEY_HOST` está definida; sem ela, o login é o de sempre.
 
 - **Tela de login:** o botão "Entrar com o Windows Hello" no Windows, "com a digital" no Android e "com passkey" no resto. A senha continua sempre à vista, e o sistema só pergunta depois do clique.
 - **Painel → Segurança:** os aparelhos com passkey, com "Remover"; "Cadastrar este aparelho", que pede a senha; as sessões abertas, com "Encerrar todas as outras"; e os acessos recentes.
 - **App do Android:** ainda sem passkey (fase 3). O botão não aparece lá.
+
+## 0.4.41 — Android: o VOID como assistente padrão (2026-12-24)
+
+- **O VOID pode ser o assistente digital do celular**, no lugar do Gemini. Segurar o botão lateral abre o mesmo "Falar com o VOID" da bolinha, sobre qualquer app, com ou sem a bolinha na tela.
+- **A escolha é sua e volta atrás:** a nova linha "Assistente padrão do celular" abre a tela do Android onde se escolhe. O Android não deixa um app se escolher sozinho.
+- **O conteúdo da tela não é lido.** O Android oferece ao assistente o texto e uma imagem do app aberto; o VOID recusa os dois, sempre.
+- **Com o celular bloqueado, o VOID pede o desbloqueio antes de ouvir.**
+- **O microfone continua fechado** até o painel aparecer. A escuta contínua é a próxima fase.
+- O ditado do teclado e de outros apps fica com o reconhecedor de antes.
 
 ## 0.4.38 — Android: bolinha mais leve, medida no aparelho (2026-12-24)
 

@@ -60,6 +60,33 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- The VOID as the default assistant, when the user chooses it: the side button opens the panel above. Only the
+             system can connect to the two services. Neither opens the microphone nor receives what is on the screen. -->
+        <service
+            android:name=".AssistantService"
+            android:exported="true"
+            android:label="VOID"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data android:name="android.voice_interaction" android:resource="@xml/assistant" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".AssistantSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service android:name=".NoRecognition" android:exported="false" />
+        <activity
+            android:name=".UnlockActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- The floating bubble. No microphone: only the panel above listens. -->
         <service
             android:name=".BubbleService"
