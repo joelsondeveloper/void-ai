@@ -162,7 +162,7 @@ tela, frases e plano aprovados em [voice-owner-consent.md](voice-owner-consent.m
   1 s de fala e 0,5% com 2 s; detalhes em [voice-owner-consent.md](voice-owner-consent.md). No teste de navegador, a
   mesma voz do cadastro tirou 0,91–0,93. Tempo: ~550 ms por frase de 1–2 s no Node com a máquina carregada, no worker.
 
-### Fase 5: wake word "void" acústica, só observando (0.4.27)
+### Fase 5: wake word "void" acústica, só observando (0.4.29)
 
 Uma flag nova, desligada por padrão: **Wake word acústica “void”, só observando** (`wakeAcustico`). Ela **nunca acorda o
 VOID**: quem decide continua sendo a palavra "void" no texto do reconhecimento do navegador. As três trancas (só acordar

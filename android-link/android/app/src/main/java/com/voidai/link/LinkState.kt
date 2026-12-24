@@ -32,6 +32,24 @@ class LinkState(context: Context) {
         get() = prefs.getLong("fcm_sent_at", 0)
         set(value) { prefs.edit().putLong("fcm_sent_at", value).apply() }
 
+    /** The floating bubble: on by the user in the app's screen; hidden = dropped on the trash, until the app is opened. */
+    var bubble: Boolean
+        get() = prefs.getBoolean("bubble", false)
+        set(value) { prefs.edit().putBoolean("bubble", value).apply() }
+    var bubbleHidden: Boolean
+        get() = prefs.getBoolean("bubble_hidden", false)
+        set(value) { prefs.edit().putBoolean("bubble_hidden", value).apply() }
+    var bubbleRight: Boolean
+        get() = prefs.getBoolean("bubble_right", true)
+        set(value) { prefs.edit().putBoolean("bubble_right", value).apply() }
+    var bubbleHeight: Float
+        get() = prefs.getFloat("bubble_height", 0.4f)
+        set(value) { prefs.edit().putFloat("bubble_height", value).apply() }
+    /** The conversation last open in the VOID's screen. */
+    var webSession: String?
+        get() = prefs.getString("web_session", null)
+        set(value) { prefs.edit().putString("web_session", value).apply() }
+
     fun token(): String? = prefs.getString("token", null)?.let(::open)
 
     fun save(server: String, deviceName: String, token: String) {

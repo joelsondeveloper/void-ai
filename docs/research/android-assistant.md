@@ -80,11 +80,37 @@ Fontes: [SpeechRecognizer](https://developer.android.com/reference/android/speec
 - Os métodos rodam na thread principal, inclusive dentro de um serviço. A documentação diz que a API "não foi feita para reconhecimento contínuo". O app abre uma sessão por trecho de fala detectado pelo VAD, e nunca deixa o reconhecedor aberto direto.
 - O manifesto precisa de `<queries>` para `android.speech.RecognitionService`.
 
-### 2.7 Papel de assistente padrão (opcional)
+### 2.7 Papel de assistente padrão (investigado em 24/12/2026)
 
-Fontes: [VoiceInteractionService](https://developer.android.com/reference/android/service/voice/VoiceInteractionService) e [RoleManager](https://developer.android.com/reference/android/app/role/RoleManager).
+Fontes: código e manifesto do SDK do Android 17 (API 37), [papéis do Android](https://source.android.com/docs/core/permissions/android-roles), [VoiceInteractionService](https://developer.android.com/reference/android/service/voice/VoiceInteractionService), Samsung sobre o [botão lateral](https://www.samsung.com/ie/support/mobile-devices/how-to-customise-the-side-button-with-new-features-on-your-galaxy-phone-and-tablet/) e o [Perplexity como assistente](https://www.samsung.com/ie/support/mobile-devices/how-to-use-perplexity-on-the-samsung-galaxy-s26-series/).
 
-Um app de terceiros pode declarar um `VoiceInteractionService` e pedir o papel `ROLE_ASSISTANT`, com o seu consentimento. Em troca, segurar o botão liga/desliga (ou o gesto de assistente) abre o VOID, e o app ganha a exceção de WIU para iniciar o serviço de microfone em segundo plano. O `HotwordDetectionService`, a wake word de sistema com DSP, não foi confirmado como disponível para apps de terceiros (a página dele deu 404). Esse caminho fica na Fase F, opcional, e substitui o Gemini como assistente do botão.
+**A wake word no DSP está fechada para o VOID.** As permissões lidas no manifesto do SDK:
+
+| Permissão | Nível | Um app instalado por você recebe? |
+|---|---|---|
+| `MANAGE_HOTWORD_DETECTION` (criar `AlwaysOnHotwordDetector` ou `HotwordDetector`) | `internal\|preinstalled` | Não: só apps que vêm de fábrica |
+| `CAPTURE_AUDIO_HOTWORD` (receber o áudio da wake word) | `signature\|privileged\|role` | Não, e o papel de assistente não a concede |
+| `MANAGE_SOUND_TRIGGER` | `signature\|privileged\|role` | Não, idem |
+
+Os métodos são `@SystemApi`. O próprio código avisa que a versão por software "tem impacto notável na bateria", porque mantém o microfone aberto. A pesquisa paralela do dono chegou ao mesmo resultado.
+
+**O que o papel de assistente dá de verdade:**
+
+- **O microfone a partir do segundo plano.** Quem fornece o `VoiceInteractionService` pode iniciar o serviço de microfone sem tela visível. Sem isso, a escuta que liga sozinha (carregador, Wi-Fi de casa) só funciona enquanto um serviço ligado pela tela continuar vivo, e para depois de reiniciar o celular.
+- **O botão lateral.** Na Samsung: Configurações → Recursos avançados → Botão lateral → Manter pressionado → Assistente digital, e a engrenagem escolhe o app. A Samsung documenta isso com o Perplexity. O VOID na lista do SM-A566E é conferido na Fase F. Com isso, o botão deixa de abrir o menu de desligar, que continua em Lateral + Volume para baixo.
+- **"Exibir sobre outros apps"** já concedida pelo papel.
+
+**O que ele não dá:** economia direta de bateria. A escuta roda no processador do mesmo jeito.
+
+**Decisão do dono:** a Fase F vem antes da C, porque a escuta automática depende dela.
+
+### 2.8 Painel ao ouvir "void", sem bolinha
+
+O Android 17 deixa: com "Exibir sobre outros apps", o serviço da escuta pode pôr uma janela sobre o app aberto a qualquer momento. As restrições são estas:
+
+- A janela não aparece sobre a tela de bloqueio nem sobre telas que o sistema protege (senhas, permissões).
+- O microfone não depende dela: já está aberto pelo serviço da escuta.
+- A fala da resposta toca porque o serviço de microfone começou com acesso "enquanto em uso" (seção 2.2).
 
 ## 3. Modelos no aparelho
 
@@ -156,6 +182,22 @@ A escuta contínua se desliga sozinha em três casos, e cada um tem ajuste na te
 - **A notificação fixa mostra há quanto tempo a escuta está ligada.** É o cronômetro da própria notificação (`setUsesChronometer`), que o sistema atualiza sem acordar o app.
 - As proteções têm testes JUnit com relógio e bateria falsos.
 
+### 5.2 Escuta em etapas (desenho da Fase C, com a pesquisa do dono)
+
+| Etapa | Quando roda | Observação |
+|---|---|---|
+| 1. Volume | sempre, em lotes de ~200 ms | É a peça trocável: atrás de uma interface, para o DSP entrar quando o Android abrir |
+| 2. Silero VAD | só com som acima do ambiente | O mesmo modelo da web |
+| 3. microWakeWord "void" (TFLite int8, streaming) | só com fala | Fase E; o modelo foi pedido à sessão de voz. Até lá, a palavra "void" no texto do reconhecedor |
+| 4. Voz do dono e reconhecedor | só depois do "void" | Fases D e B |
+
+- Captura com AAudio em `POWER_SAVING` e sem wake lock próprio, se a medição confirmar que ajuda. "Sem restrições" de bateria na Samsung é instrução para você.
+- **Modos:** bolinha sempre visível, só ao ouvir "void", ou desligado. **Ligar sozinha:** carregando e/ou no Wi-Fi de casa, somado às proteções da seção 5.1. Reconhecer o Wi-Fi de casa pelo nome pede a permissão de localização; a Fase C mostra isso antes de pedir.
+- **Confirmação pela escuta contínua** só com o filtro da voz do dono, ou com toque.
+- **Medição obrigatória** no seu aparelho, em cada modo, com `dumpsys batterystats` e Perfetto. A estimativa da pesquisa do dono é de 0,5–1,5%/h em silêncio e 2–4%/h com fala; a da seção 5 é mais alta. Vale a medida.
+- **Android 18:** segundo a mesma pesquisa, uma decisão da UE de 16/07/2026 deve abrir o DSP a apps instalados pelo usuário até 01/08/2027, talvez só na UE. Não conferi a fonte. O desenho só deixa a etapa 1 trocável.
+- **"Hi Bixby" + Comando Rápido** abrindo o ícone "Falar com o VOID": sem custo de bateria para o VOID, mas a palavra é "Hi Bixby". Opção a avaliar no aparelho, fora do caminho principal.
+
 ## 6. Plano em fases pequenas
 
 Cada fase tem uma branch, uma PR, CI e preview verdes, `/api/health` ok, a próxima versão livre na hora do merge, tag e Release. Também tem testes sem aparelho real no CI (JUnit com fixtures WAV e reconhecedor falso) e um roteiro curto de reteste no seu celular.
@@ -163,13 +205,13 @@ Cada fase tem uma branch, uma PR, CI e preview verdes, `/api/health` ok, a próx
 | Fase | Entrega | Critério de saída |
 |---|---|---|
 | **A. O VOID dentro do app** (0.4.24) | `VoidActivity` com WebView, sem ponte do Capacitor, na mesma origem de produção; o login dentro do app; o Void Link sem mudança; um atalho "Abrir o VOID" | A interface completa funciona no app, e os testes do Link passam iguais |
-| **B. Bolinha com toque para falar** | Serviço da bolinha (`specialUse`, com notificação discreta), arrastável e com "fechar"; toque abre a `ListenActivity` transparente, que confere e baixa o pt-BR e usa o reconhecedor on-device; o texto vai ao turno; a resposta é falada com a ElevenLabs; segurar abre o VOID | Pergunta e resposta por voz sobre outro app; nenhum áudio na rede (conferido no trace e no tráfego do app) |
+| **B. Bolinha com toque para falar** (0.4.27) | Serviço da bolinha (`specialUse`, com notificação discreta), arrastável, com lixeira; ícone próprio "Falar com o VOID" para o Painel Edge; toque abre a `ListenActivity` transparente, que confere e baixa o pt-BR e usa o reconhecedor on-device; o texto vai ao turno; a resposta é falada com a ElevenLabs; segurar abre o VOID | Pergunta e resposta por voz sobre outro app; nenhum áudio na rede (conferido no trace e no tráfego do app) |
 | **C. Escuta contínua com interruptor** | `ListenService` (`microphone`) ligado pela tela ou pela notificação, nunca no boot; `AudioRecord` próprio, Silero por ONNX Runtime e um trecho por vez no reconhecedor com `EXTRA_AUDIO_SOURCE`; só texto com "void" sai; pausa em chamadas; as proteções da seção 5.1 e o tempo ligado na notificação; medição de bateria | 8 horas ligada sem o sistema matar o serviço; números de bateria registrados |
 | **D. Voz do dono no aparelho** | CAM++ e fbank em Kotlin (paridade com a Fase 4), cadastro de 8 frases no app com a mesma tela de consentimento, guardado cifrado no Keystore, "Apagar minha voz"; primeiro só observando | O filtro só liga depois das suas notas, como na web |
 | **E. Wake word acústica** | O modelo da Fase 5 da missão de voz (treinado no Colab grátis, com negativos em pt-BR), antes do reconhecedor; o sherpa-onnx KWS roda junto só observando, para comparar | Acerto e falso alarme dos dois medidos com a sua voz e o seu sotaque; bateria perto da linha do silêncio |
-| **F. Assistente padrão** (a última) | `VoiceInteractionService` e o papel de assistente: segurar o botão liga/desliga abre a escuta | O VOID abre pelo botão, e o Gemini pode voltar a ser o assistente quando você quiser |
+| **F. Assistente padrão** (antes da C) | `VoiceInteractionService` e o papel de assistente: segurar o botão lateral abre a escuta, e a escuta contínua pode começar em segundo plano | O VOID abre pelo botão, e o Gemini pode voltar a ser o assistente quando você quiser |
 
-A ordem A → B → C entrega algo usável cedo: depois da B, a bolinha já é um assistente de toque. A D e a E dependem das notas e do modelo da missão de voz. A F vem por último.
+A ordem é **A → B → F → C → D → E**. Depois da B, a bolinha já é um assistente de toque. A F vem antes da C porque dá o microfone em segundo plano. A D e a E dependem das notas e do modelo da missão de voz.
 
 ## 7. Riscos e o que não foi verificado
 
@@ -188,6 +230,6 @@ A ordem A → B → C entrega algo usável cedo: depois da B, a bolinha já é u
 
 1. **Bateria:** as três proteções automáticas da seção 5.1 e o tempo ligado na notificação, na Fase C.
 2. **Wake word:** é o modelo da Fase 5 da missão de voz, treinado no Colab grátis com negativos em pt-BR. O sherpa-onnx KWS entra só observando, para comparar com o seu sotaque.
-3. **Assistente padrão:** a Fase F entra, como a última.
+3. **Assistente padrão:** a Fase F entra. Era a última; no mesmo dia, depois da investigação da seção 2.7, passou para antes da C.
 4. **Coordenação com a sessão de voz:** ela é dona dos modelos (Silero, CAM++, wake word). O app usa os mesmos arquivos e versões de `web/public/models/`, conferidos pelo SHA-256 da tabela de licenças, e o build do APK copia esses arquivos sem guardar outra cópia no Git. Mudança de modelo é pedida à sessão de voz, nunca feita aqui.
 5. **Versão:** cada fase usa a próxima versão livre na hora do merge.

@@ -43,6 +43,7 @@ class VoidActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        live = this
         origin = LinkState(this).server ?: run {
             Toast.makeText(this, "Pareie o celular com o VOID primeiro.", Toast.LENGTH_LONG).show()
             finish()
@@ -152,9 +153,27 @@ class VoidActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         CookieManager.getInstance().flush()
+        // The conversation open here is the one the bubble talks in.
+        web?.takeIf { VoidPage.inside(it.url ?: "", origin) }?.evaluateJavascript("localStorage.getItem('void:session')") { answer ->
+            Talk.sessionId(answer)?.let { LinkState(this).webSession = it }
+        }
+    }
+
+    override fun onStart() { super.onStart(); BubbleService.cover(1) }
+
+    override fun onStop() { super.onStop(); BubbleService.cover(-1) }
+
+    companion object {
+        private var live: VoidActivity? = null
+
+        /** Tells the page, when it is open, that the app itself reads this turn aloud. The id is a UUID made here. */
+        fun appSpeaks(turn: String) {
+            live?.web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('void:app-speaks', { detail: '$turn' }))", null)
+        }
     }
 
     override fun onDestroy() {
+        if (live === this) live = null
         web?.destroy()
         web = null
         super.onDestroy()
