@@ -1,16 +1,13 @@
 # Changelog
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-## 0.4.37 — Login com o Windows Hello e aba Segurança (2026-12-24)
+## 0.4.39 — Login com o Windows Hello e aba Segurança (2026-12-24)
 
 Fase 2 de [docs/research/passkeys.md](docs/research/passkeys.md). Aparece quando `VOID_PASSKEY_HOST` está definida; sem ela, o login é o de sempre.
 
 - **Tela de login:** o botão "Entrar com o Windows Hello" no Windows, "com a digital" no Android e "com passkey" no resto. A senha continua sempre à vista, e o sistema só pergunta depois do clique.
 - **Painel → Segurança:** os aparelhos com passkey, com "Remover"; "Cadastrar este aparelho", que pede a senha; as sessões abertas, com "Encerrar todas as outras"; e os acessos recentes.
 - **App do Android:** ainda sem passkey (fase 3). O botão não aparece lá.
-=======
-=======
+
 ## 0.4.37 — Conversa de verdade e cotas por janela e semana (2026-12-24)
 
 - **Cotas em duas janelas:** 5 horas (US$ 0,60, começa no primeiro pedido pago) e semana (US$ 2,25, vira na segunda à 00h de Recife). Substituem a divisão antiga do crédito mensal (`VOID_SESSION_SHARE`).
@@ -25,7 +22,6 @@ Fase 2 de [docs/research/passkeys.md](docs/research/passkeys.md). Aparece quando
 - **Correção:** "não tenho isso guardado" era lido como promessa de ter gravado, e a resposta saía trocada.
 - **Eval da conversa:** cinco modelos comparados às cegas em [docs/conversation-model-eval.md](docs/conversation-model-eval.md).
 
->>>>>>> origin/main
 ## 0.4.36 — App de PC: Void Link embutido (2026-12-24)
 
 Fase 2 de [docs/research/desktop-app.md](docs/research/desktop-app.md).
@@ -36,7 +32,6 @@ Fase 2 de [docs/research/desktop-app.md](docs/research/desktop-app.md).
 - **Menu:** **Pausar Link**, que continua pausado depois de reabrir, e **Ver status**, com a conexão, as últimas ações e o pareamento por código.
 - **Um Link só por PC:** o app e o terminal dividem uma trava.
 - **Depois que o PC dorme**, o Link refaz a conexão na hora.
->>>>>>> origin/main
 
 ## 0.4.35 — App de PC igual à web: dormir, acordar e teste de paridade (2026-12-24)
 
