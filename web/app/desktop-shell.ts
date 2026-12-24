@@ -4,13 +4,16 @@
  * changes anything. The page can only report what follows: it gets no other power over the app or the PC.
  */
 export type ShellReport =
-  /** The person turned the listening on or off in the page: the tray menu follows. */
+  /**
+   * The person turned the microphone on or off in the page: the tray menu follows. Off is for this page only, as in a
+   * browser: the next one opens asleep, waiting for "void". Only the tray's own switch is kept.
+   */
   | { type: "listening"; on: boolean }
   /** The recognizer of this WebView does not work here: the app opens the VOID in an Edge window. */
   | { type: "recognition-failed"; reason: string };
 
 export interface DesktopShell {
-  /** Whether the tray menu has the listening on, when the page loads. */
+  /** The tray's switch, not the page's own microphone button. */
   readonly listening: boolean;
   report(report: ShellReport): void;
 }

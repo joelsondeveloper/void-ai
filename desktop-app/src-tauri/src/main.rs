@@ -106,8 +106,31 @@ fn open(app: &AppHandle, front: bool) {
     });
 }
 
+/// The page's voice diagnosis, which the web opens by its address (?debug=voz). Asked again, it goes away.
+fn diagnose(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || {
+        let home = shell(&app).home.clone();
+        let window = {
+            let state = shell(&app);
+            let _one = state.opening.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            match app.get_webview_window(WINDOW).map_or_else(|| create(&app, true), Ok) {
+                Ok(window) => window,
+                Err(error) => return notify(&app, "O VOID não abriu", &error.to_string()),
+            }
+        };
+        let shown = window.url().is_ok_and(|url| url.query() == Some("debug=voz"));
+        let mut target = home;
+        target.set_query((!shown).then_some("debug=voz"));
+        let _ = window.navigate(target);
+        to_front(&window);
+    });
+}
+
 fn create(app: &AppHandle, front: bool) -> tauri::Result<WebviewWindow> {
     let home = shell(app).home.clone();
+    voice(app, |voice| voice.muted = false);
+    publish(app);
     let listening = if voice(app, |voice| voice.listens()) { "\"on\"" } else { "\"off\"" };
     let bridge = include_str!("bridge.js")
         .replace("__ORIGIN__", &format!("{:?}", home.origin().ascii_serialization()))
@@ -119,6 +142,8 @@ fn create(app: &AppHandle, front: bool) -> tauri::Result<WebviewWindow> {
         .min_inner_size(380.0, 560.0)
         .visible(front)
         .additional_browser_args(rules::BROWSER_ARGS)
+        // Ctrl and +, - or the wheel, as in a browser.
+        .zoom_hotkeys_enabled(true)
         .initialization_script(bridge)
         .on_permission_request(|_, kind| rules::permission(kind))
         .on_navigation(move |url| match rules::visit(&home, url) {
@@ -150,7 +175,7 @@ fn create(app: &AppHandle, front: bool) -> tauri::Result<WebviewWindow> {
 
 /// The tray's switch. The page is told; with nothing to listen and nothing on screen, it goes away with its memory.
 fn listen(app: &AppHandle, on: bool) {
-    voice(app, |voice| voice.settings.listening = on);
+    voice(app, |voice| voice.switch(on));
     publish(app);
     match app.get_webview_window(WINDOW) {
         Some(window) if !on && !window.is_visible().unwrap_or(true) => {
@@ -204,7 +229,7 @@ fn fall_back(app: &AppHandle, reason: &str) {
 async fn report(app: AppHandle, report: Report) {
     match report {
         Report::Listening { on } => {
-            voice(&app, |voice| voice.settings.listening = on);
+            voice(&app, |voice| voice.page(on));
             publish(&app);
         }
         Report::RecognitionFailed { reason } => fall_back(&app, &reason),
@@ -216,10 +241,11 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "open", "Abrir VOID", true, None::<&str>)?;
     let listening = CheckMenuItem::with_id(app, "listening", "Escuta", true, true, None::<&str>)?;
     let retry = MenuItem::with_id(app, "retry", "Tentar a voz no app de novo", false, None::<&str>)?;
+    let voice_debug = MenuItem::with_id(app, "voice-debug", "Diagnóstico da voz", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
     let line = PredefinedMenuItem::separator(app)?;
     let last = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&status, &line, &show, &listening, &retry, &last, &quit])?;
+    let menu = Menu::with_items(app, &[&status, &line, &show, &listening, &retry, &voice_debug, &last, &quit])?;
     let icon = app.default_window_icon().cloned().expect("the icon is part of the program");
     TrayIconBuilder::with_id("void")
         .icon(icon)
@@ -227,12 +253,13 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => open(app, true),
-            "listening" => listen(app, !voice(app, |voice| voice.settings.listening)),
+            "listening" => listen(app, !voice(app, |voice| voice.listens())),
             "retry" => {
                 voice(app, |voice| voice.edge = false);
                 publish(app);
                 open(app, true);
             }
+            "voice-debug" => diagnose(app),
             "quit" => app.exit(0),
             _ => {}
         })
@@ -244,7 +271,7 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
         .build(app)?;
     app.manage(Shell {
         home: rules::home(std::env::var("VOID_DESKTOP_URL").ok().as_deref()),
-        voice: Mutex::new(Voice { settings: load_settings(app), edge: false }),
+        voice: Mutex::new(Voice { settings: load_settings(app), edge: false, muted: false }),
         opening: Mutex::new(()),
         tray: Tray { status, listening, retry },
     });

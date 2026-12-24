@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.35 — Conversa de verdade e cotas por janela e semana (2026-12-24)
+## 0.4.37 — Conversa de verdade e cotas por janela e semana (2026-12-24)
 
 - **Cotas em duas janelas:** 5 horas (US$ 0,60, começa no primeiro pedido pago) e semana (US$ 2,25, vira na segunda à 00h de Recife). Substituem a divisão antiga do crédito mensal (`VOID_SESSION_SHARE`).
 - **Modo econômico:** bateu um teto, o VOID inteiro passa para os modelos grátis até renovar, e volta sozinho. Ele avisa aos 80% e na troca, na tela e na voz ("modo econômico até 18:40").
@@ -11,6 +11,16 @@
 - **Prompt mais barato:** a parte que não muda fica no cache. O relógio saiu do meio dele, e a memória mantém a mesma ordem entre os turnos.
 - **Correção:** "não tenho isso guardado" era lido como promessa de ter gravado, e a resposta saía trocada.
 - **Eval da conversa:** cinco modelos comparados às cegas em [docs/conversation-model-eval.md](docs/conversation-model-eval.md).
+
+## 0.4.35 — App de PC igual à web: dormir, acordar e teste de paridade (2026-12-24)
+
+- **App de PC sempre abria com o microfone desligado.** Desligar o microfone na página gravava a escolha no app para sempre; no navegador ela só vale até recarregar. Agora também é assim no app: a próxima janela abre dormindo, à espera de "void". Só a **Escuta** da bandeja fica gravada. Quem ficou preso no estado desligado volta sozinho.
+- **"Dorme" é resolvido na página, sem ir ao modelo.** Antes, no app e no navegador, dependia de o modelo chamar uma ferramenta, e às vezes ele só respondia sobre dormir. Vale para a frase que pede só isso ("dorme", "pode dormir", "vai descansar", "modo dormir"). Despedidas e frases maiores continuam com o modelo.
+- **Paridade com a web:** um roteiro único (`web/browser/parity.mjs`) roda no Edge e dentro do app real, no CI, e compara capacidades, controles, telas, preferências e voz. Um controle novo na web entra sozinho na comparação.
+- **Spotify no app:** conectar usa a sua sessão do app, e só a página do Spotify abre no navegador. Antes, o navegador podia não ter a sessão e recusava. Ao voltar, o app mostra o novo estado.
+- **Diagnóstico da voz** no menu da bandeja abre e fecha o que na web se abre com `?debug=voz`.
+- **No app:** F11 alterna a tela cheia, e Ctrl com +, - ou a roda do mouse muda o zoom, como no navegador.
+- **Teste novo** com a ponte real do app e sem pacote de fala local, como na WebView2: abre dormindo, acorda com "void", dorme com "pode dormir" e volta à vigília depois de recarregar.
 
 ## 0.4.34 — Login: o servidor das passkeys e a lista de sessões (2026-12-24)
 

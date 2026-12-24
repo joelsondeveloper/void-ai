@@ -145,7 +145,7 @@ As regras da [seção 5 do DesktopAgent](desktop-agent.md#5-segurança-obrigató
 | [SignPath Foundation](https://signpath.org/terms.html) | Grátis para código aberto, e a licença MIT atende. Mas exige reputação do projeto e aprovação manual a cada versão, e a aceitação não é garantida. Mesmo assinado, o aviso pode aparecer até acumular reputação. Fica para depois |
 | Microsoft Store (MSIX) | Assina de graça, mas pede empacotamento e revisão próprios, fora das Releases do GitHub |
 
-O aviso deve aparecer **só na primeira instalação**, porque o arquivo vem do navegador. As atualizações são baixadas pelo próprio app, sem a marca de origem da internet; isso será confirmado na fase 3. O Controle Inteligente de Aplicativos bloquearia um app sem assinatura, mas está **desligado** neste PC. Se for ligado um dia, o app para de abrir.
+O aviso deve aparecer **só na primeira instalação**, porque o arquivo vem do navegador. As atualizações são baixadas pelo próprio app, sem a marca de origem da internet; isso será confirmado na fase 4. O Controle Inteligente de Aplicativos bloquearia um app sem assinatura, mas está **desligado** neste PC. Se for ligado um dia, o app para de abrir.
 
 ### Atualização
 
@@ -180,7 +180,9 @@ A memória com a escuta ligada quase não cai na bandeja: a página continua viv
 
 Também conferido no app real: microfone permitido, câmera e leitura da área de transferência recusadas; outro comando do Tauri recusado; segunda abertura só mostra a janela; todos os itens do menu; timers a 59 de 60 com a página oculta; frase sintética transcrita com a página oculta; reconhecimento recusado leva ao Edge em 3,6 s.
 
-**Não testado:** microfone real, eco da fala do VOID, a interface em produção depois do login, uso por horas, suspender e voltar.
+**Testado pelo Joelson com microfone real (24/12/2026):** a voz funciona na WebView2, e a escuta continua na bandeja depois de fechar no X. **A WebView2 fica.** O teste achou o app preso em "microfone desligado" e o "dorme" indo para o modelo; corrigidos na 0.4.35.
+
+**Não testado:** a interface em produção depois do login (memória e CPU), uso por horas.
 
 **Cuidado ao testar:** `--use-fake-device-for-media-stream` simula o microfone da página, mas não o do reconhecedor de nuvem, que abre o dispositivo padrão. Para não abrir o microfone de verdade, o teste precisa passar uma trilha ao `start()`.
 
@@ -192,12 +194,39 @@ Uma branch e um PR por fase, com merge commit, CI e preview verdes, e a próxima
 |---|---|---|
 | **1 · Janela, voz e bandeja** | Projeto Tauri em `desktop-app/`, janela do VOID, argumentos da seção 2, permissão do microfone, instância única, bandeja com **Escuta** liga/desliga, modo bandeja, **reserva automática no Edge** e build no Actions. Muda `web/app` o mínimo | Login e conversa com **microfone real**, com a janela aberta e fechada; simular a falha e ver o Edge abrir. **Decide se a WebView2 fica** |
 | **2 · Link embutido** | Sidecar, reinício, trava, token no cofre com importação, pareamento e status na tela, ícone por estado | Um comando de cada grupo; matar o processo do Link e vê-lo voltar; uma ação que pede "sim" |
-| **3 · Instalar uma vez** | Instalador, início com o Windows, atualização automática e Release `desktop-latest` | Instalar, reiniciar o PC e receber uma atualização de teste |
+| **3 · Mini-VOID** | Janelinha redonda flutuante com o núcleo de partículas (seção 7.1) | Arrastar, clicar, esconder, abrir um vídeo em tela cheia; ver a CPU medida |
+| **4 · Instalar uma vez** | Instalador, início com o Windows, atualização automática e Release `desktop-latest` | Instalar, reiniciar o PC e receber uma atualização de teste |
 | *Opcional* | Whisper local, só depois de medir acerto e latência neste PC | |
 
 As antigas fases 4 (escuta na bandeja) e 5 (reserva) entraram na 1. Cada fase termina com a memória e a CPU em repouso, medidas neste PC.
 
-O terminal deixa de ser necessário no fim da **fase 3**.
+O terminal deixa de ser necessário no fim da **fase 4**.
+
+### 7.1 Mini-VOID (fase 3)
+
+Pedido em 24/12/2026. Fica depois do Link embutido porque a antiga fase da escuta na bandeja já entrou na fase 1.
+
+| O que | Como |
+|---|---|
+| **Abrir** | Clique no ícone da bandeja ou **Mostrar mini-VOID** no menu. **Abrir VOID** continua no menu |
+| **Janela** | Redonda, sem borda, transparente, sempre por cima e fora da barra de tarefas. Não rouba o foco do que você está digitando |
+| **Clique** | Abre a janela completa |
+| **Arrastar** | Muda de lugar e lembra a posição. Se o monitor sumir, volta para um canto visível |
+| **Esconder** | Clique direito ou um X pequeno, que só aparece com o mouse em cima |
+| **Alça na borda** (opcional) | Faixa fina na borda da tela que revela o mini-VOID ao passar o mouse. Entra por último, se o resto ficar leve |
+| **Tela cheia** | Some com jogo ou vídeo em tela cheia e volta depois |
+
+**Estados do núcleo:** dormindo respira devagar; ouvindo fica agitado; falando pulsa com a voz; desligado fica parado. Usa o mesmo desenho de `particle-core.ts`.
+
+**De onde vem o estado.** A página do VOID já calcula o estado e o volume. Ela passa a avisar o app com mais um tipo de `report`: o estado e um número de volume, no máximo 15 vezes por segundo e só com o mini-VOID visível. Nenhum áudio nem texto passa por aí. O mini-VOID é uma página local do app, sem acesso à internet, à sessão ou aos comandos do Link.
+
+**CPU leve:**
+- canvas pequeno (cerca de 120 px) com menos partículas;
+- no máximo 30 quadros por segundo falando ou ouvindo e 10 dormindo;
+- desligado: um quadro e nada mais;
+- escondido: a janela é destruída, e não só ocultada.
+
+**Medições que vou mostrar:** CPU e memória com o mini-VOID visível (dormindo, ouvindo, falando) e escondido. O custo maior deve ser a memória de uma segunda página na WebView2, que ainda não foi medida. Se passar de ~60 MB, comparo com um desenho nativo sem WebView antes de fechar a fase.
 
 **Testes automáticos:** o Link continua com a suíte atual. Entram testes do modo `--embedded`, do reinício, da trava, da importação do token e do bloqueio de navegação. Nada chama modelo pago nem toca o sistema real no CI.
 
@@ -206,4 +235,4 @@ O terminal deixa de ser necessário no fim da **fase 3**.
 ## 8. O que preciso de você
 
 1. **Aceitar o aviso do SmartScreen** na primeira instalação.
-2. **Na fase 3:** guardar a chave de atualização nos Secrets do GitHub. Eu passo o passo a passo; a chave nunca passa pelo chat.
+2. **Na fase 4:** guardar a chave de atualização nos Secrets do GitHub. Eu passo o passo a passo; a chave nunca passa pelo chat.

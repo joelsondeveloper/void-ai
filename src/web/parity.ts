@@ -9,37 +9,42 @@ export type Need = {
   gives: string;
   /** "webview": Android's WebView has it. Otherwise, the pieces of the app that give it. */
   android: "webview" | Proof[];
+  /** The PC app. Absent: WebView2 has it as Edge does, and desktop-app/parity.mjs compares the two for real. */
+  pc?: Proof[];
 };
 
 const app = (file: string) => "android-link/android/app/src/main/java/com/voidai/link/" + file;
 const shell = "web/app/app-shell.ts";
+const pc = (file: string) => "desktop-app/src-tauri/src/" + file;
 
 export const needs: Record<string, Need> = {
   SpeechRecognition: { gives: "falar com o VOID; os estados desligado, dormindo e acordado", android: [
-    { file: shell, has: 'define(window, "voidSpeech", AppSpeech)' }, { file: app("PageBridge.kt"), has: '"speech.start" -> start(id)' }] },
+    { file: shell, has: 'define(window, "voidSpeech", AppSpeech)' }, { file: app("PageBridge.kt"), has: '"speech.start" -> start(id)' }], pc: [
+    { file: pc("rules.rs"), has: "msSpeechRecognitionServiceUseCetoService" }, { file: pc("rules.rs"), has: "disable-background-timer-throttling" }] },
   speechSynthesis: { gives: "a voz do sistema", android: [
     { file: shell, has: 'define(window, "speechSynthesis", voice)' }, { file: app("PageBridge.kt"), has: '"tts.speak"' }] },
-  Audio: { gives: "a voz da nuvem começa sozinha", android: [{ file: app("VoidActivity.kt"), has: "mediaPlaybackRequiresUserGesture = false" }] },
+  Audio: { gives: "a voz da nuvem começa sozinha", android: [{ file: app("VoidActivity.kt"), has: "mediaPlaybackRequiresUserGesture = false" }], pc: [{ file: pc("rules.rs"), has: "autoplay-policy=no-user-gesture-required" }] },
   MediaSource: { gives: "a voz começa antes de baixar tudo", android: "webview" },
   AudioContext: { gives: "sons e partículas que seguem a voz", android: "webview" },
   AudioWorklet: { gives: "captura para o VAD (flags de voz)", android: "webview" },
   Worker: { gives: "Smart Turn, voz do dono e componentes gerados", android: "webview" },
-  "navigator.mediaDevices": { gives: "o microfone da página (testes e flags de voz)", android: [{ file: app("VoidActivity.kt"), has: "request.grant(sound)" }] },
+  "navigator.mediaDevices": { gives: "o microfone da página (testes e flags de voz)", android: [{ file: app("VoidActivity.kt"), has: "request.grant(sound)" }], pc: [{ file: pc("rules.rs"), has: "PermissionKind::Microphone | PermissionKind::Autoplay => PermissionResponse::Allow" }] },
   "navigator.permissions": { gives: "o estado da permissão do microfone", android: [{ file: shell, has: '"query"' }, { file: app("PageBridge.kt"), has: '"microphone" ->' }] },
   "navigator.clipboard": { gives: "copiar o diagnóstico", android: [{ file: shell, has: '"writeText"' }, { file: app("PageBridge.kt"), has: '"copy" ->' }] },
   "navigator.userActivation": { gives: "saber se já houve um toque", android: "webview" },
   "navigator.userAgent": { gives: "reconhecer o app", android: "webview" },
-  requestFullscreen: { gives: "tela cheia", android: [{ file: app("VoidActivity.kt"), has: "override fun onShowCustomView" }, { file: app("VoidActivity.kt"), has: "override fun onHideCustomView" }] },
+  requestFullscreen: { gives: "tela cheia", android: [{ file: app("VoidActivity.kt"), has: "override fun onShowCustomView" }, { file: app("VoidActivity.kt"), has: "override fun onHideCustomView" }], pc: [{ file: pc("bridge.js"), has: 'event.key !== "F11"' }] },
   "window.confirm": { gives: "confirmar antes de apagar ou gastar", android: [{ file: app("VoidActivity.kt"), has: "page.webChromeClient = object" }] },
   "window.location": { gives: "conectar o Spotify, no navegador, e voltar", android: [
-    { file: app("VoidActivity.kt"), has: "Intent.ACTION_VIEW" }, { file: "web/app/spotify-switch.tsx", has: "if (!appShell()) return;" }] },
-  _blank: { gives: "abrir as fontes de uma pesquisa", android: [{ file: app("VoidActivity.kt"), has: "Intent.ACTION_VIEW" }] },
+    { file: app("VoidActivity.kt"), has: "Intent.ACTION_VIEW" }, { file: "web/app/spotify-switch.tsx", has: "if (!appShell() &&" }], pc: [
+    { file: pc("rules.rs"), has: "https://accounts.spotify.com/authorize" }, { file: "web/app/spotify-switch.tsx", has: "!desktopShell()) return;" }] },
+  _blank: { gives: "abrir as fontes de uma pesquisa", android: [{ file: app("VoidActivity.kt"), has: "Intent.ACTION_VIEW" }], pc: [{ file: pc("main.rs"), has: "on_new_window" }] },
   localStorage: { gives: "as preferências deste aparelho", android: [{ file: app("VoidActivity.kt"), has: "domStorageEnabled = true" }] },
   indexedDB: { gives: "a impressão da voz do dono, só no aparelho", android: "webview" },
   EventSource: { gives: "a resposta aparecendo aos poucos", android: "webview" },
   matchMedia: { gives: "toque, menos movimento e telas pequenas", android: "webview" },
   "?debug=voz": { gives: "o diagnóstico da voz (um app não tem barra de endereço)", android: [
-    { file: app("VoidActivity.kt"), has: "/?debug=voz" }, { file: "android-link/src/main.ts", has: "voiceDiagnosis: true" }] },
+    { file: app("VoidActivity.kt"), has: "/?debug=voz" }, { file: "android-link/src/main.ts", has: "voiceDiagnosis: true" }], pc: [{ file: pc("main.rs"), has: '"voice-debug" => diagnose(app)' }] },
 };
 
 /** Browser features a page may use. What a WebView can lack is here even while the page does not use it. */

@@ -2,6 +2,7 @@ import { appShell } from "./app-shell.ts";
 import { desktopShell, missMinMs, pageAway, type RecognizerWatch } from "./desktop-shell.ts";
 import { detectBrowser, embeddedAdvice, describePolicy, speechRecognitionOf, type BrowserInfo, type PolicyReport } from "../../src/web/voice-diagnostics.ts";
 import { formatData, type TraceData, type TraceType } from "../../src/web/voice-trace.ts";
+import { sleepRequest } from "../../src/web/voice-sleep.ts";
 import { maxMuteTurns, SyntheticLevel, withoutWakeWord } from "../../src/web/voice-turns.ts";
 import { audioContextClass, audioEngine } from "./audio-engine.ts";
 import { MicSession, requestMicrophone } from "./mic-session.ts";
@@ -409,6 +410,12 @@ export class VoiceInput {
     this.dispatch({ type: "dormir", by: reason });
   }
 
+  /** "Dorme": the page's own answer, nothing is sent. The microphone stays on where the wake word can bring VOID back. */
+  private sleepNow() {
+    this.sleep("pediu para dormir");
+    if (this.state.mode === "manual") this.stop();
+  }
+
   /**
    * The model ended the conversation (ui.voiceSleep). The farewell is still to be spoken: the window ends when the turn
    * is over and VOID has finished speaking. The microphone stays on in hands-free mode, so the wake word still works.
@@ -656,6 +663,7 @@ export class VoiceInput {
     const key = normalize(text), now = performance.now();
     if (key && !(this.previous?.text === key && now - this.previous.at < 2_000)) {
       this.previous = { text: key, at: now };
+      if (sleepRequest(text)) { this.sleepNow(); return; }
       const manual = this.state.mode === "manual";
       this.dispatch({ type: "frase", wake: true, at: now, idleMs: this.windowMs });
       if (manual) this.stop();
@@ -1319,7 +1327,11 @@ export class VoiceInput {
     const now = performance.now();
     const duplicate = this.previous?.text === key && now - this.previous.at < 2_000;
     this.noteMisses(capture, !!key || capture.transcribed);
-    if (this.awakeUntil && key && !duplicate) {
+    if (this.awakeUntil && key && sleepRequest(text)) {
+      this.previous = { text: key, at: now };
+      this.sleepNow();
+      if (this.capture !== capture) return;
+    } else if (this.awakeUntil && key && !duplicate) {
       this.previous = { text: key, at: now };
       this.dispatch({ type: "frase", wake: true, at: now, idleMs: this.windowMs });
       if (this.state.mode === "manual") this.stop();
