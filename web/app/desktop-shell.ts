@@ -85,7 +85,8 @@ export class RecognizerWatch {
 
   private retry() {
     clearTimeout(this.timer);
-    this.timer = (this.deps.wait ?? setTimeout)(() => {
+    const wait = this.deps.wait ?? ((run: () => void, ms: number) => setTimeout(run, ms));
+    this.timer = wait(() => {
       if (this.closed) return;
       void this.deps.online().catch(() => false).then((online) => {
         if (this.closed) return;
