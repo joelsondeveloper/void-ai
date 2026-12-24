@@ -159,7 +159,9 @@ export function voiceListeningTests(test, open, assert) {
   // Barge-in in three states. Sound over the voice only lowers it (duck); words that would be sent and are not VOID's own
   // voice stop it (commit) and become the next message; anything else gives the volume back after 1.5 s (restore).
   test("listening · barge-in: noise and VOID's own echo only duck the voice; real words stop it and are sent", { timeout: 40_000 }, async (t) => {
-    const { page, mic, sent, live, talk, logs } = await listeningPage(t, open, { system: { debug: true }, asleep: true });
+    const { page, mic, sent, live, talk, logs } = await listeningPage(t, open, { system: { debug: true }, asleep: true,
+      // The page speaks with the system's voice here, which strict barge-in (the default) leaves to a tap: next test.
+      setup: (page) => page.addInitScript(() => localStorage.setItem("void:voz-flags", JSON.stringify({ v: 2, bargeEstrito: false }))) });
     const speaking = page.locator('.ws-state[data-voice="speaking"]');
     const loud = async (ms) => { await page.evaluate(() => { window.inputMock.level = 0.1; }); await page.clock.runFor(ms); };
     const quiet = async (ms) => { await page.evaluate(() => { window.inputMock.level = 0; }); await page.clock.runFor(ms); };
@@ -169,7 +171,7 @@ export function voiceListeningTests(test, open, assert) {
     await page.locator('.ws-state[data-voice="speaking"]').waitFor();
     assert.equal(await live(), 1, "the microphone stays open (echo cancelled) for barge-in");
     const constraints = await page.evaluate(() => window.inputMock.constraints.at(-1));
-    assert.equal(constraints.audio.echoCancellation, true);
+    assert.deepEqual(constraints.audio.echoCancellation, { ideal: "all" });
     // A burst right when playback starts is the speaker's own tail: the guard window ignores it.
     await talk("", { speakMs: 400, after: 600 });
     await speaking.waitFor();
@@ -209,6 +211,20 @@ export function voiceListeningTests(test, open, assert) {
     await page.clock.runFor(2_400);
     await mic.getByText("para, já entendi", { exact: true }).waitFor();
     assert.deepEqual(sent, ["me conta uma história", "para, já entendi"]);
+  });
+
+  test("listening · strict barge-in, the default: over the system's voice no word stops it", { timeout: 40_000 }, async (t) => {
+    const { page, mic, sent, talk, logs } = await listeningPage(t, open, { system: { debug: true }, asleep: true });
+    await mic.getByText(/diga “VOID”/).waitFor();
+    await talk("void, me conta uma história");
+    const speaking = page.locator('.ws-state[data-voice="speaking"]');
+    await speaking.waitFor();
+    await page.clock.runFor(1_000);
+    await talk("para, já entendi", { speakMs: 1_000 });
+    await speaking.waitFor();
+    assert.equal(await page.evaluate(() => window.inputMock.cancelled ?? 0), 0);
+    assert.equal(logs.filter((line) => /barge: commit/.test(line)).length, 0);
+    assert.deepEqual(sent, ["me conta uma história"]);
   });
 
   test("listening · repeated empty local results suggest the browser engine without switching alone", { timeout: 30_000 }, async (t) => {

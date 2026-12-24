@@ -1,5 +1,4 @@
-import { pcmRate } from "../../src/web/voice-pcm.ts";
-import { LevelMeter } from "./audio-engine.ts";
+import { audioEngine, LevelMeter } from "./audio-engine.ts";
 import { PcmTap } from "./pcm-tap.ts";
 
 /**
@@ -15,7 +14,7 @@ export const requestMicrophone = (echoAll = false) =>
 export class MicSession {
   private readonly meter: LevelMeter;
   private pcm: Promise<PcmTap> | undefined;
-  private speech: { context: AudioContext; track: MediaStreamTrack } | undefined;
+  private speech: { source: AudioNode; track: MediaStreamTrack } | undefined;
   private closed = false;
 
   constructor(private readonly stream: MediaStream, private readonly context: AudioContext,
@@ -52,30 +51,22 @@ export class MicSession {
    */
   async speechTrack(waitMs = 1_000): Promise<MediaStreamTrack> {
     if (this.speech) return this.speech.track;
-    // Not the webkit-prefixed one: it takes no sample rate, and those browsers take no track either.
-    const Context = (globalThis as { AudioContext?: new (options: { sampleRate: number }) => AudioContext }).AudioContext;
-    if (!Context) throw new Error("Web Audio");
-    const context = new Context({ sampleRate: pcmRate });
-    try {
-      if (context.sampleRate !== pcmRate) throw new Error("taxa " + context.sampleRate);
-      const out = context.createMediaStreamDestination();
-      out.channelCount = 1;
-      context.createMediaStreamSource(this.stream).connect(out);
-      if (context.state !== "running") await Promise.race([context.resume(), new Promise((done) => setTimeout(done, waitMs))]);
-      const track = out.stream.getAudioTracks()[0];
-      // Read again: resume() may have changed it.
-      if ((context.state as string) !== "running" || !track || this.closed) throw new Error("áudio suspenso");
-      this.speech = { context, track };
-      return track;
-    } catch (error) {
-      void context.close().catch(() => {});
-      throw error;
-    }
+    const context = audioEngine.speechContext();
+    const out = context.createMediaStreamDestination();
+    out.channelCount = 1;
+    const source = context.createMediaStreamSource(this.stream);
+    source.connect(out);
+    if (context.state !== "running") await Promise.race([context.resume(), new Promise((done) => setTimeout(done, waitMs))]);
+    const track = out.stream.getAudioTracks()[0];
+    // Read again: resume() may have changed it.
+    if ((context.state as string) !== "running" || !track || this.closed) { source.disconnect(); throw new Error("áudio suspenso"); }
+    this.speech = { source, track };
+    return track;
   }
 
   close() {
     this.closed = true;
-    if (this.speech) { this.speech.track.stop(); void this.speech.context.close().catch(() => {}); }
+    if (this.speech) { this.speech.track.stop(); this.speech.source.disconnect(); }
     void this.pcm?.then((tap) => tap.close(), () => {});
     this.stream.getTracks().forEach((track) => track.stop());
     this.meter.close();

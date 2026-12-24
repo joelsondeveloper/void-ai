@@ -532,7 +532,7 @@ export function voiceInputTests(test, open, assert, command) {
     });
     await page.getByRole("button", { name: "Desligar", exact: true }).click();
     await page.getByText(/O áudio é reconhecido pelo serviço do navegador/).waitFor({ state: "hidden" });
-    assert.equal(await page.evaluate(() => window.inputMock.contexts), 1, "one AudioContext for the page, also after reopening the microphone");
+    assert.equal(await page.evaluate(() => window.inputMock.contexts), 2, "one AudioContext for the page and one at 16 kHz for the service's track, also after reopening the microphone");
     assert.equal(await page.evaluate(() => localStorage.getItem("void:voice-browser-recognition")), "off");
     assert.equal(await page.evaluate(() => window.inputMock.live), 0);
   });
