@@ -120,7 +120,7 @@ async function render() {
     ...(missing.length ? [element("section", {}, element("h2", { textContent: "Falta permitir" }), ...missing)] : []),
     element("section", {},
       element("h2", { textContent: "Configurações" }),
-      toggle("Mostrar bolinha flutuante", "Toque para falar, segure para abrir o VOID, arraste até a lixeira para tirar da tela.", status.bubble, async () => {
+      toggle("Bolinha", "Toque para falar, segure para abrir o VOID, arraste até a lixeira para tirar da tela.", status.bubble, async () => {
         await VoidLink.setBubble({ on: !status.bubble });
         if (!status.bubble && !status.overlay) await VoidLink.openOverlaySettings();
       }),
