@@ -112,6 +112,15 @@ O APK do seu celular é assinado com a chave de depuração **deste PC**. Se ela
 
 Decidido: seguir com ela e **guardar duas cópias do arquivo**, uma em `C:\dev\segredos` e outra fora do PC, nunca no Git (o `.gitignore` já recusa `*.keystore`). O arquivo é `%USERPROFILE%\.android\debug.keystore`. Quem o tiver pode assinar um app que o Android aceita como o VOID, então as cópias são segredo. Em outro computador, basta pôr a cópia no mesmo lugar antes de compilar.
 
+**O `assetlinks.json` está preso ao certificado da chave de depuração atual** (SHA-256 `EA:60:51:57…8A:44:22`). Se a chave mudar, por perda, por outro computador ou por uma chave de publicação, as passkeys param de funcionar no app até isto ser feito:
+
+1. Ler o certificado novo: `keytool -list -v -keystore <arquivo>`, linha SHA-256.
+2. Trocar o valor em `web/public/.well-known/assetlinks.json` e em `androidCertificate` (`src/web/passkeys.ts`). Um teste falha se os dois forem diferentes.
+3. Publicar o site **antes** de instalar o APK novo. O Android pode levar um tempo para reler o arquivo.
+4. Desinstalar o app antigo, instalar o novo e parear de novo.
+
+As passkeys já cadastradas não se perdem, porque pertencem ao domínio. A senha, o navegador do celular e o PC continuam funcionando durante a troca. Se os dois certificados precisarem valer por um período, o arquivo aceita uma lista; o servidor hoje aceita um só.
+
 ### 5.4 Plano B
 
 Se a WebView do aparelho falhar, o app chama o Credential Manager em Kotlin e devolve a resposta à página pela ponte `addWebMessageListener` restrita à origem (`PageBridge.kt`, PR 71). O servidor não muda, porque a origem recebida é a mesma.
