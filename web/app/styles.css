@@ -324,6 +324,12 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: var(--v-hai
 }
 .login-shell h1 { margin: 0; }
 .login-retry { justify-content: center; padding-left: 6px; }
+/* Without a passkey button the bar stands alone, where the Focus has it. With one, both share its place, one above the other. */
+.login-ways { display: contents; }
+[data-passkey="true"] .login-ways { position: absolute; left: 50%; top: min(calc(40dvh + 34vmin + 76px), calc(100dvh - 136px)); transform: translateX(-50%);
+  width: min(640px, calc(100% - 32px)); display: grid; justify-items: center; gap: 12px; }
+[data-passkey="true"] .login-ways .focus-bar { position: static; transform: none; width: 100%; }
+[data-passkey="true"] .focus-caption-wrap { top: min(calc(40dvh + 34vmin + 8px), calc(100dvh - 228px)); }
 @media (prefers-reduced-motion: no-preference) {
   .focus-bar { animation: bar-in .28s cubic-bezier(.2,.8,.2,1); }
   .focus-caption { animation: caption-in .5s ease; }
@@ -337,6 +343,7 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: var(--v-hai
   .focus-enter .icon-label { display: none; }
   .focus-caption { font-size: 17px; }
   .focus-bar { top: auto; bottom: max(16px, env(safe-area-inset-bottom)); }
+  [data-passkey="true"] .login-ways { top: auto; bottom: max(16px, env(safe-area-inset-bottom)); }
 }
 .command-overlay {
   position: fixed; z-index: var(--v-z-command); bottom: max(12px, env(safe-area-inset-bottom)); left: 50%;

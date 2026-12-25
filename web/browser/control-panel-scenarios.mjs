@@ -1,4 +1,4 @@
-// Phase 2 of the Stark interface (0.4.3): the Control Panel. One window with seven tabs in plain words; the technical
+// Phase 2 of the Stark interface (0.4.3): the Control Panel. One window with eight tabs in plain words; the technical
 // names (environment variables, diagnostics) only in Avançado, folded. Modal: the focus stays inside and Esc gives it back
 // to the control that opened it. Over the Focus it is a side sheet, and the core moves to the free side and stays lit.
 // Shares the mock server of singularity.test.mjs.
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import sharp from "sharp";
 import { axe, maxChroma } from "./hud-scenarios.mjs";
 
-const tabNames = ["Voz", "Aparência", "Respostas", "Uso", "Memória", "Pesquisas", "Avançado"];
+const tabNames = ["Voz", "Aparência", "Respostas", "Uso", "Memória", "Pesquisas", "Segurança", "Avançado"];
 /** An environment variable's name, the way the server reads it (VOID_BARGE_IN, ELEVENLABS_MODEL_ID). */
 const technical = /\b[A-Z][A-Z0-9]*_[A-Z0-9_]{2,}\b/;
 
@@ -59,7 +59,7 @@ async function showThrough(page, panel) {
 }
 
 export function controlPanelTests(test, open, assert, captures, command) {
-  test("Control Panel · seven tabs in plain words, technical names only in Avançado (folded), focus kept inside, Esc gives it back", { timeout: 45_000 }, async (t) => {
+  test("Control Panel · eight tabs in plain words, technical names only in Avançado (folded), focus kept inside, Esc gives it back", { timeout: 45_000 }, async (t) => {
     const page = await open(t, { width: 1280, height: 800 });
     await page.getByRole("button", { name: "Abrir workspace" }).click();
     const opener = page.getByRole("group", { name: "Painéis" }).getByRole("button", { name: "Configurações" });
@@ -88,6 +88,7 @@ export function controlPanelTests(test, open, assert, captures, command) {
       if (name === "Uso") await body.getByRole("article", { name: "OpenRouter" }).waitFor();
       if (name === "Memória") await body.getByText("A memória está vazia.").waitFor();
       if (name === "Pesquisas") await body.getByText(/pesquisas/).first().waitFor();
+      if (name === "Segurança") await body.getByText("Este VOID não pede login").waitFor();
       if (name === "Avançado") {
         assert.equal(await body.locator("details").count() > 0, true);
         assert.equal(await body.locator("details[open]").count(), 0, "Avançado starts folded");
