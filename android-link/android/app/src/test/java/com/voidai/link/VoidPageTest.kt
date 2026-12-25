@@ -46,5 +46,6 @@ class VoidPageTest {
     @Test fun thePageKnowsItIsTheApp() {
         assertEquals("Mozilla/5.0 (Linux; Android 17; wv) Chrome/140 Mobile VoidApp/0.4.24",
             VoidPage.userAgent("Mozilla/5.0 (Linux; Android 17; wv) Chrome/140 Mobile", "0.4.24"))
+        assertEquals("Chrome/140 Mobile VoidApp/0.4.50 passkeys", VoidPage.userAgent("Chrome/140 Mobile", "0.4.50", true))
     }
 }

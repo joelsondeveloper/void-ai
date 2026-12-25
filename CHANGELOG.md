@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.50 — Android: entrar com a digital no app (2026-12-24)
+
+Fase 3 de [docs/research/passkeys.md](docs/research/passkeys.md), a parte do app.
+
+- **"Entrar com a digital" dentro do app do VOID**, com a tela do próprio Android. A mesma passkey vale no Chrome do celular e no app.
+- **Só aparece onde funciona:** Android 9 ou mais novo, com uma WebView que aceite. Nos outros, a senha continua igual.
+- A bolinha e o "void" usam o mesmo login, então voltam a funcionar logo depois.
+
 ## 0.4.49 — Android: "void" sem tocar, e a bolinha opcional (2026-12-24)
 
 - **"Ouvir void":** diga "void" com qualquer app aberto; o núcleo aparece por cima, responde e some. Vem desligado. O áudio não sai do celular, e o que não começa com "void" é descartado nele.

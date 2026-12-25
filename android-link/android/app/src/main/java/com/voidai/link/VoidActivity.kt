@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.Gravity
@@ -32,6 +33,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
@@ -114,7 +116,7 @@ class VoidActivity : ComponentActivity() {
             setGeolocationEnabled(false)
             // The spoken reply starts by itself, as in a browser the person already touched.
             mediaPlaybackRequiresUserGesture = false
-            userAgentString = VoidPage.userAgent(userAgentString, version())
+            userAgentString = VoidPage.userAgent(userAgentString, version(), passkeys(this))
         }
         CookieManager.getInstance().apply { setAcceptCookie(true); setAcceptThirdPartyCookies(page, false) }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
@@ -176,6 +178,18 @@ class VoidActivity : ComponentActivity() {
         }
         page.setDownloadListener { url, _, _, _, _ -> if (VoidPage.external(url)) try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {} }
         if (saved == null || page.restoreState(saved) == null) page.loadUrl(address(intent))
+    }
+
+    /**
+     * The page's own passkey request goes to the phone's Credential Manager, which shows Android's fingerprint screen
+     * (docs/research/passkeys.md, section 5). Only if this WebView says it can, and it took it.
+     */
+    private fun passkeys(settings: WebSettings): Boolean {
+        if (Build.VERSION.SDK_INT < 28 || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) return false
+        return try {
+            WebSettingsCompat.setWebAuthenticationSupport(settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP)
+            WebSettingsCompat.getWebAuthenticationSupport(settings) == WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP
+        } catch (_: Exception) { false }
     }
 
     /** The VOID, or its voice diagnosis: a browser opens that by the address, and this screen has no address bar. */

@@ -41,7 +41,7 @@ As preferências são de cada aparelho e de cada navegador: a tela limpa ligada 
 
 ## Diferenças que ficam, e por quê
 
-- **No app do Android ainda não há passkey.** A WebView precisa de uma mudança no app (fase 3 de [research/passkeys.md](research/passkeys.md)). Até lá o botão não aparece e a senha funciona.
+- **A digital no app do Android** usa a tela do próprio Android, como no Chrome. Sem uma WebView que aceite, ou antes do Android 9, o botão não aparece e fica a senha.
 - **No Android, "Como o VOID te escuta" fica fixo em "No próprio aparelho".** Na web dá para escolher o serviço do navegador, que envia o áudio. No app o áudio nunca sai do celular.
 - **"Verificar reconhecimento pt-BR" não aparece com o pacote instalado.** Sem o pacote, aparece "Instalar reconhecimento pt-BR".
 - **"Dormindo", esperando o "void", não existe no celular** (no PC existe), nem na web: lá, depois da conversa, o microfone desliga e o toque acorda. O app tem a escuta contínua (tela do app → Ouvir "void"), que fica fora da página e responde por cima de qualquer app.
