@@ -1,10 +1,18 @@
 # Changelog
 
-## 0.4.43 — App de PC: na bandeja, o mesmo som da janela aberta (2026-12-24)
+## 0.4.44 — App de PC: na bandeja, o mesmo som da janela aberta (2026-12-24)
 
 - **Voz da ElevenLabs na bandeja.** Enquanto a página está escondida e nunca tocou nada, a WebView2 não carrega o áudio: a resposta ficava muda e, quando a janela voltava, a voz do sistema a lia. Agora o app libera o som a cada carregamento da página, com um instante de silêncio, sem mostrar a janela.
 - **Sons de acordar e dormir na bandeja.** Eles dependiam do desenho das partículas, que para com a janela fechada. Agora seguem o estado da voz, também na web com a aba escondida.
 - **Teste no app real:** uma conversa inteira com a janela fechada, depois de recarregar escondida, com a janela aberta e de volta à bandeja. Os sons têm de ser os mesmos, e a voz do sistema não pode falar.
+
+## 0.4.43 — Login com o Windows Hello e aba Segurança (2026-12-24)
+
+Fase 2 de [docs/research/passkeys.md](docs/research/passkeys.md). Aparece quando `VOID_PASSKEY_HOST` está definida; sem ela, o login é o de sempre.
+
+- **Tela de login:** o botão "Entrar com o Windows Hello" no Windows, "com a digital" no Android e "com passkey" no resto. A senha continua sempre à vista, e o sistema só pergunta depois do clique.
+- **Painel → Segurança:** os aparelhos com passkey, com "Remover"; "Cadastrar este aparelho", que pede a senha; as sessões abertas, com "Encerrar todas as outras"; e os acessos recentes.
+- **App do Android:** ainda sem passkey (fase 3). O botão não aparece lá.
 
 ## 0.4.42 — Voz: tudo ligado por padrão e calibração passiva (2026-12-24)
 

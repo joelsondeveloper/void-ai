@@ -14,6 +14,7 @@ import { Workspace } from "./workspace";
 import { ProviderPanel } from "./provider-panel";
 import { MemoryPanel } from "./memory-panel";
 import { ResearchPanel } from "./research-panel";
+import { SecurityPanel } from "./security-panel";
 import { SpotifySwitch } from "./spotify-switch";
 import { StrongConversation } from "./strong-conversation";
 import { PhonePairing } from "./phone-pairing";
@@ -166,10 +167,10 @@ function runState(snapshot: Snapshot | null): RunState {
 }
 
 /** The Control Panel's tabs and the panel id each one belongs to (ui-contracts' panelRegistry stays the contract). */
-type ControlTab = "voz" | "aparencia" | "respostas" | "uso" | "memoria" | "pesquisas" | "avancado";
+type ControlTab = "voz" | "aparencia" | "respostas" | "uso" | "memoria" | "pesquisas" | "seguranca" | "avancado";
 type ControlPanelId = "settings" | "usage" | "memory" | "research";
 const panelTabs: Record<ControlPanelId, ControlTab> = { settings: "voz", usage: "uso", memory: "memoria", research: "pesquisas" };
-const tabPanels: Record<ControlTab, ControlPanelId> = { voz: "settings", aparencia: "settings", respostas: "settings", avancado: "settings",
+const tabPanels: Record<ControlTab, ControlPanelId> = { voz: "settings", aparencia: "settings", respostas: "settings", seguranca: "settings", avancado: "settings",
   uso: "usage", memoria: "memory", pesquisas: "research" };
 const effortLabels: Record<Effort, string> = { auto: "Automática", low: "Curta", medium: "Média", high: "Profunda", max: "Máxima" };
 const effortHints: Record<Effort, string> = {
@@ -1165,7 +1166,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
 
   const generated = panel === "generated" ? layout.generated : null;
   const component = generated?.component;
-  // The Control Panel is one window with seven tabs: each panel id opens its tab (voice intents keep working), and a tab
+  // The Control Panel is one window with eight tabs: each panel id opens its tab (voice intents keep working), and a tab
   // change moves the layout to that panel without remounting the window. Over the Focus it is a side sheet, so the core
   // stays in view beside it.
   const controlPanel = panel !== null && panel in panelTabs;
@@ -1188,6 +1189,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
           closePanel("research");
           void sendMessage("pesquisa de novo: " + query, "text");
         }}/> },
+        { id: "seguranca", label: "Segurança", content: <SecurityPanel onDevices={() => chooseTab("avancado")}/> },
         { id: "avancado", label: "Avançado", content: advancedTab },
       ]}/>
     </HudWindow>

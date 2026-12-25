@@ -1,6 +1,6 @@
 # Login sem senha com passkeys (WebAuthn)
 
-Especificação de 24/12/2026, **aprovada no mesmo dia** com as quatro recomendações da seção 13. Fase 1 (servidor) implementada na 0.4.34. Objetivo: a mesma tela de login em todos os aparelhos, com a digital no celular, o Windows Hello no PC e a senha atual como reserva em qualquer lugar.
+Especificação de 24/12/2026, **aprovada no mesmo dia** com as quatro recomendações da seção 13. Fase 1 (servidor) na 0.4.34; fase 2 (tela, Painel e PC) implementada, à espera do teste do dono com o Windows Hello. Objetivo: a mesma tela de login em todos os aparelhos, com a digital no celular, o Windows Hello no PC e a senha atual como reserva em qualquer lugar.
 
 Regras da missão, que valem para todas as fases:
 
