@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.43 — Login com o Windows Hello e aba Segurança (2026-12-24)
+
+Fase 2 de [docs/research/passkeys.md](docs/research/passkeys.md). Aparece quando `VOID_PASSKEY_HOST` está definida; sem ela, o login é o de sempre.
+
+- **Tela de login:** o botão "Entrar com o Windows Hello" no Windows, "com a digital" no Android e "com passkey" no resto. A senha continua sempre à vista, e o sistema só pergunta depois do clique.
+- **Painel → Segurança:** os aparelhos com passkey, com "Remover"; "Cadastrar este aparelho", que pede a senha; as sessões abertas, com "Encerrar todas as outras"; e os acessos recentes.
+- **App do Android:** ainda sem passkey (fase 3). O botão não aparece lá.
+
 ## 0.4.42 — Voz: tudo ligado por padrão e calibração passiva (2026-12-24)
 
 - **Ligados por padrão** na web, no app de PC e no Android: VAD neural, cancelar eco de todo o áudio, barge-in estrito, fim de frase pelo Smart Turn e reconhecimento na trilha do VOID. Para desligar: Configurações › Voz › **Ajustes da escuta**, ou `?debug=voz`.

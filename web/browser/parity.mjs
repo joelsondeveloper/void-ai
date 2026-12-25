@@ -30,7 +30,7 @@ const toWorkspace = async (page) => {
   await page.locator(".deck").waitFor();
 };
 const panelButton = (page, name) => page.getByRole("group", { name: "Painéis" }).getByRole("button", { name });
-const tabs = ["Voz", "Aparência", "Respostas", "Uso", "Memória", "Pesquisas", "Avançado"];
+const tabs = ["Voz", "Aparência", "Respostas", "Uso", "Memória", "Pesquisas", "Segurança", "Avançado"];
 
 async function controlPanel(page, tab) {
   await toWorkspace(page);
@@ -40,6 +40,7 @@ async function controlPanel(page, tab) {
   if (tab === "Uso") await panel.getByRole("article", { name: "OpenRouter" }).waitFor();
   if (tab === "Memória") await panel.getByText("A memória está vazia.").waitFor();
   if (tab === "Avançado") for (const summary of await panel.locator("summary").all()) await summary.click();
+  if (tab === "Segurança") await panel.getByText("Este VOID não pede login").waitFor();
   // The diagnostics and lists that load by themselves.
   await page.waitForTimeout(700);
   return panel;
@@ -53,7 +54,8 @@ export const parity = [
     permissao: (await navigator.permissions.query({ name: "microphone" })).state !== "denied",
     telaCheia: document.fullscreenEnabled, copiar: typeof navigator.clipboard?.writeText, toque: matchMedia("(pointer: coarse)").matches,
     worklet: typeof AudioWorkletNode, worker: typeof Worker, wasm: typeof WebAssembly, wasmIsolado: self.crossOriginIsolated,
-    banco: typeof indexedDB, canvas: !!document.createElement("canvas").getContext("2d"), seguro: isSecureContext })) },
+    passkey: typeof window.PublicKeyCredential?.parseRequestOptionsFromJSON,
+    passkeyNoAparelho: await window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable(), banco: typeof indexedDB, canvas: !!document.createElement("canvas").getContext("2d"), seguro: isSecureContext })) },
   { id: "focus", what: "controles do Focus", check: async (page) => { await toFocus(page); return controls(page); } },
   { id: "barra", what: "escrever no Focus: letra e espaço abrem a barra, Esc fecha", check: async (page) => {
     await page.keyboard.press("o");
