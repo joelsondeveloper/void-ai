@@ -226,10 +226,11 @@ Pedido em 24/12/2026. Fica depois do Link embutido porque a antiga fase da escut
 | O que | Como |
 |---|---|
 | **Abrir** | Clique no ícone da bandeja ou **Mostrar mini-VOID** no menu. **Abrir VOID** continua no menu |
+| **Mostrar bolinha flutuante** | Em Configurações → Aparência, ligada por padrão e salva neste PC. Ligada, o mini-VOID aparece ao abrir o app. Desligada, some na hora e nada o traz de volta: o clique na bandeja abre o VOID |
 | **Janela** | Redonda, sem borda, transparente, sempre por cima e fora da barra de tarefas. Não rouba o foco do que você está digitando |
 | **Clique** | Abre a janela completa |
 | **Arrastar** | Muda de lugar e lembra a posição. Se o monitor sumir, volta para um canto visível |
-| **Esconder** | Clique direito ou um X pequeno, que só aparece com o mouse em cima |
+| **Esconder** | Clique direito ou um X pequeno, que só aparece com o mouse em cima. Vale até o app abrir de novo |
 | **Alça na borda** (opcional) | Faixa fina na borda da tela que revela o mini-VOID ao passar o mouse. Entra por último, se o resto ficar leve |
 | **Tela cheia** | Some com jogo ou vídeo em tela cheia e volta depois |
 

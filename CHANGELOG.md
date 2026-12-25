@@ -1,9 +1,14 @@
 # Changelog
 
-## 0.4.48 — Voz: o log do ?debug=voz cabe um teste inteiro (2026-12-24)
+## 0.4.49 — Voz: o log do ?debug=voz cabe um teste inteiro (2026-12-24)
 
 - **Uma linha por frase:** os resultados parciais de uma frase agora dividem uma linha só, com o último texto, quantos foram (`parciais`) e por quanto tempo (`duranteMs`). Antes, cada parcial era uma linha, e os 400 eventos acabavam em poucas frases.
 - O resultado final continua em linha própria, e os contadores e as métricas não mudam.
+
+## 0.4.48 — Opção "Mostrar bolinha flutuante" no app de PC (2026-12-24)
+
+- **Configurações → Aparência**, só dentro do app. Ligada por padrão: o mini-VOID aparece ao abrir o app. Desligada, some na hora e não volta, nem ao reabrir; o clique no ícone da bandeja passa a abrir o VOID. Esconder pelo X ou pelo clique direito vale só até abrir o app de novo.
+- A escolha fica salva neste PC.
 
 ## 0.4.47 — Voz do dono entre os seus aparelhos (2026-12-24)
 

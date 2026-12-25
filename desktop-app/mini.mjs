@@ -68,14 +68,25 @@ async function cost(what) {
 
 try {
   await start();
-  assert.equal((await look()).exists, false, "off until asked for");
-  assert.equal(await page("voidDesktop.mini"), false);
+  await until("aparece ao abrir o app, sem ninguém pedir", async () => (await look()).visible);
+  assert.equal(await page("voidDesktop.bubble"), true);
+  await page(`voidDesktop.report({ type: "bubble", on: false })`);
+  await until("desligar a opção tira da tela na hora", async () => !(await look()).exists);
+  again("--mini");
+  await wait(1_500);
+  assert.equal((await look()).exists, false, "turned off, nothing brings it");
+  await stop();
+  await start();
+  await wait(2_000);
+  assert.equal((await look()).exists, false, "still off after the app opens again");
+  assert.deepEqual(await page("[voidDesktop.bubble, voidDesktop.mini]"), [false, false]);
+  console.log("ok · desligada, não volta ao reabrir o app");
   execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script("close-window.ps1"), String(app.pid)]);
   assert.equal((await look()).window, false);
   const hidden = await cost("escondido, janela na bandeja");
 
-  again("--mini");
-  const first = await until("aparece com o VOID na bandeja", async () => { const now = await look(); return now.visible && now.side > 50 && now; });
+  await page(`voidDesktop.report({ type: "bubble", on: true })`);
+  const first = await until("ligar a opção mostra na hora, com o VOID na bandeja", async () => { const now = await look(); return now.visible && now.side > 50 && now; });
   // Layered, topmost, off the taskbar, never activated.
   for (const [name, bit] of Object.entries({ layered: 0x80000, topmost: 8, toolwindow: 0x80, noactivate: 0x8000000 })) assert.ok(first.style & bit, name);
   assert.equal(first.front, false, "the focus stays where it was");
@@ -119,14 +130,17 @@ try {
   await ask("up");
   await until("o clique abre a janela inteira", async () => (await look()).window);
 
+  await ask(`move ${middle(dragged).join(" ")}`);
+  await ask("right");
+  await until("o clique direito esconde", async () => !(await look()).exists);
+  await until("a página fica sabendo", async () => await page("voidDesktop.mini") === false);
   await stop();
   await start();
-  const back = await until("volta depois de reiniciar o app", async () => { const now = await look(); return now.visible && now; });
+  const back = await until("escondida, volta ao reabrir o app", async () => { const now = await look(); return now.visible && now; });
   assert.deepEqual([back.x, back.y], [dragged.x, dragged.y], "where it was left");
   await ask(`move ${middle(back).join(" ")}`);
   await ask("right");
-  await until("o clique direito esconde", async () => !(await look()).exists);
-  assert.equal(await page("voidDesktop.mini"), false);
+  await until("o clique direito esconde de novo", async () => !(await look()).exists);
 
   again("--mini");
   const last = await until("reaparece no mesmo lugar", async () => { const now = await look(); return now.visible && now.side > 50 && now.x === dragged.x && now; });

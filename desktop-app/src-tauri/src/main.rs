@@ -86,7 +86,8 @@ fn show_state(app: &AppHandle) {
     let text = format!("{} · {}", now.status(), link.status());
     let _ = state.tray.status.set_text(&text);
     let _ = state.tray.pause.set_text(if link.paused { "Retomar Link" } else { "Pausar Link" });
-    let _ = state.tray.mini.set_text(if now.settings.mini { "Esconder mini-VOID" } else { "Mostrar mini-VOID" });
+    let _ = state.tray.mini.set_text(if now.mini { "Esconder mini-VOID" } else { "Mostrar mini-VOID" });
+    let _ = state.tray.mini.set_enabled(now.settings.bubble);
     let _ = state.tray.listening.set_checked(now.listens());
     let _ = state.tray.listening.set_enabled(!now.edge);
     let _ = state.tray.retry.set_enabled(now.edge);
@@ -167,7 +168,8 @@ fn create(app: &AppHandle, front: bool) -> tauri::Result<WebviewWindow> {
     let bridge = include_str!("bridge.js")
         .replace("__ORIGIN__", &format!("{:?}", home.origin().ascii_serialization()))
         .replace("__LISTENING__", listening)
-        .replace("__MINI__", if voice(app, |voice| voice.settings.mini) { "true" } else { "false" });
+        .replace("__MINI__", if voice(app, |voice| voice.mini) { "true" } else { "false" })
+        .replace("__BUBBLE__", if voice(app, |voice| voice.settings.bubble) { "true" } else { "false" });
     let (navigating, linking) = (app.clone(), app.clone());
     let window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(home.clone()))
         .title("VOID")
@@ -211,9 +213,9 @@ fn tell_page(window: &WebviewWindow, what: &str, on: bool) {
     let _ = window.eval(format!("window.dispatchEvent(new CustomEvent('void:desktop', {{ detail: {{ {what}: {on} }} }}))"));
 }
 
-/// The mini-VOID on screen or not, kept between runs.
+/// The mini-VOID on screen or not, until the app opens again.
 fn show_mini(app: &AppHandle, on: bool) {
-    voice(app, |voice| voice.settings.mini = on);
+    let on = voice(app, |voice| voice.float(on));
     publish(app);
     if on { float(app) } else { shell(app).mini.hide() }
     mini_seen(app, on);
@@ -360,6 +362,10 @@ async fn report(app: AppHandle, report: Report) {
         }
         Report::RecognitionFailed { reason } => fall_back(&app, &reason),
         Report::Core { mode, level } => shell(&app).mini.set(mode, level),
+        Report::Bubble { on } => {
+            voice(&app, |voice| voice.settings.bubble = on);
+            show_mini(&app, on);
+        }
         // Only the page is told that it is visible; the window stays off the screen.
         Report::Sound { stuck } => {
             if let Some(window) = app.get_webview_window(WINDOW).filter(|window| !window.is_visible().unwrap_or(true)) {
@@ -370,8 +376,10 @@ async fn report(app: AppHandle, report: Report) {
     }
 }
 
+/// The click on the tray icon. With the mini-VOID turned off in the settings, it opens VOID.
 fn toggle_mini(app: &AppHandle) {
-    show_mini(app, !voice(app, |voice| voice.settings.mini));
+    let (bubble, mini) = voice(app, |voice| (voice.settings.bubble, voice.mini));
+    if bubble { show_mini(app, !mini) } else { open(app, true) }
 }
 
 fn setup(app: &AppHandle) -> tauri::Result<()> {
@@ -415,11 +423,11 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
         .build(app)?;
     let home = rules::home(std::env::var("VOID_DESKTOP_URL").ok().as_deref());
     let settings = load_settings(app);
-    let floating = settings.mini;
+    let floating = settings.bubble;
     app.manage(Shell {
         link: Link::new(home.clone(), settings.link_paused),
         home,
-        voice: Mutex::new(Voice { settings, edge: false, muted: false }),
+        voice: Mutex::new(Voice { settings, edge: false, muted: false, mini: floating }),
         opening: Mutex::new(()),
         mini: Mini::default(),
         tray: Tray { status, listening, retry, pause, mini, mark: Mutex::new(Mark::None) },

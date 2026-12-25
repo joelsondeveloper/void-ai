@@ -14,13 +14,17 @@ export type ShellReport =
   /** The recognizer of this WebView does not work here: the app opens the VOID in an Edge window. */
   | { type: "recognition-failed"; reason: string }
   /** What VOID is doing and how loud, 0 to 1, for the mini-VOID. No audio and no words. */
-  | { type: "core"; mode: CoreMode; level: number };
+  | { type: "core"; mode: CoreMode; level: number }
+  /** "Mostrar bolinha flutuante": the app keeps it on this PC, and shows or hides the mini-VOID at once. */
+  | { type: "bubble"; on: boolean };
 
 export interface DesktopShell {
   /** The tray's switch, not the page's own microphone button. */
   readonly listening: boolean;
   /** Someone can see the mini-VOID now. Undefined in an app from before it existed. */
   readonly mini?: boolean;
+  /** Whether the mini-VOID opens with the app. Undefined in an app without this choice. */
+  readonly bubble?: boolean;
   report(report: ShellReport): void;
 }
 
