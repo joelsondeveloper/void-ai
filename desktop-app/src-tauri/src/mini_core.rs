@@ -251,6 +251,8 @@ pub fn hides(above: Area, behind: Area, see_through: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn only_a_solid_window_over_all_of_it_hides_the_page() {
         let area = |left, top, right, bottom| Area { left, top, right, bottom };
@@ -259,8 +261,6 @@ mod tests {
         assert!(!hides(full, void, true));
         assert!(!hides(area(120, 100, 900, 700), void, false));
     }
-
-    use super::*;
 
     const ALL: [Mode; 7] = [Mode::Off, Mode::Sleep, Mode::Listen, Mode::Think, Mode::Research, Mode::Speak, Mode::Error];
     const SCREEN: Area = Area { left: 0, top: 0, right: 1920, bottom: 1040 };
@@ -344,8 +344,8 @@ mod tests {
     #[test]
     fn a_video_hides_it_and_a_maximized_window_does_not() {
         let monitor = Area { left: 0, top: 0, right: 1920, bottom: 1080 };
-        assert!(full_screen(monitor, monitor, false));
-        assert!(!full_screen(Area { left: -8, top: -8, right: 1928, bottom: 1088 }, monitor, true));
+        assert!(full_screen(monitor, monitor, false, "Chrome_WidgetWin_1"));
+        assert!(!full_screen(Area { left: -8, top: -8, right: 1928, bottom: 1088 }, monitor, true, "Chrome_WidgetWin_1"));
         assert!(!full_screen(monitor, monitor, false, "WorkerW"));
         assert!(!full_screen(SCREEN, monitor, false, "Notepad"));
     }
