@@ -205,7 +205,7 @@ tela, frases e plano aprovados em [voice-owner-consent.md](voice-owner-consent.m
   1 s de fala e 0,5% com 2 s; detalhes em [voice-owner-consent.md](voice-owner-consent.md). No teste de navegador, a
   mesma voz do cadastro tirou 0,91–0,93. Tempo: ~550 ms por frase de 1–2 s no Node com a máquina carregada, no worker.
 
-### Voz do dono entre os seus aparelhos (0.4.46)
+### Voz do dono entre os seus aparelhos (0.4.47)
 
 Opcional e desligada até você concordar, na tela **Voz do dono**, com um consentimento próprio. O desenho e os limites estão no adendo de [research/voice-owner.md](research/voice-owner.md); o texto, em [voice-owner-consent.md](voice-owner-consent.md).
 

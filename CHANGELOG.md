@@ -1,12 +1,20 @@
 # Changelog
 
-## 0.4.46 — Voz do dono entre os seus aparelhos (2026-12-24)
+## 0.4.47 — Voz do dono entre os seus aparelhos (2026-12-24)
 
 - **Sincronizar a impressão da voz**, opcional e desligada: só começa depois de um consentimento próprio (dado biométrico, sensível pela LGPD), em **Voz do dono**.
 - **Cifrada no aparelho:** o servidor guarda um pacote que não consegue abrir, com a versão do modelo. Vai só a média da impressão, nunca o áudio.
 - **Aparelho novo:** entre na conta e digite, uma vez, o código mostrado no aparelho que já tem a voz. Vale 10 minutos.
 - **Apagar minha voz** vale para o servidor na hora e para cada aparelho quando ele abrir o VOID com internet. A tela mostra quem ainda não confirmou.
 - **Continua só observando:** nada é bloqueado pela voz, e ela não serve de senha.
+
+## 0.4.46 — Login: o site pronto para a digital no app do Android (2026-12-24)
+
+Fase 3 de [docs/research/passkeys.md](docs/research/passkeys.md), a parte do site. Nada muda no celular até o app novo.
+
+- **`/.well-known/assetlinks.json`:** liga o domínio do VOID ao app pelo certificado que assina o APK. Sem ele, o Android não deixa o app usar as passkeys do site.
+- **Servidor:** aceita a assinatura feita dentro do app, só a deste APK. A mesma passkey serve no Chrome do celular e no app.
+- **Tela de login:** dentro do app, o botão só aparece quando o app avisa que ligou as passkeys. Os apps já instalados continuam com a senha.
 
 ## 0.4.45 — App de PC: mini-VOID flutuante (2026-12-24)
 
