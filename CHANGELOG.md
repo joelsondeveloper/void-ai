@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.45 — App de PC: mini-VOID flutuante (2026-12-24)
+
+- **Mini-VOID.** Um VOID pequeno e redondo, sempre por cima das outras janelas e fora da barra de tarefas, que mostra o estado: dormindo respira devagar, ouvindo e falando acompanham a voz, desligado fica parado. Funciona com a janela fechada e não rouba o foco.
+- **Uso:** clique no ícone da bandeja mostra ou esconde (também no menu; **Abrir VOID** continua lá). Clique no mini-VOID abre a janela inteira. Arrastar muda de lugar, e ele lembra. O X ou o clique direito escondem. Some com vídeo ou jogo em tela cheia e volta depois.
+- **Leve:** desenhado pelo próprio app, sem uma segunda página. Da página só chegam o estado e um número de volume, no máximo 15 vezes por segundo e só enquanto ele está à vista.
+
 ## 0.4.44 — App de PC: na bandeja, o mesmo som da janela aberta (2026-12-24)
 
 - **Voz da ElevenLabs na bandeja.** Enquanto a página está escondida e nunca tocou nada, a WebView2 não carrega o áudio: a resposta ficava muda e, quando a janela voltava, a voz do sistema a lia. Agora o app libera o som a cada carregamento da página, com um instante de silêncio, sem mostrar a janela.

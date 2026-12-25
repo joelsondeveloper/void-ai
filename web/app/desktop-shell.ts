@@ -1,3 +1,5 @@
+import type { CoreMode } from "./particle-core.ts";
+
 /**
  * The page inside the VOID's PC app (desktop-app/, docs/research/desktop-app.md). The app injects `window.voidDesktop`
  * before the page loads and speaks to it with "void:desktop" events; in a browser none of this exists and nothing here
@@ -10,12 +12,28 @@ export type ShellReport =
    */
   | { type: "listening"; on: boolean }
   /** The recognizer of this WebView does not work here: the app opens the VOID in an Edge window. */
-  | { type: "recognition-failed"; reason: string };
+  | { type: "recognition-failed"; reason: string }
+  /** What VOID is doing and how loud, 0 to 1, for the mini-VOID. No audio and no words. */
+  | { type: "core"; mode: CoreMode; level: number };
 
 export interface DesktopShell {
   /** The tray's switch, not the page's own microphone button. */
   readonly listening: boolean;
+  /** Someone can see the mini-VOID now. Undefined in an app from before it existed. */
+  readonly mini?: boolean;
   report(report: ShellReport): void;
+}
+
+/** Between two volumes, in ms: 15 a second. */
+export const coreEveryMs = 66;
+
+/** Tells the app the state once, and the volume only while there is a voice to follow and someone sees the mini-VOID. */
+export function followCore(shell: DesktopShell | undefined, mode: CoreMode, level: () => number): () => void {
+  if (shell?.mini === undefined) return () => {};
+  shell.report({ type: "core", mode, level: 0 });
+  if (!shell.mini || (mode !== "listen" && mode !== "speak")) return () => {};
+  const timer = setInterval(() => shell.report({ type: "core", mode, level: level() }), coreEveryMs);
+  return () => clearInterval(timer);
 }
 
 export const desktopEvent = "void:desktop";

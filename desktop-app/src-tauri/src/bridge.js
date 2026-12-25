@@ -5,7 +5,10 @@
   const key = "void:desktop-listening";
   let listening = (sessionStorage.getItem(key) ?? __LISTENING__) === "on";
   const remember = (on) => { listening = on; sessionStorage.setItem(key, on ? "on" : "off"); };
+  const miniKey = "void:desktop-mini";
+  let mini = (sessionStorage.getItem(miniKey) ?? "__MINI__") === "true";
   window.addEventListener("void:desktop", (event) => {
+    if (typeof event.detail?.mini === "boolean") sessionStorage.setItem(miniKey, String(mini = event.detail.mini));
     if (typeof event.detail?.listening === "boolean") remember(event.detail.listening);
   });
   // F11, which a browser answers by itself: the page's own full screen, so that its button says the same.
@@ -55,6 +58,7 @@
   unstick();
   Object.defineProperty(window, "voidDesktop", { value: Object.freeze({
     get listening() { return listening; },
+    get mini() { return mini; },
     report(report) {
       // Turning the microphone off in the page lasts until it reloads, as in a browser. Turning it on also undoes the
       // tray's switch.

@@ -31,7 +31,7 @@ export function desktopTests(test, open, assert) {
 
   test("PC app · without the local speech pack, as in WebView2: it opens asleep, void wakes it, dorme puts it back, and the page's button lasts one page", { timeout: 60_000 }, async (t) => {
     // The bridge the app really injects, with its IPC replaced.
-    const bridge = readFileSync("desktop-app/src-tauri/src/bridge.js", "utf8").replace("__ORIGIN__", "location.origin").replace("__LISTENING__", '"on"');
+    const bridge = readFileSync("desktop-app/src-tauri/src/bridge.js", "utf8").replace("__ORIGIN__", "location.origin").replace("__LISTENING__", '"on"').replace("__MINI__", "true");
     const { page, sent, live, talk, finishAudio } = await listeningPage(t, open, { asleep: true, setup: async (page) => {
       await page.addInitScript(() => {
         sessionStorage.setItem("mic-test-pack", "unavailable");
@@ -41,7 +41,10 @@ export function desktopTests(test, open, assert) {
       await page.addInitScript({ content: bridge });
     } });
     const asleep = () => page.getByText(/diga “VOID”/).first().waitFor();
-    const reported = () => page.evaluate(() => window.shellReports);
+    const reported = () => page.evaluate(() => window.shellReports.filter(({ type }) => type !== "core"));
+    /** The states the mini-VOID was told, in order. */
+    const states = () => page.evaluate(() => window.shellReports.filter(({ type }) => type === "core").map(({ mode }) => mode)
+      .filter((mode, i, all) => mode !== all[i - 1]));
     await asleep();
     assert.equal(await live(), 1);
     await talk("que horas são");
@@ -59,9 +62,13 @@ export function desktopTests(test, open, assert) {
     assert.equal(sent.length, 1, "the page answers it: the model is not asked");
     assert.equal(await live(), 1, "still waiting for its name");
     assert.deepEqual(await reported(), [], "sleeping is not turning the listening off");
+    const seen = await states();
+    assert.ok(seen.indexOf("sleep") < seen.indexOf("speak") && seen.includes("listen"), seen.join());
+    assert.equal(seen.at(-1), "sleep");
     await page.getByRole("button", { name: "Desligar microfone" }).first().click();
     await page.waitForFunction(() => window.inputMock.live === 0);
     assert.deepEqual(await reported(), [{ type: "listening", on: false }]);
+    assert.equal((await states()).at(-1), "off");
     await page.reload();
     await asleep();
     assert.equal(await live(), 1, "as in a browser, the next page waits for void again");
