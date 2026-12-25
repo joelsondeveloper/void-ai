@@ -4,7 +4,7 @@
 
 - **"Ouvir void":** diga "void" com qualquer app aberto; o núcleo aparece por cima, responde e some. Vem desligado. O áudio não sai do celular, e o que não começa com "void" é descartado nele.
 - **"Mostrar bolinha flutuante":** ligada por padrão. Desligada, some na hora e não volta ao reabrir o app. Sem ela, o "void" continua funcionando.
-- **Em etapas, para gastar pouco:** volume sempre, detector de fala só com som, reconhecedor só com fala. Medido no celular do dono: 1,3% do tempo de um núcleo em silêncio.
+- **Em etapas, para gastar pouco:** volume sempre, detector de fala só com som, reconhecedor só com fala. Medido no celular do dono: 0,6% do tempo de um núcleo em silêncio.
 - **Desliga sozinha** com menos de 25% de bateria, após 30 min sem "void" ou no horário que você escolher, e diz por quê. A notificação mostra o tempo ligada.
 - **Liga sozinha**, se você quiser, carregando ou no Wi-Fi de casa. Precisa do VOID como assistente padrão.
 - **"Testar e ensinar o void":** o reconhecedor do celular escreve a palavra de vários jeitos. O teste mostra o que ele entendeu e aprende o jeito da sua voz, só no aparelho.

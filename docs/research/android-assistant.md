@@ -227,7 +227,7 @@ A escuta contínua se desliga sozinha em três casos, e cada um tem ajuste na te
 | Estado | App do VOID | Reconhecedor do Android |
 |---|---|---|
 | Escuta desligada | 0% | 0% |
-| Silêncio | 1,3% | 0% |
+| Silêncio (20 s, APK final) | 0,6% | 0% |
 | Fala contínua sem "void" | 11% | 35% |
 
 Uma TV ou conversa por perto é, portanto, o caso caro: sem um modelo próprio da palavra, o reconhecedor precisa ler o começo de cada trecho. É o que a Fase E resolve. A bateria se mede fora do cabo, em "Gasto de bateria".
