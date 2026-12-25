@@ -216,3 +216,102 @@ Este adendo vale **acima** do adendo de 20/12 **somente para o reator** (`hardwa
 7. **Chaves:** o Joelson cria e põe na Vercel, marcadas como Sensitive: `GROQ_API_KEY`, `CLOUDFLARE_ACCOUNT_ID` e `CLOUDFLARE_AI_TOKEN` (token com permissão Workers AI Read + Edit). Elas nunca aparecem no chat, no repositório ou no reator. O reator só conhece o próprio token de aparelho.
 
 **O que isso não muda:** a regra "ações só a partir do turno do dono", a de que a voz do dono é filtro de atenção e não autenticação, e a de que gravações da voz do Joelson não entram no repositório.
+
+## Adendo (24/12/2026): sincronizar a impressão de voz entre os aparelhos — proposta, nada implementado
+
+**Estado:** pedido do Joelson em 24/12/2026. Este é o desenho para aprovação. Nenhum código, tabela ou texto de tela muda antes do "ok".
+
+### A regra que muda
+
+| | Antes | Com este adendo |
+|---|---|---|
+| Regra | "A impressão vocal nunca sai do aparelho" | A impressão **só sai se você ligar a sincronização**, e **só cifrada** com uma chave que o servidor não tem |
+| Padrão | — | Desligada. Sem ligar, vale a regra antiga, sem exceção |
+| Consentimento | O do cadastro | O do cadastro **e** um novo, próprio da sincronização |
+| Áudio | Nunca sai nem é guardado | Igual |
+
+O texto atual do cadastro promete "só neste navegador, neste aparelho". Ele continua verdadeiro para quem não ligar a sincronização, e a tela nova diz claramente o que muda.
+
+### A chave: código entre aparelhos
+
+O primeiro aparelho sorteia uma chave de grupo (AES-GCM, 256 bits) e cifra a impressão antes de enviar. O servidor guarda o pacote cifrado. A chave passa de um aparelho para outro assim:
+
+1. No aparelho que já tem a voz: **Adicionar aparelho**. Ele mostra um código de 16 caracteres (80 bits sorteados) e o QR do mesmo código. Vale 10 minutos e um uso.
+2. Ele cifra a chave de grupo com outra chave derivada do código (HKDF-SHA-256) e envia só o resultado. **O código nunca vai ao servidor.**
+3. No aparelho novo, já logado, você digita o código. Ele baixa os dois pacotes, abre a chave de grupo e depois a impressão. O servidor apaga o pacote da chave.
+4. A chave de grupo fica no IndexedDB. Para poder adicionar outros aparelhos, ela precisa ser legível pelo código da página do VOID; a impressão continua cifrada como hoje.
+
+| Alternativa | Por que não é a recomendada |
+|---|---|
+| Frase-senha sua | Uma frase fraca pode ser adivinhada, sem limite de tentativas, por quem copiar o banco. E é mais uma senha para lembrar |
+| Chave derivada da passkey (extensão PRF) | O suporte varia por sistema, e a passkey do Windows Hello não é a mesma do celular. Fica como melhoria futura |
+| Chave derivada da senha de login | O servidor recebe a senha no login; não seria ponta a ponta |
+
+Se você perder todos os aparelhos, a impressão não volta: são 8 frases de novo.
+
+### O que o servidor guarda e vê
+
+Uma linha: número da geração, modelo, versão do processamento, vetor de inicialização, pacote cifrado e data. Ele vê que a impressão existe, quando mudou e de qual modelo é. Não vê os números.
+
+Modelo, processamento e geração entram na autenticação da cifra (AAD), então trocá-los invalida o pacote. Cada aparelho recusa uma geração menor que a última que viu. As rotas exigem a sessão logada, e nada disso vai para logs, memória ou modelos de IA.
+
+**Limite honesto:** o servidor também entrega o código da página. Um servidor invadido poderia servir uma página que lê a chave. A cifra protege contra vazamento do banco, de cópias e de logs, não contra o próprio site adulterado. E uma voz não se troca como uma senha: por isso fica desligada por padrão.
+
+### Reforço em cada aparelho
+
+- A impressão sincronizada vale logo que chega. **Reforçar neste aparelho** pede 2 ou 3 frases no microfone dele.
+- Cada frase só entra se já combinar com a impressão sincronizada. Assim a TV ou outra pessoa não entram no reforço.
+- Nota da frase = a maior entre a comparação com a sincronizada e a comparação com a mistura (70% sincronizada, 30% local). Os pesos são ponto de partida; medimos antes de fixar.
+- O reforço **fica só naquele aparelho** e não altera a impressão dos outros.
+- Sempre explícito: a calibração passiva continua sem acesso à impressão.
+
+### Mesmo modelo e mesmo processamento
+
+- Um só identificador: `campplus-zh-en-advanced` + versão do processamento (fbank de 80 bandas, 16 kHz, normalização) + SHA-256 do arquivo ONNX. Se diferir em qualquer parte, o aparelho **não usa** a impressão e pede atualização ou novo cadastro.
+- Teste comum aos três: os mesmos WAVs precisam gerar o mesmo vetor (cosseno ≥ 0,999 contra a referência).
+
+| Aparelho | Situação |
+|---|---|
+| Web no PC e app de PC | Mesmo código da página, prontos para usar |
+| App do Android | **Ainda não consegue usar.** O reconhecedor fica com o microfone. Precisa da captura nativa (Fase C) e do CAM++ em Kotlin com onnxruntime-android |
+| Web no celular | Não consegue, e não há solução prevista: a página não recebe o som |
+
+### Apagar minha voz, em todos
+
+1. O servidor apaga os pacotes na hora e guarda só uma marca de "apagada", com o número da geração.
+2. O aparelho onde você apagou limpa impressão, reforço e chave na mesma hora.
+3. Os outros conferem a marca ao abrir, ao voltar para a tela e antes de usar a impressão, e se limpam.
+4. **Um aparelho sem internet só apaga quando reconectar.** Para isso não ficar em aberto, um aparelho que passa 7 dias sem falar com o servidor para de usar a impressão até conferir.
+5. As cópias de segurança do banco guardam o pacote cifrado até expirarem. Sem a chave, ele não se abre.
+
+A tela mostra cada aparelho e se ele já confirmou. "Parar de sincronizar", separado, apaga só o que está no servidor e mantém a voz em cada aparelho.
+
+### Texto do novo consentimento (proposta)
+
+> **Usar a sua voz em todos os seus aparelhos**
+>
+> Hoje a impressão da sua voz fica só neste aparelho. Se você ligar isto, **ela passa a sair daqui, sempre cifrada**.
+>
+> - **O que sai:** os números da impressão, embaralhados por uma chave que só os seus aparelhos têm. Nenhum áudio.
+> - **O servidor do VOID** guarda o pacote fechado. Ele não tem a chave e não consegue ler os números.
+> - **Para adicionar um aparelho,** você digita nele um código mostrado aqui.
+> - **O risco que fica:** se o próprio site do VOID for adulterado, a chave pode ser lida. E voz não se troca como senha.
+> - **Apagar minha voz** passa a valer para todos os aparelhos e para o servidor. Um aparelho desligado apaga quando voltar à internet.
+>
+> [ **Concordo e quero sincronizar** ]  [ Agora não ]
+
+### Etapas, uma PR por etapa
+
+| Etapa | Entrega | Depende de |
+|---|---|---|
+| S1 | Tabela e rotas; cifra, código e apagar em todos; testes com dois navegadores e um servidor que tenta ler, trocar e voltar o pacote | Este "ok" |
+| S2 | Tela: consentimento, adicionar aparelho, lista, reforço; web no PC e app de PC | S1 |
+| S3 | Android: captura nativa e CAM++ em Kotlin | Fase C do Android, na outra sessão |
+
+O filtro continua desligado: tudo entra no modo observar, e o limiar sai das suas notas reais em cada microfone. Tudo grátis: WebCrypto, o mesmo banco e modelos que já usamos.
+
+### Decisões que preciso de você
+
+1. **Chave:** código entre aparelhos (recomendado) ou frase-senha?
+2. **Sem contato por 7 dias:** o aparelho para de usar a impressão (recomendado) ou continua?
+3. **Ordem:** S1 e S2 agora, com o Android depois (recomendado), ou esperar o Android para lançar tudo junto?
