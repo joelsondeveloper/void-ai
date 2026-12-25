@@ -16,7 +16,7 @@ nem gravado antes de "Concordo".
 > - **O que fica guardado:** uma impressão da sua voz, 192 números calculados a partir de 8 frases que você vai ler.
 >   Não é uma gravação: a partir dela não dá para ouvir nem refazer a sua voz.
 > - **Onde:** só neste navegador, neste aparelho. Não vai para o servidor do VOID, para o banco de dados nem para
->   nenhum serviço. Em outro aparelho, você cadastra de novo.
+>   nenhum serviço, a não ser que você ligue depois a sincronização, que tem um pedido próprio.
 > - **O áudio do cadastro** serve só para calcular a impressão e é descartado na hora.
 > - **Para quê:** só para o VOID decidir se presta atenção numa frase. **Não é senha nem autenticação.** Uma gravação
 >   da sua voz ou uma voz clonada pode passar, por isso ações sensíveis continuam pedindo confirmação na tela.
@@ -26,6 +26,32 @@ nem gravado antes de "Concordo".
 > O modelo de reconhecimento (28 MB) é baixado deste site uma vez e fica no navegador.
 >
 > [ **Concordo e quero cadastrar** ]  [ Agora não ]
+
+Com a sincronização ligada, "Onde" diz que a nova impressão vai cifrada ao servidor e substitui a dos outros aparelhos.
+
+## Consentimento da sincronização (versão `2026-12-24`)
+
+Separado do cadastro. Nada sai do aparelho antes de "Concordo". A versão e a data ficam no banco com o pacote.
+
+> **Usar a sua voz em todos os seus aparelhos**
+>
+> Hoje a impressão da sua voz fica só neste aparelho. Se você ligar isto, **ela passa a sair daqui, sempre cifrada**.
+>
+> - **É um dado biométrico,** sensível pela Lei Geral de Proteção de Dados (LGPD). Por isso este pedido é separado, e o
+>   VOID funciona igual sem ele.
+> - **O que sai:** 192 números da impressão e a data do cadastro, embaralhados por uma chave que só os seus aparelhos
+>   têm. **Nenhum áudio.**
+> - **O servidor do VOID** guarda o pacote fechado, na sua conta, com a versão do modelo. Ele não tem a chave e não
+>   consegue ler os números.
+> - **Para quê:** só para cada aparelho seu diferenciar a sua voz das outras. **Não é senha:** ações sensíveis continuam
+>   pedindo confirmação na tela.
+> - **Para adicionar um aparelho,** você entra na sua conta nele e digita um código mostrado aqui.
+> - **O risco que fica:** se o próprio site do VOID for adulterado, a chave pode ser lida. E voz não se troca como senha.
+> - **Você manda:** **Apagar minha voz** passa a valer para o servidor e para todos os aparelhos. Um aparelho desligado
+>   apaga quando voltar à internet e abrir o VOID; depois de 7 dias sem contato, ele para de usar a impressão. As cópias
+>   de segurança do banco guardam o pacote fechado até vencerem.
+>
+> [ **Concordo e quero sincronizar** ]  [ Agora não ]
 
 ## Cadastro guiado (~1 minuto)
 

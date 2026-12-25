@@ -217,9 +217,17 @@ Este adendo vale **acima** do adendo de 20/12 **somente para o reator** (`hardwa
 
 **O que isso não muda:** a regra "ações só a partir do turno do dono", a de que a voz do dono é filtro de atenção e não autenticação, e a de que gravações da voz do Joelson não entram no repositório.
 
-## Adendo (24/12/2026): sincronizar a impressão de voz entre os aparelhos — proposta, nada implementado
+## Adendo (24/12/2026): sincronizar a impressão de voz entre os aparelhos
 
-**Estado:** pedido do Joelson em 24/12/2026. Este é o desenho para aprovação. Nenhum código, tabela ou texto de tela muda antes do "ok".
+**Estado:** aprovado em 24/12/2026, com o código entre aparelhos. S1 e a parte da tela da S2 estão no código, desligadas até você concordar na tela. O filtro por voz continua desligado.
+
+**O que ficou diferente do desenho:**
+
+- **Sem QR.** O código é digitado. Um QR só ajudaria no celular, que ainda não usa a impressão.
+- **O reforço por aparelho fica para depois** da medição no segundo aparelho: primeiro as notas da impressão como ela chega, sem mistura.
+- **A chave de grupo** fica no aparelho cifrada pela mesma chave não exportável da impressão.
+- **Vai só a média** das 8 frases (192 números) e a data, num pacote de tamanho fixo. As 8 impressões separadas ficam no primeiro aparelho.
+- **Conferência** ao abrir, ao voltar para a tela, quando a internet volta e a cada hora. Mais que isso manteria o banco grátis acordado.
 
 ### A regra que muda
 
@@ -310,8 +318,14 @@ A tela mostra cada aparelho e se ele já confirmou. "Parar de sincronizar", sepa
 
 O filtro continua desligado: tudo entra no modo observar, e o limiar sai das suas notas reais em cada microfone. Tudo grátis: WebCrypto, o mesmo banco e modelos que já usamos.
 
-### Decisões que preciso de você
+### Decisões tomadas (24/12/2026)
 
-1. **Chave:** código entre aparelhos (recomendado) ou frase-senha?
-2. **Sem contato por 7 dias:** o aparelho para de usar a impressão (recomendado) ou continua?
-3. **Ordem:** S1 e S2 agora, com o Android depois (recomendado), ou esperar o Android para lançar tudo junto?
+1. **Chave:** código entre aparelhos.
+2. **Sem contato por 7 dias:** o aparelho para de usar a impressão até conferir.
+3. **Ordem:** web no PC e app de PC agora, Android depois.
+4. **A voz não é senha:** nenhuma rota aceita a voz como prova de quem é, e ações sensíveis continuam pedindo confirmação na tela.
+5. **O filtro só liga** depois de testes com mais TV, outra pessoa e um segundo aparelho.
+
+### Primeiras notas reais (Chrome no Windows, 24/12/2026)
+
+Dono: 0,48 a 0,81. TV: 0,15 a 0,29. Sem sobreposição, mas com pouca TV e um só microfone.

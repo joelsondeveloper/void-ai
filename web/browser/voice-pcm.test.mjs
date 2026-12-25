@@ -263,6 +263,74 @@ test("Wake word acústica: without the trained \"void\" model a trace says so; w
   assert.deepEqual([...new Set(responses.map((response) => new URL(response.url()).origin))], [base], "nothing leaves this origin");
 });
 
+/** An enrolled voice, kept as owner-store.ts keeps it, without the minute the enrolment takes. */
+async function enrolled() {
+  const secret = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const centroid = Array.from({ length: 192 }, (_, at) => Math.sin(at) / 10);
+  const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, secret,
+    new TextEncoder().encode(JSON.stringify({ model: "campplus-zh-en-advanced", created: Date.now(), centroid, prints: [centroid] })));
+  await new Promise((done, fail) => {
+    const request = indexedDB.open("void-voice-owner", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("vault");
+    request.onerror = () => fail(request.error);
+    request.onsuccess = () => {
+      const change = request.result.transaction("vault", "readwrite");
+      change.objectStore("vault").put(secret, "key");
+      change.objectStore("vault").put({ iv, data }, "print");
+      change.oncomplete = () => { request.result.close(); done(); };
+    };
+  });
+}
+
+test("Voz do dono between devices: its own consent, the code, and Apagar minha voz reaches both", { timeout: 120_000 }, async (t) => {
+  const flags = { vozDoDono: true };
+  const first = await open(t, flags);
+  await first.page.evaluate(enrolled);
+  await first.page.reload();
+  const sent = [];
+  first.page.on("request", (request) => { if (request.method() === "POST" && request.url().includes("/api/voice-print")) sent.push(request.postData()); });
+  await panel(first.page).getByRole("button", { name: "Usar em todos os meus aparelhos" }).click();
+  await panel(first.page).getByText("É um dado biométrico,").waitFor();
+  assert.deepEqual(sent, [], "nothing leaves before the consent");
+  await panel(first.page).getByRole("button", { name: "Concordo e quero sincronizar" }).click();
+  await panel(first.page).getByText(/Pronto: sua voz está sincronizada/).waitFor();
+  assert.equal(sent.length, 1);
+  assert.deepEqual(Object.keys(JSON.parse(sent[0])).sort(), ["consent", "data", "device", "format", "generation", "group", "iv"]);
+  await panel(first.page).getByRole("button", { name: "Adicionar aparelho" }).click();
+  const code = await panel(first.page).getByLabel("Código").textContent();
+  assert.match(code, /^(?:[0-9A-Z]{4}-){3}[0-9A-Z]{4}$/);
+  if (process.env.VOID_SCREENSHOTS) await panel(first.page).locator(".owner-voice").first().screenshot({ path: join(process.env.VOID_SCREENSHOTS, "codigo.png") });
+
+  const second = await open(t, flags);
+  await panel(second.page).getByRole("button", { name: "Usar a voz da minha conta" }).click();
+  await panel(second.page).getByLabel("Código do outro aparelho").fill(code.toLowerCase());
+  await panel(second.page).getByRole("button", { name: "Concordo e quero usar aqui" }).click();
+  await panel(second.page).getByText("Pronto: este aparelho já conhece a sua voz.").waitFor();
+  assert.equal(await second.page.evaluate(() => new Promise((done) => {
+    const request = indexedDB.open("void-voice-owner");
+    request.onsuccess = () => {
+      const keys = request.result.transaction("vault").objectStore("vault").getAllKeys();
+      keys.onsuccess = () => { request.result.close(); done(keys.result.join()); };
+    };
+  })), "group,key,print", "kept on the new device, encrypted");
+  assert.ok(sent.every((body) => !body.includes(code) && !body.includes(code.replaceAll("-", ""))), "the code never goes to the server");
+
+  await panel(second.page).getByRole("button", { name: "Apagar minha voz" }).click();
+  await panel(second.page).getByRole("button", { name: "Apagar de vez" }).click();
+  await second.page.getByText(/apagada deste aparelho e do servidor/).first().waitFor();
+  await first.page.reload();
+  await first.page.getByText("Sua voz foi apagada em outro aparelho, e agora neste também.").first().waitFor();
+  for (const { page } of [first, second]) {
+    assert.equal(await page.evaluate(async () => (await indexedDB.databases()).some((db) => db.name === "void-voice-owner")), false);
+    assert.equal(await page.evaluate(() => localStorage.getItem("void:voz-sync")), null);
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("void:voz-flags")).vozDoDono), false);
+  }
+  const state = await (await fetch(base + "/api/voice-print")).json();
+  assert.equal(state.state, "none");
+  assert.deepEqual(state.erasing, []);
+});
+
 test("Voz do dono on a phone in turn mode: shown as unavailable, nothing downloaded", { timeout: 60_000 }, async (t) => {
   const { page, responses } = await open(t, { pcm: false, micAberto: false, metricas: false, vad: false, fimDeTurno: false, vozDoDono: true }, [],
     { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });

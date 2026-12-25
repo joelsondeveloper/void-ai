@@ -43,7 +43,7 @@ export const needs: Record<string, Need> = {
     { file: pc("rules.rs"), has: "https://accounts.spotify.com/authorize" }, { file: "web/app/spotify-switch.tsx", has: "!desktopShell()) return;" }] },
   _blank: { gives: "abrir as fontes de uma pesquisa", android: [{ file: app("VoidActivity.kt"), has: "Intent.ACTION_VIEW" }], pc: [{ file: pc("main.rs"), has: "on_new_window" }] },
   localStorage: { gives: "as preferências deste aparelho", android: [{ file: app("VoidActivity.kt"), has: "domStorageEnabled = true" }] },
-  indexedDB: { gives: "a impressão da voz do dono, só no aparelho", android: "webview" },
+  indexedDB: { gives: "a impressão da voz do dono no aparelho, e a chave dos seus aparelhos se você sincronizar", android: "webview" },
   EventSource: { gives: "a resposta aparecendo aos poucos", android: "webview" },
   matchMedia: { gives: "toque, menos movimento e telas pequenas", android: "webview" },
   "?debug=voz": { gives: "o diagnóstico da voz (um app não tem barra de endereço)", android: [
