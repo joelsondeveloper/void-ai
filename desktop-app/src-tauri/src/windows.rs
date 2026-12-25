@@ -15,38 +15,71 @@ use windows_sys::Win32::{
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
     },
     UI::WindowsAndMessaging::{
-        GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindow, GWL_EXSTYLE, WS_EX_LAYERED,
+        GetLayeredWindowAttributes, GetWindow, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindow, IsWindowVisible, GWL_EXSTYLE,
+        GW_HWNDPREV, LWA_ALPHA, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
         WS_EX_TRANSPARENT,
     },
 };
 
 use crate::mini_core::{hides, Area};
 
-/// Whether someone can see this window: not minimized, not on another virtual desktop and not wholly behind the window in
-/// front. The browser is told to work behind other windows (rules::BROWSER_ARGS), so it never finds out by itself.
+/// Windows keeps a window of another virtual desktop, or of a suspended app, "visible" but cloaked.
+fn cloaked(window: HWND) -> bool {
+    let mut cloaked = 0u32;
+    // SAFETY: the buffer and its size are of the u32 above.
+    let asked = unsafe { DwmGetWindowAttribute(window, DWMWA_CLOAKED as u32, (&raw mut cloaked).cast(), size_of::<u32>() as u32) };
+    asked == 0 && cloaked != 0
+}
+
+fn area(window: HWND) -> Option<Area> {
+    let mut rect = RECT::default();
+    // SAFETY: fills in the rectangle above, or fails.
+    (unsafe { GetWindowRect(window, &mut rect) } != 0).then_some(Area { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom })
+}
+
+/// May let what is behind it through: translucent, open to the mouse, or an overlay drawn by the graphics card (a browser
+/// is drawn by it too, but is an ordinary window).
+fn see_through(window: HWND) -> bool {
+    // SAFETY: reads the style and the opacity, into the buffers given.
+    unsafe {
+        let style = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;
+        let (mut alpha, mut flags) = (0u8, 0u32);
+        let mut solid = || GetLayeredWindowAttributes(window, ptr::null_mut(), &mut alpha, &mut flags) != 0 && flags == LWA_ALPHA && alpha == 255;
+        style & WS_EX_TRANSPARENT != 0
+            || (style & WS_EX_NOREDIRECTIONBITMAP != 0 && style & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) != 0)
+            || (style & WS_EX_LAYERED != 0 && !solid())
+    }
+}
+
+/// Whether someone can see this window: not minimized, not on another virtual desktop and not wholly behind one above it.
+/// The browser is told to work behind other windows (rules::BROWSER_ARGS), so it never finds out by itself.
 /// `None` when the window is gone.
 pub fn seen(window: isize) -> Option<bool> {
     let window = window as HWND;
-    let area = |rect: RECT| Area { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
     // SAFETY: only reads about windows; Windows checks each handle, and a window that goes away makes the call fail.
     unsafe {
         if IsWindow(window) == 0 {
             return None;
         }
-        let mut cloaked = 0u32;
-        let size = size_of::<u32>() as u32;
-        let asked = DwmGetWindowAttribute(window, DWMWA_CLOAKED as u32, (&raw mut cloaked).cast(), size);
-        if IsIconic(window) != 0 || (asked == 0 && cloaked != 0) {
+        if IsIconic(window) != 0 || cloaked(window) {
             return Some(false);
         }
-        let front = GetForegroundWindow();
-        let (mut over, mut mine, mut class) = (RECT::default(), RECT::default(), [0u16; 64]);
-        if front.is_null() || front == window || GetWindowRect(front, &mut over) == 0 || GetWindowRect(window, &mut mine) == 0 {
-            return Some(true);
+        let Some(mine) = area(window) else { return Some(true) };
+        let mut above = window;
+        // The order may change during the walk: the limit keeps it from going around forever.
+        for _ in 0..500 {
+            above = GetWindow(above, GW_HWNDPREV);
+            if above.is_null() {
+                break;
+            }
+            if IsWindowVisible(above) == 0 || IsIconic(above) != 0 {
+                continue;
+            }
+            if area(above).is_some_and(|over| hides(over, mine, see_through(above))) && !cloaked(above) {
+                return Some(false);
+            }
         }
-        let length = GetClassNameW(front, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
-        let see_through = GetWindowLongPtrW(front, GWL_EXSTYLE) as u32 & (WS_EX_LAYERED | WS_EX_TRANSPARENT) != 0;
-        Some(!hides(area(over), area(mine), see_through, &String::from_utf16_lossy(&class[..length])))
+        Some(true)
     }
 }
 
