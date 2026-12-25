@@ -287,6 +287,8 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: var(--v-hai
 .focus-talk:focus-visible { outline: var(--v-focus-w) solid var(--v-focus); outline-offset: var(--v-focus-off); }
 .focus-talk-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center; pointer-events: auto; }
 .focus-notice { color: var(--v-fg-2); }
+/* The passive calibration: a quiet word next to the microphone status, gone in a few seconds. */
+.voice-calibrating { color: var(--v-fg-2); font-size: .75rem; }
 /* Tela limpa (docs/clean-screen.md): only the core. The whole core is the "Clique para falar" button. */
 /* Transparent on purpose: the particle canvas (.void-core, z-index 0) is under this layer and must show through. The
    dark comes from the canvas itself. A background here hid the core in 0.3.3. */

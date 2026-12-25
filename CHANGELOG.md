@@ -1,12 +1,23 @@
 # Changelog
 
-## 0.4.42 — Login com o Windows Hello e aba Segurança (2026-12-24)
+## 0.4.43 — Login com o Windows Hello e aba Segurança (2026-12-24)
 
 Fase 2 de [docs/research/passkeys.md](docs/research/passkeys.md). Aparece quando `VOID_PASSKEY_HOST` está definida; sem ela, o login é o de sempre.
 
 - **Tela de login:** o botão "Entrar com o Windows Hello" no Windows, "com a digital" no Android e "com passkey" no resto. A senha continua sempre à vista, e o sistema só pergunta depois do clique.
 - **Painel → Segurança:** os aparelhos com passkey, com "Remover"; "Cadastrar este aparelho", que pede a senha; as sessões abertas, com "Encerrar todas as outras"; e os acessos recentes.
 - **App do Android:** ainda sem passkey (fase 3). O botão não aparece lá.
+
+## 0.4.42 — Voz: tudo ligado por padrão e calibração passiva (2026-12-24)
+
+- **Ligados por padrão** na web, no app de PC e no Android: VAD neural, cancelar eco de todo o áudio, barge-in estrito, fim de frase pelo Smart Turn e reconhecimento na trilha do VOID. Para desligar: Configurações › Voz › **Ajustes da escuta**, ou `?debug=voz`.
+- **Se um modelo falhar, a escuta volta sozinha ao jeito antigo**, inclusive se ele quebrar ou parar de responder no meio do uso.
+- **Trilha do VOID em 16 kHz:** com a de 48 kHz, o Chrome e o Edge aceitavam o som e não devolviam texto.
+- **Calibração passiva:** ao abrir, o VOID mede o ruído do ambiente; nas suas primeiras frases, mede a sua voz contra ele. Se o ruído mudar, mede de novo. Aparece um **Calibrando** discreto.
+- **Limite de segurança:** a calibração só deixa a escuta mais exigente que o padrão, nunca menos. Guarda só números, por aparelho, e nunca cria nem muda a sua impressão de voz.
+- **Painel `?debug=voz`:** o que foi calibrado, quando e por quê.
+- **No celular** os ajustes existem, mas não têm efeito: o reconhecedor precisa do microfone só para ele, e o VOID não recebe o som.
+- Detalhes e medidas em [docs/voice.md](docs/voice.md#calibração-passiva-e-padrões-ligados).
 
 ## 0.4.41 — Android: o VOID como assistente padrão (2026-12-24)
 

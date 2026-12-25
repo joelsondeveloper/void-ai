@@ -1,3 +1,5 @@
+import { pcmRate } from "../../src/web/voice-pcm.ts";
+
 /**
  * The page's one AudioContext. The microphone, the level of the reply and the core's chimes share it: phones allow few
  * contexts, and each one has to be unlocked by a touch. It stays open between conversations, silent when nobody uses it.
@@ -11,6 +13,7 @@ export function audioContextClass(): AudioContextConstructor | undefined {
 
 export class AudioEngine {
   private shared: AudioContext | undefined;
+  private speech: AudioContext | undefined;
 
   /** The context if it can make or read sound right now. */
   get running(): AudioContext | undefined {
@@ -28,6 +31,19 @@ export class AudioEngine {
     if (!this.shared || this.shared.state === "closed" || !(this.shared instanceof Context)) this.shared = new Context();
     const context = this.shared;
     return { context, ready: context.resume().then(() => context.state === "running", () => false) };
+  }
+
+  /**
+   * The page's one 16 kHz context, only for the track the browser's recognition service gets (MicSession.speechTrack);
+   * the shared one runs at the speakers' rate. Not the webkit-prefixed class: it takes no sample rate, and those
+   * browsers take no track either.
+   */
+  speechContext(): AudioContext {
+    const Context = (globalThis as { AudioContext?: new (options: { sampleRate: number }) => AudioContext }).AudioContext;
+    if (!Context) throw new Error("Web Audio");
+    if (!this.speech || this.speech.state === "closed" || !(this.speech instanceof Context)) this.speech = new Context({ sampleRate: pcmRate });
+    if (this.speech.sampleRate !== pcmRate) throw new Error("taxa " + this.speech.sampleRate);
+    return this.speech;
   }
 
   /** Gives up on a context that would not start, so the next touch gets a new one. */
