@@ -32,7 +32,7 @@ export const needs: Record<string, Need> = {
   "navigator.permissions": { gives: "o estado da permissão do microfone", android: [{ file: shell, has: '"query"' }, { file: app("PageBridge.kt"), has: '"microphone" ->' }] },
   "navigator.clipboard": { gives: "copiar o diagnóstico", android: [{ file: shell, has: '"writeText"' }, { file: app("PageBridge.kt"), has: '"copy" ->' }] },
   "navigator.credentials": { gives: "entrar com a digital ou o Windows Hello", android: [
-    // The app does not say "passkeys" yet (docs/research/passkeys.md, Phase 3): there the button does not show and the password works.
+    { file: app("VoidActivity.kt"), has: "WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP)" }, { file: app("VoidPage.kt"), has: '" passkeys"' },
     { file: "web/app/passkey.ts", has: "VoidApp\\/\\S+ passkeys" }] },
   "navigator.userActivation": { gives: "saber se já houve um toque", android: "webview" },
   "navigator.userAgent": { gives: "reconhecer o app", android: "webview" },

@@ -25,7 +25,8 @@ object VoidPage {
     fun reopens(lastDeath: Long?, now: Long): Boolean = lastDeath == null || now - lastDeath > 60_000
 
     /** What the page sees: the WebView's own agent plus the app, so the VOID knows it is not another app's browser. */
-    fun userAgent(base: String, version: String): String = "$base VoidApp/$version"
+    /** `passkeys`: the app turned them on in this WebView; without that word the page never asks for one (web/app/passkey.ts). */
+    fun userAgent(base: String, version: String, passkeys: Boolean = false): String = "$base VoidApp/$version" + if (passkeys) " passkeys" else ""
 
     private fun parse(url: String): URI? = try { URI(url).takeIf { it.scheme != null } } catch (_: Exception) { null }
     private fun port(uri: URI): Int = if (uri.port == -1) 443 else uri.port
