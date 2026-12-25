@@ -34,8 +34,12 @@ export function desktopTests(test, open, assert) {
       .replace("__MINI__", "true").replace("__BUBBLE__", "true");
     const page = await open(t, { width: 1280, height: 800 });
     const choice = async () => {
-      await page.getByRole("button", { name: "Abrir workspace" }).click();
-      await page.getByRole("group", { name: "Painéis" }).getByRole("button", { name: "Configurações" }).click();
+      const settings = page.getByRole("group", { name: "Painéis" }).getByRole("button", { name: "Configurações" });
+      const workspace = page.getByRole("button", { name: "Abrir workspace" });
+      // A reloaded page opens where it was: already in the Workspace.
+      await settings.or(workspace).first().waitFor();
+      if (await workspace.count()) await workspace.click();
+      await settings.click();
       const panel = page.getByRole("dialog", { name: "Painel de controle" });
       await panel.getByRole("tab", { name: "Aparência" }).click();
       await panel.getByRole("switch", { name: "Sons de interface" }).waitFor();
