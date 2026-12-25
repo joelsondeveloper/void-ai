@@ -205,6 +205,18 @@ tela, frases e plano aprovados em [voice-owner-consent.md](voice-owner-consent.m
   1 s de fala e 0,5% com 2 s; detalhes em [voice-owner-consent.md](voice-owner-consent.md). No teste de navegador, a
   mesma voz do cadastro tirou 0,91–0,93. Tempo: ~550 ms por frase de 1–2 s no Node com a máquina carregada, no worker.
 
+### Voz do dono entre os seus aparelhos (0.4.47)
+
+Opcional e desligada até você concordar, na tela **Voz do dono**, com um consentimento próprio. O desenho e os limites estão no adendo de [research/voice-owner.md](research/voice-owner.md); o texto, em [voice-owner-consent.md](voice-owner-consent.md).
+
+- **Ligar:** no aparelho com a voz cadastrada, **Usar em todos os meus aparelhos**. Depois **Adicionar aparelho** mostra um código de 16 letras e números, que vale 10 minutos e uma vez.
+- **No aparelho novo:** entre na conta, ligue a flag **Voz do dono** no `?debug=voz`, toque em **Usar a voz da minha conta** e digite o código.
+- **O servidor não lê nada.** O aparelho cifra a média da impressão com AES-GCM antes de enviar, e o código só existe nas duas telas (`src/web/owner-sync.ts`). O banco guarda o pacote, a versão do modelo, os aparelhos e a data do consentimento (`src/web/owner-vault.ts`, tabelas `voice_print*`). As rotas `/api/voice-print` exigem a sessão.
+- **Apagar minha voz** apaga aqui e no servidor na hora. Cada outro aparelho apaga ao abrir o VOID com internet, mesmo com a flag desligada, e a tela lista quem ainda não confirmou. Sem internet, o pedido fica guardado e é repetido.
+- **Parar de sincronizar** apaga só o pacote do servidor.
+- **Outro modelo:** o pacote leva o modelo, a versão do processamento e o SHA-256 do arquivo. Se diferir, o aparelho não usa a impressão.
+- **Telemetria:** evento `dono.sync`. Nunca o código, a chave ou os números.
+
 ### Fase 5: wake word "void" acústica, só observando (0.4.29)
 
 Uma flag nova, desligada por padrão: **Wake word acústica “void”, só observando** (`wakeAcustico`). Ela **nunca acorda o

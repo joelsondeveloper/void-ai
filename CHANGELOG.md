@@ -19,6 +19,14 @@ Fase 3 de [docs/research/passkeys.md](docs/research/passkeys.md), a parte do app
 - **Um "sim" ouvido sem toque não confirma nada**, porque pode ser de qualquer pessoa na sala. Com o celular bloqueado, o VOID pede o desbloqueio antes de responder.
 - **"Gasto de bateria":** o app mede cada modo no próprio celular, fora do carregador.
 
+## 0.4.47 — Voz do dono entre os seus aparelhos (2026-12-24)
+
+- **Sincronizar a impressão da voz**, opcional e desligada: só começa depois de um consentimento próprio (dado biométrico, sensível pela LGPD), em **Voz do dono**.
+- **Cifrada no aparelho:** o servidor guarda um pacote que não consegue abrir, com a versão do modelo. Vai só a média da impressão, nunca o áudio.
+- **Aparelho novo:** entre na conta e digite, uma vez, o código mostrado no aparelho que já tem a voz. Vale 10 minutos.
+- **Apagar minha voz** vale para o servidor na hora e para cada aparelho quando ele abrir o VOID com internet. A tela mostra quem ainda não confirmou.
+- **Continua só observando:** nada é bloqueado pela voz, e ela não serve de senha.
+
 ## 0.4.46 — Login: o site pronto para a digital no app do Android (2026-12-24)
 
 Fase 3 de [docs/research/passkeys.md](docs/research/passkeys.md), a parte do site. Nada muda no celular até o app novo.

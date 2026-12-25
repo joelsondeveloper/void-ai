@@ -12,6 +12,8 @@ import { HudAlert, HudButton, HudMeter, HudStack } from "./hud";
 import { MicSession, requestMicrophone } from "./mic-session.ts";
 import { loadOwnerModel, type OwnerJudge, type OwnerLoader } from "./owner.ts";
 import { browserOwnerStore, ownerModelId, type OwnerRecord, type OwnerStore } from "./owner-store.ts";
+import { linkKey, ownerSync, type SyncNews } from "./owner-sync.ts";
+import { OwnerSyncPanel } from "./owner-sync-panel";
 import { voiceTrace } from "./voice-recorder.ts";
 
 // ---------- what this page knows about the voiceprint, shared by every place that shows it ----------
@@ -23,22 +25,75 @@ const publish = (next: Partial<Known>) => { known = { ...known, ...next }; liste
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 const read = () => known;
 
+/** What the person reads after a check with the server (owner-sync.ts). */
+const newsText: Partial<Record<SyncNews, string>> = {
+  erased: "Sua voz foi apagada em outro aparelho, e agora neste também.",
+  stopped: "A sincronização foi desligada. Sua voz continua só neste aparelho.",
+  stale: "Este aparelho está há mais de 7 dias sem falar com o servidor. A sua voz fica sem uso aqui até ele conseguir.",
+};
+
 /**
- * Reads the voiceprint kept on this device, once per page. One made with another model means nothing: it is erased and
+ * Reads the voiceprint kept on this device, once per page. A shared one is checked with the server first: erased on
+ * another device, or without contact for too long, it is not used. One made with another model means nothing: it is erased and
  * the person is asked to enrol again. Resolves to the centroid, for VoiceInput.
  */
 let reading: Promise<Float32Array | undefined> | undefined;
 export function loadOwnerPrint(store: OwnerStore = browserOwnerStore): Promise<Float32Array | undefined> {
-  reading ??= store.load().then(async (record) => {
+  return readPrint(store, () => ownerSync.refresh().catch(() => "offline" as const));
+}
+
+function readPrint(store: OwnerStore, ask: () => Promise<SyncNews>): Promise<Float32Array | undefined> {
+  reading ??= ask().then(async (news) => {
+    const record = await store.load();
+    if (newsText[news]) publish({ notice: newsText[news] });
     if (record && record.model !== ownerModelId) {
       await store.erase();
       publish({ loaded: true, record: undefined, notice: "O modelo de reconhecimento mudou: cadastre sua voz de novo." });
       return undefined;
     }
     publish({ loaded: true, record });
-    return record ? Float32Array.from(record.centroid) : undefined;
-  }, () => { publish({ loaded: true, record: undefined }); return undefined; });
+    return record && news !== "stale" ? Float32Array.from(record.centroid) : undefined;
+  }).catch(() => { publish({ loaded: true, record: undefined }); return undefined; });
   return reading;
+}
+
+/**
+ * Keeps a shared voiceprint in step with the other devices, also with the flag off: an erasure must reach this copy.
+ * Asks when the page opens, comes back to the screen or gets the network again, and every hour (more often would keep
+ * the free database awake). A device that shares nothing asks nothing.
+ */
+export function watchOwnerPrint(onPrint: (print: Float32Array | undefined) => void, onErased: (text: string) => void): () => void {
+  let last = 0;
+  const check = async () => {
+    if (!ownerSync.link() && !ownerSync.erasurePending()) return;
+    if (Date.now() - last < 60_000) return;
+    last = Date.now();
+    const news = await ownerSync.refresh().catch(() => "offline" as const);
+    if (news === "off") return;
+    if (news === "erased") { forget(newsText.erased!); onPrint(undefined); onErased(newsText.erased!); return; }
+    reading = undefined;
+    onPrint(await readPrint(browserOwnerStore, async () => news));
+  };
+  const visible = () => { if (document.visibilityState === "visible") void check(); };
+  // Another tab of this browser joined, stopped or erased.
+  const elsewhere = (event: StorageEvent) => { if (event.key === linkKey) { reading = undefined; void loadOwnerPrint().then(onPrint); } };
+  const online = () => void check();
+  void check();
+  const timer = setInterval(() => void check(), 3_600_000);
+  document.addEventListener("visibilitychange", visible);
+  window.addEventListener("online", online);
+  window.addEventListener("storage", elsewhere);
+  return () => {
+    clearInterval(timer);
+    document.removeEventListener("visibilitychange", visible);
+    window.removeEventListener("online", online);
+    window.removeEventListener("storage", elsewhere);
+  };
+}
+
+function forget(notice: string) {
+  reading = Promise.resolve(undefined);
+  publish({ loaded: true, record: undefined, notice });
 }
 
 // ---------- recording one sentence from the microphone ----------
@@ -92,8 +147,8 @@ export function OwnerVoice({ available, ecoTotal, onBusy, onPrint, onErased, loa
   onBusy: (busy: boolean) => void;
   /** The enrolled voiceprint, or undefined once erased. */
   onPrint: (print: Float32Array | undefined) => void;
-  /** "Apagar minha voz" also turns the flag off. */
-  onErased: () => void;
+  /** "Apagar minha voz" also turns the flag off. The text says what was erased, and where. */
+  onErased: (text: string) => void;
   loader?: OwnerLoader;
   store?: OwnerStore;
 }) {
@@ -174,23 +229,47 @@ export function OwnerVoice({ available, ecoTotal, onBusy, onPrint, onErased, loa
     await store.save(record);
     voiceTrace.add("dono.cadastro", { frases: prints.length, consistencia: Math.min(...scores) });
     close();
-    publish({ record, notice: "Pronto: sua voz está cadastrada." });
-    onPrint(Float32Array.from(record.centroid));
+    use(record, "Pronto: sua voz está cadastrada.");
+    if (shared) {
+      const sent = await ownerSync.replace();
+      publish({ record: { ...record }, notice: ownerSync.link()
+        ? "Pronto: sua voz está cadastrada" + (sent ? " e vai para os seus outros aparelhos." : ". Ela vai para os outros aparelhos quando o servidor responder.")
+        : "Pronto: sua voz está cadastrada, só neste aparelho: a sincronização foi desligada em outro." });
+    }
+  }
+
+  /** A voiceprint from an enrolment, or from the account, is now this device's. */
+  function use(record: OwnerRecord, notice: string) {
+    const print = Float32Array.from(record.centroid);
+    reading = Promise.resolve(print);
+    publish({ record, notice });
+    onPrint(print);
     setStep(null);
   }
 
-  async function erase() {
+  /** `group`: the account's voiceprint, erased from a device that does not share it. */
+  async function erase(group?: string) {
     close();
     setStep(null);
-    await store.erase();
-    reading = Promise.resolve(undefined);
-    voiceTrace.add("dono.apagado", {});
-    publish({ record: undefined, notice: "Sua voz foi apagada deste aparelho." });
+    const everywhere = !!group || shared;
     onPrint(undefined);
-    onErased();
+    const told = await ownerSync.erase(group);
+    voiceTrace.add("dono.apagado", everywhere ? { servidor: told } : {});
+    const text = !everywhere ? "Sua voz foi apagada deste aparelho."
+      : told ? "Sua voz foi apagada deste aparelho e do servidor. Os outros aparelhos apagam quando abrirem o VOID com internet."
+      : "Sua voz foi apagada deste aparelho, mas o servidor não respondeu. O VOID tenta de novo sozinho; abra-o com internet para concluir.";
+    forget(text);
+    onErased(text);
   }
 
-  if (!available) return <p className="hud-text hud-muted" role="status">Voz do dono indisponível neste aparelho: no celular, o VOID não recebe o áudio da fala (o reconhecedor do sistema abre o microfone sozinho).</p>;
+  const shared = !!ownerSync.link();
+  const sync = <OwnerSyncPanel record={state.record} available={available} onJoined={(record) => use(record, "Pronto: este aparelho já conhece a sua voz.")}
+    onEraseAccount={(group) => void erase(group)}/>;
+
+  if (!available) return <section className="owner-voice" aria-label="Voz do dono">
+    <p className="hud-text hud-muted" role="status">Voz do dono indisponível neste aparelho: no celular, o VOID não recebe o áudio da fala (o reconhecedor do sistema abre o microfone sozinho).</p>
+    {sync}
+  </section>;
   if (!state.loaded) return <p className="hud-text hud-muted">Verificando a voz cadastrada…</p>;
 
   const notice = state.notice && <p className="hud-text" role="status">{state.notice}</p>;
@@ -218,6 +297,7 @@ export function OwnerVoice({ available, ecoTotal, onBusy, onPrint, onErased, loa
     {notice}
     <p className="hud-text">Nenhuma voz cadastrada neste aparelho.</p>
     <HudButton variant="secondary" onClick={() => { publish({ notice: "" }); setStep({ kind: "consent" }); }}>Cadastrar minha voz</HudButton>
+    {sync}
   </section>;
 
   if (step?.kind === "consent") {
@@ -226,7 +306,8 @@ export function OwnerVoice({ available, ecoTotal, onBusy, onPrint, onErased, loa
       <p className="hud-text">O VOID pode aprender como a sua voz soa para ignorar as outras: a TV, outras pessoas na sala, o próprio VOID.</p>
       <ul className="hud-text owner-consent">
         <li><b>O que fica guardado:</b> uma impressão da sua voz, 192 números calculados a partir de 8 frases que você vai ler. Não é uma gravação: a partir dela não dá para ouvir nem refazer a sua voz.</li>
-        <li><b>Onde:</b> só neste navegador, neste aparelho. Não vai para o servidor do VOID, para o banco de dados nem para nenhum serviço. Em outro aparelho, você cadastra de novo.</li>
+        {shared ? <li><b>Onde:</b> neste aparelho e, como a sincronização está ligada, no servidor do VOID e nos seus outros aparelhos, sempre cifrada. A nova impressão <b>substitui a de todos</b>.</li>
+          : <li><b>Onde:</b> só neste navegador, neste aparelho. Não vai para o servidor do VOID, para o banco de dados nem para nenhum serviço, a não ser que você ligue depois a sincronização, que tem um pedido próprio.</li>}
         <li><b>O áudio do cadastro</b> serve só para calcular a impressão e é descartado na hora.</li>
         <li><b>Para quê:</b> só para o VOID decidir se presta atenção numa frase. <b>Não é senha nem autenticação.</b> Uma gravação da sua voz ou uma voz clonada pode passar, por isso ações sensíveis continuam pedindo confirmação na tela.</li>
         <li><b>Outras vozes</b> são comparadas com a sua e esquecidas na hora; nada delas é guardado.</li>
@@ -244,14 +325,15 @@ export function OwnerVoice({ available, ecoTotal, onBusy, onPrint, onErased, loa
   if (!state.record) return null;
   return <section className="owner-voice" aria-label="Voz do dono">
     {notice}
-    <p className="hud-text">Sua voz está cadastrada neste aparelho desde {new Date(state.record.created).toLocaleDateString("pt-BR")}. Por enquanto o VOID só dá uma nota a cada frase (no <b>?debug=voz</b>) e não ignora nada.</p>
+    <p className="hud-text">Sua voz está neste aparelho, com o cadastro de {new Date(state.record.created).toLocaleDateString("pt-BR")}. Por enquanto o VOID só dá uma nota a cada frase (no <b>?debug=voz</b>) e não ignora nada.</p>
     <div className="owner-actions">
       <HudButton variant="secondary" onClick={() => { publish({ notice: "" }); setStep({ kind: "consent" }); }}>Cadastrar de novo</HudButton>
       <HudButton variant="destructive" aria-expanded={asking} onClick={() => setAsking(!asking)}>Apagar minha voz</HudButton>
     </div>
-    {asking && <HudAlert tone="decisao" title="Apagar sua voz deste aparelho?" actions={<>
+    {sync}
+    {asking && <HudAlert tone="decisao" title={shared ? "Apagar sua voz de todos os aparelhos?" : "Apagar sua voz deste aparelho?"} actions={<>
       <HudButton variant="confirm" onClick={() => { setAsking(false); void erase(); }}>Apagar de vez</HudButton>
       <HudButton variant="secondary" onClick={() => setAsking(false)}>Cancelar</HudButton>
-    </>}>A impressão da sua voz e a chave que a protege são apagadas, e o filtro desliga. Para usar de novo, cadastre outra vez.</HudAlert>}
+    </>}>A impressão da sua voz e a chave que a protege são apagadas, e o filtro desliga.{shared ? " O servidor apaga o pacote dele agora, e cada outro aparelho apaga quando abrir o VOID com internet." : ""} Para usar de novo, cadastre outra vez.</HudAlert>}
   </section>;
 }
