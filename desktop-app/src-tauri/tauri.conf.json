@@ -21,7 +21,7 @@
   "plugins": {
     "updater": {
       "endpoints": ["https://github.com/joelsondeveloper/void-ai/releases/download/desktop-latest/latest.json"],
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc5QkU4MTM0QTcxNDlGOUEKUldTYW54U25OSUcrZVRIdGFiUjJYaWlva0NRaTQ3SkhieHlzZEhZdWhvYVIwUXppTGJURk8vekwK",
       "requireSignedVersion": true,
       "windows": { "installMode": "quiet" }
     }
