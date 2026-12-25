@@ -54,7 +54,7 @@ async function page(expression) {
   socket.close();
   return result.result.value;
 }
-/** close-window.ps1 throws when no VOID window is on screen. */
+/** close-window.ps1 fails when no VOID window is on screen. */
 const windowOnScreen = (id) => { try { script("close-window.ps1", String(id)); return true; } catch { return false; } };
 const open = (...args) => spawn(exe, args, { env, stdio: "ignore" });
 const report = (value) => page(`voidDesktop.report(${JSON.stringify(value)}); true`);
