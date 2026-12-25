@@ -46,7 +46,7 @@ As preferências são de cada aparelho e de cada navegador: a tela limpa ligada 
 - **"Verificar reconhecimento pt-BR" não aparece com o pacote instalado.** Sem o pacote, aparece "Instalar reconhecimento pt-BR".
 - **"Dormindo", esperando o "void", não existe no celular** (no PC existe), nem na web: lá, depois da conversa, o microfone desliga e o toque acorda. O app tem a escuta contínua (tela do app → Ouvir "void"), que fica fora da página e responde por cima de qualquer app.
 - **Ajustes da escuta** (VAD, eco, Smart Turn, trilha, calibração): os interruptores e os padrões são os mesmos nos três. No celular, web ou app, não têm efeito, pelo mesmo motivo da voz do dono, e a tela avisa.
-- **Voz do dono**: a página não cadastra a voz em nenhum celular (web ou app), porque lá ela não recebe o áudio da fala.
+- **Voz do dono**: a página não cadastra nem usa a voz em nenhum celular (web ou app), porque lá ela não recebe o áudio da fala. A voz sincronizada na conta pode ser apagada de lá.
 
 ## Como a paridade é cobrada
 
