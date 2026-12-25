@@ -1128,6 +1128,63 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     return missing();
   }
 
+  /**
+   * /api/voice-print/*: the owner's voiceprint between the person's devices (owner-vault.ts). Everything here arrives
+   * sealed; the code that opens it never does. Used only to tell voices apart: no route accepts a voice as a credential.
+   */
+  async function voicePrint(request: Request, method: string, action: string | undefined): Promise<Response> {
+    const vault = runtime.ownerVault;
+    if (action === undefined && method === "GET") return json(200, await vault.status());
+    if (method !== "POST") missing();
+    const data = await body(request, 4096);
+    const text = (name: string, pattern: RegExp): string => {
+      const value = data[name];
+      return typeof value === "string" && pattern.test(value) ? value : invalid();
+    };
+    const shortId = /^[\w-]{22}$/;
+    const generation = () => {
+      const value = data.generation;
+      return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : invalid();
+    };
+    // AES-GCM adds 16 bytes: 792 of the voiceprint, 48 of the key.
+    const sealed = (size: number) => ({ iv: text("iv", /^[\w-]{16}$/), data: text("data", new RegExp(`^[\\w-]{${Math.ceil(size * 4 / 3)}}$`)) });
+    const fields = (...names: string[]) => { if (Object.keys(data).sort().join() !== names.sort().join()) invalid(); };
+    const by = () => ({ id: text("device", shortId), label: deviceLabel(request) });
+    if (action === undefined) {
+      fields("device", "group", "generation", "format", "consent", "iv", "data");
+      const saved = await vault.save({ group: text("group", shortId), generation: generation(), format: text("format", /^[\w./-]{1,200}$/), ...sealed(792) },
+        text("consent", /^\d{4}-\d{2}-\d{2}$/), by());
+      if (!saved) conflict("A voz sincronizada mudou em outro aparelho. Confira de novo.");
+      return json(201, { ok: true });
+    }
+    if (action === "invite") {
+      fields("id", "group", "iv", "data");
+      const expiresAt = await vault.invite(text("id", /^[\w-]{43}$/), text("group", shortId), sealed(48));
+      return json(201, { expiresAt: expiresAt ?? conflict("A sincronização da voz mudou em outro aparelho. Confira de novo.") });
+    }
+    if (action === "join") {
+      fields("id", "device");
+      const joined = await vault.join(text("id", /^[\w-]{43}$/), by());
+      if (!joined) throw new HttpError(404, "invite_not_found", "Código errado, vencido ou já usado. Gere outro no aparelho que já tem a sua voz.");
+      return json(200, joined);
+    }
+    if (action === "check") {
+      fields("device", "group", "generation");
+      return json(200, await vault.check(text("device", shortId), text("group", shortId), generation()));
+    }
+    if (action === "confirm") {
+      fields("device");
+      await vault.confirm(text("device", shortId));
+      return json(200, { ok: true });
+    }
+    if (action === "erase" || action === "stop") {
+      fields("group");
+      // Another group is there now, or none ever was: what this device knew is already gone.
+      return json(200, { ok: true, ended: await vault.end(text("group", shortId), action === "erase") });
+    }
+    return missing();
+  }
+
   async function route(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const host = request.headers.get("host") ?? url.host;
@@ -1175,7 +1232,7 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     } else if (resource === "cron" && sessionId === "purge" && subresource === undefined && method === "GET") {
       if (!bearer(request, options.cronSecret)) throw new HttpError(401, "unauthorized", "Segredo do agendador ausente ou inválido.");
       return json(200, { ok: true, research: await research.purgeExpired(),
-        state: await state.sweep() + await runtime.auth.sweep() + await runtime.desktop.store.sweep() });
+        state: await state.sweep() + await runtime.auth.sweep() + await runtime.ownerVault.sweep() + await runtime.desktop.store.sweep() });
     } else if (resource === "spotify") {
       return spotifyRoute(request, method, sessionId, subresource, url, host);
     } else if (resource === "reator") {
@@ -1185,6 +1242,9 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       return desktopOwner(request, method, sessionId, subresource, id, host);
     } else if (resource === "auth") {
       return authRoute(request, method, host, current, sessionId, subresource, id);
+    } else if (resource === "voice-print") {
+      if (subresource !== undefined) missing();
+      return voicePrint(request, method, sessionId);
     } else if (resource === "memory") {
       // /api/memory and /api/memory/:id. The memory belongs to the host's user, not to a session.
       const recordId = sessionId;
