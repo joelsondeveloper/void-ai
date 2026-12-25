@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.46 — Android: "void" sem tocar, e a bolinha opcional (2026-12-24)
+
+- **"Ouvir void":** diga "void" com qualquer app aberto; o núcleo aparece por cima, responde e some. Vem desligado. O áudio não sai do celular, e o que não começa com "void" é descartado nele.
+- **"Mostrar bolinha flutuante":** ligada por padrão. Desligada, some na hora e não volta ao reabrir o app. Sem ela, o "void" continua funcionando.
+- **Em etapas, para gastar pouco:** volume sempre, detector de fala só com som, reconhecedor só com fala. Medido no celular do dono: 1,3% do tempo de um núcleo em silêncio.
+- **Desliga sozinha** com menos de 25% de bateria, após 30 min sem "void" ou no horário que você escolher, e diz por quê. A notificação mostra o tempo ligada.
+- **Liga sozinha**, se você quiser, carregando ou no Wi-Fi de casa. Precisa do VOID como assistente padrão.
+- **"Testar e ensinar o void":** o reconhecedor do celular escreve a palavra de vários jeitos. O teste mostra o que ele entendeu e aprende o jeito da sua voz, só no aparelho.
+- **Um "sim" ouvido sem toque não confirma nada**, porque pode ser de qualquer pessoa na sala. Com o celular bloqueado, o VOID pede o desbloqueio antes de responder.
+- **"Gasto de bateria":** o app mede cada modo no próprio celular, fora do carregador.
+
 ## 0.4.45 — App de PC: mini-VOID flutuante (2026-12-24)
 
 - **Mini-VOID.** Um VOID pequeno e redondo, sempre por cima das outras janelas e fora da barra de tarefas, que mostra o estado: dormindo respira devagar, ouvindo e falando acompanham a voz, desligado fica parado. Funciona com a janela fechada e não rouba o foco.

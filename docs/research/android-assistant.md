@@ -222,6 +222,16 @@ A escuta contínua se desliga sozinha em três casos, e cada um tem ajuste na te
 - **Depois de reiniciar o celular**, a escuta ligada à mão fica desligada e avisa; a do modo automático volta com a condição dela.
 - **Medição:** o app soma a carga gasta em cada modo, fora do carregador, separando tela ligada e apagada (tela do app → Gasto de bateria).
 
+**Processador, medido no aparelho em 24/12/2026** (14 s por estado, tela ligada, som vindo de uma gravação, então sem o custo da captura do microfone; parte do tempo de um núcleo):
+
+| Estado | App do VOID | Reconhecedor do Android |
+|---|---|---|
+| Escuta desligada | 0% | 0% |
+| Silêncio | 1,3% | 0% |
+| Fala contínua sem "void" | 11% | 35% |
+
+Uma TV ou conversa por perto é, portanto, o caso caro: sem um modelo próprio da palavra, o reconhecedor precisa ler o começo de cada trecho. É o que a Fase E resolve. A bateria se mede fora do cabo, em "Gasto de bateria".
+
 ### 5.4 "Hi Bixby" + Quick Command (avaliado, não testado no aparelho)
 
 É a única detecção por DSP que a Samsung deixa ao alcance do dono sem ser o app do sistema. Um comando rápido da Bixby pode abrir o app **Falar com o VOID**, que tem ícone próprio. Custo de bateria do VOID: zero. Limites: a palavra continua sendo "Hi Bixby", são dois passos (chamar e dizer o comando), e a Bixby precisa estar ativa e ouvindo. Serve de alternativa para quem quiser bateria máxima; não substitui o "void".
