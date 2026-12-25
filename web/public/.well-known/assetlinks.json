@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.voidai.link",
+      "sha256_cert_fingerprints": [
+        "EA:60:51:57:FF:A6:0C:1D:06:D1:85:37:DD:62:51:F2:A1:91:B7:EF:3C:81:D6:4D:12:01:02:E9:FF:8A:44:22"
+      ]
+    }
+  }
+]

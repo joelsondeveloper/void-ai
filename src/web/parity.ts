@@ -32,8 +32,8 @@ export const needs: Record<string, Need> = {
   "navigator.permissions": { gives: "o estado da permissão do microfone", android: [{ file: shell, has: '"query"' }, { file: app("PageBridge.kt"), has: '"microphone" ->' }] },
   "navigator.clipboard": { gives: "copiar o diagnóstico", android: [{ file: shell, has: '"writeText"' }, { file: app("PageBridge.kt"), has: '"copy" ->' }] },
   "navigator.credentials": { gives: "entrar com a digital ou o Windows Hello", android: [
-    // Not in the Android app yet (docs/research/passkeys.md, Phase 3): there the button does not show and the password works.
-    { file: "web/app/passkey.ts", has: 'typeof PublicKeyCredential === "undefined"' }] },
+    // The app does not say "passkeys" yet (docs/research/passkeys.md, Phase 3): there the button does not show and the password works.
+    { file: "web/app/passkey.ts", has: "VoidApp\\/\\S+ passkeys" }] },
   "navigator.userActivation": { gives: "saber se já houve um toque", android: "webview" },
   "navigator.userAgent": { gives: "reconhecer o app", android: "webview" },
   requestFullscreen: { gives: "tela cheia", android: [{ file: app("VoidActivity.kt"), has: "override fun onShowCustomView" }, { file: app("VoidActivity.kt"), has: "override fun onHideCustomView" }], pc: [{ file: pc("bridge.js"), has: 'event.key !== "F11"' }] },

@@ -210,6 +210,17 @@ test("the button follows the device: the fingerprint on Android, and nothing whe
   assert.ok(box.y >= 0 && box.y + box.height <= 740 && form.y >= 0 && form.y + form.height <= 740, "both fit the screen");
   assert.ok(box.height >= 44);
   await shoot(phone.page, "passkey-login-phone");
+  // Inside the app: nothing until the app says it turned them on, whatever the WebView declares.
+  const app = "Mozilla/5.0 (Linux; Android 17; SM-A566E; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/159.0.0.0 Mobile Safari/537.36 VoidApp/0.4.41";
+  const older = await open(t, { viewport: { width: 360, height: 740 }, userAgent: app });
+  await older.page.waitForTimeout(500);
+  assert.equal(await passkeyButton(older.page).count(), 0);
+  const ready = await open(t, { viewport: { width: 360, height: 740 }, userAgent: app + " passkeys" });
+  await ready.page.getByRole("button", { name: "Entrar com a digital" }).waitFor();
+  const links = await ready.page.request.get(base + "/.well-known/assetlinks.json", { maxRedirects: 0 });
+  assert.equal(links.status(), 200);
+  assert.match(links.headers()["content-type"], /^application\/json/);
+  assert.equal((await links.json())[0].target.package_name, "com.voidai.link");
   const none = await phone.context.newPage();
   await none.addInitScript(() => { Object.defineProperty(window, "PublicKeyCredential", { configurable: true, value: undefined }); });
   await none.goto(base);

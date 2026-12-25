@@ -1,6 +1,6 @@
 # Login sem senha com passkeys (WebAuthn)
 
-Especificação de 24/12/2026, **aprovada no mesmo dia** com as quatro recomendações da seção 13. Fase 1 (servidor) na 0.4.34; fase 2 (tela, Painel e PC) implementada, à espera do teste do dono com o Windows Hello. Objetivo: a mesma tela de login em todos os aparelhos, com a digital no celular, o Windows Hello no PC e a senha atual como reserva em qualquer lugar.
+Especificação de 24/12/2026, **aprovada no mesmo dia** com as quatro recomendações da seção 13. Fase 1 (servidor) na 0.4.34; fase 2 (tela, Painel e PC) na 0.4.43, **testada pelo dono em 24/12/2026**: cadastro, entrada e cancelamento com o Windows Hello no navegador, e entrada no app de PC 0.4.45 com a mesma passkey. Fase 3: a parte do site na 0.4.46; falta a do app. Objetivo: a mesma tela de login em todos os aparelhos, com a digital no celular, o Windows Hello no PC e a senha atual como reserva em qualquer lugar.
 
 Regras da missão, que valem para todas as fases:
 
@@ -92,7 +92,7 @@ A `VoidActivity` já abre a página real do VOID em uma WebView. Falta:
 
    A função existe desde o `androidx.webkit` 1.12.0 [3]; o projeto usa a 1.17.1.
 2. **Acrescentar** `androidx.credentials:credentials` e `credentials-play-services-auth`. São gratuitas.
-3. **Publicar `/.well-known/assetlinks.json`** no site. Hoje esse endereço responde 404. O arquivo liga o domínio ao app `com.voidai.link` e ao certificado do APK, com as relações `handle_all_urls` e `get_login_creds`. Tem de responder 200, em JSON e sem redirecionamento [5].
+3. **Publicar `/.well-known/assetlinks.json`** no site. Feito na 0.4.46 (antes respondia 404). O arquivo liga o domínio ao app `com.voidai.link` e ao certificado do APK, com as relações `handle_all_urls` e `get_login_creds`. Tem de responder 200, em JSON e sem redirecionamento [5].
 
 A página chama o mesmo `navigator.credentials` do navegador, e o Android mostra a tela dele. Nada passa por ponte nossa.
 
@@ -103,7 +103,7 @@ A página chama o mesmo `navigator.credentials` do navegador, e o Android mostra
 - **O cookie precisa ir para o disco.** Hoje o app grava quando a página pede `/api/auth/session` depois de entrar. A entrada por passkey segue o mesmo caminho.
 - **A `ListenActivity` e a bolinha** usam o cookie da `VoidActivity`, então passam a funcionar depois da entrada por passkey, sem mudança.
 - **A bolinha pode aparecer sobre a tela de biometria**, porque a `VoidActivity` perde a frente nesse momento. O Android pode recusar toques cobertos por outra janela. Entra no roteiro de teste.
-- **Uma API pode existir na WebView e derrubar a página.** Já aconteceu com `SpeechRecognition.available()`. Por isso a página só consulta o WebAuthn no app depois que o app avisar que ligou o suporte.
+- **Uma API pode existir na WebView e derrubar a página.** Já aconteceu com `SpeechRecognition.available()`. Por isso a página só consulta o WebAuthn no app depois que o app avisar que ligou o suporte. O aviso é a palavra `passkeys` depois da versão no user agent: `VoidApp/0.4.50 passkeys`. O app só a escreve se a WebView tiver `WEB_AUTHENTICATION` e o suporte estiver ligado.
 - **Lista de paridade:** `navigator.credentials` entra em `src/web/parity.ts` (PR 71), senão o teste de paridade falha.
 
 ### 5.3 A assinatura do APK
@@ -111,6 +111,15 @@ A página chama o mesmo `navigator.credentials` do navegador, e o Android mostra
 O APK do seu celular é assinado com a chave de depuração **deste PC**. Se ela se perder, ou se o app for compilado em outro computador, o certificado muda, você precisa reinstalar e parear de novo, e o `assetlinks.json` precisa do valor novo. Enquanto isso, a senha continua funcionando.
 
 Decidido: seguir com ela e **guardar duas cópias do arquivo**, uma em `C:\dev\segredos` e outra fora do PC, nunca no Git (o `.gitignore` já recusa `*.keystore`). O arquivo é `%USERPROFILE%\.android\debug.keystore`. Quem o tiver pode assinar um app que o Android aceita como o VOID, então as cópias são segredo. Em outro computador, basta pôr a cópia no mesmo lugar antes de compilar.
+
+**O `assetlinks.json` está preso ao certificado da chave de depuração atual** (SHA-256 `EA:60:51:57…8A:44:22`). Se a chave mudar, por perda, por outro computador ou por uma chave de publicação, as passkeys param de funcionar no app até isto ser feito:
+
+1. Ler o certificado novo: `keytool -list -v -keystore <arquivo>`, linha SHA-256.
+2. Trocar o valor em `web/public/.well-known/assetlinks.json` e em `androidCertificate` (`src/web/passkeys.ts`). Um teste falha se os dois forem diferentes.
+3. Publicar o site **antes** de instalar o APK novo. O Android pode levar um tempo para reler o arquivo.
+4. Desinstalar o app antigo, instalar o novo e parear de novo.
+
+As passkeys já cadastradas não se perdem, porque pertencem ao domínio. A senha, o navegador do celular e o PC continuam funcionando durante a troca. Se os dois certificados precisarem valer por um período, o arquivo aceita uma lista; o servidor hoje aceita um só.
 
 ### 5.4 Plano B
 

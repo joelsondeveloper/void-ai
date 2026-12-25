@@ -62,6 +62,11 @@ class ListeningTest {
         assertFalse(Wake.teachable("isso é uma frase inteira"))
     }
 
+    @Test fun aYesHeardWithoutATouchIsKeptBack() {
+        for (yes in listOf("sim", "Pode ir.", "isso mesmo", "manda ver", "OK", "sim, por favor")) assertTrue(yes, Wake.confirms(yes))
+        for (no in listOf("que horas são", "abre o YouTube", "não", "cancela")) assertFalse(no, Wake.confirms(no))
+    }
+
     /** As the owner's phone wrote them. */
     @Test fun whatTheRecognizerLetsGoOfIsKept() {
         fun all(vararg partials: String) = Transcript().run { partials.forEach(::add); text }

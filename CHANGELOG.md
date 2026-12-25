@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.46 — Android: "void" sem tocar, e a bolinha opcional (2026-12-24)
+## 0.4.49 — Android: "void" sem tocar, e a bolinha opcional (2026-12-24)
 
 - **"Ouvir void":** diga "void" com qualquer app aberto; o núcleo aparece por cima, responde e some. Vem desligado. O áudio não sai do celular, e o que não começa com "void" é descartado nele.
 - **"Mostrar bolinha flutuante":** ligada por padrão. Desligada, some na hora e não volta ao reabrir o app. Sem ela, o "void" continua funcionando.
@@ -10,6 +10,14 @@
 - **"Testar e ensinar o void":** o reconhecedor do celular escreve a palavra de vários jeitos. O teste mostra o que ele entendeu e aprende o jeito da sua voz, só no aparelho.
 - **Um "sim" ouvido sem toque não confirma nada**, porque pode ser de qualquer pessoa na sala. Com o celular bloqueado, o VOID pede o desbloqueio antes de responder.
 - **"Gasto de bateria":** o app mede cada modo no próprio celular, fora do carregador.
+
+## 0.4.46 — Login: o site pronto para a digital no app do Android (2026-12-24)
+
+Fase 3 de [docs/research/passkeys.md](docs/research/passkeys.md), a parte do site. Nada muda no celular até o app novo.
+
+- **`/.well-known/assetlinks.json`:** liga o domínio do VOID ao app pelo certificado que assina o APK. Sem ele, o Android não deixa o app usar as passkeys do site.
+- **Servidor:** aceita a assinatura feita dentro do app, só a deste APK. A mesma passkey serve no Chrome do celular e no app.
+- **Tela de login:** dentro do app, o botão só aparece quando o app avisa que ligou as passkeys. Os apps já instalados continuam com a senha.
 
 ## 0.4.45 — App de PC: mini-VOID flutuante (2026-12-24)
 

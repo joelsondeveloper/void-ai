@@ -110,8 +110,17 @@ test("the continuous listening is off by default, records only to the memory of 
   const service = kotlin("ListenService.kt");
   assert.doesNotMatch(service, /Log\./);
   assert.match(service, /dialogue\.ask\(command, true\)/, "what it hears goes marked as heard without a touch");
-  assert.match(kotlin("VoidApi.kt"), /if \(handsFree\) body\.put\("handsFree", true\)/);
+  assert.match(kotlin("VoidApi.kt"), /if \(!handsFree\) \{ text\(path, body\); return \}\s+body\.put\("handsFree", true\)/);
   assert.match(service, /isKeyguardLocked\) \{\s+UnlockActivity\.after/);
+  // On an older server the app keeps back every word that confirms.
+  const { desktopCommand } = await import("../src/desktop/intents.js");
+  const kept = /private val yes = setOf\(([^)]+)\)/.exec(kotlin("Listening.kt"))?.[1]?.match(/"([^"]+)"/g)?.map((word) => word.slice(1, -1)) ?? [];
+  const source = /\(\?:(sim\|[^)]+)\)\$/.exec(readFileSync("src/desktop/intents.ts", "utf8"))?.[1]?.split("|") ?? [];
+  assert.ok(source.length > 5);
+  for (const phrase of source) {
+    assert.deepEqual(desktopCommand(phrase), { kind: "answer", yes: true });
+    assert.ok(phrase.split(" ").some((word) => kept.includes(word)), phrase);
+  }
   // The words and the numbers are the web's.
   const { defaultWakeWords } = await import("../src/web/voice-listening.js");
   const { vadDefaults } = await import("../src/web/voice-vad.js");

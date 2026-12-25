@@ -28,6 +28,10 @@ object Wake {
 
     fun words(text: String): List<String> = token.findAll(text).map { fold(it.value) }.toList()
 
+    /** Could be a "sim" to an open question (the server's list in src/desktop/intents.ts, and anything short around it). */
+    fun confirms(text: String): Boolean = words(text).let { said -> said.size <= 4 && said.any { it in yes } }
+    private val yes = setOf("sim", "s", "pode", "confirmo", "confirma", "confirmado", "isso", "ok", "manda", "faz", "claro")
+
     /** Whether it may be taught: short, and not a phrase people begin with all the time. */
     fun teachable(text: String): Boolean = words(text).let { it.size in 1..3 && it.joinToString("").length >= 2 && it.joinToString(" ") !in common }
 
