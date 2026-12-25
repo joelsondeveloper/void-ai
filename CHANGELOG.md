@@ -1,9 +1,17 @@
 # Changelog
 
-## 0.4.47 — Opção "Mostrar bolinha flutuante" no app de PC (2026-12-24)
+## 0.4.48 — Opção "Mostrar bolinha flutuante" no app de PC (2026-12-24)
 
 - **Configurações → Aparência**, só dentro do app. Ligada por padrão: o mini-VOID aparece ao abrir o app. Desligada, some na hora e não volta, nem ao reabrir; o clique no ícone da bandeja passa a abrir o VOID. Esconder pelo X ou pelo clique direito vale só até abrir o app de novo.
 - A escolha fica salva neste PC.
+
+## 0.4.47 — Voz do dono entre os seus aparelhos (2026-12-24)
+
+- **Sincronizar a impressão da voz**, opcional e desligada: só começa depois de um consentimento próprio (dado biométrico, sensível pela LGPD), em **Voz do dono**.
+- **Cifrada no aparelho:** o servidor guarda um pacote que não consegue abrir, com a versão do modelo. Vai só a média da impressão, nunca o áudio.
+- **Aparelho novo:** entre na conta e digite, uma vez, o código mostrado no aparelho que já tem a voz. Vale 10 minutos.
+- **Apagar minha voz** vale para o servidor na hora e para cada aparelho quando ele abrir o VOID com internet. A tela mostra quem ainda não confirmou.
+- **Continua só observando:** nada é bloqueado pela voz, e ela não serve de senha.
 
 ## 0.4.46 — Login: o site pronto para a digital no app do Android (2026-12-24)
 
