@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.48 — Opção "Mostrar bolinha flutuante" no app de PC (2026-12-24)
+
+- **Configurações → Aparência**, só dentro do app. Ligada por padrão: o mini-VOID aparece ao abrir o app. Desligada, some na hora e não volta, nem ao reabrir; o clique no ícone da bandeja passa a abrir o VOID. Esconder pelo X ou pelo clique direito vale só até abrir o app de novo.
+- A escolha fica salva neste PC.
+
 ## 0.4.47 — Voz do dono entre os seus aparelhos (2026-12-24)
 
 - **Sincronizar a impressão da voz**, opcional e desligada: só começa depois de um consentimento próprio (dado biométrico, sensível pela LGPD), em **Voz do dono**.

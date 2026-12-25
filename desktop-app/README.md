@@ -19,7 +19,7 @@ App do Windows em Tauri: a página de produção numa janela, um ícone na bande
 
 **Fechar a janela.** Com a escuta ligada, o VOID vai para a bandeja e continua ouvindo, sem partículas. Com a escuta desligada, a janela é destruída e devolve a memória.
 
-**Mini-VOID.** Clique no ícone da bandeja, ou `VOID.exe --mini`. É uma janela do Windows desenhada pelo app, com a mesma forma de `web/app/particle-core.ts`. A página manda o estado e o volume por `report`.
+**Mini-VOID.** Aparece ao abrir o app, a menos que **Mostrar bolinha flutuante** (Configurações → Aparência) esteja desligada. O clique no ícone da bandeja, ou `VOID.exe --mini`, mostra e esconde. É uma janela do Windows desenhada pelo app, com a mesma forma de `web/app/particle-core.ts`. A página manda o estado e o volume por `report`.
 
 **Voz que falha.** Se o reconhecimento desta WebView quebrar, o app abre o VOID numa janela do Edge e avisa. "Tentar a voz no app de novo", na bandeja, volta para o app.
 

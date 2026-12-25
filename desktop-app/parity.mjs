@@ -12,7 +12,10 @@ import { differences, parity, runParity } from "../web/browser/parity.mjs";
 
 const exe = resolve(process.argv[2] ?? ".", "VOID.exe"), debug = 9333;
 /** The differences that are right, each with its reason. */
-const declared = {};
+const declared = {
+  // The mini-VOID is a window of the app: a browser has nothing to show or hide.
+  "configuracoes-Aparência": [{ line: /^\s*"switch · Mostrar bolinha flutuante",?$/ }],
+};
 
 async function serve(port) {
   const child = spawn(process.execPath, ["--import", "tsx", "web/server.mjs"], { stdio: ["ignore", "pipe", "inherit"], windowsHide: true,
