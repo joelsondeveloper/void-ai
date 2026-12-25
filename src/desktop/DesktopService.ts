@@ -24,6 +24,8 @@ export interface DesktopTurn {
   message: string;
   /** True once text from outside the user (research, a stored note) entered this turn. */
   untrusted?: () => boolean;
+  /** Heard by the phone's continuous listening, with no touch: anyone in the room, or the TV, may have said it. */
+  handsFree?: boolean | undefined;
   /** The kind of device the user is speaking from, as the browser told the server. */
   from?: Place | undefined;
   /** A device the message named ("no PC", "no celular"); set by the host, which takes those words out of `message`. */
@@ -60,6 +62,7 @@ export function toolAnswer(text: string, spoken: Spoken | undefined): string {
 const kindOf = (device: Device): NarratedTarget => targetOf(placeOf(device));
 /** "you can ask on the PC", as a note of a fact. */
 const otherNote = (other?: Device) => other ? `dá para pedir de novo no ${placeWord(placeOf(other))}` : undefined;
+export const touchToConfirm = "Pela escuta contínua eu não confirmo. Toque na bolinha ou abra o VOID e diga \"sim\".";
 const confirmAnswer = `Diga "sim" em até ${desktopLimits.confirmMs / 1000} s.`;
 
 export interface DesktopOptions {
@@ -345,6 +348,8 @@ export class DesktopService {
     switch (command.kind) {
       case "answer": {
         // "sim" means something only while this session has a question pending; otherwise it is conversation.
+        // Without a touch nobody knows whose "sim" it was: the question stays open for the user's own.
+        if (command.yes && turn.handsFree) return await this.store.hasQuestion(turn.sessionId) ? touchToConfirm : undefined;
         const question = await this.store.takeQuestion(turn.sessionId);
         if (question) return this.settle(question, command.yes, turn);
         const pending = await this.store.pendingConfirmation(turn.sessionId);

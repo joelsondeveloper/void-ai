@@ -4,6 +4,7 @@
  * native part (Kotlin) has its own tests (android-link/android/app/src/test); nothing here touches a phone.
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { ago, deviceName, parsePairingLink } from "../android-link/src/link.js";
@@ -79,20 +80,46 @@ test("every WebView of the app answers when the page's process dies: one that do
   assert.match(screen, /VoidPage\.session\(url, origin\)\) CookieManager\.getInstance\(\)\.flush\(\)/);
 });
 
-test("talking to the VOID: recognition only on the phone, no recording in the app, the microphone only behind a screen", () => {
+test("talking to the VOID: recognition only on the phone, the microphone only behind a screen or the listening's own switch", () => {
   const root = "android-link/android/app/src/main/";
   const code = readdirSync(root + "java/com/voidai/link").map((name) => readFileSync(root + "java/com/voidai/link/" + name, "utf8"));
   const all = code.join("\n");
   assert.match(all, /createOnDeviceSpeechRecognizer\(/);
-  assert.doesNotMatch(all, /[^e]createSpeechRecognizer\(|AudioRecord\(|MediaRecorder\(/, "the common recognizer may use the cloud");
+  assert.doesNotMatch(all, /[^e]createSpeechRecognizer\(|MediaRecorder\(/, "the common recognizer may use the cloud");
   assert.doesNotMatch(all, /force-stop|forceStopPackage/);
   const panel = readFileSync(root + "java/com/voidai/link/ListenActivity.kt", "utf8");
   assert.match(panel, /override fun onStop\(\)[\s\S]*?speech\.cancel\(\)/);
   assert.doesNotMatch(readFileSync(root + "java/com/voidai/link/BubbleService.kt", "utf8"), /DeviceSpeech|SpeechRecognizer/);
   const manifest = readFileSync(root + "AndroidManifest.xml", "utf8");
-  // Continuous listening is a later phase, with its own switch: no service may hold the microphone yet.
-  assert.doesNotMatch(manifest, /foregroundServiceType="[^"]*microphone|FOREGROUND_SERVICE_MICROPHONE/);
+  // One service holds the microphone, closed to other apps, and only its own switch turns it on.
+  assert.deepEqual([...manifest.matchAll(/<service\s+android:name="([^"]+)"[^>]*foregroundServiceType="microphone"/g)].map(([, name]) => name), [".ListenService"]);
+  assert.match(manifest, /name="\.ListenService"\s+android:exported="false"/);
   assert.match(manifest, /name="\.BubbleService"\s+android:exported="false"\s+android:foregroundServiceType="specialUse"/);
+});
+
+test("the continuous listening is off by default, records only to the memory of the phone, and never confirms by itself", async () => {
+  const kotlin = (name: string) => readFileSync("android-link/android/app/src/main/java/com/voidai/link/" + name, "utf8");
+  assert.match(kotlin("LinkState.kt"), /getBoolean\("listen", false\)/);
+  const names = readdirSync("android-link/android/app/src/main/java/com/voidai/link");
+  assert.deepEqual(names.filter((name) => /AudioRecord\.Builder\(|AudioRecord\(/.test(kotlin(name))), ["Ears.kt"]);
+  const ears = kotlin("Ears.kt");
+  assert.doesNotMatch(ears, /FileOutputStream|VoidApi|HttpURL|Log\./, "the sound goes nowhere but to the recognizer of the phone");
+  const service = kotlin("ListenService.kt");
+  assert.doesNotMatch(service, /Log\./);
+  assert.match(service, /dialogue\.ask\(command, true\)/, "what it hears goes marked as heard without a touch");
+  assert.match(kotlin("VoidApi.kt"), /if \(handsFree\) body\.put\("handsFree", true\)/);
+  assert.match(service, /isKeyguardLocked\) \{\s+UnlockActivity\.after/);
+  // The words and the numbers are the web's.
+  const { defaultWakeWords } = await import("../src/web/voice-listening.js");
+  const { vadDefaults } = await import("../src/web/voice-vad.js");
+  const listening = kotlin("Listening.kt");
+  const words = /val words = listOf\(([^)]+)\)/.exec(listening)?.[1]?.match(/"([^"]+)"/g)?.map((word) => word.slice(1, -1));
+  assert.deepEqual(words, [...defaultWakeWords]);
+  assert.ok(listening.includes(`probability >= ${vadDefaults.positive}f`) && listening.includes(`probability < ${vadDefaults.negative}f`));
+  assert.ok(listening.includes(`FRAME_MS >= ${vadDefaults.minSpeechMs}`));
+  // The web's own model file, checked by its sum in the app's build.
+  const sum = createHash("sha256").update(readFileSync("web/public/models/silero_vad_16k_op15.onnx")).digest("hex");
+  assert.ok(readFileSync("android-link/android/app/build.gradle", "utf8").includes(sum));
 });
 
 test("Falar com o VOID has an icon of its own, for the Edge panel, and a shortcut on the app's icon", () => {

@@ -4,5 +4,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <receiver android:name=".MoodReceiver" android:exported="true" android:permission="android.permission.DUMP" />
+        <receiver android:name=".ListenDebug" android:exported="true" android:permission="android.permission.DUMP" />
     </application>
 </manifest>

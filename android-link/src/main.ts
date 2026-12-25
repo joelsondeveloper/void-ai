@@ -8,9 +8,17 @@ import { registerPlugin } from "@capacitor/core";
 import { ago, deviceName, parsePairingLink } from "./link";
 
 interface HistoryItem { at: number; name: string; ok: boolean; detail: string }
+interface Rules {
+  minBattery: number; idleMinutes: number; night: boolean; nightFrom: number; nightTo: number;
+  onPower: boolean; onHome: boolean; both: boolean; screenOnly: boolean;
+}
+interface Listen extends Rules {
+  on: boolean; running: boolean; stopped?: string; microphone: boolean; unrestricted: boolean; homeWifi?: string;
+  battery: { name: string; hours: number; milliAmps: number }[];
+}
 interface Status {
   paired: boolean; server?: string; deviceName?: string; model: string; paused: boolean; pushReady: boolean;
-  overlay: boolean; bubble: boolean; captions: boolean; direct: boolean; assistant: boolean; notifications: boolean; history: HistoryItem[];
+  overlay: boolean; bubble: boolean; captions: boolean; direct: boolean; assistant: boolean; listen: Listen; notifications: boolean; history: HistoryItem[];
 }
 interface VoidLinkPlugin {
   status(): Promise<Status>;
@@ -22,6 +30,11 @@ interface VoidLinkPlugin {
   talk(): Promise<void>;
   setBubble(options: { on: boolean }): Promise<Status>;
   setOption(options: { name: "captions" | "direct"; on: boolean }): Promise<Status>;
+  setListen(options: { on: boolean }): Promise<Status>;
+  setListenRules(options: Partial<Rules>): Promise<Status>;
+  setHome(): Promise<Status>;
+  resetBattery(): Promise<Status>;
+  openAppSettings(): Promise<void>;
   chooseAssistant(): Promise<void>;
   openOverlaySettings(): Promise<void>;
   requestNotifications(): Promise<{ granted: boolean }>;
@@ -80,13 +93,72 @@ function row(label: string, value: string) {
 
 /** A choice that applies at once: the whole line is the switch. */
 function toggle(label: string, hint: string, on: boolean, change: () => Promise<unknown>) {
-  const button = element("button", { className: "switch", onclick: () => void change().then(render) },
+  const button = element("button", { className: "switch", onclick: () => void change().then(render, wrong) },
     element("span", { className: "switch-text" }, element("span", { textContent: label }), element("span", { className: "hint", textContent: hint })),
     element("span", { className: "knob", ariaHidden: "true" }));
   button.setAttribute("role", "switch");
   button.setAttribute("aria-checked", String(on));
   return button;
 }
+
+/** One choice among a few, in a line. */
+function choice(label: string, value: number, options: [number, string][], change: (value: number) => Promise<unknown>) {
+  const select = document.createElement("select");
+  select.append(...options.map(([number, text]) => new Option(text, String(number))));
+  select.onchange = () => void change(Number(select.value)).then(render, wrong);
+  select.value = String(value);
+  return element("label", { className: "row" }, label, select);
+}
+
+/** How the VOID shows itself over the other apps. Two switches underneath: the bubble, and hearing "void". */
+function presence(status: Status) {
+  const now = status.bubble ? 0 : status.listen.on ? 1 : 2;
+  const set = async (mode: number) => {
+    if (mode !== 2 && !status.overlay) await VoidLink.openOverlaySettings();
+    if (mode === 0) await VoidLink.setBubble({ on: true });
+    else { await VoidLink.setBubble({ on: false }); await VoidLink.setListen({ on: mode === 1 }); }
+  };
+  const group = element("div", {}, ...([["Bolinha sempre visível", "Toque para falar, segure para abrir o VOID, arraste até a lixeira para tirar da tela."],
+    ["Só ao ouvir \"void\"", "Nada na tela. Diga \"void\" e ele aparece, responde e some."], ["Desligado", "Nem bolinha, nem escuta."]] as const)
+    .map(([label, hint], mode) => {
+      const button = toggle(label, hint, mode === now, () => set(mode));
+      button.setAttribute("role", "radio");
+      return button;
+    }));
+  group.setAttribute("role", "radiogroup");
+  group.setAttribute("aria-label", "VOID na tela");
+  return group;
+}
+
+const hours = Array.from({ length: 24 }, (_, hour): [number, string] => [hour, `${hour} h`]);
+
+/** Hearing "void": what it needs, when it turns itself on and off, and what it costs. */
+function listening({ listen, assistant }: Status) {
+  const rule = (rules: Partial<Rules>) => VoidLink.setListenRules(rules);
+  const automatic = listen.onPower || listen.onHome;
+  return [
+    element("p", { className: "hint", textContent: listen.running ? "Ligada agora. O tempo aparece na notificação." : listen.stopped ? `Desligada: ${listen.stopped}`
+      : automatic ? "Esperando a condição para ligar sozinha." : "Desligada." }),
+    ...(listen.stopped ? [element("button", { textContent: "Ligar de novo", onclick: () => void VoidLink.setListen({ on: true }).then(render) })] : []),
+    ...(listen.unrestricted ? [] : [element("div", { className: "missing" },
+      element("p", { textContent: "Para a Samsung não fechar a escuta: Bateria → Sem restrições." }),
+      element("button", { textContent: "Abrir", onclick: () => void VoidLink.openAppSettings() }))]),
+    toggle("Ligar sozinha carregando", "Escuta só com o celular no carregador.", listen.onPower, () => rule({ onPower: !listen.onPower })),
+    toggle("Ligar sozinha no Wi-Fi de casa", listen.homeWifi ? `Casa: ${listen.homeWifi}.` : "Conecte no Wi-Fi de casa e toque. O Android pede a localização para dizer o nome da rede, que fica no celular.",
+      listen.onHome, () => listen.onHome || listen.homeWifi ? rule({ onHome: !listen.onHome }) : VoidLink.setHome()),
+    ...(listen.homeWifi ? [element("button", { className: "quiet", textContent: "Usar o Wi-Fi de agora como casa", onclick: () => void VoidLink.setHome().then(render, wrong) })] : []),
+    ...(listen.onPower && listen.onHome ? [toggle("Só com os dois juntos", "Carregando e no Wi-Fi de casa ao mesmo tempo.", listen.both, () => rule({ both: !listen.both }))] : []),
+    ...(automatic && !assistant ? [element("p", { className: "hint", textContent:
+      "Para ligar sozinha, o VOID precisa ser o assistente padrão. O Android só dá o microfone por trás a ele." })] : []),
+    toggle("Só com a tela ligada", "Tela apagada, microfone fechado.", listen.screenOnly, () => rule({ screenOnly: !listen.screenOnly })),
+    choice("Desligar com bateria abaixo de", listen.minBattery, [15, 20, 25, 30, 40, 50].map((level) => [level, `${level}%`]), (minBattery) => rule({ minBattery })),
+    choice("Desligar sem ouvir \"void\" por", listen.idleMinutes, [[10, "10 min"], [30, "30 min"], [60, "1 h"], [180, "3 h"], [0, "nunca"]], (idleMinutes) => rule({ idleMinutes })),
+    toggle("Horário sem escuta", `Das ${listen.nightFrom} h às ${listen.nightTo} h.`, listen.night, () => rule({ night: !listen.night })),
+    ...(listen.night ? [choice("De", listen.nightFrom, hours, (nightFrom) => rule({ nightFrom })), choice("Até", listen.nightTo, hours, (nightTo) => rule({ nightTo }))] : []),
+  ];
+}
+
+const wrong = (error: unknown) => say(error instanceof Error ? error.message : String(error), "error");
 
 /** What is seldom needed stays folded, and stays as it was when the screen is drawn again. */
 const unfolded = new Set<string>();
@@ -120,10 +192,9 @@ async function render() {
     ...(missing.length ? [element("section", {}, element("h2", { textContent: "Falta permitir" }), ...missing)] : []),
     element("section", {},
       element("h2", { textContent: "Configurações" }),
-      toggle("Bolinha", "Toque para falar, segure para abrir o VOID, arraste até a lixeira para tirar da tela.", status.bubble, async () => {
-        await VoidLink.setBubble({ on: !status.bubble });
-        if (!status.bubble && !status.overlay) await VoidLink.openOverlaySettings();
-      }),
+      presence(status),
+      ...(status.bubble ? [toggle("Ouvir \"void\" também", "Diga \"void\" sem tocar. O áudio não sai do celular.", status.listen.on,
+        () => VoidLink.setListen({ on: !status.listen.on }))] : []),
       toggle("Assistente padrão do celular", status.assistant
         ? "Segure o botão lateral para falar com o VOID. Toque aqui para voltar ao Gemini ou a outro."
         : "Segurar o botão lateral passa a chamar o VOID. Toque aqui e escolha Void Link como assistente digital.",
@@ -136,6 +207,11 @@ async function render() {
         () => VoidLink.setOption({ name: "direct", on: !status.direct })),
       toggle("Receber ações do VOID", status.paused ? "Pausado: nada roda neste celular." : "O VOID pode abrir apps, tocar música e o resto do catálogo quando você pedir.",
         !status.paused, () => VoidLink.setPaused({ paused: !status.paused }))),
+    ...(status.listen.on ? [folded("Escuta do \"void\"", ...listening(status))] : []),
+    folded("Gasto de bateria",
+      element("p", { className: "hint", textContent: "Medido neste celular, fora do carregador, em cada modo. Compare os tempos com a tela apagada." }),
+      element("dl", {}, ...status.listen.battery.map(({ name, hours: time, milliAmps }) => row(name, `${milliAmps.toFixed(0)} mA em ${time.toFixed(1)} h`))),
+      element("button", { className: "quiet", textContent: "Zerar a medição", onclick: () => void VoidLink.resetBattery().then(render) })),
     folded("Últimas ações", history),
     folded("Aparelho e diagnóstico",
       element("dl", {},

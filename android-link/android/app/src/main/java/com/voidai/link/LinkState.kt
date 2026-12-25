@@ -53,6 +53,40 @@ class LinkState(context: Context) {
     var direct: Boolean
         get() = prefs.getBoolean("direct", false)
         set(value) { prefs.edit().putBoolean("direct", value).apply() }
+    /** The continuous listening ("void"), off until the user turns it on. */
+    var listen: Boolean
+        get() = prefs.getBoolean("listen", false)
+        set(value) { prefs.edit().putBoolean("listen", value).remove("listen_stopped").apply() }
+    var listenScreenOnly: Boolean
+        get() = prefs.getBoolean("listen_screen", false)
+        set(value) { prefs.edit().putBoolean("listen_screen", value).apply() }
+    /** What turned it off, while it holds (ListenRules.still). */
+    var listenStopped: ListenRules.Stop?
+        get() = ListenRules.Stop.entries.firstOrNull { it.name == prefs.getString("listen_stopped", null) }
+        set(value) { prefs.edit().putString("listen_stopped", value?.name).apply() }
+    /** Which start of the phone the listening was last seen in. */
+    var listenBoot: Int
+        get() = prefs.getInt("listen_boot", 0)
+        set(value) { prefs.edit().putInt("listen_boot", value).apply() }
+    var homeWifi: String?
+        get() = prefs.getString("home_wifi", null)
+        set(value) { prefs.edit().putString("home_wifi", value).apply() }
+    var rules: ListenRules
+        get() = ListenRules(prefs.getInt("listen_battery", 25), prefs.getInt("listen_idle", 30), prefs.getBoolean("listen_night", false),
+            prefs.getInt("listen_from", 0), prefs.getInt("listen_to", 6), prefs.getBoolean("listen_power", false),
+            prefs.getBoolean("listen_home", false), prefs.getBoolean("listen_both", false))
+        set(value) {
+            prefs.edit().putInt("listen_battery", value.minBattery).putInt("listen_idle", value.idleMinutes).putBoolean("listen_night", value.night)
+                .putInt("listen_from", value.nightFrom).putInt("listen_to", value.nightTo).putBoolean("listen_power", value.onPower)
+                .putBoolean("listen_home", value.onHome).putBoolean("listen_both", value.both).apply()
+        }
+
+    /** "Desligar": for good, or, in the automatic mode, until its reason comes again. */
+    fun turnOff() { if (rules.automatic) listenStopped = ListenRules.Stop.USER else listen = false }
+
+    fun meter(): BatteryMeter = batteryMeter(prefs.getString("battery", null))
+    fun save(meter: BatteryMeter?) { prefs.edit().putString("battery", meter?.toJson()).apply() }
+
     /** The conversation last open in the VOID's screen. */
     var webSession: String?
         get() = prefs.getString("web_session", null)

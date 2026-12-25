@@ -59,8 +59,10 @@ class VoidApi(private val origin: String) {
     }
 
     /** Sends what was heard, as the turn with this id (a UUID). */
-    fun send(session: String, id: String, message: String) {
-        text("/api/sessions/$session/messages", JSONObject().put("id", id).put("message", message).put("effort", "auto").put("source", "voice"))
+    fun send(session: String, id: String, message: String, handsFree: Boolean) {
+        val body = JSONObject().put("id", id).put("message", message).put("effort", "auto").put("source", "voice")
+        if (handsFree) body.put("handsFree", true)
+        text("/api/sessions/$session/messages", body)
     }
 
     /** Follows the session's events until the turn ends. The server closes the stream now and then: it is opened again. */

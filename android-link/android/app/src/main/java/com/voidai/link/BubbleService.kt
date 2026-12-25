@@ -11,14 +11,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
-import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -76,13 +75,13 @@ class BubbleService : Service() {
 
     private fun add() {
         val dot = CoreView(this).apply { mode = mood; contentDescription = "VOID: toque para falar, segure para abrir" }
-        val place = params(size, true)
+        val place = overlay(size, true)
         val (wide, tall) = usable()
         BubblePlace.edge(state.bubbleRight, state.bubbleHeight, wide, tall, size).let { place.x = it.x; place.y = it.y }
         dot.setOnTouchListener(Drag(dot, place))
         dot.setOnClickListener { talk() }
         dot.setOnLongClickListener { whole(); true }
-        dot.visibility = if (covers > 0) View.GONE else View.VISIBLE
+        dot.visibility = seen()
         windows.addView(dot, place)
         bubble = dot
     }
@@ -91,18 +90,7 @@ class BubbleService : Service() {
     private fun whole() = go(VoidActivity::class.java)
     private fun go(screen: Class<*>) = try { startActivity(Intent(this, screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
 
-    /** The screen without the system bars and the camera cutout: the window's coordinates start there. */
-    private fun usable(): Pair<Int, Int> {
-        if (Build.VERSION.SDK_INT < 30) return resources.displayMetrics.let { it.widthPixels to it.heightPixels }
-        val metrics = windows.currentWindowMetrics
-        val bars = metrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-        return (metrics.bounds.width() - bars.left - bars.right) to (metrics.bounds.height() - bars.top - bars.bottom)
-    }
-
-    private fun params(side: Int, touchable: Boolean) = WindowManager.LayoutParams(side, side,
-        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
-        PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START }
+    private fun usable() = usableScreen(windows, resources)
 
     private inner class Drag(private val dot: View, private val place: WindowManager.LayoutParams) : View.OnTouchListener {
         private val slop = ViewConfiguration.get(this@BubbleService).scaledTouchSlop
@@ -166,7 +154,7 @@ class BubbleService : Service() {
 
         private fun openTrash() {
             val (wide, tall) = usable()
-            val where = params(trashSize, false).apply { x = (wide - trashSize) / 2; y = tall - trashSize - dp(32) }
+            val where = overlay(trashSize, false).apply { x = (wide - trashSize) / 2; y = tall - trashSize - dp(32) }
             target = where
             trash = Trash(this@BubbleService).also { windows.addView(it, where) }
         }
@@ -246,7 +234,20 @@ class BubbleService : Service() {
         /** The VOID's own screens hide it while they are in front. Main thread only. */
         fun cover(change: Int) {
             covers = (covers + change).coerceAtLeast(0)
-            live?.bubble?.visibility = if (covers > 0) View.GONE else View.VISIBLE
+            live?.bubble?.visibility = seen()
         }
+
+        /** The core that answers to "void" (WakePanel) stands in the bubble's place meanwhile. */
+        fun under(yes: Boolean) { under = yes; live?.bubble?.visibility = seen() }
+        private var under = false
+        private fun seen() = if (covers > 0 || under) View.GONE else View.VISIBLE
     }
+}
+
+/** The screen without the system bars and the camera cutout: the coordinates of a window over the apps start there. */
+fun usableScreen(windows: WindowManager, resources: Resources): Pair<Int, Int> {
+    if (Build.VERSION.SDK_INT < 30) return resources.displayMetrics.let { it.widthPixels to it.heightPixels }
+    val metrics = windows.currentWindowMetrics
+    val bars = metrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+    return (metrics.bounds.width() - bars.left - bars.right) to (metrics.bounds.height() - bars.top - bars.bottom)
 }

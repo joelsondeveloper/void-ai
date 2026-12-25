@@ -206,6 +206,23 @@ A escuta contínua se desliga sozinha em três casos, e cada um tem ajuste na te
 - **Android 18:** segundo a mesma pesquisa, uma decisão da UE de 16/07/2026 deve abrir o DSP a apps instalados pelo usuário até 01/08/2027, talvez só na UE. Não conferi a fonte. O desenho só deixa a etapa 1 trocável.
 - **"Hi Bixby" + Comando Rápido** abrindo o ícone "Falar com o VOID": sem custo de bateria para o VOID, mas a palavra é "Hi Bixby". Opção a avaliar no aparelho, fora do caminho principal.
 
+### 5.3 O que a Fase C construiu
+
+- **Etapas:** volume em lotes de 200 ms, sempre; Silero (o mesmo arquivo da web, conferido por SHA-256 no build) só com som acima do ambiente; o reconhecedor do aparelho só com fala de verdade. O áudio de cada trecho vai ao reconhecedor por `EXTRA_AUDIO_SOURCE`, então há uma captura só. A etapa do microWakeWord entra entre o Silero e o reconhecedor quando houver modelo (Fase E).
+- **Primeira etapa trocável:** `Sound` (`Ears.kt`) é a única porta do som. Um DSP futuro entra por ela.
+- **`AudioRecord` no lugar do AAudio:** no Android, pedir `POWER_SAVING` em uma entrada do AAudio dá o mesmo pedido que não pedir nada (`AudioStreamRecord.cpp`, no AOSP). O que economiza é o lote maior e a prioridade baixa da thread.
+- **A palavra vale só no começo da frase** (ou depois de "ei", "oi"…). A web também aceita no meio; aqui o microfone fica aberto para a sala inteira. Com quatro palavras sem "void", o reconhecimento daquele trecho é cancelado.
+- **"Sim" não confirma por aqui.** O turno vai marcado como `handsFree` e o servidor recusa a confirmação, deixando a pergunta aberta para um toque. O filtro da voz do dono é da Fase D.
+- **Celular bloqueado:** o VOID pede o desbloqueio e só depois responde. O Android não desenha janela sobre o bloqueio.
+- **Uma dona do microfone:** com a tela do VOID ou a de falar aberta, a escuta fecha o microfone e volta depois.
+- **Modo automático:** só com o VOID como assistente padrão. O Android mantém o processo dele vivo e só a ele dá o microfone por trás. O nome do Wi-Fi exige a permissão de localização, pedida só ao escolher essa opção; o nome fica no celular.
+- **Depois de reiniciar o celular**, a escuta ligada à mão fica desligada e avisa; a do modo automático volta com a condição dela.
+- **Medição:** o app soma a carga gasta em cada modo, fora do carregador, separando tela ligada e apagada (tela do app → Gasto de bateria).
+
+### 5.4 "Hi Bixby" + Quick Command (avaliado, não testado no aparelho)
+
+É a única detecção por DSP que a Samsung deixa ao alcance do dono sem ser o app do sistema. Um comando rápido da Bixby pode abrir o app **Falar com o VOID**, que tem ícone próprio. Custo de bateria do VOID: zero. Limites: a palavra continua sendo "Hi Bixby", são dois passos (chamar e dizer o comando), e a Bixby precisa estar ativa e ouvindo. Serve de alternativa para quem quiser bateria máxima; não substitui o "void".
+
 ## 6. Plano em fases pequenas
 
 Cada fase tem uma branch, uma PR, CI e preview verdes, `/api/health` ok, a próxima versão livre na hora do merge, tag e Release. Também tem testes sem aparelho real no CI (JUnit com fixtures WAV e reconhecedor falso) e um roteiro curto de reteste no seu celular.

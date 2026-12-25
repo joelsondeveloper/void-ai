@@ -514,6 +514,12 @@ export class DesktopStore {
     await this.db.run("DELETE FROM desktop_pending WHERE session_id = ?", [sessionId]);
   }
 
+  /** Whether "sim" would answer something now. Takes nothing. */
+  async hasQuestion(sessionId: string): Promise<boolean> {
+    return !!await this.db.get("SELECT 1 AS open FROM desktop_pending WHERE session_id = ? AND expires_at > ?", [sessionId, this.now()]) ||
+      !!await this.pendingConfirmation(sessionId);
+  }
+
   /** Takes the session's open question, once: a second "sim" finds nothing. */
   async takeQuestion(sessionId: string): Promise<Pending | undefined> {
     const row = await this.db.get("SELECT payload, created_at FROM desktop_pending WHERE session_id = ? AND expires_at > ?", [sessionId, this.now()]);

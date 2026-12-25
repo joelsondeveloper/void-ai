@@ -28,9 +28,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import java.util.UUID
-import java.util.concurrent.CompletableFuture
-import kotlin.concurrent.thread
 import kotlin.math.hypot
 
 /**
@@ -60,11 +57,8 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
     private lateinit var speech: DeviceSpeech
     private val handler = Handler(Looper.getMainLooper())
     private val leave = Runnable { finish() }
-    private var speaker: Speaker? = null
     private var step = Step.RESTING
     private var shown = false
-    /** Grows with each question: what an older one still brings is dropped. */
-    @Volatile private var round = 0
     private val microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) listen() else {
             rest("O VOID precisa do microfone para ouvir você. O áudio não sai do celular.")
@@ -83,6 +77,7 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
         if (!VoidApi(server).signedIn) return away("Entre no VOID uma vez para falar com ele.", VoidActivity::class.java)
         // One owner of the microphone: the page behind lets it go.
         VoidActivity.hush()
+        ListenService.hold(this)
         build()
         begin()
     }
@@ -105,8 +100,7 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
     }
 
     private fun listen() {
-        round++
-        quiet()
+        dialogue.stop()
         handler.removeCallbacks(leave)
         heard.text = ""
         show(reply, "")
@@ -133,58 +127,20 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
         mood(MiniCore.Mode.THINK)
         tell("Pensando…")
         main.text = "Fechar"
-        val mine = ++round
-        val state = LinkState(this)
-        val api = VoidApi(state.server ?: return)
-        thread(name = "void-turn") {
-            try {
-                val session = api.session(state.webSession)
-                val turn = UUID.randomUUID().toString()
-                // The page open behind this panel shows the turn, and must not read it aloud too.
-                runOnUiThread { VoidActivity.appSpeaks(turn) }
-                api.send(session, turn, text)
-                when (val end = api.follow(session, turn, { mine != round }) { draft -> ui(mine) { show(reply, draft) } }) {
-                    is Talk.State.Done -> {
-                        ui(mine) { show(reply, end.text); caption(end.text) }
-                        if (!end.silent) speak(api, session, turn, mine)
-                        ui(mine) { rest(null) }
-                    }
-                    is Talk.State.Ignored -> ui(mine) { rest("Não entendi como um pedido. Toque em Falar para repetir.") }
-                    is Talk.State.Failed -> ui(mine) { rest(end.text, true) }
-                    is Talk.State.Waiting -> {}
-                }
-            } catch (_: VoidApi.SignedOut) {
-                ui(mine) { away("Entre no VOID uma vez para falar com ele.", VoidActivity::class.java) }
-            } catch (refused: VoidApi.Refused) {
-                ui(mine) { rest(refused.message, true) }
-            } catch (_: Exception) {
-                ui(mine) { rest("Sem conexão com o VOID. Tente de novo.", true) }
-            }
+        dialogue.ask(text, false)
+    }
+
+    private val dialogue = Dialogue(this, object : Dialogue.Face {
+        override fun draft(text: String) = show(reply, text)
+        override fun reply(text: String) { show(reply, text); caption(text) }
+        override fun voice(sounding: Boolean) {
+            step = Step.SPEAKING
+            if (sounding) mood(MiniCore.Mode.SPEAK) else { title.text = "VOID"; main.text = "Parar" }
         }
-    }
-
-    /** Reads the reply part by part, fetching the next while one plays. Without a voice, the text on the panel is the reply. */
-    private fun speak(api: VoidApi, session: String, turn: String, mine: Int) {
-        val voice = Speaker(this)
-        runOnUiThread { if (mine == round) { speaker = voice; step = Step.SPEAKING; title.text = "VOID"; main.text = "Parar" } else voice.stop() }
-        try {
-            var part = 0
-            var next: CompletableFuture<VoidApi.Voice>? = null
-            while (mine == round) {
-                val current = next?.get() ?: api.voice(session, turn, part)
-                part++
-                val following = part
-                next = if (following < current.parts) CompletableFuture.supplyAsync { api.voice(session, turn, following) } else null
-                ui(mine) { mood(MiniCore.Mode.SPEAK) }
-                if (!voice.play(current.audio)) break
-                if (next == null) { ui(mine) { spoken = true }; break }
-            }
-        } catch (_: Exception) {
-            ui(mine) { title.text = "VOID (sem voz agora)" }
-        } finally { voice.done() }
-    }
-
-    private fun ui(mine: Int, work: () -> Unit) = runOnUiThread { if (mine == round && !isDestroyed) work() }
+        override fun voiceless() { title.text = "VOID (sem voz agora)" }
+        override fun over(message: String?, wrong: Boolean, spoken: Boolean) { this@ListenActivity.spoken = spoken; rest(message, wrong) }
+        override fun signedOut() = away("Entre no VOID uma vez para falar com ele.", VoidActivity::class.java)
+    })
 
     /** Nothing going on: it stays a little, longer when there is something to read, or leaves at once if the user already left. */
     private fun rest(message: String?, wrong: Boolean = false) {
@@ -223,13 +179,11 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
 
     private fun whole() { startActivity(Intent(this, VoidActivity::class.java)); finish() }
 
-    private fun quiet() { speaker?.stop(); speaker = null }
-
     private fun press() {
         when (step) {
             Step.LISTENING -> speech.finish()
             Step.WORKING -> finish()
-            Step.SPEAKING -> { round++; quiet(); rest(null) }
+            Step.SPEAKING -> { dialogue.stop(); rest(null) }
             Step.RESTING -> if (main.text == "Permitir" && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
                 finish()
@@ -343,11 +297,11 @@ class ListenActivity : ComponentActivity(), DeviceSpeech.Events {
     }
 
     override fun onDestroy() {
-        round++
+        dialogue.stop()
         handler.removeCallbacks(leave)
         speech.cancel()
-        quiet()
         BubbleService.mood = MiniCore.Mode.OFF
+        ListenService.free(this)
         super.onDestroy()
     }
 

@@ -4,6 +4,9 @@ import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import com.getcapacitor.JSArray
@@ -20,7 +23,9 @@ import com.getcapacitor.annotation.PermissionCallback
  * The bridge between the screens (android-link/src/main.ts) and the native Link. The device token never crosses it:
  * the screens see only whether the phone is paired, where to, and what ran.
  */
-@CapacitorPlugin(name = "VoidLink", permissions = [Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications")])
+@CapacitorPlugin(name = "VoidLink", permissions = [Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications"),
+    Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone"),
+    Permission(strings = [Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION], alias = "location")])
 class VoidLinkPlugin : Plugin() {
     private val link by lazy { Link(context) }
 
@@ -35,8 +40,86 @@ class VoidLinkPlugin : Plugin() {
         return JSObject().put("paired", state.paired).put("server", state.server).put("deviceName", state.deviceName)
             .put("model", Build.MODEL ?: "Celular").put("paused", state.paused).put("pushReady", state.fcmSentAt > 0)
             .put("overlay", Settings.canDrawOverlays(context)).put("bubble", state.bubble).put("captions", state.captions).put("direct", state.direct)
-            .put("assistant", AssistantService.chosen(context))
+            .put("assistant", AssistantService.chosen(context)).put("listen", listening(state))
             .put("notifications", NotificationManagerCompat.from(context).areNotificationsEnabled()).put("history", history)
+    }
+
+    private fun listening(state: LinkState): JSObject {
+        val rules = state.rules
+        val battery = JSArray()
+        state.meter().totals.entries.sortedByDescending { it.value.ms }.forEach { (name, total) ->
+            battery.put(JSObject().put("name", name).put("hours", total.ms / 3_600_000.0).put("milliAmps", total.milliAmps))
+        }
+        return JSObject().put("on", state.listen).put("running", ListenService.running)
+            .put("stopped", state.listenStopped?.let(rules::reason))
+            .put("microphone", getPermissionState("microphone") == PermissionState.GRANTED)
+            .put("unrestricted", context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName))
+            .put("minBattery", rules.minBattery).put("idleMinutes", rules.idleMinutes)
+            .put("night", rules.night).put("nightFrom", rules.nightFrom).put("nightTo", rules.nightTo)
+            .put("onPower", rules.onPower).put("onHome", rules.onHome).put("both", rules.both)
+            .put("screenOnly", state.listenScreenOnly).put("homeWifi", state.homeWifi).put("battery", battery)
+    }
+
+    /** After a choice: the service follows it at once. */
+    private fun applied(call: PluginCall) = activity.runOnUiThread { Around.start(context); call.resolve(status()) }
+
+    /** The continuous listening's switch. The microphone's permission is asked here, on the user's touch. */
+    @PluginMethod fun setListen(call: PluginCall) {
+        val on = call.getBoolean("on") ?: return call.reject("on")
+        if (on && getPermissionState("microphone") != PermissionState.GRANTED) return requestPermissionForAlias("microphone", call, "microphoneAnswered")
+        link.state.listen = on
+        applied(call)
+    }
+
+    @PermissionCallback private fun microphoneAnswered(call: PluginCall) {
+        link.state.listen = getPermissionState("microphone") == PermissionState.GRANTED
+        applied(call)
+    }
+
+    @PluginMethod fun setListenRules(call: PluginCall) {
+        val old = link.state.rules
+        link.state.rules = ListenRules(
+            (call.getInt("minBattery") ?: old.minBattery).coerceIn(5, 90), (call.getInt("idleMinutes") ?: old.idleMinutes).coerceIn(0, 720),
+            call.getBoolean("night") ?: old.night, (call.getInt("nightFrom") ?: old.nightFrom).coerceIn(0, 23), (call.getInt("nightTo") ?: old.nightTo).coerceIn(0, 23),
+            call.getBoolean("onPower") ?: old.onPower, (call.getBoolean("onHome") ?: old.onHome) && link.state.homeWifi != null, call.getBoolean("both") ?: old.both)
+        call.getBoolean("screenOnly")?.let { link.state.listenScreenOnly = it }
+        applied(call)
+    }
+
+    /** The Wi-Fi the phone is on now becomes the home one. Android asks for the location to tell its name; it stays on the phone. */
+    @PluginMethod fun setHome(call: PluginCall) {
+        if (Build.VERSION.SDK_INT < 31) return call.reject("O Wi-Fi de casa precisa do Android 12 ou mais novo.")
+        if (!Around.canSeeWifi(context)) return requestPermissionForAlias("location", call, "locationAnswered")
+        learnHome(call)
+    }
+
+    @PermissionCallback private fun locationAnswered(call: PluginCall) {
+        if (Around.canSeeWifi(context)) learnHome(call) else call.reject("Sem a permissão de localização precisa, o Android não diz em qual Wi-Fi o celular está.")
+    }
+
+    private fun learnHome(call: PluginCall) = activity.runOnUiThread {
+        Around.start(context)
+        Around.watchWifi(true)
+        Handler(Looper.getMainLooper()).postDelayed({
+            val name = Around.wifi
+            if (name == null) {
+                Around.start(context)
+                call.reject("Não consegui ver o nome do Wi-Fi. Conecte no Wi-Fi de casa, ligue a localização do celular e tente de novo.")
+            } else {
+                link.state.homeWifi = name
+                link.state.rules = link.state.rules.copy(onHome = true)
+                applied(call)
+            }
+        }, 1_500)
+    }
+
+    @PluginMethod fun resetBattery(call: PluginCall) { link.state.save(null); applied(call) }
+
+    /** The app's own page in the phone's settings: Bateria → Sem restrições. */
+    @PluginMethod fun openAppSettings(call: PluginCall) {
+        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        call.resolve()
     }
 
     @PluginMethod fun status(call: PluginCall) = background(call) { status() }
@@ -60,12 +143,13 @@ class VoidLinkPlugin : Plugin() {
         background(call) { link.setPaused(paused); status() }
     }
 
-    @PluginMethod fun forget(call: PluginCall) = background(call) { link.forget(); BubbleService.sync(context); status() }
+    @PluginMethod fun forget(call: PluginCall) = background(call) { link.forget(); BubbleService.sync(context); activity.runOnUiThread { ListenService.sync(context) }; status() }
 
     /** On opening the app: the queue once, and the Firebase token if it was never sent or is a month old. */
     @PluginMethod fun checkNow(call: PluginCall) = background(call) {
         // Opening the app silences "cadê meu celular".
         context.stopService(Intent(context, RingService::class.java))
+        activity.runOnUiThread { Around.start(context) }
         link.hello()
         link.sendFirebaseToken()
         JSObject().put("ran", link.drain())

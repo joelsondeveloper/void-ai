@@ -744,8 +744,8 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
 
   /** Starts a turn of the user. False when another instance already holds the session's slot for it. */
   async function submit(turn: { sessionId: string; id: string; text: string; level: Effort; from: "phone" | "computer";
-    source?: unknown; spoken?: unknown }): Promise<boolean> {
-    const { sessionId, id, text, level, from, source, spoken } = turn;
+    source?: unknown; spoken?: unknown; handsFree?: unknown }): Promise<boolean> {
+    const { sessionId, id, text, level, from, source, spoken, handsFree } = turn;
     checkAvailable(level);
     if (jobs.has(sessionId)) conflict("A sessão já está em processamento.");
     const job = await reserve(sessionId, id, null, text);
@@ -760,6 +760,7 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       const result = await main.run({
         sessionId, message: text, turnId: id, context: context(sessionId, signal), effort: level, from,
         limits: runtime.limits, stream: runtime.live, ...(source === "voice" ? { source } : {}), ...(spoken ? { spoken: true } : {}),
+        ...(handsFree ? { handsFree: true } : {}),
       }, sink);
       if (result.kind === "ignored") await conversations.recordDirect(sessionId, text, "", id);
       return result;
@@ -1297,19 +1298,20 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       else if (method === "GET" && subresource === "events" && id === undefined) return stream(sessionId, request);
       else if (method === "POST" && subresource === "messages" && id === undefined) {
         const data = await body(request);
-        const { id, message, source, spoken } = data;
+        const { id, message, source, spoken, handsFree } = data;
         const level = effort(data.effort);
         if (typeof id !== "string" || !uuid.test(id) || typeof message !== "string" ||
             !message.trim() || message.length > 16_000 ||
             (source !== undefined && source !== "voice") || (spoken !== undefined && spoken !== true) ||
-            Object.keys(data).some((key) => !["id", "message", "effort", "source", "spoken"].includes(key))) invalid();
+            (handsFree !== undefined && handsFree !== true) ||
+            Object.keys(data).some((key) => !["id", "message", "effort", "source", "spoken", "handsFree"].includes(key))) invalid();
         const text = message.trim();
         const existing = (await conversations.turns(sessionId)).find((turn) => turn.id === id);
         const pending = jobs.get(sessionId);
         if (existing) {
           if (existing.request !== text) conflict("Identificador já utilizado nesta sessão.");
         } else if (pending?.turnId !== id || pending.request !== text) {
-          if (!await submit({ sessionId, id, text, level, from: deviceKind(request), source, spoken })) return json(202, { id });
+          if (!await submit({ sessionId, id, text, level, from: deviceKind(request), source, spoken, handsFree })) return json(202, { id });
         }
         return json(202, { id });
       } else if (method === "POST" && subresource === "messages" && id && uuid.test(id) && operation === "cancel") {
