@@ -1,9 +1,17 @@
 # Changelog
 
-## 0.4.46 — Opção "Mostrar bolinha flutuante" no app de PC (2026-12-24)
+## 0.4.47 — Opção "Mostrar bolinha flutuante" no app de PC (2026-12-24)
 
 - **Configurações → Aparência**, só dentro do app. Ligada por padrão: o mini-VOID aparece ao abrir o app. Desligada, some na hora e não volta, nem ao reabrir; o clique no ícone da bandeja passa a abrir o VOID. Esconder pelo X ou pelo clique direito vale só até abrir o app de novo.
 - A escolha fica salva neste PC.
+
+## 0.4.46 — Login: o site pronto para a digital no app do Android (2026-12-24)
+
+Fase 3 de [docs/research/passkeys.md](docs/research/passkeys.md), a parte do site. Nada muda no celular até o app novo.
+
+- **`/.well-known/assetlinks.json`:** liga o domínio do VOID ao app pelo certificado que assina o APK. Sem ele, o Android não deixa o app usar as passkeys do site.
+- **Servidor:** aceita a assinatura feita dentro do app, só a deste APK. A mesma passkey serve no Chrome do celular e no app.
+- **Tela de login:** dentro do app, o botão só aparece quando o app avisa que ligou as passkeys. Os apps já instalados continuam com a senha.
 
 ## 0.4.45 — App de PC: mini-VOID flutuante (2026-12-24)
 
