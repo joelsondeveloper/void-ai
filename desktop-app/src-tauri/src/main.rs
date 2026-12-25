@@ -319,6 +319,13 @@ async fn report(app: AppHandle, report: Report) {
             publish(&app);
         }
         Report::RecognitionFailed { reason } => fall_back(&app, &reason),
+        // Only the page is told that it is visible; the window stays off the screen.
+        Report::Sound { stuck } => {
+            if let Some(window) = app.get_webview_window(WINDOW).filter(|window| !window.is_visible().unwrap_or(true)) {
+                let webview: &tauri::Webview = window.as_ref();
+                let _ = if stuck { webview.show() } else { webview.hide() };
+            }
+        }
     }
 }
 

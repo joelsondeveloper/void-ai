@@ -71,6 +71,11 @@ jobs:
         run: node --import tsx desktop-app/parity.mjs desktop-app/VOID
         working-directory: .
         timeout-minutes: 10
+      # The same voice and sounds with the window closed: a whole simulated conversation behind the tray icon.
+      - name: Sound in the tray
+        run: node --import tsx desktop-app/tray-audio.mjs desktop-app/VOID
+        working-directory: .
+        timeout-minutes: 5
       - uses: actions/upload-artifact@v4
         if: always()
         with:

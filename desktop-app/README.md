@@ -12,6 +12,7 @@ App do Windows em Tauri: a página de produção numa janela, um ícone na bande
 | `src-tauri/src/link_rules.rs` | O estado do Link, o ponto no ícone e as esperas. Com testes |
 | `src-tauri/src/windows.rs` | Gerenciador de Credenciais e Job Object |
 | `ui/` e `capabilities/status-window.json` | A janela **Ver status**, página local do app, e os três comandos dela |
+| `tray-audio.mjs` | A voz e os sons na bandeja, numa conversa simulada no app real. Roda no CI |
 | `smoke.mjs` | O app empacotado contra um VOID de mentira. Roda no CI |
 
 **Fechar a janela.** Com a escuta ligada, o VOID vai para a bandeja e continua ouvindo, sem partículas. Com a escuta desligada, a janela é destruída e devolve a memória.
