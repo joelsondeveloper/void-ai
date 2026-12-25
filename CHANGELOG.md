@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.49 — App de PC: instalador, início com o Windows e atualização automática (2026-12-24)
+
+Fase 4 de [docs/research/desktop-app.md](docs/research/desktop-app.md).
+
+- **Instalador** em português, só para o seu usuário e sem administrador, com o Void Link junto. Remover pelo Windows apaga tudo; marcando "apagar os dados", também o pareamento.
+- **Inicia com o Windows**, na bandeja e já ouvindo. Se a internet ainda não voltou, espera por ela. Desliga em "Iniciar com o Windows", no menu da bandeja.
+- **Atualiza sozinho** pelas Releases do GitHub, só com pacote assinado pela chave do projeto. Espera as janelas fechadas, o VOID em silêncio e o Link terminar a ação, e volta na bandeja. "Atualizar agora", no menu, não espera.
+- **O Link se despede:** antes de atualizar, termina o que está rodando, responde ao VOID e deixa o próximo pedido para a versão nova.
+
 ## 0.4.48 — Opção "Mostrar bolinha flutuante" no app de PC (2026-12-24)
 
 - **Configurações → Aparência**, só dentro do app. Ligada por padrão: o mini-VOID aparece ao abrir o app. Desligada, some na hora e não volta, nem ao reabrir; o clique no ícone da bandeja passa a abrir o VOID. Esconder pelo X ou pelo clique direito vale só até abrir o app de novo.

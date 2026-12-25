@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "void-page",
-  "description": "The only thing the VOID page can do in the app: say that the listening changed, that the recognizer failed, or what the mini-VOID should show (a state and a volume). No core permission is granted.",
+  "description": "The only thing the VOID page can do in the app: say that the listening changed, that the recognizer failed, what the mini-VOID should show (a state and a volume), or whether it opens with the app. No core permission is granted.",
   "local": false,
   "windows": ["main"],
   "remote": { "urls": ["https://void-ai-roan.vercel.app/*", "http://127.0.0.1:*/*"] },
