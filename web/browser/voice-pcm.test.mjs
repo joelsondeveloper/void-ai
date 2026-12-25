@@ -225,7 +225,8 @@ test("Voz do dono: consent before any download, enrolment from the microphone, a
   assert.deepEqual(kept, { data: "[object ArrayBuffer]", iv: 12, extractable: false, algorithm: "AES-GCM" }, "encrypted, with a key that cannot leave");
   // Listening again: the sentences of the same voice get a high score; nothing is blocked.
   await page.getByRole("button", { name: "Clique para falar" }).first().click();
-  const score = panel(page).getByText(/dono\.nota nota=[\d.]+/).first();
+  // A whole sentence: the microphone may open in the middle of the looping fixture, and that piece (0.7 s) says little.
+  const score = panel(page).getByText(/dono\.nota nota=[\d.]+ ms=\d+ audioMs=\d{4}/).first();
   await score.waitFor({ timeout: 45_000 });
   const nota = Number((await score.textContent()).match(/nota=([\d.]+)/)[1]);
   t.diagnostic("score of the enrolled voice: " + nota);
