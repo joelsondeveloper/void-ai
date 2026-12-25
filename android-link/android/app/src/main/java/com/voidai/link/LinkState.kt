@@ -32,9 +32,9 @@ class LinkState(context: Context) {
         get() = prefs.getLong("fcm_sent_at", 0)
         set(value) { prefs.edit().putLong("fcm_sent_at", value).apply() }
 
-    /** The floating bubble: on by the user in the app's screen; hidden = dropped on the trash, until the app is opened. */
+    /** The floating bubble: on until the user turns it off in the app's screen; hidden = dropped on the trash, until the app is opened. */
     var bubble: Boolean
-        get() = prefs.getBoolean("bubble", false)
+        get() = prefs.getBoolean("bubble", true)
         set(value) { prefs.edit().putBoolean("bubble", value).apply() }
     var bubbleHidden: Boolean
         get() = prefs.getBoolean("bubble_hidden", false)

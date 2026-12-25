@@ -7,6 +7,9 @@
   const remember = (on) => { listening = on; sessionStorage.setItem(key, on ? "on" : "off"); };
   const miniKey = "void:desktop-mini";
   let mini = (sessionStorage.getItem(miniKey) ?? "__MINI__") === "true";
+  // "Mostrar bolinha flutuante": only the page changes it.
+  const bubbleKey = "void:desktop-bubble";
+  let bubble = (sessionStorage.getItem(bubbleKey) ?? "__BUBBLE__") === "true";
   window.addEventListener("void:desktop", (event) => {
     if (typeof event.detail?.mini === "boolean") sessionStorage.setItem(miniKey, String(mini = event.detail.mini));
     if (typeof event.detail?.listening === "boolean") remember(event.detail.listening);
@@ -59,10 +62,12 @@
   Object.defineProperty(window, "voidDesktop", { value: Object.freeze({
     get listening() { return listening; },
     get mini() { return mini; },
+    get bubble() { return bubble; },
     report(report) {
       // Turning the microphone off in the page lasts until it reloads, as in a browser. Turning it on also undoes the
       // tray's switch.
       if (report.type === "listening" && report.on) remember(true);
+      if (report.type === "bubble") sessionStorage.setItem(bubbleKey, String(bubble = report.on));
       window.__TAURI_INTERNALS__.invoke("report", { report }).catch(() => {});
     },
   }) });

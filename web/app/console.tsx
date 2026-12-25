@@ -375,6 +375,8 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     : coreMode === "speak" ? outputLevel() : 0);
   // In the PC app: the mini-VOID follows this state, with the window closed too.
   const [miniSeen, setMiniSeen] = useState(false);
+  const [bubble, setBubble] = useState<boolean>();
+  useEffect(() => setBubble(desktopShell()?.bubble), []);
   useEffect(() => {
     const shell = desktopShell();
     if (shell?.mini === undefined) return;
@@ -1038,6 +1040,9 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   </HudStack>;
 
   const appearanceTab = <HudStack gap={5}>
+    {bubble !== undefined && <HudSwitch label="Mostrar bolinha flutuante" checked={bubble} onChange={(on) => {
+      setBubble(on); desktopShell()?.report({ type: "bubble", on });
+    }} description="O VOID pequeno, por cima das outras janelas, aparece ao abrir o app. Vale só para este PC."/>}
     <HudSwitch label="Tela limpa (só o núcleo)" checked={cleanScreen} onChange={setClean}
       description={`No Foco, só o núcleo fica na tela. Clique ou toque nele para falar; espaço abre a barra de texto. Os controles aparecem por alguns segundos ao levar o mouse ao topo, com Esc ou com um toque longo no núcleo. Atalho: ${cleanShortcutLabel}. Vale só para este aparelho.`}/>
     {canFullscreen && <div><HudButton variant="secondary" onClick={toggleFullscreen}>{fullscreen ? "Sair da tela cheia" : "Tela cheia"}</HudButton></div>}

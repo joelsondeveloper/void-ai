@@ -29,9 +29,37 @@ export function desktopTests(test, open, assert) {
     assert.deepEqual(await page.evaluate(() => window.shellReports), [], "the tray's own commands are not reported back");
   });
 
+  test("PC app · Mostrar bolinha flutuante, on by default, tells the app at once and a reloaded page still knows; a browser has no such switch", { timeout: 45_000 }, async (t) => {
+    const bridge = readFileSync("desktop-app/src-tauri/src/bridge.js", "utf8").replace("__ORIGIN__", "location.origin").replace("__LISTENING__", '"off"')
+      .replace("__MINI__", "true").replace("__BUBBLE__", "true");
+    const page = await open(t, { width: 1280, height: 800 });
+    const choice = async () => {
+      await page.getByRole("button", { name: "Abrir workspace" }).click();
+      await page.getByRole("group", { name: "Painéis" }).getByRole("button", { name: "Configurações" }).click();
+      const panel = page.getByRole("dialog", { name: "Painel de controle" });
+      await panel.getByRole("tab", { name: "Aparência" }).click();
+      await panel.getByRole("switch", { name: "Sons de interface" }).waitFor();
+      return panel.getByRole("switch", { name: "Mostrar bolinha flutuante" });
+    };
+    assert.equal(await (await choice()).count(), 0);
+    await page.addInitScript(() => {
+      window.shellReports = [];
+      window.__TAURI_INTERNALS__ = { invoke: async (_, { report }) => { window.shellReports.push(report); } };
+    });
+    await page.addInitScript({ content: bridge });
+    await page.reload();
+    const bubble = await choice();
+    assert.equal(await bubble.getAttribute("aria-checked"), "true");
+    await bubble.click();
+    assert.equal(await bubble.getAttribute("aria-checked"), "false");
+    assert.deepEqual(await page.evaluate(() => window.shellReports.filter(({ type }) => type === "bubble")), [{ type: "bubble", on: false }]);
+    await page.reload();
+    assert.equal(await (await choice()).getAttribute("aria-checked"), "false");
+  });
+
   test("PC app · without the local speech pack, as in WebView2: it opens asleep, void wakes it, dorme puts it back, and the page's button lasts one page", { timeout: 60_000 }, async (t) => {
     // The bridge the app really injects, with its IPC replaced.
-    const bridge = readFileSync("desktop-app/src-tauri/src/bridge.js", "utf8").replace("__ORIGIN__", "location.origin").replace("__LISTENING__", '"on"').replace("__MINI__", "true");
+    const bridge = readFileSync("desktop-app/src-tauri/src/bridge.js", "utf8").replace("__ORIGIN__", "location.origin").replace("__LISTENING__", '"on"').replace("__MINI__", "true").replace("__BUBBLE__", "true");
     const { page, sent, live, talk, finishAudio } = await listeningPage(t, open, { asleep: true, setup: async (page) => {
       await page.addInitScript(() => {
         sessionStorage.setItem("mic-test-pack", "unavailable");

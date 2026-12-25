@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.46 — Opção "Mostrar bolinha flutuante" no PC e no celular (2026-12-24)
+
+- **No PC:** Configurações → Aparência. Ligada por padrão: o mini-VOID aparece ao abrir o app. Desligada, some na hora e não volta, nem ao reabrir; o clique no ícone da bandeja passa a abrir o VOID. Esconder pelo X ou pelo clique direito vale só até abrir o app de novo.
+- **No celular:** a chave "Bolinha" da tela do app agora se chama "Mostrar bolinha flutuante" e vem ligada. Quem já escolheu continua com a sua escolha. Chega com a próxima versão do app do Android.
+- A escolha fica salva em cada aparelho.
+
 ## 0.4.45 — App de PC: mini-VOID flutuante (2026-12-24)
 
 - **Mini-VOID.** Um VOID pequeno e redondo, sempre por cima das outras janelas e fora da barra de tarefas, que mostra o estado: dormindo respira devagar, ouvindo e falando acompanham a voz, desligado fica parado. Funciona com a janela fechada e não rouba o foco.
