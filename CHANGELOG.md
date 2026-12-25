@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.48 — Voz: o log do ?debug=voz cabe um teste inteiro (2026-12-24)
+
+- **Uma linha por frase:** os resultados parciais de uma frase agora dividem uma linha só, com o último texto, quantos foram (`parciais`) e por quanto tempo (`duranteMs`). Antes, cada parcial era uma linha, e os 400 eventos acabavam em poucas frases.
+- O resultado final continua em linha própria, e os contadores e as métricas não mudam.
+
 ## 0.4.47 — Voz do dono entre os seus aparelhos (2026-12-24)
 
 - **Sincronizar a impressão da voz**, opcional e desligada: só começa depois de um consentimento próprio (dado biométrico, sensível pela LGPD), em **Voz do dono**.

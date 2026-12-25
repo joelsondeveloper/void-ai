@@ -128,3 +128,33 @@ test("a browser without Web Speech says so", async (t) => {
   t.after(() => { if (original) Object.defineProperty(globalThis, "window", original); else Reflect.deleteProperty(globalThis, "window"); });
   assert.equal((await runVoiceTest("A", new VoiceTrace(() => 0))).error, "sem-web-speech");
 });
+
+test("the partial results of a sentence share one line, and nothing else is pushed out by them", () => {
+  let now = 0;
+  const trace = new VoiceTrace(() => now, 10);
+  const heard: string[] = [];
+  trace.tap((_, data) => { if (typeof data.texto === "string") heard.push(data.texto); });
+  const partial = (texto: string, indice = 0) => { now += 100; trace.add("rec.resultado", { indice, final: false, confianca: 0, texto }); };
+  const lines = () => trace.list().filter(({ type }) => type === "rec.resultado").map(({ data }) => [data.texto, data.final, data.parciais, data.duranteMs]);
+  trace.enabled = true;
+  trace.add("rec.inicio");
+  partial("void");
+  const before = trace.list();
+  trace.add("vad.fim");
+  for (let i = 0; i < 50; i++) partial("void que horas " + i);
+  assert.notEqual(trace.list(), before, "a new array, as the panel needs");
+  assert.deepEqual(trace.list().map(({ type }) => type), ["rec.inicio", "rec.resultado", "vad.fim"]);
+  assert.deepEqual(lines(), [["void que horas 49", false, 51, 5000]]);
+  trace.add("rec.resultado", { indice: 0, final: true, texto: "void que horas são" });
+  // The next sentence of the same session, two results open at once, and one that never gets its final.
+  partial("toca", 1); partial("djavan", 2); partial("toca o", 1);
+  trace.add("turno.enviado");
+  partial("outra", 1);
+  trace.add("rec.fim", { resultados: 1 });
+  trace.add("rec.inicio");
+  partial("nova", 1);
+  assert.deepEqual(lines().map(([texto, final, parciais]) => [texto, final, parciais ?? 1]), [["void que horas 49", false, 51], ["void que horas são", true, 1], ["toca o", false, 2], ["djavan", false, 1], ["outra", false, 1], ["nova", false, 1]]);
+  assert.equal(trace.totals().results, 57, "every result still counts");
+  assert.equal(trace.totals().finals, 1);
+  assert.equal(heard.length, 57, "and reaches the metrics");
+});

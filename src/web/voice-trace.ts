@@ -53,9 +53,26 @@ export class VoiceTrace {
   add(type: TraceType, data: TraceData = {}) {
     if (!this.enabled) return;
     this.count(type, data);
-    this.events = [...this.events.slice(1 - this.limit), { id: this.nextId++, at: this.now(), type, data }];
+    const open = type === "rec.resultado" && data.final === false ? this.openPartial(data.indice) : -1;
+    this.events = open < 0 ? [...this.events.slice(1 - this.limit), { id: this.nextId++, at: this.now(), type, data }]
+      : this.events.map((event, at) => at !== open ? event
+        : { ...event, data: { ...data, parciais: Number(event.data.parciais ?? 1) + 1, duranteMs: Math.round(this.now() - event.at) } });
     for (const tap of this.taps) tap(type, data);
     for (const listener of this.listeners) listener();
+  }
+
+  /**
+   * The line of the sentence still being recognized, or -1. Its partial results share one line (the last text, how many
+   * and for how long): one line each, they pushed everything else out of the record. The final keeps its own, so a
+   * sentence that never got one still shows.
+   */
+  private openPartial(index: TraceData[string]): number {
+    for (let at = this.events.length - 1; at >= 0; at--) {
+      const { type, data } = this.events[at]!;
+      if (type === "rec.inicio" || type === "rec.fim" || type === "turno.enviado") return -1;
+      if (type === "rec.resultado" && data.indice === index) return data.final === false ? at : -1;
+    }
+    return -1;
   }
 
   /** Every event as it is added (the totals kept on this device read them here). */
