@@ -17,7 +17,7 @@ export type TraceType = "toque" | "toque.interrompeu" | "sessao.inicio" | "sessa
   // Phase 3: Smart Turn (load, each judgment, failure) and the recognizer on VOID's track.
   | `turno.${"modelo" | "avaliado" | "erro"}` | "rec.trilha"
   // Phase 4: the owner's voice (the model's load, each sentence's score, enrolment and erasure). Never the voiceprint.
-  | `dono.${"modelo" | "nota" | "erro" | "cadastro" | "apagado"}`
+  | `dono.${"modelo" | "nota" | "erro" | "cadastro" | "apagado" | "sync"}`
   // Phase 5: the acoustic wake word, observing (the models' load, each sentence's peak, failure).
   | `wake.${"modelo" | "acustico" | "erro"}`
   // Passive calibration: each new set of thresholds, and why.

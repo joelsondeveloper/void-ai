@@ -22,7 +22,7 @@ import { browserVoice, spokenReply, type VoiceController, type VoiceState } from
 import { probeVoice } from "./voice-probe";
 import { describeStep, voiceProfile } from "../../src/web/voice-profile";
 import { VoiceDebug, voiceDebugRequested, voiceFlagsEvent } from "./voice-debug";
-import { loadOwnerPrint, OwnerVoice } from "./owner-voice";
+import { loadOwnerPrint, OwnerVoice, watchOwnerPrint } from "./owner-voice";
 import { voiceTrace } from "./voice-recorder";
 import { listeningSwitches, type VoiceFlags } from "../../src/web/voice-flags.ts";
 import { loadCalibration, loadVoiceFlags, saveCalibration, saveVoiceFlags, voiceTelemetry } from "./voice-telemetry";
@@ -231,7 +231,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   // The voice plan's flags as the panels show them (saved in localStorage by voice-telemetry.ts).
   const [voiceFlags, setVoiceFlags] = useState(loadVoiceFlags);
   // "Apagar minha voz" turns the flag off, which hides the panel: its confirmation stays here.
-  const [ownerErased, setOwnerErased] = useState(false);
+  const [ownerErased, setOwnerErased] = useState("");
   const [environment, setEnvironment] = useState<VoiceEnvironment>();
   const [pageReturn, setPageReturn] = useState(0);
   const [voicePause, setVoicePause] = useState(2);
@@ -926,6 +926,16 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const engineName = engineInUse === "local" ? "reconhecimento no aparelho" : engineInUse === "browser" ? "serviço do navegador" : "nenhum";
   const packName = inputState?.status === "available" ? "instalado" : inputState?.status === "downloadable" ? "baixável"
     : inputState?.status === "downloading" ? "baixando" : inputState?.status === "checking" ? "verificando" : "indisponível";
+  function eraseOwner(text: string) {
+    setOwnerErased(text);
+    const next = { ...loadVoiceFlags(), vozDoDono: false };
+    saveVoiceFlags(next);
+    setVoiceFlags(next);
+    input.current?.configureFlags(next);
+    window.dispatchEvent(new Event(voiceFlagsEvent));
+  }
+  // The voiceprint shared between devices: an erasure on another one reaches this copy, whatever the flag says.
+  useEffect(() => watchOwnerPrint((print) => input.current?.configureOwner(print), eraseOwner), []);
   // Phase 4: the owner's voice (consent, enrolment, "Apagar minha voz"), only with the flag on. Not on a phone in turn
   // mode, where VOID gets no audio of the speech.
   const ownerVoice = voiceFlags.vozDoDono ? <OwnerVoice available={!touchOnly} ecoTotal={voiceFlags.ecoTotal}
@@ -934,19 +944,12 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       if (busy) input.current?.stop();
     }}
     onPrint={(print) => input.current?.configureOwner(print)}
-    onErased={() => {
-      setOwnerErased(true);
-      const next = { ...loadVoiceFlags(), vozDoDono: false };
-      saveVoiceFlags(next);
-      setVoiceFlags(next);
-      input.current?.configureFlags(next);
-      window.dispatchEvent(new Event(voiceFlagsEvent));
-    }}/> : ownerErased ? <p className="hud-text" role="status">Sua voz foi apagada deste aparelho.</p> : null;
+    onErased={eraseOwner}/> : ownerErased ? <p className="hud-text" role="status">{ownerErased}</p> : null;
   // The same switches in the ?debug=voz panel and here: each one follows the other.
   const changeFlags = (flags: VoiceFlags) => {
     saveVoiceFlags(flags);
     setVoiceFlags(flags);
-    if (flags.vozDoDono) setOwnerErased(false);
+    if (flags.vozDoDono) setOwnerErased("");
     input.current?.configureFlags(flags);
     if (flags.vozDoDono) void loadOwnerPrint().then((print) => input.current?.configureOwner(print));
     voiceTelemetry.start(flags.metricas);
