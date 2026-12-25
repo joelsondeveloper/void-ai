@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.46 — Login: o site pronto para a digital no app do Android (2026-12-24)
+
+Fase 3 de [docs/research/passkeys.md](docs/research/passkeys.md), a parte do site. Nada muda no celular até o app novo.
+
+- **`/.well-known/assetlinks.json`:** liga o domínio do VOID ao app pelo certificado que assina o APK. Sem ele, o Android não deixa o app usar as passkeys do site.
+- **Servidor:** aceita a assinatura feita dentro do app, só a deste APK. A mesma passkey serve no Chrome do celular e no app.
+- **Tela de login:** dentro do app, o botão só aparece quando o app avisa que ligou as passkeys. Os apps já instalados continuam com a senha.
+
 ## 0.4.45 — App de PC: mini-VOID flutuante (2026-12-24)
 
 - **Mini-VOID.** Um VOID pequeno e redondo, sempre por cima das outras janelas e fora da barra de tarefas, que mostra o estado: dormindo respira devagar, ouvindo e falando acompanham a voz, desligado fica parado. Funciona com a janela fechada e não rouba o foco.

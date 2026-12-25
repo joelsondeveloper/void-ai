@@ -14,8 +14,14 @@ const usedKey = "void:passkey";
 const post = (body: object) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const parsers = () => typeof PublicKeyCredential === "undefined" ? undefined : PublicKeyCredential as unknown as Parsers;
 
+/**
+ * Inside the Android app, only when the app says it turned passkeys on: "VoidApp/0.4.50 passkeys" in the user agent
+ * (VoidPage.kt). A WebView can declare what it does not have, and asking for it can kill the page.
+ */
+const allowedHere = () => !/ VoidApp\//.test(navigator.userAgent) || / VoidApp\/\S+ passkeys\b/.test(navigator.userAgent);
+
 /** Whether this browser can sign in with a passkey, its own or, in some browsers, the one of a phone beside it. */
-export const passkeySupported = () => !!parsers()?.parseRequestOptionsFromJSON && !!parsers()?.parseCreationOptionsFromJSON;
+export const passkeySupported = () => allowedHere() && !!parsers()?.parseRequestOptionsFromJSON && !!parsers()?.parseCreationOptionsFromJSON;
 
 /** Whether this device can keep one: it has a fingerprint, a face or a PIN set up. */
 export async function passkeyKind(): Promise<PasskeyKind | undefined> {
@@ -86,5 +92,5 @@ export async function registerPasskey(name: string, password: string): Promise<s
 
 /** Tells this device's password manager that the VOID no longer takes this passkey. Browsers may ignore it. */
 export function forgetPasskey(id: string): void {
-  void parsers()?.signalUnknownCredential?.({ rpId: location.hostname, credentialId: id }).catch(() => {});
+  if (allowedHere()) void parsers()?.signalUnknownCredential?.({ rpId: location.hostname, credentialId: id }).catch(() => {});
 }
