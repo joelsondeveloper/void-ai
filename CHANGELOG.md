@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.50 — Voz: o log do ?debug=voz cabe um teste inteiro (2026-12-24)
+
+- **Uma linha por frase:** os resultados parciais de uma frase agora dividem uma linha só, com o último texto, quantos foram (`parciais`) e por quanto tempo (`duranteMs`). Antes, cada parcial era uma linha, e os 400 eventos acabavam em poucas frases.
+- O resultado final continua em linha própria, e os contadores e as métricas não mudam.
+
 ## 0.4.49 — App de PC: instalador, início com o Windows e atualização automática (2026-12-24)
 
 Fase 4 de [docs/research/desktop-app.md](docs/research/desktop-app.md).
