@@ -423,6 +423,8 @@ export function particleTests(test, open, assert, captures) {
       await page.addInitScript(stubs);
     });
     await push(page, []);
+    // Resting (off or asleep) is 20 a second by design: the smoothness is judged while the mouse moves the particles.
+    for (let i = 0; i < 25; i++) { await page.mouse.move(150 + i * 3, 300); await page.waitForTimeout(100); }
     await page.waitForFunction(() => Number(document.querySelector(".void-core")?.dataset.fps) > 0);
     // Headless Edge on this machine; the 60 fps target is for a real notebook. Here it must at least not stall.
     const fps = Number(await core(page).getAttribute("data-fps"));

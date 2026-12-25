@@ -244,8 +244,25 @@ pub fn full_screen(window: Area, monitor: Area, title_bar: bool, class: &str) ->
         && window.right >= monitor.right && window.bottom >= monitor.bottom
 }
 
+/// The window in front hides all of the other one. One that lets the rest through (`see_through`), or the desktop itself
+/// (class), hides nothing.
+pub fn hides(front: Area, back: Area, see_through: bool, class: &str) -> bool {
+    !see_through && !matches!(class, "Progman" | "WorkerW" | "Shell_TrayWnd")
+        && front.left <= back.left && front.top <= back.top && front.right >= back.right && front.bottom >= back.bottom
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_solid_window_over_all_of_it_hides_the_page() {
+        let area = |left, top, right, bottom| Area { left, top, right, bottom };
+        let (void, full) = (area(100, 100, 900, 700), area(-8, -8, 1374, 736));
+        assert!(hides(full, void, false, "Chrome_WidgetWin_1"));
+        assert!(!hides(full, void, true, "Chrome_WidgetWin_1"));
+        assert!(!hides(full, void, false, "WorkerW"));
+        assert!(!hides(area(120, 100, 900, 700), void, false, "Notepad"));
+    }
+
     use super::*;
 
     const ALL: [Mode; 7] = [Mode::Off, Mode::Sleep, Mode::Listen, Mode::Think, Mode::Research, Mode::Speak, Mode::Error];

@@ -4,7 +4,8 @@
 use std::{io, os::windows::io::AsRawHandle, process::Child, ptr, slice};
 
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, HANDLE},
+    Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, HANDLE, HWND, RECT},
+    Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
     Security::Credentials::{
         CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
     },
@@ -13,7 +14,41 @@ use windows_sys::Win32::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
     },
+    UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindow, GWL_EXSTYLE, WS_EX_LAYERED,
+        WS_EX_TRANSPARENT,
+    },
 };
+
+use crate::mini_core::{hides, Area};
+
+/// Whether someone can see this window: not minimized, not on another virtual desktop and not wholly behind the window in
+/// front. The browser is told to work behind other windows (rules::BROWSER_ARGS), so it never finds out by itself.
+/// `None` when the window is gone.
+pub fn seen(window: isize) -> Option<bool> {
+    let window = window as HWND;
+    let area = |rect: RECT| Area { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+    // SAFETY: only reads about windows; Windows checks each handle, and a window that goes away makes the call fail.
+    unsafe {
+        if IsWindow(window) == 0 {
+            return None;
+        }
+        let mut cloaked = 0u32;
+        let size = size_of::<u32>() as u32;
+        let asked = DwmGetWindowAttribute(window, DWMWA_CLOAKED as u32, (&raw mut cloaked).cast(), size);
+        if IsIconic(window) != 0 || (asked == 0 && cloaked != 0) {
+            return Some(false);
+        }
+        let front = GetForegroundWindow();
+        let (mut over, mut mine, mut class) = (RECT::default(), RECT::default(), [0u16; 64]);
+        if front.is_null() || front == window || GetWindowRect(front, &mut over) == 0 || GetWindowRect(window, &mut mine) == 0 {
+            return Some(true);
+        }
+        let length = GetClassNameW(front, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+        let see_through = GetWindowLongPtrW(front, GWL_EXSTYLE) as u32 & (WS_EX_LAYERED | WS_EX_TRANSPARENT) != 0;
+        Some(!hides(area(over), area(mine), see_through, &String::from_utf16_lossy(&class[..length])))
+    }
+}
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()

@@ -149,7 +149,8 @@ export function finishTests(test, { open, assert, captures, command, enterWorksp
     await page.locator(".focus-tool", { hasText: "Abrir workspace" }).waitFor();
     await command(page, "abre as configurações");
     await page.getByRole("dialog", { name: "Painel de controle" }).waitFor();
-    await page.waitForTimeout(8000);
+    // The mouse keeps the core moving: at rest it draws 20 times a second by design.
+    for (let i = 0; i < 80; i++) { await page.mouse.move(300 + i * 2, 300); await page.waitForTimeout(100); }
     const core = page.locator(".void-core");
     const fps = Number(await core.getAttribute("data-fps"));
     const count = Number(await core.getAttribute("data-count"));

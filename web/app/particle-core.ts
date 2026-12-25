@@ -61,6 +61,13 @@ export function speechLevel(raw: number): number {
   return speaking.ceiling * x * x;
 }
 
+/**
+ * Asleep or off the core barely moves (under half a pixel a frame), so it draws 20 times a second instead of 60: an app
+ * that stays open all day spends most of it here. Anything that moves (a change of state, the mouse, a flight) is at the
+ * screen's own pace. `settle` is how long after the last movement it slows down.
+ */
+export const resting = { everyMs: 50, settleMs: 3_000 };
+
 export interface CoreInput {
   mode: CoreMode;
   tone: CoreTone;
@@ -73,6 +80,8 @@ export interface CoreInput {
   effects?: CoreEffects;
   /** An opaque sheet covers the whole screen (a phone): the core draws nothing until it uncovers or particles fly. */
   covered?: boolean;
+  /** Nobody can see the page (the PC app minimized, or behind another window): nothing is drawn, the last image stays. */
+  unseen?: boolean;
 }
 
 /** A point in CSS pixels of the viewport. */
@@ -109,6 +118,11 @@ interface Particle { a: number; u: number; layer: number; ph: number; el: number
 
 export class ParticleEngine {
   private raf = 0;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  /** The last time something moved, on the page clock (resting). */
+  private movedAt = 0;
+  /** Drawing at the resting pace now. */
+  private slow = false;
   private last = 0;
   private t = 0;
   private ta = 0;
@@ -169,6 +183,7 @@ export class ParticleEngine {
   }
 
   private onMove = (event: PointerEvent) => {
+    this.moved();
     const rect = this.canvas.getBoundingClientRect();
     const dpr = this.dpr();
     this.mouse.x = (event.clientX - rect.left) * dpr;
@@ -183,6 +198,7 @@ export class ParticleEngine {
 
   /** Shiver once: the particles shake for about half a second, then settle. */
   tremble(): void {
+    this.moved();
     this.tremor = 1;
     this.tremors++;
   }
@@ -202,19 +218,52 @@ export class ParticleEngine {
   }
 
   private resume() {
-    if (this.raf || document.hidden) return;
-    this.last = performance.now();
-    const tick = (now: number) => { this.raf = requestAnimationFrame(tick); this.frame(now); };
-    this.raf = requestAnimationFrame(tick);
+    if (this.running || document.hidden || this.input().unseen) return;
+    this.last = this.movedAt = performance.now();
+    this.raf = requestAnimationFrame(this.tick);
+  }
+
+  private tick = (now: number) => {
+    this.raf = 0;
+    if (this.input().unseen && !this.flights.length) return;
+    this.slow = this.isResting(now);
+    // A timer between frames, not a skipped requestAnimationFrame: the browser then has nothing to do at all.
+    if (this.slow) this.timer = setTimeout(() => { this.timer = undefined; this.raf = requestAnimationFrame(this.tick); }, resting.everyMs - 8);
+    else this.raf = requestAnimationFrame(this.tick);
+    this.frame(now);
+  };
+
+  private isResting(now: number): boolean {
+    const { mode } = this.input();
+    if (mode !== this.mode || mode !== "sleep" && mode !== "off" || this.flights.length) this.movedAt = now;
+    return now - this.movedAt > resting.settleMs;
+  }
+
+  /** Something moves: back to the screen's own pace at once. */
+  private moved() {
+    this.movedAt = performance.now();
+    this.slow = false;
+    if (this.timer === undefined) return;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.raf = requestAnimationFrame(this.tick);
+  }
+
+  /** The page is seen again, or not (CoreInput.unseen), or its state changed: the next frame does not wait. */
+  refresh(): void {
+    if (this.manual) return;
+    if (this.running) this.moved(); else this.resume();
   }
 
   private pause() {
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
+    clearTimeout(this.timer);
+    this.timer = undefined;
   }
 
   /** Running (not paused by a hidden tab). */
-  get running(): boolean { return this.raf !== 0; }
+  get running(): boolean { return this.raf !== 0 || this.timer !== undefined; }
 
   /** Grows or shrinks the cloud to n particles, keeping the ones already drawn (the adaptive count never jumps). */
   private seed(n: number) {
@@ -244,7 +293,7 @@ export class ParticleEngine {
     const free = this.ps.map((p, index) => p.fl ? -1 : index).filter((index) => index >= 0);
     const budget = Math.max(0, Math.floor(this.ps.length * 0.4) - (this.ps.length - free.length));
     const n = Math.min(targets.length, budget, free.length);
-    if (!n || !this.swarm) return { settled: Promise.resolve(), release: () => {}, size: 0 };
+    if (!n || !this.swarm || this.input().unseen) return { settled: Promise.resolve(), release: () => {}, size: 0 };
     // A spread of the cloud, not its first n: every layer and brightness lends some.
     for (let i = free.length - 1; i > 0; i--) { const j = Math.floor(this.random() * (i + 1)); [free[i], free[j]] = [free[j]!, free[i]!]; }
     const indices = free.slice(0, n);
@@ -256,7 +305,7 @@ export class ParticleEngine {
       delays: indices.map(() => delay + this.random() * swarmTiming.scatter), start: this.clock, duration, phase: "in", settle };
     for (const index of indices) this.ps[index]!.fl = id;
     this.flights.push(flight);
-    if (!this.running && !this.manual) this.resume();
+    this.refresh();
     return { settled, size: n, release: () => this.sendHome(flight) };
   }
 
@@ -359,7 +408,8 @@ export class ParticleEngine {
     const input = this.input();
     // A frame's timestamp may come before the time read when the loop resumed: time never runs backwards here,
     // which would push the parameters past their targets (down to a negative radius).
-    let dt = Math.max(0, Math.min(0.05, (now - this.last) / 1000));
+    const frameMs = Math.max(0, Math.min(100, now - this.last));
+    let dt = Math.min(0.05, frameMs / 1000);
     this.clock += dt * 1000;
     this.last = now;
     this.frames++;
@@ -368,7 +418,7 @@ export class ParticleEngine {
       this.frames = 0;
       this.fpsAt = now;
       // The adaptive count (phase 5): only on the real clock, and never while particles are lent out.
-      if (this.options.adaptive && !this.manual && this.fps > 0) this.adaptive.sample(this.fps);
+      if (this.options.adaptive && !this.manual && this.fps > 0 && !this.slow) this.adaptive.sample(this.fps);
     }
     if (input.count !== this.askedCount) { this.askedCount = input.count; this.adaptive.reset(input.count); }
     const effects = input.effects ?? "full";
@@ -449,7 +499,10 @@ export class ParticleEngine {
     const mRad = 110 * dpr;
 
     ctx.globalCompositeOperation = "source-over";
-    ctx.fillStyle = shade(0.24);
+    // The trail fades by time, not by frame: the same light at 20 frames a second as at 60.
+    const fade = this.slow && !still ? 1 - 0.76 ** Math.max(1, frameMs * 0.06) : 0.24;
+    const light = fade / 0.24;
+    ctx.fillStyle = shade(fade);
     ctx.fillRect(0, 0, w, h);
 
     // The trail fade accumulates this gradient several times over, so speaking uses a much lower alpha.
@@ -458,7 +511,7 @@ export class ParticleEngine {
       * (1 + lev * (talking ? speaking.haloAudio : 0.8) + this.kick * 0.8);
     if (glowA > 0.003) {
       const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, base * 1.25);
-      gradient.addColorStop(0, ink(glowA.toFixed(3)));
+      gradient.addColorStop(0, ink((glowA * light).toFixed(3)));
       gradient.addColorStop(1, ink(0));
       ctx.fillStyle = gradient;
       ctx.fillRect(cx - base * 1.3, cy - base * 1.3, base * 2.6, base * 2.6);
@@ -487,6 +540,8 @@ export class ParticleEngine {
     const P = base * 3.4;
     const pullPhase = t * 1.1;
 
+    // One color for all and each one's light in globalAlpha: a color text per particle cost as much as the rest of the frame.
+    ctx.fillStyle = ink(1);
     for (const p of this.ps) {
       let ang = p.a + this.rot[p.layer]!;
       let r = base * (1 + cur.spread * p.u + breathe);
@@ -554,13 +609,14 @@ export class ParticleEngine {
       if (dust > 0.002) alpha *= 1 - dust * 0.35;
       if (cur.jitter > 0.001) alpha *= 1 - cur.jitter * 0.45 * this.random();
       if (p.star) alpha = Math.min(1, alpha * 1.6 + 0.15 * (0.5 + 0.5 * Math.sin(t * 3 + p.tw)));
-      alpha *= 0.82;
+      alpha *= 0.82 * light;
       if (alpha <= 0.01 || p.fl) continue;
-      ctx.fillStyle = ink(Math.min(1, alpha).toFixed(3));
+      ctx.globalAlpha = Math.min(1, alpha);
       let s = size * (0.6 + 0.6 * p.ph) * (d3 > 0.001 ? (0.55 + 0.6 * depth) * f : 1);
       if (p.star) s *= 1.9;
       ctx.fillRect(p.x - s / 2, p.y - s / 2, s, s);
     }
+    ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";
     this.drawFlights((p) => cur.bright * (0.35 + 0.65 * p.ph), Math.max(1.6, cur.size));
   }
