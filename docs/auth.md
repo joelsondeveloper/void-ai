@@ -42,7 +42,7 @@ O limite é por endereço. Um atacante com muitos endereços tem mais tentativas
 
 ## Passkeys
 
-A digital no celular e o Windows Hello no PC, com a senha como reserva. O desenho está em [research/passkeys.md](research/passkeys.md). O app do Android ainda não as oferece (fase 3).
+A digital no celular e o Windows Hello no PC, com a senha como reserva. O desenho está em [research/passkeys.md](research/passkeys.md). O app do Android ainda não as oferece: o site está pronto, e falta a parte do app (fase 3).
 
 - **Na tela de login:** o botão "Entrar com o Windows Hello" (ou "com a digital", ou "com passkey"). Ele vem em destaque onde uma passkey já foi usada, e a senha está sempre ali. O sistema só pergunta depois do clique.
 - **Painel → Segurança:** cadastrar este aparelho, remover, ver e encerrar sessões, e os acessos recentes.
@@ -52,6 +52,7 @@ A digital no celular e o Windows Hello no PC, com a senha como reserva. O desenh
 - **Trocar de endereço exige recadastrar tudo:** uma passkey pertence ao domínio. As prévias da Vercel têm outro endereço e usam só a senha.
 - **O que chega ao servidor** é uma assinatura sobre um desafio de uso único, que vale 5 minutos. A digital, o rosto e o PIN não saem do aparelho. No banco fica a chave pública, que não permite entrar.
 - **Cadastrar** exige a sessão aberta e a senha de novo. **Remover** encerra na hora as sessões abertas por aquela passkey.
+- **App do Android:** `/.well-known/assetlinks.json` liga este domínio ao APK pelo certificado que o assina, e o servidor aceita só esse certificado (`androidCertificate`, em `src/web/passkeys.ts`). O botão só aparece quando o app avisa que ligou as passkeys. Assinar o APK com outra chave exige trocar os dois valores.
 - **Trocar a senha desliga todas as passkeys.** Cada aparelho é cadastrado de novo.
 - **Força bruta:** a passkey tem contagem própria por endereço, com a mesma espera da senha. Errar uma não bloqueia a outra. Cada endereço pede no máximo 30 desafios a cada 10 minutos.
 

@@ -1,11 +1,12 @@
 /** Passkeys, the open sessions and the access log (docs/research/passkeys.md, Phase 1), with a device in software. */
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createWebHandler } from "../src/web/api.js";
 import { attempts, challenges, deviceLabel, hashPassword, SqlAuthStore } from "../src/web/auth.js";
-import { passkeyName, passkeySettings } from "../src/web/passkeys.js";
+import { androidCertificate, androidOrigin, passkeyName, passkeySettings } from "../src/web/passkeys.js";
 import { createWebRuntime } from "../src/web/runtime.js";
 import { SqliteDatabase } from "../src/storage/sqlite.js";
 import { Authenticator, type Ceremony } from "./support/authenticator.js";
@@ -22,7 +23,7 @@ type Options = { challenge: string } & Record<string, unknown>;
 function host(t: TestContext, { filename = join(tempDirectory("void-passkeys-"), "web.sqlite"), hash = passwordHash, enabled = true } = {}) {
   const runtime = createWebRuntime({ filename, mockDelay: 0, periodicPurge: false });
   const handler = createWebHandler(runtime, { hosted: true, auth: { passwordHash: hash, sessionSecret }, cronSecret: "segredo-do-cron",
-    ...(enabled ? { passkeys: { host: site, origins: [origin] } } : {}) });
+    ...(enabled ? { passkeys: passkeySettings({ VOID_PASSKEY_HOST: site } as unknown as NodeJS.ProcessEnv, true, 0)! } : {}) });
   let closed = false;
   const close = async () => { if (!closed) { closed = true; await runtime.close(); } };
   t.after(close);
@@ -78,6 +79,22 @@ test("a device registered with the password signs in without it, as Android and 
   assert.equal(available, true);
   assert.deepEqual(passkeys.map(({ name, synced }) => [name, synced]), [["Celular", true], ["PC do escritório", false]]);
   assert.ok(passkeys.every((passkey) => passkey.lastUsedAt && !("publicKey" in passkey)));
+});
+
+test("the Android app signs with its own identity: this APK's, and no other", async (t) => {
+  assert.equal(androidOrigin, "android:apk-key-hash:6mBRV_-mDB0G0YU33WJR8qGRt-88gdZNEgEC6f-KRCI");
+  const [link] = JSON.parse(readFileSync("web/public/.well-known/assetlinks.json", "utf8"));
+  assert.deepEqual(link.target, { namespace: "android_app", package_name: "com.voidai.link", sha256_cert_fingerprints: [androidCertificate] });
+  assert.ok(readFileSync("android-link/android/app/build.gradle", "utf8").includes('applicationId "com.voidai.link"'));
+  assert.ok(link.relation.includes("delegate_permission/common.get_login_creds"));
+  const { signIn, register, enter } = host(t);
+  const cookie = await signIn(), device = new Authenticator();
+  const other = "android:apk-key-hash:" + Buffer.alloc(32, 7).toString("base64url");
+  assert.equal((await register(cookie, new Authenticator(), "Outro app", { origin: other })).status, 400);
+  assert.equal((await register(cookie, device, "Celular", { origin: androidOrigin, synced: true })).status, 201);
+  assert.equal((await enter(device, { origin: other })).status, 401);
+  assert.equal((await enter(device, { origin: androidOrigin })).status, 200);
+  assert.equal((await enter(device)).status, 200, "the same passkey in the phone's Chrome");
 });
 
 test("the options ask for a verified user on this domain, and tell nobody which passkeys exist", async (t) => {
@@ -333,7 +350,7 @@ test("a challenge expires, and the daily cleaning takes what is over", async (t)
 
 test("the domain comes from the environment, and a wrong one leaves only the password", () => {
   const from = (value: string | undefined, hosted = true) => passkeySettings({ VOID_PASSKEY_HOST: value } as NodeJS.ProcessEnv, hosted, 3030);
-  assert.deepEqual(from("void.example"), { host: "void.example", origins: ["https://void.example"] });
+  assert.deepEqual(from("void.example"), { host: "void.example", origins: ["https://void.example", androidOrigin] });
   assert.deepEqual(from("localhost", false), { host: "localhost", origins: ["http://localhost:3030"] });
   for (const value of [undefined, "", "https://void.example", "void.example/", "void.example:443", "localhost", "127.0.0.1", "void"]) assert.equal(from(value), undefined, value ?? "absent");
   assert.equal(from("void.example", false), undefined);

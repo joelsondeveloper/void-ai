@@ -1,6 +1,6 @@
 # Login sem senha com passkeys (WebAuthn)
 
-Especificação de 24/12/2026, **aprovada no mesmo dia** com as quatro recomendações da seção 13. Fase 1 (servidor) na 0.4.34; fase 2 (tela, Painel e PC) implementada, à espera do teste do dono com o Windows Hello. Objetivo: a mesma tela de login em todos os aparelhos, com a digital no celular, o Windows Hello no PC e a senha atual como reserva em qualquer lugar.
+Especificação de 24/12/2026, **aprovada no mesmo dia** com as quatro recomendações da seção 13. Fase 1 (servidor) na 0.4.34; fase 2 (tela, Painel e PC) na 0.4.43, **testada pelo dono em 24/12/2026**: cadastro, entrada e cancelamento com o Windows Hello no navegador, e entrada no app de PC 0.4.45 com a mesma passkey. Fase 3: a parte do site na 0.4.46; falta a do app. Objetivo: a mesma tela de login em todos os aparelhos, com a digital no celular, o Windows Hello no PC e a senha atual como reserva em qualquer lugar.
 
 Regras da missão, que valem para todas as fases:
 
@@ -92,7 +92,7 @@ A `VoidActivity` já abre a página real do VOID em uma WebView. Falta:
 
    A função existe desde o `androidx.webkit` 1.12.0 [3]; o projeto usa a 1.17.1.
 2. **Acrescentar** `androidx.credentials:credentials` e `credentials-play-services-auth`. São gratuitas.
-3. **Publicar `/.well-known/assetlinks.json`** no site. Hoje esse endereço responde 404. O arquivo liga o domínio ao app `com.voidai.link` e ao certificado do APK, com as relações `handle_all_urls` e `get_login_creds`. Tem de responder 200, em JSON e sem redirecionamento [5].
+3. **Publicar `/.well-known/assetlinks.json`** no site. Feito na 0.4.46 (antes respondia 404). O arquivo liga o domínio ao app `com.voidai.link` e ao certificado do APK, com as relações `handle_all_urls` e `get_login_creds`. Tem de responder 200, em JSON e sem redirecionamento [5].
 
 A página chama o mesmo `navigator.credentials` do navegador, e o Android mostra a tela dele. Nada passa por ponte nossa.
 
@@ -103,7 +103,7 @@ A página chama o mesmo `navigator.credentials` do navegador, e o Android mostra
 - **O cookie precisa ir para o disco.** Hoje o app grava quando a página pede `/api/auth/session` depois de entrar. A entrada por passkey segue o mesmo caminho.
 - **A `ListenActivity` e a bolinha** usam o cookie da `VoidActivity`, então passam a funcionar depois da entrada por passkey, sem mudança.
 - **A bolinha pode aparecer sobre a tela de biometria**, porque a `VoidActivity` perde a frente nesse momento. O Android pode recusar toques cobertos por outra janela. Entra no roteiro de teste.
-- **Uma API pode existir na WebView e derrubar a página.** Já aconteceu com `SpeechRecognition.available()`. Por isso a página só consulta o WebAuthn no app depois que o app avisar que ligou o suporte.
+- **Uma API pode existir na WebView e derrubar a página.** Já aconteceu com `SpeechRecognition.available()`. Por isso a página só consulta o WebAuthn no app depois que o app avisar que ligou o suporte. O aviso é a palavra `passkeys` depois da versão no user agent: `VoidApp/0.4.50 passkeys`. O app só a escreve se a WebView tiver `WEB_AUTHENTICATION` e o suporte estiver ligado.
 - **Lista de paridade:** `navigator.credentials` entra em `src/web/parity.ts` (PR 71), senão o teste de paridade falha.
 
 ### 5.3 A assinatura do APK

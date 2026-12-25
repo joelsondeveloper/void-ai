@@ -22,6 +22,14 @@ export const challengeWaitMs = challenges.windowMs;
 const knownTransports = ["ble", "cable", "hybrid", "internal", "nfc", "smart-card", "usb"];
 
 /**
+ * The VOID's Android app: the certificate that signs its APK, as in web/public/.well-known/assetlinks.json, which lets
+ * the app use this domain's passkeys. Not a secret: every APK carries it. Another signing key means changing both.
+ */
+export const androidCertificate = "EA:60:51:57:FF:A6:0C:1D:06:D1:85:37:DD:62:51:F2:A1:91:B7:EF:3C:81:D6:4D:12:01:02:E9:FF:8A:44:22";
+/** Where the page is when it runs inside the app: Android signs with the app's identity, not the site's address. */
+export const androidOrigin = "android:apk-key-hash:" + Buffer.from(androidCertificate.replaceAll(":", ""), "hex").toString("base64url");
+
+/**
  * VOID_PASSKEY_HOST: the host the VOID is opened at, "void.example" ("localhost" on this computer, where passkeys do
  * not work at 127.0.0.1). Absent: no passkeys, only the password.
  */
@@ -33,7 +41,7 @@ export function passkeySettings(env: NodeJS.ProcessEnv, hosted: boolean, port: n
     console.warn("VOID: VOID_PASSKEY_HOST inválida; as passkeys ficam desligadas e o login segue só com a senha.");
     return;
   }
-  return { host, origins: [hosted ? "https://" + host : `http://localhost:${port}`] };
+  return { host, origins: hosted ? ["https://" + host, androidOrigin] : [`http://localhost:${port}`] };
 }
 
 export type Refusal = { wait: number } | { wrong: true };
