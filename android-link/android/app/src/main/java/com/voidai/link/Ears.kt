@@ -191,6 +191,8 @@ class Stages(private val scorer: Scorer, private val on: Out) {
  */
 class Ears(private val context: Context, private val sound: Sound, private val on: Events) {
     interface Events {
+        /** Five times a second, only while someone draws it. */
+        val wantsLevel: Boolean get() = false
         fun level(level: Float) {}
         fun partial(text: String) {}
         fun heard(text: String)
@@ -260,7 +262,7 @@ class Ears(private val context: Context, private val sound: Sound, private val o
             if (deaf) { if (!was) steps.reset(); was = true; continue }
             was = false
             val level = steps.feed(batch)
-            main.post { if (open) on.level(level) }
+            if (on.wantsLevel) main.post { if (open) on.level(level) }
             val now = sound.silenced
             if (now != quiet) { quiet = now; main.post { if (open) on.silenced(now) } }
         }

@@ -23,7 +23,8 @@ class WakePanel(private val context: Context, private val tapped: () -> Unit, pr
     private var core: CoreView? = null
     private var caption: TextView? = null
 
-    val shown: Boolean get() = core != null
+    /** Read by the listening's own thread too. */
+    @Volatile var shown = false; private set
 
     fun show(mode: MiniCore.Mode, text: String?) {
         if (core == null && !open()) return
@@ -65,6 +66,7 @@ class WakePanel(private val context: Context, private val tapped: () -> Unit, pr
         return try {
             windows.addView(dot, overlay(side, true).apply { x = at.x; y = at.y })
             core = dot
+            shown = true
             windows.addView(words, beside)
             caption = words
             BubbleService.under(true)
@@ -76,7 +78,7 @@ class WakePanel(private val context: Context, private val tapped: () -> Unit, pr
         core?.let { try { windows.removeView(it) } catch (_: Exception) {} }
         caption?.let { try { windows.removeView(it) } catch (_: Exception) {} }
         if (core != null) { BubbleService.mood = MiniCore.Mode.OFF; BubbleService.under(false) }
-        core = null; caption = null
+        core = null; caption = null; shown = false
     }
 }
 

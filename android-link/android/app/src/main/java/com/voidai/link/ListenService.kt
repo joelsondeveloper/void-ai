@@ -94,11 +94,8 @@ class ListenService : Service(), Ears.Events, Dialogue.Face {
         }
     }
 
-    override fun level(level: Float) {
-        // It heard for a while without trouble: the next failure counts from zero.
-        if (retries > 0 && SystemClock.elapsedRealtime() - lastBroken > 60_000) retries = 0
-        panel.level((level * 6).coerceAtMost(1f))
-    }
+    override val wantsLevel: Boolean get() = panel.shown
+    override fun level(level: Float) = panel.level((level * 6).coerceAtMost(1f))
 
     private val expecting: Boolean get() = SystemClock.elapsedRealtime() < openUntil
 
@@ -179,6 +176,8 @@ class ListenService : Service(), Ears.Events, Dialogue.Face {
     private var lastBroken = 0L
     override fun broken(message: String) {
         ears?.stop(); ears = null
+        // It heard for a while without trouble: this failure is the first again.
+        if (SystemClock.elapsedRealtime() - lastBroken > 60_000) retries = 0
         lastBroken = SystemClock.elapsedRealtime()
         // The microphone may be lost for a moment (another app, a headset). Three tries, further and further apart.
         if (++retries <= 3) { handler.postDelayed({ open() }, retries * 5_000L); return }
