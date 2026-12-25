@@ -38,6 +38,7 @@ object Around {
         if (!ready) {
             ready = true
             context = any.applicationContext
+            Wake.taught = LinkState(context).taught.map(Wake::words)
             context.registerReceiver(object : BroadcastReceiver() {
                 override fun onReceive(context: Context, intent: Intent) = changed()
             }, IntentFilter().apply {

@@ -21,6 +21,19 @@ object Wake {
     private val hellos = greetings.map { fold(it).split(" ") }.sortedByDescending { it.size }
 
     /**
+     * How the phone's recognizer writes this user's "void" ("voz de"), as the user taught it in the app: whole words, at
+     * the start of the phrase only.
+     */
+    @Volatile var taught: List<List<String>> = emptyList()
+
+    fun words(text: String): List<String> = token.findAll(text).map { fold(it.value) }.toList()
+
+    /** Whether it may be taught: short, and not a phrase people begin with all the time. */
+    fun teachable(text: String): Boolean = words(text).let { it.size in 1..3 && it.joinToString("").length >= 2 && it.joinToString(" ") !in common }
+
+    private val common = setOf("vou", "vo", "voce", "eu", "e", "o", "a", "de", "do", "que", "oi", "ola", "nao", "sim", "foi", "vai", "vem", "bom", "ta", "ah", "e ai")
+
+    /**
      * What came after "void", empty for "void" alone, null when the phrase does not begin with it (a greeting may come
      * before). The web also accepts it in the middle of a phrase; here the microphone is open to the whole room.
      */
@@ -29,14 +42,39 @@ object Wake {
         val said = found.map { fold(it.value) }
         val hello = hellos.firstOrNull { said.take(it.size) == it }?.size ?: 0
         for (at in setOf(hello, 0)) {
-            if (said.getOrNull(at) !in wakes) continue
-            return text.substring(found[at].range.last + 1).replace(Regex("^[\\s\\p{P}\\p{S}]+"), "").trim()
+            val size = if (said.getOrNull(at) in wakes) 1
+                else taught.filter { it.isNotEmpty() && said.drop(at).take(it.size) == it }.maxOfOrNull { it.size } ?: continue
+            return text.substring(found[at + size - 1].range.last + 1).replace(Regex("^[\\s\\p{P}\\p{S}]+"), "").trim()
         }
         return null
     }
 
     /** Enough was heard to know that it is not for the VOID: no need to recognize the rest. */
     fun hopeless(partial: String): Boolean = command(partial) == null && token.findAll(partial).count() >= 4
+}
+
+/**
+ * One stretch as the recognizer tells it. It splits at a short pause and starts over, so "void, que horas são" ends as
+ * "que horas são": what it let go of is kept in front. And its end may come empty after a whole sentence.
+ */
+class Transcript {
+    private var kept = ""
+    private var last = ""
+    val text: String get() = "$kept $last".trim()
+
+    fun add(partial: String): String {
+        val now = Wake.words(partial)
+        if (now.isEmpty()) return text
+        val old = Wake.words(last)
+        if (kept.isNotEmpty() && now.size >= Wake.words(kept).size && now.take(Wake.words(kept).size) == Wake.words(kept)) kept = ""
+        else if (old.size > now.size && old.first() != now.first()) {
+            // Either only the front went ("void que horas" to "que horas"), or all of it did.
+            val gone = if (old.takeLast(now.size) == now) old.size - now.size else old.size
+            kept = (kept + " " + last.trim().split(Regex("\\s+")).take(gone).joinToString(" ")).trim()
+        }
+        last = partial.trim()
+        return text
+    }
 }
 
 /** Stage 1, always on and nearly free: is there any sound above the room's? It learns the room, so a fan is silence. */

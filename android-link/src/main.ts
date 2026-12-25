@@ -4,7 +4,7 @@
  * token never reaches this JavaScript, and the executor runs with the app closed, where this code does not run.
  */
 import { CapacitorBarcodeScanner, CapacitorBarcodeScannerTypeHint } from "@capacitor/barcode-scanner";
-import { registerPlugin } from "@capacitor/core";
+import { type PluginListenerHandle, registerPlugin } from "@capacitor/core";
 import { ago, deviceName, parsePairingLink } from "./link";
 
 interface HistoryItem { at: number; name: string; ok: boolean; detail: string }
@@ -13,13 +13,14 @@ interface Rules {
   onPower: boolean; onHome: boolean; both: boolean; screenOnly: boolean;
 }
 interface Listen extends Rules {
-  on: boolean; running: boolean; stopped?: string; microphone: boolean; unrestricted: boolean; homeWifi?: string;
+  on: boolean; running: boolean; stopped?: string; microphone: boolean; unrestricted: boolean; homeWifi?: string; taught: string[];
   battery: { name: string; hours: number; milliAmps: number }[];
 }
 interface Status {
   paired: boolean; server?: string; deviceName?: string; model: string; paused: boolean; pushReady: boolean;
   overlay: boolean; bubble: boolean; captions: boolean; direct: boolean; assistant: boolean; listen: Listen; notifications: boolean; history: HistoryItem[];
 }
+interface Heard { text: string; woke: boolean; teachable: boolean }
 interface VoidLinkPlugin {
   status(): Promise<Status>;
   pair(options: { server: string; code: string; name: string }): Promise<{ ok: boolean; message: string }>;
@@ -33,6 +34,11 @@ interface VoidLinkPlugin {
   setListen(options: { on: boolean }): Promise<Status>;
   setListenRules(options: Partial<Rules>): Promise<Status>;
   setHome(): Promise<Status>;
+  startTrial(): Promise<void>;
+  stopTrial(): Promise<void>;
+  teach(options: { text: string; forget?: boolean }): Promise<Status>;
+  addListener(event: "heard", heard: (event: Heard) => void): Promise<PluginListenerHandle>;
+  addListener(event: "trialOver", over: () => void): Promise<PluginListenerHandle>;
   resetBattery(): Promise<Status>;
   openAppSettings(): Promise<void>;
   chooseAssistant(): Promise<void>;
@@ -110,26 +116,6 @@ function choice(label: string, value: number, options: [number, string][], chang
   return element("label", { className: "row" }, label, select);
 }
 
-/** How the VOID shows itself over the other apps. Two switches underneath: the bubble, and hearing "void". */
-function presence(status: Status) {
-  const now = status.bubble ? 0 : status.listen.on ? 1 : 2;
-  const set = async (mode: number) => {
-    if (mode !== 2 && !status.overlay) await VoidLink.openOverlaySettings();
-    if (mode === 0) await VoidLink.setBubble({ on: true });
-    else { await VoidLink.setBubble({ on: false }); await VoidLink.setListen({ on: mode === 1 }); }
-  };
-  const group = element("div", {}, ...([["Bolinha sempre visível", "Toque para falar, segure para abrir o VOID, arraste até a lixeira para tirar da tela."],
-    ["Só ao ouvir \"void\"", "Nada na tela. Diga \"void\" e ele aparece, responde e some."], ["Desligado", "Nem bolinha, nem escuta."]] as const)
-    .map(([label, hint], mode) => {
-      const button = toggle(label, hint, mode === now, () => set(mode));
-      button.setAttribute("role", "radio");
-      return button;
-    }));
-  group.setAttribute("role", "radiogroup");
-  group.setAttribute("aria-label", "VOID na tela");
-  return group;
-}
-
 const hours = Array.from({ length: 24 }, (_, hour): [number, string] => [hour, `${hour} h`]);
 
 /** Hearing "void": what it needs, when it turns itself on and off, and what it costs. */
@@ -156,6 +142,34 @@ function listening({ listen, assistant }: Status) {
     toggle("Horário sem escuta", `Das ${listen.nightFrom} h às ${listen.nightTo} h.`, listen.night, () => rule({ night: !listen.night })),
     ...(listen.night ? [choice("De", listen.nightFrom, hours, (nightFrom) => rule({ nightFrom })), choice("Até", listen.nightTo, hours, (nightTo) => rule({ nightTo }))] : []),
   ];
+}
+
+/** "Testar o void": what the phone understood of each try, only on this screen, and the button that teaches it. */
+function trial(listen: Listen) {
+  const list = element("ul", { className: "history" });
+  const button = element("button", { textContent: "Testar o \"void\"" });
+  let handles: PluginListenerHandle[] = [];
+  let tries = 0, right = 0;
+  const count = element("p", { className: "hint", textContent: "Diga só \"void\", umas dez vezes, com uma pausa entre elas. O que ele entendeu aparece aqui e não sai do celular." });
+  const over = () => { button.textContent = "Testar o \"void\""; for (const handle of handles) void handle.remove(); handles = []; };
+  button.onclick = async () => {
+    if (handles.length) return void VoidLink.stopTrial();
+    list.replaceChildren();
+    tries = right = 0;
+    handles = [await VoidLink.addListener("heard", ({ text, woke, teachable }) => {
+      tries++;
+      if (woke) right++;
+      count.textContent = `Reconheceu ${right} de ${tries}.`;
+      const item = element("li", { className: "row" }, `${woke ? "✓" : "✗"} ${text || "(não entendeu nada)"}`);
+      if (!woke && teachable) item.append(element("button", { className: "quiet", textContent: "Era \"void\"", onclick: () => void VoidLink.teach({ text })
+        .then(() => { item.lastChild?.remove(); item.append("aprendido"); }, wrong) }));
+      list.prepend(item);
+    }), await VoidLink.addListener("trialOver", over)];
+    button.textContent = "Parar o teste";
+    await VoidLink.startTrial().catch((error) => { over(); wrong(error); });
+  };
+  return folded("Testar e ensinar o \"void\"", count, button, list, ...listen.taught.map((text) => element("div", { className: "row" }, `Também vale: "${text}"`,
+    element("button", { className: "quiet", textContent: "Esquecer", onclick: () => void VoidLink.teach({ text, forget: true }).then(render, wrong) }))));
 }
 
 const wrong = (error: unknown) => say(error instanceof Error ? error.message : String(error), "error");
@@ -192,9 +206,15 @@ async function render() {
     ...(missing.length ? [element("section", {}, element("h2", { textContent: "Falta permitir" }), ...missing)] : []),
     element("section", {},
       element("h2", { textContent: "Configurações" }),
-      presence(status),
-      ...(status.bubble ? [toggle("Ouvir \"void\" também", "Diga \"void\" sem tocar. O áudio não sai do celular.", status.listen.on,
-        () => VoidLink.setListen({ on: !status.listen.on }))] : []),
+      toggle("Mostrar bolinha flutuante", "Toque para falar, segure para abrir o VOID, arraste até a lixeira para tirar da tela.", status.bubble, async () => {
+        await VoidLink.setBubble({ on: !status.bubble });
+        if (!status.bubble && !status.overlay) await VoidLink.openOverlaySettings();
+      }),
+      toggle("Ouvir \"void\"", status.bubble ? "Diga \"void\" sem tocar. O áudio não sai do celular." : "Nada na tela: diga \"void\" e ele aparece, responde e some. O áudio não sai do celular.",
+        status.listen.on, async () => {
+          await VoidLink.setListen({ on: !status.listen.on });
+          if (!status.listen.on && !status.overlay) await VoidLink.openOverlaySettings();
+        }),
       toggle("Assistente padrão do celular", status.assistant
         ? "Segure o botão lateral para falar com o VOID. Toque aqui para voltar ao Gemini ou a outro."
         : "Segurar o botão lateral passa a chamar o VOID. Toque aqui e escolha Void Link como assistente digital.",
@@ -208,6 +228,7 @@ async function render() {
       toggle("Receber ações do VOID", status.paused ? "Pausado: nada roda neste celular." : "O VOID pode abrir apps, tocar música e o resto do catálogo quando você pedir.",
         !status.paused, () => VoidLink.setPaused({ paused: !status.paused }))),
     ...(status.listen.on ? [folded("Escuta do \"void\"", ...listening(status))] : []),
+    trial(status.listen),
     folded("Gasto de bateria",
       element("p", { className: "hint", textContent: "Medido neste celular, fora do carregador, em cada modo. Compare os tempos com a tela apagada." }),
       element("dl", {}, ...status.listen.battery.map(({ name, hours: time, milliAmps }) => row(name, `${milliAmps.toFixed(0)} mA em ${time.toFixed(1)} h`))),

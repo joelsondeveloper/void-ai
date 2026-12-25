@@ -100,6 +100,9 @@ test("talking to the VOID: recognition only on the phone, the microphone only be
 test("the continuous listening is off by default, records only to the memory of the phone, and never confirms by itself", async () => {
   const kotlin = (name: string) => readFileSync("android-link/android/app/src/main/java/com/voidai/link/" + name, "utf8");
   assert.match(kotlin("LinkState.kt"), /getBoolean\("listen", false\)/);
+  // "Mostrar bolinha flutuante": on until the user turns it off, and then off for good.
+  assert.match(kotlin("LinkState.kt"), /getBoolean\("bubble", true\)/);
+  assert.match(readFileSync("android-link/src/main.ts", "utf8"), /toggle\("Mostrar bolinha flutuante"/);
   const names = readdirSync("android-link/android/app/src/main/java/com/voidai/link");
   assert.deepEqual(names.filter((name) => /AudioRecord\.Builder\(|AudioRecord\(/.test(kotlin(name))), ["Ears.kt"]);
   const ears = kotlin("Ears.kt");

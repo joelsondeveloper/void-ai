@@ -18,7 +18,16 @@ class ListenDebug : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.getStringExtra("do")) {
             "file" -> file(context, intent.getStringExtra("wav") ?: return)
-            "count" -> Log.i(TAG, "count ${ListenService.count} running=${ListenService.running} charging=${Around.charging} wifi=${Around.wifi != null} home=${Around.home}")
+            // The real service, hearing a recording: the room is not listened to.
+            "service" -> {
+                val name = intent.getStringExtra("wav") ?: return
+                val app = context.applicationContext
+                ListenService.source = { Recording(File(app.getExternalFilesDir(null), name), true) }
+                LinkState(app).listen = true
+                Around.start(app)
+            }
+            "off" -> { LinkState(context).listen = false; Around.start(context); ListenService.source = { Microphone() } }
+            "count" -> Log.i(TAG, "count ${ListenService.count} running=${ListenService.running} stopped=${LinkState(context).listenStopped} charging=${Around.charging} wifi=${Around.wifi != null} home=${Around.home}")
         }
     }
 
@@ -38,7 +47,7 @@ class ListenDebug : BroadcastReceiver() {
     }
 
     /** A 16 kHz WAV at the speed of the room, then five seconds of silence. */
-    private class Recording(private val file: File) : Sound {
+    private class Recording(private val file: File, private val forever: Boolean = false) : Sound {
         private var samples = ShortArray(0)
         private var at = 0
         override fun open(): Boolean {
@@ -51,7 +60,7 @@ class ListenDebug : BroadcastReceiver() {
             Thread.sleep(200)
             for (index in batch.indices) batch[index] = samples.getOrElse(at + index) { 0 }
             at += batch.size
-            return at < samples.size + RATE * 5
+            return forever || at < samples.size + RATE * 2
         }
         override fun close() {}
     }

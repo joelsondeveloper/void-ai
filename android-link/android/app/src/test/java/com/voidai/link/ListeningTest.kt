@@ -49,6 +49,29 @@ class ListeningTest {
         assertFalse(Wake.hopeless("void abre o meu calendário de amanhã"))
     }
 
+    @Test fun theUserTeachesHowThePhoneWritesIt() {
+        assertNull(Wake.command("voz de abre o YouTube"))
+        Wake.taught = listOf(Wake.words("Voz de"))
+        try {
+            assertEquals("abre o YouTube", Wake.command("voz de abre o YouTube"))
+            assertEquals("", Wake.command("ei voz de"))
+            assertNull(Wake.command("a voz de alguém"))
+        } finally { Wake.taught = emptyList() }
+        assertTrue(Wake.teachable("voz de"))
+        assertFalse("everybody begins with it", Wake.teachable("Vou"))
+        assertFalse(Wake.teachable("isso é uma frase inteira"))
+    }
+
+    /** As the owner's phone wrote them. */
+    @Test fun whatTheRecognizerLetsGoOfIsKept() {
+        fun all(vararg partials: String) = Transcript().run { partials.forEach(::add); text }
+        assertEquals("void Que horas são agora", all("vo", "que", "void que horas", "que horas", "Que horas são", "Que horas são agora"))
+        assertEquals("Ei vó abre o YouTube", all("e", "Ei", "Ei vo", "Ei vó", "abre", "abre o", "abre o YouTube"))
+        assertEquals("amanhã eu vou ao mercado", all("amanhã", "amanhã eu", "amanhã eu vou", "amanhã eu vou ao mercado"))
+        assertEquals("the whole again, once", "void que horas são", all("void", "void que horas", "que horas", "void que horas são"))
+        assertEquals("", all(""))
+    }
+
     @Test fun aQuietRoomNeverWakesTheSpeechDetector() {
         var asked = 0
         val (heard, stages) = run(ShortArray(RATE * 10) { ((it * 31) % 7 - 3).toShort() },

@@ -208,6 +208,7 @@ class Ears(private val context: Context, private val sound: Sound, private val o
     @Volatile private var recognized = 0L
     @Volatile private var stages: Stages? = null
     private var current: Stretch? = null
+    private var said = Transcript()
     private var waiting: Stretch? = null
     private val tooLong = Runnable { if (current != null) { speech.cancel(); done(); on.nothing() } }
 
@@ -215,13 +216,15 @@ class Ears(private val context: Context, private val sound: Sound, private val o
 
     private val speech = DeviceSpeech(context, object : DeviceSpeech.Events {
         override fun ready() {}
-        override fun partial(text: String) { if (open) on.partial(text) }
-        override fun heard(text: String) { done(); if (open) on.heard(text) }
+        override fun partial(text: String) { if (open) on.partial(said.add(text)) }
+        override fun heard(text: String) { val all = said.add(text); done(); if (open) on.heard(all) }
         override fun downloading(percent: Int?) {}
         override fun failed(message: String, code: String) {
+            val all = said.text
             done()
             if (!open) return
-            if (code == "no-speech" || code == "aborted") on.nothing() else on.broken(message)
+            if (code == "no-speech" && all.isNotEmpty()) on.heard(all)
+            else if (code == "no-speech" || code == "aborted") on.nothing() else on.broken(message)
         }
     })
 
@@ -282,6 +285,7 @@ class Ears(private val context: Context, private val sound: Sound, private val o
         // One recognizer at a time: the last words of the stretch before are still being written.
         if (current != null) { waiting?.close(); waiting = stretch; return }
         current = stretch
+        said = Transcript()
         recognized++
         main.postDelayed(tooLong, 30_000)
         speech.start(stretch.reader)

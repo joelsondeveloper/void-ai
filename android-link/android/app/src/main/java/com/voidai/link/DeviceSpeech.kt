@@ -75,12 +75,11 @@ class DeviceSpeech(private val context: Context, private val on: Events) {
         val speech = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         recognizer = speech
         speech.setRecognitionListener(Listener(speech))
-        // The continuous listening checked the pack when it was turned on.
+        // EXTRA_BIASING_STRINGS changed nothing on the owner's phone: "void" came out the same with and without it.
         if (sound != null) return speech.startListening(request().putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, sound)
             .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
             .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-            .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, RATE)
-            .putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, arrayListOf("Void")))
+            .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, RATE))
         speech.checkRecognitionSupport(request(), context.mainExecutor, object : RecognitionSupportCallback {
             override fun onSupportResult(support: RecognitionSupport) {
                 if (recognizer !== speech) return

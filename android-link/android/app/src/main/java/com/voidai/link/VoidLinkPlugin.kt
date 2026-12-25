@@ -57,7 +57,7 @@ class VoidLinkPlugin : Plugin() {
             .put("minBattery", rules.minBattery).put("idleMinutes", rules.idleMinutes)
             .put("night", rules.night).put("nightFrom", rules.nightFrom).put("nightTo", rules.nightTo)
             .put("onPower", rules.onPower).put("onHome", rules.onHome).put("both", rules.both)
-            .put("screenOnly", state.listenScreenOnly).put("homeWifi", state.homeWifi).put("battery", battery)
+            .put("screenOnly", state.listenScreenOnly).put("homeWifi", state.homeWifi).put("taught", JSArray(state.taught)).put("battery", battery)
     }
 
     /** After a choice: the service follows it at once. */
@@ -100,7 +100,7 @@ class VoidLinkPlugin : Plugin() {
     private fun learnHome(call: PluginCall) = activity.runOnUiThread {
         Around.start(context)
         Around.watchWifi(true)
-        Handler(Looper.getMainLooper()).postDelayed({
+        main.postDelayed({
             val name = Around.wifi
             if (name == null) {
                 Around.start(context)
@@ -111,6 +111,55 @@ class VoidLinkPlugin : Plugin() {
                 applied(call)
             }
         }, 1_500)
+    }
+
+    private var trial: Ears? = null
+
+    /**
+     * "Testar o void": with the app in front, each phrase heard goes to the screen, and nowhere else, so the user sees how
+     * the phone writes their "void" and may teach it. Ends by itself in a minute.
+     */
+    @PluginMethod fun startTrial(call: PluginCall) {
+        if (getPermissionState("microphone") != PermissionState.GRANTED) return requestPermissionForAlias("microphone", call, "trialAnswered")
+        activity.runOnUiThread {
+            endTrial()
+            ListenService.hold(this)
+            trial = Ears(context, Microphone(), object : Ears.Events {
+                override fun heard(text: String) = notifyListeners("heard", JSObject().put("text", text).put("woke", Wake.command(text) != null).put("teachable", Wake.teachable(text)))
+                override fun nothing() = notifyListeners("heard", JSObject().put("text", "").put("woke", false).put("teachable", false))
+                override fun broken(message: String) = endTrial()
+            }).also { it.start() }
+            main.postDelayed(trialOver, 60_000)
+            call.resolve()
+        }
+    }
+
+    @PermissionCallback private fun trialAnswered(call: PluginCall) {
+        if (getPermissionState("microphone") == PermissionState.GRANTED) startTrial(call) else call.reject("O teste precisa do microfone.")
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val trialOver = Runnable { endTrial() }
+
+    private fun endTrial() {
+        main.removeCallbacks(trialOver)
+        if (trial == null) return
+        trial?.stop(); trial = null
+        ListenService.free(this)
+        notifyListeners("trialOver", JSObject())
+    }
+
+    @PluginMethod fun stopTrial(call: PluginCall) = activity.runOnUiThread { endTrial(); call.resolve() }
+
+    override fun handleOnStop() { endTrial(); super.handleOnStop() }
+
+    @PluginMethod fun teach(call: PluginCall) {
+        val text = call.getString("text") ?: return call.reject("text")
+        val words = Wake.words(text).joinToString(" ")
+        if (call.getBoolean("forget") == true) link.state.taught -= words
+        else if (Wake.teachable(text)) link.state.taught = (link.state.taught + words).distinct().take(12)
+        else return call.reject("\"$text\" é comum demais para chamar o VOID.")
+        call.resolve(status())
     }
 
     @PluginMethod fun resetBattery(call: PluginCall) { link.state.save(null); applied(call) }

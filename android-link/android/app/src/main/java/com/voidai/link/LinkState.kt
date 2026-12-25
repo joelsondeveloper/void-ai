@@ -32,9 +32,9 @@ class LinkState(context: Context) {
         get() = prefs.getLong("fcm_sent_at", 0)
         set(value) { prefs.edit().putLong("fcm_sent_at", value).apply() }
 
-    /** The floating bubble: on by the user in the app's screen; hidden = dropped on the trash, until the app is opened. */
+    /** The floating bubble ("Mostrar bolinha flutuante"): on until the user turns it off in the app's screen; hidden = dropped on the trash, until the app is opened. */
     var bubble: Boolean
-        get() = prefs.getBoolean("bubble", false)
+        get() = prefs.getBoolean("bubble", true)
         set(value) { prefs.edit().putBoolean("bubble", value).apply() }
     var bubbleHidden: Boolean
         get() = prefs.getBoolean("bubble_hidden", false)
@@ -60,6 +60,11 @@ class LinkState(context: Context) {
     var listenScreenOnly: Boolean
         get() = prefs.getBoolean("listen_screen", false)
         set(value) { prefs.edit().putBoolean("listen_screen", value).apply() }
+    /** How this phone writes this user's "void" (Wake.taught). */
+    var taught: List<String>
+        get() = prefs.getStringSet("listen_taught", null)?.sorted() ?: emptyList()
+        set(value) { prefs.edit().putStringSet("listen_taught", value.toSet()).apply(); Wake.taught = value.map(Wake::words) }
+
     /** What turned it off, while it holds (ListenRules.still). */
     var listenStopped: ListenRules.Stop?
         get() = ListenRules.Stop.entries.firstOrNull { it.name == prefs.getString("listen_stopped", null) }
