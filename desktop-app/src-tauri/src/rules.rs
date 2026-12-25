@@ -6,6 +6,8 @@ use tauri::{
     Url,
 };
 
+use crate::mini_core::Mode;
+
 pub const VOID: &str = "https://void-ai-roan.vercel.app/";
 
 /// wry's own defaults are replaced as soon as any argument is given, so they are repeated here.
@@ -56,6 +58,10 @@ pub fn permission(kind: PermissionKind) -> PermissionResponse {
 pub enum Report {
     Listening { on: bool },
     RecognitionFailed { reason: String },
+    /// A page that never played anything cannot start while hidden: it must be seen for a moment (bridge.js).
+    Sound { stuck: bool },
+    /// What VOID is doing, and how loud, for the mini-VOID.
+    Core { mode: Mode, level: f32 },
 }
 
 /// Kept between runs.
@@ -69,11 +75,14 @@ pub struct Settings {
     pub link_paused: bool,
     /// The last recognizer failure, for diagnosis only.
     pub last_failure: String,
+    /// The mini-VOID is on screen, and where the person left it.
+    pub mini: bool,
+    pub mini_at: Option<(i32, i32)>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { tray: true, link_paused: false, last_failure: String::new() }
+        Self { tray: true, link_paused: false, last_failure: String::new(), mini: false, mini_at: None }
     }
 }
 
@@ -214,6 +223,7 @@ mod tests {
         let report = |text| serde_json::from_str::<Report>(text);
         assert!(matches!(report(r#"{"type":"listening","on":false}"#), Ok(Report::Listening { on: false })));
         assert!(matches!(report(r#"{"type":"recognition-failed","reason":"network"}"#), Ok(Report::RecognitionFailed { .. })));
+        assert!(matches!(report(r#"{"type":"sound","stuck":true}"#), Ok(Report::Sound { stuck: true })));
         assert!(report(r#"{"type":"run","command":"x"}"#).is_err());
     }
 }

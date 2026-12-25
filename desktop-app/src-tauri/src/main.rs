@@ -4,6 +4,8 @@
 
 mod link;
 mod link_rules;
+mod mini;
+mod mini_core;
 mod rules;
 mod windows;
 
@@ -11,6 +13,8 @@ use std::{fs, path::PathBuf, process::Command, sync::Mutex, thread};
 
 use link::Link;
 use link_rules::Mark;
+use mini::{Event, Mini};
+use mini_core::Mode;
 use rules::{Closed, Report, Settings, Visit, Voice};
 use tauri::{
     image::Image,
@@ -30,6 +34,7 @@ struct Tray {
     listening: CheckMenuItem<Wry>,
     retry: MenuItem<Wry>,
     pause: MenuItem<Wry>,
+    mini: MenuItem<Wry>,
     /// The dot the icon has now.
     mark: Mutex<Mark>,
 }
@@ -41,6 +46,7 @@ struct Shell {
     opening: Mutex<()>,
     tray: Tray,
     link: Link,
+    mini: Mini,
 }
 
 fn shell(app: &AppHandle) -> tauri::State<'_, Shell> {
@@ -80,6 +86,7 @@ fn show_state(app: &AppHandle) {
     let text = format!("{} · {}", now.status(), link.status());
     let _ = state.tray.status.set_text(&text);
     let _ = state.tray.pause.set_text(if link.paused { "Retomar Link" } else { "Pausar Link" });
+    let _ = state.tray.mini.set_text(if now.settings.mini { "Esconder mini-VOID" } else { "Mostrar mini-VOID" });
     let _ = state.tray.listening.set_checked(now.listens());
     let _ = state.tray.listening.set_enabled(!now.edge);
     let _ = state.tray.retry.set_enabled(now.edge);
@@ -159,7 +166,8 @@ fn create(app: &AppHandle, front: bool) -> tauri::Result<WebviewWindow> {
     let listening = if voice(app, |voice| voice.listens()) { "\"on\"" } else { "\"off\"" };
     let bridge = include_str!("bridge.js")
         .replace("__ORIGIN__", &format!("{:?}", home.origin().ascii_serialization()))
-        .replace("__LISTENING__", listening);
+        .replace("__LISTENING__", listening)
+        .replace("__MINI__", if voice(app, |voice| voice.settings.mini) { "true" } else { "false" });
     let (navigating, linking) = (app.clone(), app.clone());
     let window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(home.clone()))
         .title("VOID")
@@ -187,15 +195,49 @@ fn create(app: &AppHandle, front: bool) -> tauri::Result<WebviewWindow> {
         })
         .build()?;
     let (app, closing) = (app.clone(), window.clone());
-    window.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
-            if voice(&app, |voice| voice.closed()) == Closed::Tray {
-                api.prevent_close();
-                to_tray(&closing);
-            }
+    window.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } if voice(&app, |voice| voice.closed()) == Closed::Tray => {
+            api.prevent_close();
+            to_tray(&closing);
         }
+        // Without the page nobody listens: the mini-VOID goes still.
+        WindowEvent::Destroyed => shell(&app).mini.set(Mode::Off, 0.0),
+        _ => {}
     });
     Ok(window)
+}
+
+fn tell_page(window: &WebviewWindow, what: &str, on: bool) {
+    let _ = window.eval(format!("window.dispatchEvent(new CustomEvent('void:desktop', {{ detail: {{ {what}: {on} }} }}))"));
+}
+
+/// The mini-VOID on screen or not, kept between runs.
+fn show_mini(app: &AppHandle, on: bool) {
+    voice(app, |voice| voice.settings.mini = on);
+    publish(app);
+    if on { float(app) } else { shell(app).mini.hide() }
+    mini_seen(app, on);
+}
+
+fn float(app: &AppHandle) {
+    let at = voice(app, |voice| voice.settings.mini_at);
+    let told = app.clone();
+    shell(app).mini.show(at, move |event| match event {
+        Event::Open => open(&told, true),
+        Event::Hide => show_mini(&told, false),
+        Event::Moved(at) => {
+            voice(&told, |voice| voice.settings.mini_at = Some(at));
+            publish(&told);
+        }
+        Event::Seen(on) => mini_seen(&told, on),
+    });
+}
+
+/// The page only sends the volume while someone can see it.
+fn mini_seen(app: &AppHandle, on: bool) {
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        tell_page(&window, "mini", on);
+    }
 }
 
 /// The tray's switch. The page is told; with nothing to listen and nothing on screen, it goes away with its memory.
@@ -207,9 +249,7 @@ fn listen(app: &AppHandle, on: bool) {
             let _ = window.destroy();
         }
         Some(window) => {
-            let _ = window.eval(format!(
-                "window.dispatchEvent(new CustomEvent('void:desktop', {{ detail: {{ listening: {on} }} }}))"
-            ));
+            tell_page(&window, "listening", on);
         }
         None if on => open(app, false),
         None => {}
@@ -319,12 +359,25 @@ async fn report(app: AppHandle, report: Report) {
             publish(&app);
         }
         Report::RecognitionFailed { reason } => fall_back(&app, &reason),
+        Report::Core { mode, level } => shell(&app).mini.set(mode, level),
+        // Only the page is told that it is visible; the window stays off the screen.
+        Report::Sound { stuck } => {
+            if let Some(window) = app.get_webview_window(WINDOW).filter(|window| !window.is_visible().unwrap_or(true)) {
+                let webview: &tauri::Webview = window.as_ref();
+                let _ = if stuck { webview.show() } else { webview.hide() };
+            }
+        }
     }
+}
+
+fn toggle_mini(app: &AppHandle) {
+    show_mini(app, !voice(app, |voice| voice.settings.mini));
 }
 
 fn setup(app: &AppHandle) -> tauri::Result<()> {
     let status = MenuItem::with_id(app, "status", "VOID", false, None::<&str>)?;
     let show = MenuItem::with_id(app, "open", "Abrir VOID", true, None::<&str>)?;
+    let mini = MenuItem::with_id(app, "mini", "Mostrar mini-VOID", true, None::<&str>)?;
     let listening = CheckMenuItem::with_id(app, "listening", "Escuta", true, true, None::<&str>)?;
     let retry = MenuItem::with_id(app, "retry", "Tentar a voz no app de novo", false, None::<&str>)?;
     let voice_debug = MenuItem::with_id(app, "voice-debug", "Diagnóstico da voz", true, None::<&str>)?;
@@ -333,7 +386,7 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
     let line = PredefinedMenuItem::separator(app)?;
     let last = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&status, &line, &show, &listening, &retry, &pause, &details, &voice_debug, &last, &quit])?;
+    let menu = Menu::with_items(app, &[&status, &line, &show, &mini, &listening, &retry, &pause, &details, &voice_debug, &last, &quit])?;
     let icon = app.default_window_icon().cloned().expect("the icon is part of the program");
     TrayIconBuilder::with_id("void")
         .icon(icon)
@@ -341,6 +394,7 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => open(app, true),
+            "mini" => toggle_mini(app),
             "listening" => listen(app, !voice(app, |voice| voice.listens())),
             "retry" => {
                 voice(app, |voice| voice.edge = false);
@@ -355,21 +409,26 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-                open(tray.app_handle(), true);
+                toggle_mini(tray.app_handle());
             }
         })
         .build(app)?;
     let home = rules::home(std::env::var("VOID_DESKTOP_URL").ok().as_deref());
     let settings = load_settings(app);
+    let floating = settings.mini;
     app.manage(Shell {
         link: Link::new(home.clone(), settings.link_paused),
         home,
         voice: Mutex::new(Voice { settings, edge: false, muted: false }),
         opening: Mutex::new(()),
-        tray: Tray { status, listening, retry, pause, mark: Mutex::new(Mark::None) },
+        mini: Mini::default(),
+        tray: Tray { status, listening, retry, pause, mini, mark: Mutex::new(Mark::None) },
     });
     publish(app);
     link::keep_running(app, |app| &app.state::<Shell>().inner().link, show_state);
+    if floating {
+        float(app);
+    }
     open(app, true);
     Ok(())
 }
@@ -378,7 +437,11 @@ fn main() {
     tauri::Builder::default()
         // First of all: a second start only shows the window of the one already running.
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            if args.iter().any(|arg| arg == "--status") { open_status(app) } else { open(app, true) }
+            match args.get(1).map(String::as_str) {
+                Some("--status") => open_status(app),
+                Some("--mini") => show_mini(app, true),
+                _ => open(app, true),
+            }
         }))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
