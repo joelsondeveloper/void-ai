@@ -13,8 +13,8 @@ import { mockInput } from "../web/browser/voice-input-scenarios.mjs";
 const exe = resolve(process.argv[2] ?? ".", "VOID.exe"), port = 3413, home = `http://127.0.0.1:${port}/`;
 const folder = mkdtempSync(join(tmpdir(), "void-tray-"));
 
-/** Before the page: a microphone made of a tone, a recognizer that hears what the test says, and a log of what sounds. */
-const simulated = (mock, tone) => {
+/** Before the page: a microphone with a quiet room and a recorded voice, which the page's own speech models judge, a recognizer that hears what the test says, and a log of what sounds. */
+const simulated = (mock, tone, speech) => {
   // The permission was given on an earlier visit: it starts asleep, waiting for its name.
   sessionStorage.setItem("mic-test-permission", "granted");
   localStorage.setItem("void:voice-hands-free-mic", "granted");
@@ -23,15 +23,18 @@ const simulated = (mock, tone) => {
   window.AudioContext = Real;
   const log = window.trayLog = { chimes: [], system: [], audios: [], voice: 0 };
   navigator.mediaDevices.getUserMedia = async () => {
-    const context = new Real(), source = context.createOscillator(), gain = context.createGain(), out = context.createMediaStreamDestination();
-    source.connect(gain).connect(out);
-    source.start();
-    setInterval(() => { gain.gain.value = window.inputMock.level; }, 20);
+    const context = new Real(), out = context.createMediaStreamDestination();
+    const play = (buffer, ...when) => { const source = Object.assign(context.createBufferSource(), { buffer }); source.connect(out); source.start(...when); return source; };
+    const room = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
+    room.getChannelData(0).forEach((_, i, samples) => { samples[i] = (Math.random() - 0.5) * 0.004; });
+    play(room).loop = true;
+    const voice = await context.decodeAudioData(Uint8Array.from(atob(speech), (c) => c.charCodeAt(0)).buffer);
+    window.speak = () => play(voice, 0, 0.8, 1.9);
     return out.stream;
   };
   const start = OscillatorNode.prototype.start;
   OscillatorNode.prototype.start = function (...when) {
-    if (this.frequency.value !== 440) log.chimes.push([this.context.state, Math.round(this.frequency.value)]);
+    log.chimes.push([this.context.state, Math.round(this.frequency.value)]);
     return start.apply(this, when);
   };
   const setValue = AudioParam.prototype.setValueAtTime;
@@ -98,13 +101,12 @@ async function until(what, check, ms = 20_000) {
 }
 const says = (text) => () => page.run(`!!document.body?.textContent.includes(${JSON.stringify(text)})`);
 async function talk(text) {
-  await page.run(`Object.assign(window.inputMock, { pending: ${JSON.stringify(text)}, level: 0.4 }), 0`);
-  await wait(900);
-  await page.run("window.inputMock.level = 0");
+  await page.run(`window.inputMock.pending = ${JSON.stringify(text)}; window.speak(); 0`);
 }
 /** One conversation from asleep to asleep, and what was heard. */
 async function conversation() {
   await until("dormindo, esperando o nome", says("diga “VOID”"));
+  await until("o detector de voz mediu o ambiente", () => page.run("!!localStorage.getItem('void:voz-calibracao')"), 45_000);
   const before = await log(), starts = await page.run("window.inputMock.starts");
   await talk("void que horas são");
   await until("o som de acordar", async () => (await log()).chimes.length > before.chimes.length);
@@ -124,7 +126,7 @@ try {
   // A reload in the middle of the first load would be lost.
   for (let i = 0; i < 100 && !await page.run("document.readyState === 'complete' && !!document.querySelector('[aria-label=\"Estado do sistema\"]')").catch(() => false); i++) await wait(200);
   await page.send("Page.enable");
-  await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${simulated})(${mockInput}, ${JSON.stringify(readFileSync("desktop-app/tone.mp3").toString("base64"))})` });
+  await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${simulated})(${mockInput}, ${JSON.stringify(readFileSync("desktop-app/tone.mp3").toString("base64"))}, ${JSON.stringify(readFileSync("tests/fixtures/voice/fala.wav").toString("base64"))})` });
   // Closed before anything sounded: the case that failed.
   await page.send("Page.reload");
   await until("a página abriu", async () => await page.run("!!window.trayLog") && await says("diga “VOID”")());
@@ -132,7 +134,8 @@ try {
   assert.equal(close(), "False", "a janela sumiu");
   assert.equal(await page.run("document.hidden"), true);
   const tray = await conversation();
-  // Reloaded while hidden, as after a new version.
+  // Reloaded while hidden, as after a new version: the speech models load there too.
+  await page.run("localStorage.removeItem('void:voz-calibracao')");
   await page.send("Page.reload");
   await until("recarregou na bandeja", async () => await page.run("!!window.trayLog").catch(() => false));
   assert.deepEqual(await conversation(), tray);
