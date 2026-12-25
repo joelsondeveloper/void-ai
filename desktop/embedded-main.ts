@@ -14,6 +14,7 @@ const link = new EmbeddedLink({
   version: typeof VOID_VERSION === "string" ? VOID_VERSION : "dev",
   // As in link.ts: only the executor that acts on the PC refuses to run as administrator.
   claim: claimLink, elevated: async () => !simulated && await isAdministrator(),
+  exit: () => process.exit(0),
   ...(process.platform === "win32" ? { session: windowsSession } : {}),
   sleep: (ms, signal) => wait(ms, undefined, { signal }).catch(() => {}),
 });

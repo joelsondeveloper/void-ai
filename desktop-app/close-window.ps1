@@ -24,4 +24,5 @@ public class Win {
   }
 }
 '@
-[Win]::Close($id)
+# An error alone would still leave with 0.
+try { [Win]::Close($id) } catch { [Console]::Error.WriteLine($_); exit 1 }
