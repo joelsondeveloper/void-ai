@@ -9,11 +9,10 @@ Fase 4 de [docs/research/desktop-app.md](docs/research/desktop-app.md).
 - **Atualiza sozinho** pelas Releases do GitHub, só com pacote assinado pela chave do projeto. Espera as janelas fechadas, o VOID em silêncio e o Link terminar a ação, e volta na bandeja. "Atualizar agora", no menu, não espera.
 - **O Link se despede:** antes de atualizar, termina o que está rodando, responde ao VOID e deixa o próximo pedido para a versão nova.
 
-## 0.4.46 — Opção "Mostrar bolinha flutuante" no PC e no celular (2026-12-24)
+## 0.4.46 — Opção "Mostrar bolinha flutuante" no app de PC (2026-12-24)
 
-- **No PC:** Configurações → Aparência. Ligada por padrão: o mini-VOID aparece ao abrir o app. Desligada, some na hora e não volta, nem ao reabrir; o clique no ícone da bandeja passa a abrir o VOID. Esconder pelo X ou pelo clique direito vale só até abrir o app de novo.
-- **No celular:** a chave "Bolinha" da tela do app agora se chama "Mostrar bolinha flutuante" e vem ligada. Quem já escolheu continua com a sua escolha. Chega com a próxima versão do app do Android.
-- A escolha fica salva em cada aparelho.
+- **Configurações → Aparência**, só dentro do app. Ligada por padrão: o mini-VOID aparece ao abrir o app. Desligada, some na hora e não volta, nem ao reabrir; o clique no ícone da bandeja passa a abrir o VOID. Esconder pelo X ou pelo clique direito vale só até abrir o app de novo.
+- A escolha fica salva neste PC.
 
 ## 0.4.45 — App de PC: mini-VOID flutuante (2026-12-24)
 

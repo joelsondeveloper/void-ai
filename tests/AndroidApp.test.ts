@@ -107,15 +107,6 @@ test("Falar com o VOID has an icon of its own, for the Edge panel, and a shortcu
   assert.doesNotMatch(readFileSync(root + "java/com/voidai/link/ListenActivity.kt", "utf8"), /getStringExtra|intent\.(data|extras)|getIntent/);
 });
 
-test("the bubble is on until the user turns it off, and opening the app never overrules that", () => {
-  const root = "android-link/android/app/src/main/java/com/voidai/link/";
-  assert.match(readFileSync(root + "LinkState.kt", "utf8"), /getBoolean\("bubble", true\)/);
-  assert.match(readFileSync("android-link/src/main.ts", "utf8"), /toggle\("Mostrar bolinha flutuante",/);
-  const service = readFileSync(root + "BubbleService.kt", "utf8");
-  assert.match(service, /paired && bubble && !bubbleHidden/);
-  assert.match(service, /fun back\(context: Context\) \{ LinkState\(context\)\.bubbleHidden = false; sync\(context\) \}/);
-});
-
 test("the bubble's core moves with the numbers of the web's core", async () => {
   const { coreParams, dockedOff } = await import("../web/app/particle-core.ts");
   const kotlin = readFileSync("android-link/android/app/src/main/java/com/voidai/link/MiniCore.kt", "utf8");
