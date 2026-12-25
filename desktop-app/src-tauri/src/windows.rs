@@ -1,12 +1,14 @@
-//! The two things the Link needs from Windows itself: the Credential Manager, and a job that ends with the app.
+//! What the app needs from Windows itself: the Credential Manager, a job that ends the Link with the app, and the list of
+//! programs that start with Windows.
 
 use std::{io, os::windows::io::AsRawHandle, process::Child, ptr, slice};
 
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE},
+    Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, HANDLE},
     Security::Credentials::{
         CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
     },
+    System::Registry::{RegDeleteKeyValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ},
     System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
@@ -56,6 +58,27 @@ pub fn forget_secret(name: &str) -> io::Result<()> {
     check(unsafe { CredDeleteW(wide(name).as_ptr(), CRED_TYPE_GENERIC, 0) })
 }
 
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// Starts `command` with this user's Windows, or no longer. Turned off by the person in Windows' own settings, it stays
+/// off: Windows keeps that apart. The uninstaller removes the entry called VOID.
+pub fn start_with_windows(name: &str, command: Option<&str>) -> io::Result<()> {
+    let (key, name) = (wide(RUN), wide(name));
+    let error = match command {
+        Some(command) => {
+            let value = wide(command);
+            // SAFETY: null-terminated buffers alive during the call; the size is in bytes, with the terminator.
+            unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_SZ, value.as_ptr().cast(), size_of_val(&value[..]) as u32) }
+        }
+        // SAFETY: as above.
+        None => match unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) } {
+            ERROR_FILE_NOT_FOUND => 0,
+            other => other,
+        },
+    };
+    if error == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(error as i32)) }
+}
+
 /// Windows ends the Link when this is dropped, or when the app dies in any way. The programs the Link opened for the
 /// person (an editor, Spotify) stay out of the job and go on.
 pub struct Job(HANDLE);
@@ -102,6 +125,17 @@ mod tests {
         assert_eq!(read_secret(&name).as_deref(), Some("vdl_ação"));
         forget_secret(&name).unwrap();
         assert_eq!(read_secret(&name), None);
+    }
+
+    #[test]
+    fn the_entry_that_starts_with_windows_comes_and_goes() {
+        let name = format!("VOID test {}", std::process::id());
+        let there = || Command::new("reg.exe").args(["query", &format!(r"HKCU\{RUN}"), "/v", &name]).output().unwrap().status.success();
+        start_with_windows(&name, Some(r#""C:\não existe\VOID.exe" --tray"#)).unwrap();
+        assert!(there());
+        start_with_windows(&name, None).unwrap();
+        assert!(!there());
+        start_with_windows(&name, None).expect("nothing to remove is fine");
     }
 
     #[test]

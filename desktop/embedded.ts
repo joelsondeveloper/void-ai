@@ -11,7 +11,9 @@ import { LinkClient, type LinkDeps, LinkError, type LinkTimings, type Mode } fro
 export type FromApp =
   | { type: "start"; server: string; token?: string; paused?: boolean }
   | { type: "pair"; code: string; name: string }
-  | { type: "pause"; on: boolean };
+  | { type: "pause"; on: boolean }
+  /** An update is about to replace these files: finish what is running and end. */
+  | { type: "leave" };
 
 /** unpaired: no token, or VOID refused it. busy: a terminal has the Link. elevated: never as administrator. */
 export type LinkState = "starting" | "online" | "offline" | "unpaired" | "busy" | "elevated";
@@ -29,6 +31,8 @@ export interface EmbeddedDeps {
   version: string;
   claim: () => Promise<(() => void) | undefined>;
   elevated: () => Promise<boolean>;
+  /** Ends the process. */
+  exit?: () => void;
   session?: LinkDeps["session"];
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   timings?: Partial<LinkTimings>;
@@ -73,6 +77,10 @@ export class EmbeddedLink {
       if (!message.on) await this.client.drain().catch(() => {});
     } else if (message?.type === "pair" && typeof message.code === "string" && typeof message.name === "string") {
       await this.pair(message.code, message.name);
+    } else if (message?.type === "leave") {
+      this.session.abort();
+      await this.client?.finish();
+      this.deps.exit?.();
     }
   }
 

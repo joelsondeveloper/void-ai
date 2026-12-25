@@ -7,7 +7,10 @@ use std::{
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{ChildStdin, Command, Stdio},
-    sync::{Mutex, MutexGuard},
+    sync::{
+        atomic::{AtomicBool, Ordering::SeqCst},
+        Mutex, MutexGuard,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -37,6 +40,10 @@ pub struct Link {
     /// A file whose token is in use but not yet in the Credential Manager.
     import: Mutex<Option<PathBuf>>,
     stdin: Mutex<Option<ChildStdin>>,
+    /// Its process exists: Windows does not replace the files of a running program.
+    running: AtomicBool,
+    /// An update is about to replace it: do not start it again.
+    leaving: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -75,6 +82,8 @@ impl Link {
             token: Mutex::new(token),
             import: Mutex::new(import),
             stdin: Mutex::new(None),
+            running: AtomicBool::new(false),
+            leaving: AtomicBool::new(false),
         }
     }
 
@@ -89,6 +98,25 @@ impl Link {
     pub fn pause(&self, on: bool) {
         lock(&self.view).paused = on;
         self.say(json!({ "type": "pause", "on": on }));
+    }
+
+    /// Ends the Link after the action it is running. False if that took too long: call `stay` to go on.
+    pub fn leave(&self, limit: Duration) -> bool {
+        self.leaving.store(true, SeqCst);
+        self.say(json!({ "type": "leave" }));
+        let began = Instant::now();
+        while self.running.load(SeqCst) {
+            if began.elapsed() > limit {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        true
+    }
+
+    /// There was no update after all.
+    pub fn stay(&self) {
+        self.leaving.store(false, SeqCst);
     }
 
     pub fn pair(&self, code: &str, name: &str) {
@@ -129,6 +157,13 @@ impl Link {
 
     /// One life of the process, from its start to its end.
     fn live(&self, folder: &Path, changed: &dyn Fn()) -> io::Result<()> {
+        self.running.store(true, SeqCst);
+        let ended = self.process(folder, changed);
+        self.running.store(false, SeqCst);
+        ended
+    }
+
+    fn process(&self, folder: &Path, changed: &dyn Fn()) -> io::Result<()> {
         let mut child = Command::new(folder.join("node.exe"))
             .arg(folder.join("link.mjs"))
             .env_remove("NODE_OPTIONS")
@@ -175,6 +210,9 @@ pub fn keep_running(app: &AppHandle, link: fn(&AppHandle) -> &Link, changed: fn(
         };
         let mut failures = 0;
         loop {
+            while link.leaving.load(SeqCst) {
+                thread::sleep(Duration::from_millis(200));
+            }
             let began = Instant::now();
             let _ = link.live(&folder, &|| changed(&app));
             failures = if began.elapsed() > Duration::from_secs(60) { 1 } else { failures + 1 };

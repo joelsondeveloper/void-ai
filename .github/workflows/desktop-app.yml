@@ -53,7 +53,7 @@ jobs:
       - name: Pack
         run: |
           New-Item -ItemType Directory VOID | Out-Null
-          Copy-Item src-tauri/target/release/void-desktop.exe VOID/VOID.exe
+          Copy-Item src-tauri/target/release/VOID.exe VOID/VOID.exe
           Copy-Item link VOID/link -Recurse
       # The runner is an administrator, and WebView2 ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS there; the policy works.
       - name: Let the tests into the WebView
@@ -94,3 +94,58 @@ jobs:
           path: desktop-app/VOID
           if-no-files-found: warn
           retention-days: 14
+
+  # The installer's whole life, with a key made here and thrown away: the real one only exists in desktop-release.yml.
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: desktop-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop-app/package-lock.json
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop-app/src-tauri/target
+          key: desktop-installer-${{ runner.os }}-${{ hashFiles('desktop-app/src-tauri/Cargo.lock') }}
+          restore-keys: desktop-app-${{ runner.os }}-
+      - run: npm ci
+      - run: npm ci --ignore-scripts && npm run build:link
+        working-directory: .
+      - name: Two setups, this version and a newer one
+        shell: bash
+        run: |
+          mkdir setups
+          for name in key other; do npx tauri signer generate --ci -w "setups/$name.key" > /dev/null; done
+          node -e '
+            const fs = require("node:fs"), pubkey = fs.readFileSync("setups/key.key.pub", "utf8").trim();
+            const plugins = { updater: { pubkey, endpoints: ["http://127.0.0.1:47831/latest.json"], dangerousInsecureTransportProtocol: true } };
+            fs.writeFileSync("setups/this.json", JSON.stringify({ plugins }));
+            fs.writeFileSync("setups/newer.json", JSON.stringify({ version: "99.0.0", plugins }));'
+          for name in newer this; do
+            rm -rf src-tauri/target/release/bundle
+            npm run build -- --config "setups/$name.json" -- --locked
+            mv src-tauri/target/release/bundle/nsis/*-setup.exe "setups/$name.exe"
+          done
+          npx tauri signer sign -f setups/other.key -p "" --app-version 99.0.0 setups/newer.exe > /dev/null
+          mv setups/newer.exe.sig setups/wrong.sig
+          npx tauri signer sign -f setups/key.key -p "" --app-version 99.0.0 setups/newer.exe > /dev/null
+      - name: Let the tests into the WebView
+        run: |
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $key -Force | Out-Null
+          Set-ItemProperty -Path $key -Name 'VOID.exe' -Value '--remote-debugging-port=9333'
+      - name: Install, start with Windows, update, remove
+        shell: bash
+        run: node installer.mjs "$(cygpath -w "$PWD/setups/this.exe")" "$(cygpath -w "$PWD/setups/newer.exe")" "$(cat setups/key.key.pub)" setups/wrong.sig
+        timeout-minutes: 10
