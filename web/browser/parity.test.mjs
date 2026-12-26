@@ -176,6 +176,24 @@ test("the app has every control of the web, on every screen", { timeout: 120_000
   }
 });
 
+test("with the owner's voice on, the app shows the same section and the same explanation as the web on a phone", { timeout: 60_000 }, async (t) => {
+  const read = async (inApp) => {
+    const page = await open(t, inApp);
+    await page.evaluate(() => localStorage.setItem("void:voz-flags", JSON.stringify({ v: 2, vozDoDono: true })));
+    await page.reload();
+    await page.locator('[aria-label="Estado do sistema"]').filter({ hasText: "MOCK" }).waitFor();
+    if (await page.locator(".focus-shell").count()) await page.locator(".focus-enter").tap();
+    await page.getByRole("button", { name: "Configurações", exact: true }).tap();
+    const section = page.getByRole("dialog", { name: "Painel de controle" }).getByRole("region", { name: "Voz do dono" });
+    await section.waitFor();
+    await page.waitForLoadState("networkidle");
+    return section.innerText();
+  };
+  const [web, app] = await Promise.all([read(false), read(true)]);
+  assert.match(web, /Voz do dono indisponível neste aparelho/);
+  assert.equal(app, web);
+});
+
 test("the voice diagnosis of the web opens in the app with the same controls", { timeout: 60_000 }, async (t) => {
   const read = async (inApp) => {
     const page = await open(t, inApp, "/?debug=voz");
