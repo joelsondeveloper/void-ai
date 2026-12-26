@@ -92,6 +92,7 @@ export function foldMetric(metrics: VoiceMetrics, type: TraceType, data: TraceDa
     case "dono.modelo": return { ...metrics, ownerLoaded: metrics.ownerLoaded + 1 };
     case "dono.erro": return { ...metrics, ownerFailed: metrics.ownerFailed + 1 };
     case "dono.nota": return { ...metrics, ownerScores: push(metrics.ownerScores, data.nota), ownerMs: push(metrics.ownerMs, data.ms) };
+    case "dono.trecho": return { ...metrics, ownerScores: push(metrics.ownerScores, data.nota), ownerMs: push(metrics.ownerMs, data.ms) };
     case "dono.cadastro": return { ...metrics, ownerEnrolled: metrics.ownerEnrolled + 1 };
     case "wake.modelo": return { ...metrics, wakeLoaded: metrics.wakeLoaded + 1 };
     case "wake.erro": return { ...metrics, wakeFailed: metrics.wakeFailed + 1 };

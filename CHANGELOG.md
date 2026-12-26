@@ -9,7 +9,15 @@ Fase 1A de [docs/research/secretary.md](docs/research/secretary.md). **O aviso n
 - **Seus horários por voz:** "meu turno mudou para 14h às 22h", "sexta entro às 6", "amanhã eu folgo", trajeto e sono. No trabalho e no trajeto, só notificação; o importante fala. "Não perturbe até as 18h" e "pode falar".
 - **Tarefas:** "anota na lista: …", "o que falta?", "a prioridade de hoje é …", "terminei …".
 - **"Sim" sem aparelho pareado:** a pergunta aberta é uma só por conversa, comum ao Void Link e ao secretário. Vale a última.
+- **O "sim" é seu:** ouvido sem toque, não confirma; e o modelo não responde por você.
 - **Prévias não gravam nem avisam:** o banco delas é uma cópia do de produção.
+
+## 0.4.55 — Voz: interromper funciona, e o VOID pode ignorar outras vozes (2026-12-26)
+
+- **Interromper o VOID falando:** o reconhecimento já fica ligado enquanto ele fala, em vez de começar quando você fala (o que levava de 0,7 a 0,9 s e perdia a palavra). A espera por palavras passa de 1,5 para 3 s.
+- **Palavras de parada:** "para", "espera", "chega", "silêncio" e "void", sozinhas, param a fala na hora e não viram mensagem. A voz do próprio VOID não interrompe, nem quando o reconhecedor a entende errado.
+- **Ignorar outras vozes** (desligado; em Configurações › Voz › Voz do dono, para quem cadastrou a voz): acordado, cada trecho de até 2 s recebe uma nota. O que é de outra pessoa sai da mensagem e não segura a frase aberta; na dúvida, fica.
+- **Ações no PC:** a resposta não espera mais o aviso ao PC sair, nem a frase caprichada depois de 4 s de espera. O tempo de cada etapa aparece no log (`tts.pedido` e `tts.audio`).
 
 ## 0.4.54 — Android: "void" sem tocar, e a bolinha opcional (2026-12-26)
 

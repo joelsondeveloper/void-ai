@@ -50,7 +50,7 @@ export interface Spoken {
   ask?: NarratedQuestion;
 }
 
-export const narrationLimits = Object.freeze({ timeoutMs: 2_500, maxOutputTokens: 120, maxChars: 320, field: 80 });
+export const narrationLimits = Object.freeze({ timeoutMs: 2_500, lateMs: 4_000, maxOutputTokens: 120, maxChars: 320, field: 80 });
 
 const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 

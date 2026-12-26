@@ -49,6 +49,14 @@ for (const backend of ["sqlite", "postgres"] as const) {
     return { clock, desktop, service, instance, say, speak, next };
   }
 
+  check("a sim heard with no touch cancels nothing and leaves the question open", async ({ service, say, next }) => {
+    await say("me lembra de tomar o remédio às 15h");
+    await say("cancela o do remédio");
+    assert.match(await service.command({ sessionId: "s", message: "sim", handsFree: true }) ?? "", /eu não confirmo/);
+    assert.equal((await next()).length, 1);
+    assert.equal(await say("sim"), "Cancelado: tomar o remédio.");
+  });
+
   check("a reminder is created at once, said back with its date, listed, and cancelled only with a sim", async ({ say, next }) => {
     assert.match(await say("Me lembra de tomar o remédio às 15h"), /^Certo: hoje, às 15h: tomar o remédio\./);
     assert.match(await say("void, amanhã às 9h me lembra de ligar pra minha mãe"), /amanhã, domingo, às 9h: ligar pra sua mãe/);
@@ -314,6 +322,8 @@ for (const backend of ["sqlite", "postgres"] as const) {
     assert.match((await run(message, "me lembra da consulta às 15h"))!, /^Certo: hoje, às 15h: consulta/);
     assert.match((await run(message, "me lembra da consulta às 16h"))!, /^Recusado: há número/);
     assert.match((await run(message, "me lembra da consulta às 15h", true))!, /^Recusado: este turno leu texto de fora/);
+    assert.match((await run("cancela o lembrete da consulta", "cancela o lembrete da consulta"))!, /^Cancelo "consulta"/);
+    assert.match((await run("cancela o lembrete da consulta", "sim"))!, /^Recusado: o sim ou o não é do usuário/);
     assert.equal((await next()).length, 1);
   });
 }

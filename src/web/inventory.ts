@@ -87,6 +87,8 @@ export const features: Record<string, Feature> = {
   "dono-cadastro": { area: "Voz do dono", name: "Consentimento, cadastro de 8 frases, cadastrar de novo", web: { file: owner, has: "Concordo e quero cadastrar" }, pc: has("voz-do-dono"),
     android: lacks("Fase D do Android: " + noAudio) },
   "dono-nota": { area: "Voz do dono", name: "Nota de cada frase (só observa, não bloqueia)", web: { file: input, has: "observingOwner" }, pc: has(), android: lacks("Fase D do Android") },
+  "dono-filtro": { area: "Voz do dono", name: "Ignorar outras vozes (desligado por padrão)", web: { file: owner, has: 'label="Ignorar outras vozes"' }, controls: ["Ignorar outras vozes"],
+    pc: has(), android: lacks("Fase D do Android") },
   "dono-sincronizar": { area: "Voz do dono", name: "Sincronizar entre aparelhos por código, e parar", web: { file: sync, has: "Concordo e quero sincronizar" }, controls: ["Código do outro aparelho"], pc: has("voz-do-dono"),
     android: lacks("receber a voz só faz sentido com a Fase D") },
   "dono-apagar": { area: "Voz do dono", name: "Apagar minha voz: deste aparelho, da conta e de todos", web: { file: sync, has: "Apagar da conta e de todos" }, pc: has(), android: has() },

@@ -391,12 +391,15 @@ export class MainAgent {
     const candidate = this.options.tool && tools.length ? this.options.shortcut?.(message) : undefined;
     if (candidate && acceptsTool(candidate)) return this.runShortcut(input, message, candidate, limits, emit);
     // A plain PC command ("abre o bloco de notas") goes straight to the paired PC, before and instead of the model.
+    const askedAt = Date.now();
     const desktopResult = await this.options.desktop?.command({ sessionId: input.sessionId, turnId: input.turnId, message, from: input.from,
       ...(input.handsFree ? { handsFree: true } : {}) });
     if (desktopResult !== undefined) {
       // The action already ran: only its sentence is left, and a failure here can only bring back the fixed one.
       if (typeof desktopResult !== "string" && desktopResult.shown !== undefined) emit({ type: "shown", text: desktopResult.shown });
-      const desktopReply = typeof desktopResult === "string" ? desktopResult : await this.narrateAction(desktopResult, input, conversationRoute, effort);
+      const desktopReply = typeof desktopResult === "string" ? desktopResult : 
+        // Who already waited this long for the device does not wait for a nicer sentence too.
+        Date.now() - askedAt >= narrationLimits.lateMs ? desktopResult.text : await this.narrateAction(desktopResult, input, conversationRoute, effort);
       await this.conversations.recordDirect(input.sessionId, message, desktopReply, input.turnId);
       emit({ type: "final", text: desktopReply });
       return { kind: "direct" };
