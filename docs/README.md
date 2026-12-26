@@ -13,7 +13,7 @@
 | [research/android-link.md](research/android-link.md) | Void Link no Android: especificação, regra de aparelho-alvo, o servidor e o app | atual |
 | [research/desktop-app.md](research/desktop-app.md) | app de PC em Tauri: voz na WebView2 (testada), Link embutido, instalador e fases | aprovada; em andamento |
 | [research/passkeys.md](research/passkeys.md) | login com passkeys (digital no Android, Windows Hello no PC), a senha como reserva, recuperação e fases | aprovada; em andamento |
-| [research/secretary.md](research/secretary.md) | agente secretário: lembretes que falam uma vez só, plano do dia, agenda, fontes plugáveis e fases | esperando aprovação |
+| [research/secretary.md](research/secretary.md) | agente secretário: lembretes que falam uma vez só, plano do dia, agenda, fontes plugáveis e fases | aprovada; Fase 1A feita |
 | [personality.md](personality.md) | camadas da personalidade | atual |
 | [voice.md](voice.md) | desenho, variáveis e limites da escuta e da fala | atual |
 | [clean-screen.md](clean-screen.md) | tela limpa: só o núcleo, gestos, atalho `Ctrl+.` e tela cheia | atual |

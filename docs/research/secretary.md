@@ -1,6 +1,6 @@
 # Agente secretário do VOID: especificação
 
-Pedido em 26/12/2026. **Esperando a aprovação do Joelson: nada daqui foi implementado.** Só soluções grátis.
+Pedido em 26/12/2026 e **aprovado pelo Joelson no mesmo dia, com as seis recomendações da seção 15**. Fase 1A (servidor) feita; as outras, não. Só soluções grátis.
 
 Objetivo: o VOID cuida da agenda, dos lembretes e do dia sem esperar pergunta, em qualquer aparelho, e fala cada coisa **uma vez só**.
 
@@ -103,6 +103,7 @@ Sem o servidor não há como saber se outro aparelho já falou. O celular mostra
 | Você diz | O que acontece |
 |---|---|
 | "me lembra de tomar o remédio às 15h" | cria direto e repete: "Certo: hoje, 15h, tomar o remédio." |
+| "de 8 em 8 horas" | nunca pula uma vez; só intervalos de até 3 h (beber água) descansam no seu sono |
 | "daqui a 2 horas", "amanhã cedo", "todo dia útil às 7" | idem; "cedo" usa uma hora configurável |
 | "quando eu chegar em casa, lembra de ligar pra minha mãe" | por lugar, na Fase 4 |
 | "é importante" | insiste: repete a cada 10 min, até 3 vezes, até você responder |
@@ -160,6 +161,8 @@ A agenda do VOID funciona sem Google. Criar, mover e cancelar pedem "sim", com a
 ## 8. Google Agenda nos dois sentidos
 
 **Conexão.** Um projeto no Google Cloud em **modo pessoal** (a escolha é definitiva por projeto). O fluxo copia o do Spotify: `state` de uso único, token cifrado com `VOID_GOOGLE_TOKEN_KEY`, botão de conectar e desconectar no Painel. Escopos mínimos: ler a lista de agendas e editar eventos. O Gmail pede permissão separada, na Fase 5.
+
+**O token vence?** Não a cada 7 dias. O Google só dá esse prazo a projeto externo em estado **"Testing"**. Em "In production", mesmo sem verificação, ou no modo pessoal, o prazo não existe. Restam os motivos comuns: você revogar o acesso, 6 meses sem uso, mais de 100 tokens do mesmo app e, **se o token tiver escopo do Gmail, trocar a senha do Google**. Por isso o Gmail (Fase 5) terá um token separado: trocar a senha não derruba a agenda. Em produção sem verificação aparece uma tela de aviso ao conectar; no modo pessoal, não.
 
 **Quem manda.** Antes de conectar, a agenda do VOID. Depois, o **Google é a verdade** dos compromissos e o VOID guarda uma cópia para responder rápido. Lembretes e tarefas continuam no VOID.
 
@@ -272,6 +275,8 @@ Ajustei três coisas na sua ordem: o **contrato de fontes** vem para a Fase 2 (o
 
 ### Tabelas (migração aditiva, no próximo número livre)
 
+A 1A criou lembretes, tarefas, horários, avisos e ajustes (`014_secretary.sql`). `secretary_events` e `secretary_sources` vêm com as fases que as usam.
+
 `secretary_reminders`, `secretary_tasks`, `secretary_events`, `secretary_schedule` (padrão e exceções), `secretary_deliveries` (chave única, vencimento, estado, aparelho, prazo, tentativa, resposta), `secretary_settings` e `secretary_sources` (ligada, token cifrado, `syncToken`, cache com validade).
 
 ### Rotas
@@ -312,7 +317,7 @@ No navegador: dois contextos abertos, o mesmo lembrete, um só som. No aparelho,
 
 ## 15. O que preciso de você
 
-### Decisões
+### Decisões (aprovadas em 26/12/2026)
 
 | # | Pergunta | Recomendo |
 |---|---|---|
