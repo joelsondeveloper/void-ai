@@ -51,7 +51,7 @@ after(async () => {
 /** A recognizer that starts and hears nothing, and a counter on the real getUserMedia. */
 function quietRecognizer(flags) {
   // Version 2: every piece a test does not name is off. `null`: a new device, the defaults.
-  if (flags && !localStorage.getItem("void:voz-flags")) localStorage.setItem("void:voz-flags", JSON.stringify({ v: 2, vad: false, bargeEstrito: false,
+  if (flags && !localStorage.getItem("void:voz-flags")) localStorage.setItem("void:voz-flags", JSON.stringify({ v: 2, vad: false, bargeEstrito: false, bargeAberto: false,
     ecoTotal: false, fimDeTurno: false, trilhaUnica: false, calibracao: false, ...flags }));
   class Recognition {
     constructor() { this.onstart = this.onend = this.onerror = this.onresult = null; }
@@ -117,7 +117,7 @@ test("the panel switches the flags and keeps them per device; the metric lines a
   const flags = panel(page).getByRole("group", { name: "Flags da voz" });
   await flags.getByLabel("Captura PCM 16 kHz (AudioWorklet)").check();
   assert.deepEqual(JSON.parse(await page.evaluate(() => localStorage.getItem("void:voz-flags"))),
-    { v: 2, pcm: true, micAberto: false, metricas: false, vad: false, bargeEstrito: false, ecoTotal: false, fimDeTurno: false, trilhaUnica: false, calibracao: false, vozDoDono: false, wakeAcustico: false });
+    { v: 2, pcm: true, micAberto: false, metricas: false, vad: false, bargeEstrito: false, bargeAberto: false, ecoTotal: false, fimDeTurno: false, trilhaUnica: false, calibracao: false, vozDoDono: false, filtroDono: false, wakeAcustico: false });
   await panel(page).getByText(/Cortes prematuros: sem medição/).waitFor();
   await panel(page).getByText(/Barge-in: 0 provisórios/).waitFor();
 });
@@ -231,6 +231,13 @@ test("Voz do dono: consent before any download, enrolment from the microphone, a
   const nota = Number((await score.textContent()).match(/nota=([\d.]+)/)[1]);
   t.diagnostic("score of the enrolled voice: " + nota);
   assert.ok(nota > 0.5, "the same voice scores " + nota);
+  // The second switch, off until the person turns it on: the enrolled voice is judged piece by piece, and is the owner's.
+  const others = panel(page).getByRole("switch", { name: "Ignorar outras vozes" });
+  assert.equal(await others.getAttribute("aria-checked"), "false");
+  await others.click();
+  const piece = panel(page).getByText(/dono\.trecho nota=[\d.]+ .*meu=true/).first();
+  await piece.waitFor({ timeout: 45_000 });
+  t.diagnostic("piece of the enrolled voice: " + await piece.textContent());
   await panel(page).getByRole("button", { name: "Apagar minha voz" }).click();
   await panel(page).getByRole("button", { name: "Apagar de vez" }).click();
   await page.getByText("Sua voz foi apagada deste aparelho.").first().waitFor();

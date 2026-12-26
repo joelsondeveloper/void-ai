@@ -6,6 +6,8 @@ import { ModelWorker } from "./model-worker.ts";
 export interface OwnerJudge {
   /** The unit voiceprint (192 numbers) of 16 kHz audio, undefined under half a second, and the ms the model took. */
   voiceprint(audio: Float32Array): Promise<{ print: Float32Array | undefined; ms: number }>;
+  /** Brings the model back into memory, when it was let go: called as someone starts to speak. */
+  warm?(): void;
 }
 export type OwnerLoader = () => Promise<{ judge: OwnerJudge; ms: number }>;
 
@@ -15,6 +17,7 @@ export async function loadOwnerModel(): Promise<{ judge: OwnerJudge; ms: number 
   const owner = model ??= new ModelWorker(() => new Worker(new URL("./owner.worker.ts", import.meta.url), { type: "module", name: "owner-voice" }));
   const ms = await owner.load();
   return { ms, judge: {
+    warm: () => { owner.load().catch(() => {}); },
     async voiceprint(audio) {
       const answer = await owner.ask({ type: "impressao" }, audio.slice());
       return { print: answer.print, ms: answer.ms ?? 0 };

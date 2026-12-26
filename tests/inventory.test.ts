@@ -21,8 +21,8 @@ test("every control of the web is in the inventory of parity, and the other way 
 
 test("a new panel, voice flag or listening switch asks for a decision about the apps", () => {
   assert.deepEqual(Object.keys(panelRegistry).sort(), ["display", "generated", "memory", "operations", "research", "sessions", "settings", "usage"], "a panel changed: review src/web/inventory.ts");
-  assert.deepEqual(Object.keys(voiceFlagNames).sort(), ["bargeEstrito", "calibracao", "ecoTotal", "fimDeTurno", "metricas", "micAberto", "pcm", "trilhaUnica", "vad", "vozDoDono", "wakeAcustico"], "a voice flag changed: review src/web/inventory.ts");
-  assert.deepEqual(Object.keys(listeningSwitches).sort(), ["bargeEstrito", "calibracao", "ecoTotal", "fimDeTurno", "trilhaUnica", "vad"], "a listening switch changed: review src/web/inventory.ts");
+  assert.deepEqual(Object.keys(voiceFlagNames).sort(), ["bargeAberto", "bargeEstrito", "calibracao", "ecoTotal", "filtroDono", "fimDeTurno", "metricas", "micAberto", "pcm", "trilhaUnica", "vad", "vozDoDono", "wakeAcustico"], "a voice flag changed: review src/web/inventory.ts");
+  assert.deepEqual(Object.keys(listeningSwitches).sort(), ["bargeAberto", "bargeEstrito", "calibracao", "ecoTotal", "fimDeTurno", "trilhaUnica", "vad"], "a listening switch changed: review src/web/inventory.ts");
 });
 
 test("each row is still true: the web has it, the comparison in the app exists, and what is missing is still missing", () => {

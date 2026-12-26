@@ -185,10 +185,10 @@ test("barge-in: words commit; noise, nothing, the wake word alone and VOID's own
   assert.deepEqual(bargeVerdict("void", [], parseWakeWords("jarvis")), { commit: true });
 });
 
-test("VOID_BARGE_CONFIRM_MS: how long a duck waits for words, 1.5 s by default, bounded", () => {
-  assert.equal(listeningConfiguration({}).bargeConfirmMs, 1_500);
+test("VOID_BARGE_CONFIRM_MS: how long a duck waits for words, 3 s by default, bounded", () => {
+  assert.equal(listeningConfiguration({}).bargeConfirmMs, 3_000);
   assert.equal(listeningConfiguration({ VOID_BARGE_CONFIRM_MS: "2500" }).bargeConfirmMs, 2_500);
-  for (const raw of ["0", "100", "99999", "abc", "1.5"]) assert.equal(listeningConfiguration({ VOID_BARGE_CONFIRM_MS: raw }).bargeConfirmMs, 1_500, raw);
+  for (const raw of ["0", "100", "99999", "abc", "1.5"]) assert.equal(listeningConfiguration({ VOID_BARGE_CONFIRM_MS: raw }).bargeConfirmMs, 3_000, raw);
 });
 
 test("the spelled-out forms of void wake only at the start; everyday words never wake", () => {

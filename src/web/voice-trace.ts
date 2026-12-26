@@ -6,18 +6,18 @@
 
 export type TraceData = Record<string, string | number | boolean | undefined>;
 /** Every event there is: a new one is added here first. "teste." is the A/B test on the panel. */
-export type TraceType = "toque" | "toque.interrompeu" | "sessao.inicio" | "sessao.fim" | "turno.enviado" | "turno.fim" | "tts.audio"
+export type TraceType = "toque" | "toque.interrompeu" | "sessao.inicio" | "sessao.fim" | "turno.enviado" | "turno.fim" | "tts.pedido" | "tts.audio"
   | "bipe" | "perfil" | "voz" | "dicas" | "wake.recusado" | "estado" | `mic.${"pedido" | "aberto" | "erro" | "mudo" | "voltou" | "encerrado" | "fechado"}`
   | `rec.${"inicio" | "onstart" | "audiostart" | "soundstart" | "speechstart" | "speechend" | "audioend" | "resultado" | "erro" | "fim" | "reinicio" | "abortado"}`
   | `teste.${string}`
   // Voice plan, Phase 1 (docs/research/voice-owner.md): numbers only, folded by voice-metrics.ts.
-  | "fala.inicio" | "ruido" | `barge.${"provisorio" | "confirmado" | "desfeito"}` | `pcm.${"aberto" | "erro" | "fechado"}`
+  | "fala.inicio" | "ruido" | `barge.${"provisorio" | "confirmado" | "desfeito" | "parada"}` | `pcm.${"aberto" | "erro" | "fechado"}`
   // Phase 2: the neural VAD.
   | `vad.${"carregado" | "erro" | "fim"}`
   // Phase 3: Smart Turn (load, each judgment, failure) and the recognizer on VOID's track.
   | `turno.${"modelo" | "avaliado" | "erro"}` | "rec.trilha"
   // Phase 4: the owner's voice (the model's load, each sentence's score, enrolment and erasure). Never the voiceprint.
-  | `dono.${"modelo" | "nota" | "erro" | "cadastro" | "apagado" | "sync"}`
+  | `dono.${"modelo" | "nota" | "erro" | "cadastro" | "apagado" | "sync" | "trecho" | "descartado"}`
   // Phase 5: the acoustic wake word, observing (the models' load, each sentence's peak, failure).
   | `wake.${"modelo" | "acustico" | "erro"}`
   // Passive calibration: each new set of thresholds, and why.

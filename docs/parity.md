@@ -62,6 +62,7 @@ Os testes não usam microfone nem conta de verdade: "tem" não quer dizer que fo
 | Encontrar "Voz do dono" em Configurações › Voz | **falta**: só aparece depois de ligada em ?debug=voz, e a escolha é de cada aparelho. A web tem o mesmo problema | **falta**: o mesmo, e no celular deve mostrar o aviso e o que dá para fazer com a conta |
 | Consentimento, cadastro de 8 frases, cadastrar de novo | tem | **falta**: Fase D do Android: no celular, web ou app, o reconhecedor fica com o microfone e a página não recebe o som; a tela avisa |
 | Nota de cada frase (só observa, não bloqueia) | tem ¹ | **falta**: Fase D do Android |
+| Ignorar outras vozes (desligado por padrão) | tem ¹ | **falta**: Fase D do Android |
 | Sincronizar entre aparelhos por código, e parar | tem | **falta**: receber a voz só faz sentido com a Fase D |
 | Apagar minha voz: deste aparelho, da conta e de todos | tem ¹ | tem ¹ |
 

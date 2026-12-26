@@ -157,7 +157,7 @@ export function voiceListeningTests(test, open, assert) {
   });
 
   // Barge-in in three states. Sound over the voice only lowers it (duck); words that would be sent and are not VOID's own
-  // voice stop it (commit) and become the next message; anything else gives the volume back after 1.5 s (restore).
+  // voice stop it (commit) and become the next message; anything else gives the volume back after 3 s (restore).
   test("listening · barge-in: noise and VOID's own echo only duck the voice; real words stop it and are sent", { timeout: 40_000 }, async (t) => {
     const { page, mic, sent, live, talk, logs } = await listeningPage(t, open, { system: { debug: true }, asleep: true,
       // The page speaks with the system's voice here, which strict barge-in (the default) leaves to a tap: next test.
@@ -182,7 +182,7 @@ export function voiceListeningTests(test, open, assert) {
     await loud(400);
     assert.ok(await page.evaluate(() => window.inputMock.recognition !== null), "recognition runs over the lowered voice");
     assert.equal(logged(/\[voz\] barge: duck/), 1);
-    await quiet(1_700);
+    await quiet(3_200);
     assert.equal(logged(/\[voz\] barge: restore \(sem palavras\)/), 1, logs.join("\n"));
     assert.equal(await page.evaluate(() => window.inputMock.recognition), null, "recognition off again");
     await speaking.waitFor();
@@ -192,7 +192,7 @@ export function voiceListeningTests(test, open, assert) {
     await loud(1_000);
     assert.ok(await page.evaluate(() => window.inputMock.recognition !== null), "recognition runs over the lowered voice");
     await page.evaluate(() => window.inputMock.interim(window.inputMock.spoken.at(-1).text.toUpperCase()));
-    await quiet(1_700);
+    await quiet(3_200);
     assert.equal(logged(/barge: restore \(eco\)/), 1, logs.join("\n"));
     await speaking.waitFor();
     assert.equal(await page.evaluate(() => window.inputMock.cancelled ?? 0), 0, "the echo did not stop the voice");
