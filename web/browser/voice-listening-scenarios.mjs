@@ -160,7 +160,7 @@ export function voiceListeningTests(test, open, assert) {
   // voice stop it (commit) and become the next message; anything else gives the volume back after 3 s (restore).
   test("listening · barge-in: noise and VOID's own echo only duck the voice; real words stop it and are sent", { timeout: 40_000 }, async (t) => {
     const { page, mic, sent, live, talk, logs } = await listeningPage(t, open, { system: { debug: true }, asleep: true,
-      // The page speaks with the system's voice here, which strict barge-in (the default) leaves to a tap: next test.
+      // The page speaks with the system's voice here, with the classic rule; the default is the next test.
       setup: (page) => page.addInitScript(() => localStorage.setItem("void:voz-flags", JSON.stringify({ v: 2, bargeEstrito: false }))) });
     const speaking = page.locator('.ws-state[data-voice="speaking"]');
     const loud = async (ms) => { await page.evaluate(() => { window.inputMock.level = 0.1; }); await page.clock.runFor(ms); };
@@ -184,7 +184,7 @@ export function voiceListeningTests(test, open, assert) {
     assert.equal(logged(/\[voz\] barge: duck/), 1);
     await quiet(3_200);
     assert.equal(logged(/\[voz\] barge: restore \(sem palavras\)/), 1, logs.join("\n"));
-    assert.equal(await page.evaluate(() => window.inputMock.recognition), null, "recognition off again");
+    assert.ok(await page.evaluate(() => window.inputMock.recognition !== null), "the recognizer goes on over the voice");
     await speaking.waitFor();
     assert.equal(await page.evaluate(() => window.inputMock.cancelled ?? 0), 0);
 
@@ -201,7 +201,12 @@ export function voiceListeningTests(test, open, assert) {
     // Real words over the voice: commit. The voice stops at once and what was said is the next message, no wake word.
     await loud(1_000);
     assert.ok(await page.evaluate(() => window.inputMock.recognition !== null), "recognition runs over the lowered voice");
-    await page.evaluate(() => { window.inputMock.pending = "para, já entendi"; window.inputMock.interim("para, já entendi"); });
+    // They come after the echo, in the same result of the recognizer, which never stopped.
+    await page.evaluate(() => {
+      const text = window.inputMock.spoken.at(-1).text.toUpperCase() + " para, já entendi";
+      window.inputMock.pending = text;
+      window.inputMock.interim(text);
+    });
     await page.locator('.ws-state[data-voice="idle"]').waitFor();
     assert.equal(logged(/barge: commit/), 1);
     assert.ok(await page.evaluate(() => window.inputMock.cancelled >= 1), "the voice was cancelled");
@@ -213,17 +218,31 @@ export function voiceListeningTests(test, open, assert) {
     assert.deepEqual(sent, ["me conta uma história", "para, já entendi"]);
   });
 
-  test("listening · strict barge-in, the default: over the system's voice no word stops it", { timeout: 40_000 }, async (t) => {
-    const { page, mic, sent, talk, logs } = await listeningPage(t, open, { system: { debug: true }, asleep: true });
+  test("listening · strict barge-in, the default: over the system's voice a “tá” does not stop it, “espera” does and is not sent", { timeout: 40_000 }, async (t) => {
+    // The mock's sound is not speech to the VAD, so the volume decides here.
+    const { page, mic, sent, talk, logs } = await listeningPage(t, open, { system: { debug: true }, asleep: true,
+      setup: (page) => page.addInitScript(() => localStorage.setItem("void:voz-flags", JSON.stringify({ v: 2, vad: false }))) });
+    const over = async (words) => {
+      await page.evaluate(() => { window.inputMock.level = 0.1; });
+      await page.clock.runFor(1_100);
+      await page.evaluate((text) => { window.inputMock.pending = text; window.inputMock.interim(text); }, words);
+      await page.evaluate(() => { window.inputMock.level = 0; });
+    };
     await mic.getByText(/diga “VOID”/).waitFor();
     await talk("void, me conta uma história");
     const speaking = page.locator('.ws-state[data-voice="speaking"]');
     await speaking.waitFor();
     await page.clock.runFor(1_000);
-    await talk("para, já entendi", { speakMs: 1_000 });
+    await over("tá");
+    await page.clock.runFor(3_400);
     await speaking.waitFor();
     assert.equal(await page.evaluate(() => window.inputMock.cancelled ?? 0), 0);
     assert.equal(logs.filter((line) => /barge: commit/.test(line)).length, 0);
+    // The recognizer goes on in the same result: what came before the duck is not part of the message.
+    await over("tá espera");
+    await page.locator('.ws-state[data-voice="idle"]').waitFor();
+    assert.equal(logs.filter((line) => /barge: commit/.test(line)).length, 1);
+    await page.clock.runFor(2_400);
     assert.deepEqual(sent, ["me conta uma história"]);
   });
 

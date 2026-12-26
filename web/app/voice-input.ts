@@ -785,6 +785,9 @@ export class VoiceInput {
     return this.listening.bargeIn && this.state.mode === "hands-free" && !this.turns;
   }
 
+  /** VOID's voice is sounding, or its audio is ready: before that there is nothing to interrupt. */
+  private get sounding() { return this.audible || (this.voice.duckable?.() ?? true); }
+
   private reconcile(delay = 0) {
     if (!this.state.mode) return;
     clearTimeout(this.resumeTimer);
@@ -1404,7 +1407,7 @@ export class VoiceInput {
     }
     this.followOwner(capture, loud, now);
     if (capture.monitoring) {
-      if (this.flags.bargeAberto && !capture.overVoice && !capture.barge) {
+      if (this.flags.bargeAberto && !capture.overVoice && !capture.barge && this.sounding) {
         // Its start takes 0.7 to 0.9 s: done now, the first word over VOID's voice is already heard.
         capture.overVoice = true;
         this.recognize(capture);
@@ -1417,7 +1420,7 @@ export class VoiceInput {
       if (now - capture.monitorStart < bargeGuardMs) { capture.bargeFrames = 0; return; }
       // The system voice cannot be lowered mid-sentence. Only with the recognizer already open (bargeAberto) can words
       // over it be told from its own; without it, the voice does not interrupt it.
-      if (this.flags.bargeEstrito && !this.flags.bargeAberto && this.voice.duckable && !this.voice.duckable()) { capture.bargeFrames = 0; return; }
+      if (this.flags.bargeEstrito && (!this.flags.bargeAberto || !this.sounding) && this.voice.duckable && !this.voice.duckable()) { capture.bargeFrames = 0; return; }
       // Over the reply, the bar is higher than for a quiet room: echo cancellation leaves some residue. With the VAD,
       // the model must also hear speech.
       const over = rms >= Math.max(capture.gate.threshold * 2, 0.025);

@@ -156,6 +156,15 @@ for (const [said, sent] of [["espera", []], ["abre o youtube", ["abre o youtube"
   });
 }
 
+test("a system voice still being prepared is not listened over: nothing sounds yet", async (t) => {
+  const { h, advance, until, of } = await setup(t, { bargeEstrito: true, bargeAberto: true }, { duckable: () => false });
+  h.input.setPlayback(true, false);
+  await advance(1_500);
+  assert.equal(of("rec.inicio").length, 1);
+  h.input.setPlayback(true, true);
+  await until(() => of("rec.inicio").length === 2, "recognition once it sounds");
+});
+
 test("the system voice at full volume in the microphone never interrupts itself", async (t) => {
   const { h, advance, of } = await setup(t, { bargeEstrito: true, bargeAberto: true }, { duckable: () => false });
   h.input.setPlayback(true, true);

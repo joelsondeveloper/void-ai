@@ -319,7 +319,7 @@ test("the page tells the server which kind of device it is: Chromium's hint firs
       if (!snapshot.active && snapshot.turns[0]?.response) break;
       await new Promise((resolve) => { setTimeout(resolve, 10); });
     }
-    const requested = (await runtime.desktop.store.recentLog(5)).find(({ event }) => event === "requested");
+    const requested = (await runtime.desktop.store.recentLog(5)).find(({ event }) => event === "requested" || event === "repeated");
     return requested?.deviceId === phone.deviceId ? "phone" : requested?.deviceId === pc.deviceId ? "pc" : "none";
   };
   assert.equal(await target({ "user-agent": phoneUa }), "phone");
