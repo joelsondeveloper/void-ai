@@ -3,9 +3,13 @@
 
 use std::{io, os::windows::io::AsRawHandle, process::Child, ptr, slice};
 
+use windows_sys::core::BOOL;
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, HANDLE, HWND, RECT},
-    Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
+    Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, HANDLE, HWND, LPARAM, RECT},
+    Graphics::{
+        Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
+        Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO},
+    },
     Security::Credentials::{
         CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
     },
@@ -21,7 +25,7 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::mini_core::{hides, Area};
+use crate::mini_core::{hides, part, Area};
 
 /// Windows keeps a window of another virtual desktop, or of a suspended app, "visible" but cloaked.
 fn cloaked(window: HWND) -> bool {
@@ -51,7 +55,26 @@ fn see_through(window: HWND) -> bool {
     }
 }
 
-/// Whether someone can see this window: not minimized, not on another virtual desktop and not wholly behind one above it.
+/// Each monitor's area free of the taskbar.
+fn screens() -> Vec<Area> {
+    unsafe extern "system" fn each(monitor: HMONITOR, _: HDC, _: *mut RECT, found: LPARAM) -> BOOL {
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        // SAFETY: the structure has its size filled in, and `found` is the list below, alive during the enumeration.
+        unsafe {
+            if GetMonitorInfoW(monitor, &mut info) != 0 {
+                let RECT { left, top, right, bottom } = info.rcWork;
+                (*(found as *mut Vec<Area>)).push(Area { left, top, right, bottom });
+            }
+        }
+        1
+    }
+    let mut found = Vec::new();
+    // SAFETY: the callback only runs during this call, with the list above.
+    unsafe { EnumDisplayMonitors(ptr::null_mut(), ptr::null(), Some(each), &raw mut found as LPARAM) };
+    found
+}
+
+/// Whether someone can see this window: not minimized, not on another virtual desktop and not wholly behind the ones above.
 /// The browser is told to work behind other windows (rules::BROWSER_ARGS), so it never finds out by itself.
 /// `None` when the window is gone.
 pub fn seen(window: isize) -> Option<bool> {
@@ -65,6 +88,10 @@ pub fn seen(window: isize) -> Option<bool> {
             return Some(false);
         }
         let Some(mine) = area(window) else { return Some(true) };
+        let mut parts: Vec<Area> = screens().into_iter().filter_map(|screen| part(mine, screen)).collect();
+        if parts.is_empty() {
+            return Some(true);
+        }
         let mut above = window;
         // The order may change during the walk: the limit keeps it from going around forever.
         for _ in 0..500 {
@@ -75,8 +102,12 @@ pub fn seen(window: isize) -> Option<bool> {
             if IsWindowVisible(above) == 0 || IsIconic(above) != 0 {
                 continue;
             }
-            if area(above).is_some_and(|over| hides(over, mine, see_through(above))) && !cloaked(above) {
-                return Some(false);
+            let Some(over) = area(above) else { continue };
+            if parts.iter().any(|&part| hides(over, part)) && !see_through(above) && !cloaked(above) {
+                parts.retain(|&part| !hides(over, part));
+                if parts.is_empty() {
+                    return Some(false);
+                }
             }
         }
         Some(true)
