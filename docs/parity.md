@@ -110,7 +110,7 @@ Os testes não usam microfone nem conta de verdade: "tem" não quer dizer que fo
 
 ## O que falta, em ordem
 
-1. **Voz.** A interrupção (barge-in) e o filtro do dono estão em correção na própria web. O app de PC abre a mesma página e recebe a correção junto; falta conferir com microfone real. No Android, a página não recebe o som: o equivalente é a escuta do app (Fases C e D).
+1. **Voz.** A interrupção (barge-in) e o filtro do dono entraram na 0.4.55, na web e no app de PC, que abre a mesma página. Falta o teste do dono com microfone real. No Android, a página não recebe o som: o equivalente é a escuta do app (Fases C e D).
 2. **Só a animação.** Já existe nos três: Configurações › Aparência › Tela limpa. A escolha é de cada aparelho. Falta conferir no PC e no celular do dono: ligar, falar com um toque, mostrar os controles, continuar ligada ao reabrir.
 3. **Passkey no Android** (PR joelsondeveloper/void-ai#88), depois do teste do dono.
 4. **Voz do dono de verdade no Android** (Fase D): cadastro, nota e sincronização dentro do app, primeiro só observando.

@@ -6,6 +6,7 @@
 - **No celular**, a seção explica por que não funciona nele e, se houver uma voz na sua conta, deixa apagá-la da conta e de todos os aparelhos.
 - **Depois de apagar**, a seção continua no lugar, com a confirmação.
 - **Diagnóstico da voz por um botão**, em Avançado › Diagnóstico da escuta. Abre e fecha sem recarregar a página nem perder a conversa.
+- **Sair no meio do cadastro da voz fecha o microfone.** Antes, sair enquanto o modelo baixava, ou uma falha nesse download, deixava o microfone aberto e a escuta parada até recarregar a página.
 
 ## 0.4.55 — Voz: interromper funciona, e o VOID pode ignorar outras vozes (2026-12-26)
 

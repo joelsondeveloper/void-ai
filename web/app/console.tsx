@@ -227,6 +227,8 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const [browserRecognition, setBrowserRecognition] = useState(false);
   const [preferBrowserEngine, setPreferBrowserEngine] = useState(false);
   const [voiceDebug, setVoiceDebug] = useState(voiceDebugRequested);
+  /** One of its tests has the microphone: the panel stays until it ends. */
+  const [voiceTestRunning, setVoiceTestRunning] = useState(false);
   const voiceTesting = useRef(false);
   // The voice plan's flags as the panels show them (saved in localStorage by voice-telemetry.ts).
   const [voiceFlags, setVoiceFlags] = useState(loadVoiceFlags);
@@ -1113,7 +1115,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
           <ol className="hud-text" aria-label="Formas de reconhecer a fala, em ordem">{profile.steps.map((step) => <li key={step.kind}>{describeStep(step, profile.active)}</li>)}</ol>
         </>}
         <p className="hud-text hud-muted">Para ver cada evento do microfone e testar a escuta. Fica só nesta página; nada é enviado.</p>
-        <div><HudButton variant="secondary" aria-expanded={voiceDebug} onClick={() => showVoiceDebug(!voiceDebug)}>
+        <div><HudButton variant="secondary" aria-expanded={voiceDebug} disabled={voiceTestRunning} onClick={() => showVoiceDebug(!voiceDebug)}>
           {voiceDebug ? "Fechar o diagnóstico da voz" : "Abrir o diagnóstico da voz"}</HudButton></div>
       </HudStack>
     </HudDisclosure>
@@ -1242,6 +1244,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     calibrations={inputState?.calibrations ?? []} calibrating={!!inputState?.calibrating} onFlags={changeFlags} onTest={(running) => {
     // The test needs the microphone for itself: VOID's own capture goes off and does not come back by itself.
     voiceTesting.current = running;
+    setVoiceTestRunning(running);
     if (running) input.current?.stop();
   }}/>}<VoidCore key="void-core" mode={coreMode} tone={coreTone} dim={coreDim} docked={mode !== "focus"} level={coreLevel}
     sound={coreSound} tremor={clean ? inputState?.refusals ?? 0 : 0} effects={effects} covered={narrow && panel !== null} unseen={unseen} boot

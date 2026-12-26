@@ -80,7 +80,7 @@ export function VoiceDebug({ onClose, onTest, onFlags, idle, able, state, owner,
     <header>
       <b>Depuração de voz</b>
       <button type="button" className="button" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{open ? "Recolher" : "Abrir"}</button>
-      <button type="button" className="button" onClick={onClose}>Fechar</button>
+      <button type="button" className="button" disabled={!!running} onClick={onClose}>Fechar</button>
     </header>
     {open && <>
       <p>Toque em um teste e diga <b>“void, que horas são”</b>. Cada um dura até 9 segundos; a escuta do VOID fica desligada enquanto ele roda.</p>

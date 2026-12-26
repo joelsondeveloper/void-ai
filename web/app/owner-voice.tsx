@@ -168,27 +168,41 @@ export function OwnerVoice({ available, on, ecoTotal, onBusy, onPrint, onErased,
   // Leaving the panel in the middle of an enrolment drops everything recorded so far.
   useEffect(() => () => close(), []);
 
+  /** The microphone of an enrolment, from the moment it opens: before there is a session, while the model downloads. */
+  const microphone = useRef<MicSession | null>(null);
+  const busy = useRef(false);
+  /** Counts the enrolments started and closed: after a wait, a different number means this one is over. */
+  const attempt = useRef(0);
   function close() {
+    attempt.current += 1;
     session.current?.abort?.abort();
-    session.current?.mic.close();
-    if (session.current) onBusy(false);
     session.current = null;
+    microphone.current?.close();
+    microphone.current = null;
+    if (busy.current) { busy.current = false; onBusy(false); }
   }
 
   async function agree() {
     setLoading("Baixando o modelo de reconhecimento (28 MB, uma vez só)…");
+    const turn = ++attempt.current;
+    const over = () => attempt.current !== turn;
+    busy.current = true;
     onBusy(true);
     try {
       // Inside the click: the browser lets audio start only here.
       const { context, ready } = audioEngine.unlock();
       const stream = await requestMicrophone(ecoTotal);
       const mic = new MicSession(stream, context, { muted() {}, unmuted() {}, ended() {} });
+      if (over()) { mic.close(); return; }
+      microphone.current = mic;
       await ready;
       const { judge, ms } = await loader();
+      if (over()) return;
       voiceTrace.add("dono.modelo", { ms });
       session.current = { mic, judge, prints: [], pending: [] };
       setStep({ kind: "enrolling", index: 0, recording: false, error: "", redo: [] });
     } catch (error) {
+      if (over()) return;
       close();
       voiceTrace.add("dono.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
       publish({ notice: "Não consegui abrir o microfone ou baixar o modelo. Confira a permissão do microfone e tente de novo." });
@@ -219,6 +233,7 @@ export function OwnerVoice({ available, on, ecoTotal, onBusy, onPrint, onErased,
   async function finish(current: NonNullable<typeof session.current>) {
     setStep({ kind: "saving" });
     await Promise.all(current.pending);
+    if (session.current !== current) return;
     const prints = current.prints;
     const missing = enrolmentPhrases.flatMap((_, at) => prints[at] ? [] : [at]);
     const { scores, redo } = missing.length ? { scores: [], redo: missing } : checkConsistency(prints as Float32Array[]);

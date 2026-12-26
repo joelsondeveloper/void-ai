@@ -63,8 +63,9 @@ function quietRecognizer(flags) {
   window.SpeechRecognition = Recognition;
   window.webkitSpeechRecognition = Recognition;
   window.__gum = 0;
+  window.__streams = [];
   const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-  navigator.mediaDevices.getUserMedia = (constraints) => { window.__gum++; return real(constraints); };
+  navigator.mediaDevices.getUserMedia = async (constraints) => { window.__gum++; const stream = await real(constraints); window.__streams.push(stream); return stream; };
 }
 
 /** `expected`: console errors the test provokes on purpose (a refusal it checks), matched and left out. */
@@ -404,6 +405,36 @@ test("Settings › Voz on a phone: the notice, the account's voice erased from t
   assert.equal((await (await fetch(base + "/api/voice-print")).json()).state, "none");
   assert.deepEqual(responses.map((response) => new URL(response.url()).pathname).filter((path) => path.startsWith("/models/")), []);
 });
+
+for (const [how, ends] of [["leaving Settings", true], ["a failed download", false]]) {
+  test("Voz do dono: " + how + " while the model downloads closes the microphone, keeps nothing, and VOID listens again", { timeout: 90_000 }, async (t) => {
+    const { page } = await open(t, quiet, ends ? [] : [/Failed to load resource|campplus/], {}, "/");
+    let release, asked;
+    const held = new Promise((done) => { release = done; }), requested = new Promise((done) => { asked = done; });
+    await page.context().route(/campplus/, async (route) => { asked(); await held; await (ends ? route.continue() : route.abort()).catch(() => {}); });
+    // The microphone was allowed on an earlier visit: hands-free opens it by itself.
+    await page.evaluate(() => localStorage.setItem("void:voice-hands-free-mic", "granted"));
+    await page.reload();
+    await page.waitForFunction(() => window.__streams.length > 0);
+    const live = () => page.evaluate(() => window.__streams.map((stream) => stream.getTracks().some((track) => track.readyState === "live")));
+    const dialog = await controlPanel(page, "Voz");
+    await ownerSection(dialog).getByRole("button", { name: "Cadastrar minha voz" }).click();
+    const before = (await live()).length;
+    await dialog.getByRole("button", { name: "Concordo e quero cadastrar" }).click();
+    await requested;
+    assert.equal((await live())[before], true, "the enrolment opened the microphone");
+    if (!ends) { release(); await dialog.getByText(/Não consegui abrir o microfone ou baixar o modelo/).waitFor(); }
+    else assert.equal(await dialog.getByText(/Baixando o modelo/).count(), 1);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    if (ends) { release(); await page.waitForTimeout(6_000); }
+    assert.equal((await live())[before], false, "the enrolment's microphone is closed");
+    await page.waitForFunction((count) => window.__streams.length > count, before + 1, { timeout: 15_000 });
+    const flags = await storedFlags(page);
+    assert.deepEqual([!!flags.vozDoDono, !!flags.filtroDono], [false, false]);
+    await ownerSection(await controlPanel(page, "Voz")).getByText("Nenhuma voz cadastrada neste aparelho.").waitFor();
+  });
+}
 
 for (const [where, device] of [["a computer", {}], ["a phone", phone]]) {
   test("Avançado opens and closes the voice diagnosis on " + where + ", on the same page", { timeout: 60_000 }, async (t) => {
