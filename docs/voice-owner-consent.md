@@ -6,7 +6,7 @@ dono. Construído na 0.4.23, atrás da flag `vozDoDono`, desligada por padrão.
 
 ## Tela de consentimento
 
-Aparece uma vez, quando a flag **Voz do dono** é ligada no `?debug=voz` (ou em Configurações › Voz). Nada é baixado
+Aparece ao tocar em **Cadastrar minha voz**, em Configurações › Voz › **Voz do dono**, sempre à vista. Nada é baixado
 nem gravado antes de "Concordo".
 
 > **Reconhecer a sua voz**
