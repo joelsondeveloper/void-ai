@@ -255,7 +255,11 @@ export class DesktopService {
   }
 
   private async dispatch(queued: QueuedAction, device: Device, spec: ActionSpec, turn: DesktopTurn, other?: Device): Promise<string> {
-    if (!await this.wake(device)) {
+    const started = Date.now();
+    let warnedMs: number | undefined;
+    const woken = this.wake(device).then((sent) => { warnedMs = Date.now() - started; return sent; });
+    // The PC's Link also asks by itself, so nothing waits for its signal to leave (up to 3 s); a phone only runs with it.
+    if (device.platform === "android" ? !await woken : void woken.catch(() => {})) {
       // Not run later by surprise: the action is withdrawn at once.
       await this.store.withdraw(queued.id);
       const note = otherNote(other);
@@ -264,6 +268,8 @@ export class DesktopService {
           reason: "não consegui avisar o aparelho; é preciso conferir a internet dele e abrir o app Void Link", ...(note ? { note } : {}) });
     }
     const final = await this.wait(queued, device);
+    // Where the time of a slow action went; never what was asked.
+    console.info(`VOID Link: ${spec.name} · ${placeOf(device)} · ${device.mode ?? "sem modo"} · aviso ${warnedMs ?? "?"} ms · total ${Date.now() - started} ms · ${final.status}`);
     // The clipboard is read once by this turn and then wiped from the database.
     const read = spec.privateResult ? await this.store.takeResult(queued.id, true) ?? final : final;
     if (spec.privateResult && read.status === "done") {

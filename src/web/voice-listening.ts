@@ -240,7 +240,22 @@ const echoShare = 0.6;
 const backchannels = new Set(["ta", "tá", "sim", "ok", "okay", "certo", "beleza", "entendi", "isso", "legal", "show", "uhum", "aham",
   "hum", "ah", "ahn", "oi", "nossa", "verdade", "claro", "pois", "exato"]);
 
-export type BargeVerdict = { commit: true } | { commit: false; reason: "sem palavras" | "ruído" | "wake" | "eco" | "poucas palavras" };
+/** Said alone, they stop VOID at once: the order is the interruption itself, not a message (the wake word too). */
+const stopWords = new Set(["para", "pare", "parou", "espera", "espere", "pera", "chega", "silencio"]);
+
+/** `stop`: only stop words, so there is nothing to send. */
+export type BargeVerdict = { commit: true; stop?: true } | { commit: false; reason: "sem palavras" | "ruído" | "wake" | "eco" | "poucas palavras" };
+
+/** Only stop words or the wake word, hesitations aside ("espera, para", "void"). */
+export function onlyStops(text: string, wakeWords: readonly string[] = defaultWakeWords): boolean {
+  const names = new Set(wakeWords.map(phrase).filter((entry) => entry.length === 1).map(([word]) => word!));
+  const words = phrase(text).filter((word) => word.length > 1 && !fillers.has(word));
+  return words.length > 0 && words.length <= 4 && words.every((word) => stopWords.has(word) || names.has(word));
+}
+
+/** The recognizer mishears VOID's own voice by an ending ("parar", "parabéns" → "para"): the same first letters count. */
+const soundsLike = (word: string, said: string) => word === said ||
+  (word.length >= 4 && said.length >= 4 && word.slice(0, 4) === said.slice(0, 4));
 
 /**
  * Whether what the microphone heard over VOID's voice is the user talking to VOID (commit: stop the voice, the text is
@@ -249,11 +264,22 @@ export type BargeVerdict = { commit: true } | { commit: false; reason: "sem pala
  */
 /**
  * Words over VOID's voice: commit (interrupt) or why not. `minWords` above 1 is the strict barge-in of Phase 2: that many
- * words that are not a backchannel.
+ * words that are not a backchannel. `stops` (flag bargeAberto): stop words alone interrupt, and VOID's own voice is also
+ * recognized when misheard.
  */
 export function bargeVerdict(heard: string, speaking: readonly string[], wakeWords: readonly string[] = defaultWakeWords,
-  mode: WakeMode = "anywhere", minWords = 1): BargeVerdict {
+  mode: WakeMode = "anywhere", minWords = 1, stops = false): BargeVerdict {
   if (!phrase(heard).length) return { commit: false, reason: "sem palavras" };
+  if (stops) {
+    const all = phrase(heard).filter((word) => word.length > 1 && !fillers.has(word));
+    if (!all.length) return { commit: false, reason: "ruído" };
+    const said = speaking.flatMap(phrase);
+    const own = all.filter((word) => !said.some((other) => soundsLike(word, other)));
+    // Stop words alone, and not one of them may be VOID's own voice coming back.
+    if (own.length === all.length && onlyStops(heard, wakeWords)) return { commit: true, stop: true };
+    if (1 - own.length / all.length >= echoShare) return { commit: false, reason: "eco" };
+    return minWords > 1 && own.filter((word) => !backchannels.has(word)).length < minWords ? { commit: false, reason: "poucas palavras" } : { commit: true };
+  }
   const wake = matchWake(heard, wakeWords, mode);
   const words = phrase(wake?.position === "start" ? wake.command : heard).filter((word) => word.length > 1 && !fillers.has(word));
   if (!words.length) return { commit: false, reason: wake?.position === "start" && !phrase(wake.command).length ? "wake" : "ruído" };
@@ -281,17 +307,17 @@ export interface ListeningConfig {
 function confirmMs(raw: string | undefined) {
   const text = raw?.trim() ?? "";
   const value = Number(text);
-  return /^\d+$/.test(text) && value >= 500 && value <= 5_000 ? value : 1_500;
+  return /^\d+$/.test(text) && value >= 500 && value <= 5_000 ? value : 3_000;
 }
 
 export const defaultListening = (): ListeningConfig => ({
   wakeWords: [...defaultWakeWords], wakeMode: "anywhere", corrections: defaultCorrections.map(([from, to]) => [from, to]),
-  bargeIn: true, bargeConfirmMs: 1_500, debug: false,
+  bargeIn: true, bargeConfirmMs: 3_000, debug: false,
 });
 
 /**
  * VOID_WAKE_WORDS, VOID_WAKE_MODE=anywhere|start, VOID_VOICE_CORRECTIONS, VOID_BARGE_IN=on|off (default on),
- * VOID_BARGE_CONFIRM_MS (500 to 5000, default 1500), VOID_DEBUG_VOICE=1.
+ * VOID_BARGE_CONFIRM_MS (500 to 5000, default 3000), VOID_DEBUG_VOICE=1.
  */
 export function listeningConfiguration(env: Readonly<Record<string, string | undefined>>): ListeningConfig {
   return {

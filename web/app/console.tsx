@@ -928,7 +928,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     : inputState?.status === "downloading" ? "baixando" : inputState?.status === "checking" ? "verificando" : "indisponível";
   function eraseOwner(text: string) {
     setOwnerErased(text);
-    const next = { ...loadVoiceFlags(), vozDoDono: false };
+    const next = { ...loadVoiceFlags(), vozDoDono: false, filtroDono: false };
     saveVoiceFlags(next);
     setVoiceFlags(next);
     input.current?.configureFlags(next);
@@ -944,6 +944,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       if (busy) input.current?.stop();
     }}
     onPrint={(print) => input.current?.configureOwner(print)}
+    filter={voiceFlags.filtroDono} onFilter={(on) => changeFlags({ ...loadVoiceFlags(), filtroDono: on })}
     onErased={eraseOwner}/> : ownerErased ? <p className="hud-text" role="status">{ownerErased}</p> : null;
   // The same switches in the ?debug=voz panel and here: each one follows the other.
   const changeFlags = (flags: VoiceFlags) => {

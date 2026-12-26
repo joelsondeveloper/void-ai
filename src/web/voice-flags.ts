@@ -19,6 +19,9 @@ export type VoiceFlags = {
   /** Phase 2: stricter barge-in. Two words that are not a backchannel ("tá", "ok", "uhum") to interrupt, the noise floor
    * frozen while VOID speaks, and no voice barge-in over the system voice (speechSynthesis cannot be lowered). */
   bargeEstrito: boolean;
+  /** The recognizer already runs while VOID speaks (over a voice that can be lowered), instead of starting at the duck:
+   * its 0.7 to 0.9 s start ate the interruption. Stop words ("para", "espera", "void") alone interrupt at once. */
+  bargeAberto: boolean;
   /** Phase 2: asks the browser to cancel all the audio the system plays (echoCancellation "all", Chrome 141+), not only
    * calls. */
   ecoTotal: boolean;
@@ -33,6 +36,9 @@ export type VoiceFlags = {
   /** Phase 4, observing only: after the consent and the enrolment (Settings › Voz), each sentence gets a score of how
    * much it sounds like the owner (on the device, with CAM++). Nothing is blocked yet: the scores choose the threshold. */
   vozDoDono: boolean;
+  /** Phase 4, the second switch: awake, what someone else says is dropped, piece by piece (owner-filter.ts), and does
+   * not hold the sentence open. Needs vozDoDono and an enrolled voice. */
+  filtroDono: boolean;
   /** Phase 5, observing only: an acoustic "void" detector (Hey Buddy, on the device) scores each sentence. It never
    * wakes VOID: the text wake word still decides. Needs the model trained by scripts/wakeword/ (void-wakeword.onnx). */
   wakeAcustico: boolean;
@@ -44,29 +50,32 @@ export const voiceFlagNames: Record<keyof VoiceFlags, string> = {
   metricas: "Guardar as métricas neste aparelho",
   vad: "VAD neural Silero (Fase 2)",
   bargeEstrito: "Barge-in estrito: duas palavras, piso congelado (Fase 2)",
+  bargeAberto: "Barge-in com o reconhecedor já ligado e palavras de parada",
   ecoTotal: "Cancelar eco de todo o áudio do sistema (Fase 2)",
   fimDeTurno: "Fim de frase pelo modelo Smart Turn (Fase 3)",
   trilhaUnica: "Reconhecimento do navegador na trilha do VOID (Fase 3)",
   calibracao: "Calibração passiva do ambiente e da voz",
   vozDoDono: "Voz do dono: cadastro e nota de cada frase, sem bloquear (Fase 4)",
+  filtroDono: "Voz do dono: ignorar as outras vozes enquanto acordado (precisa do cadastro)",
   wakeAcustico: "Wake word acústica “void”, só observando (Fase 5)",
 };
 
 /** Everything off: the listening as it was before the voice plan, and what each failed piece falls back to. */
-export const classicVoiceFlags: VoiceFlags = { pcm: false, micAberto: false, metricas: false, vad: false, bargeEstrito: false,
-  ecoTotal: false, fimDeTurno: false, trilhaUnica: false, calibracao: false, vozDoDono: false, wakeAcustico: false };
+export const classicVoiceFlags: VoiceFlags = { pcm: false, micAberto: false, metricas: false, vad: false, bargeEstrito: false, bargeAberto: false,
+  ecoTotal: false, fimDeTurno: false, trilhaUnica: false, calibracao: false, vozDoDono: false, filtroDono: false, wakeAcustico: false };
 
 /** What Settings › Voz shows, in plain words. All on by default. */
 export const listeningSwitches = {
   vad: ["Separar fala de ruído", "Um modelo neste aparelho decide o que é fala."],
   ecoTotal: ["Cancelar o som do computador", "Tira do microfone o que toca nas caixas de som, quando o navegador permite."],
   bargeEstrito: ["Exigir duas palavras para interromper", "“Tá” ou “ok” não param o VOID. Com a voz do sistema, só um toque interrompe."],
+  bargeAberto: ["Ouvir você enquanto o VOID fala", "“Para”, “espera”, “chega”, “silêncio” ou “void” param a fala na hora."],
   fimDeTurno: ["Esperar você terminar de pensar", "Um modelo neste aparelho ouve se a frase acabou, em vez de contar só o silêncio."],
   trilhaUnica: ["Um microfone só", "O serviço do navegador ouve o mesmo som que o VOID, já sem eco."],
   calibracao: ["Ajustar ao ambiente sozinho", "Mede o ruído e a sua voz e ajusta a escuta. Guarda só números neste aparelho."],
 } as const satisfies Partial<Record<keyof VoiceFlags, readonly [string, string]>>;
 
-export const defaultVoiceFlags: VoiceFlags = { ...classicVoiceFlags, vad: true, bargeEstrito: true, ecoTotal: true, fimDeTurno: true,
+export const defaultVoiceFlags: VoiceFlags = { ...classicVoiceFlags, vad: true, bargeEstrito: true, bargeAberto: true, ecoTotal: true, fimDeTurno: true,
   trilhaUnica: true, calibracao: true };
 
 export function parseVoiceFlags(stored: string | null | undefined): VoiceFlags {

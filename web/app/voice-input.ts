@@ -20,9 +20,10 @@ import type { VadEvent } from "../../src/web/voice-vad.ts";
 import { defaultVoiceFlags, type VoiceFlags } from "../../src/web/voice-flags.ts";
 import { RecognizerTurn, type TurnOutcome } from "./recognizer-turn.ts";
 import { voiceTrace } from "./voice-recorder.ts";
+import { keepOwner, ownerFilter, type Piece, pieceVerdict, WordClock, wordsOf } from "../../src/web/owner-filter.ts";
 import { awakeLeft, noticeText, VoiceMachine, type VoiceEvent, type VoiceState } from "../../src/web/voice-state.ts";
 import {
-  applyCorrections, bargeVerdict, defaultListening, finalWaitMs, matchWake, NoiseGate, pauseFor, utteranceShape, biasPhrases, wakeBoost,
+  applyCorrections, bargeVerdict, defaultListening, finalWaitMs, matchWake, NoiseGate, onlyStops, pauseFor, utteranceShape, biasPhrases, wakeBoost,
   type ListeningConfig,
 } from "../../src/web/voice-listening.ts";
 
@@ -70,6 +71,8 @@ const normalize = (text: string) => text.normalize("NFKC").toLocaleLowerCase("pt
 const bargeGuardMs = 700;
 /** Speech must last this long over the reply to interrupt it. */
 const bargeSustainMs = 280;
+/** Flag bargeAberto: a sound too short to be a sentence may be "para": this long for its word to arrive. */
+const shortBargeMs = 1_200;
 /** With the VAD (Phase 2), two frames of speech over the reply duck it: the misfire check gives it back if it was short. */
 const vadBargeMs = 80;
 const frameMs = 40;
@@ -192,6 +195,12 @@ type Capture = {
   endTimer?: ReturnType<typeof setTimeout>;
   restartTimer?: ReturnType<typeof setTimeout>;
   text: string[];
+  /** When each word of each entry of `text` showed up, and of the open partial: what the owner's filter goes by. */
+  times: number[][];
+  partialTimes: number[];
+  clock: WordClock;
+  /** Words that showed up until here are not the person's: VOID's own voice, from before the duck. */
+  since: number;
   /** The open partial result, kept so the last fragment is never lost when the final does not come. */
   partial: string;
   startedAt: number;
@@ -215,7 +224,11 @@ type Capture = {
    * Sound over VOID's voice (duck): the voice is lowered and recognition runs on the open capture until real words
    * arrive (commit) or `bargeConfirmMs` passes (restore). `reason`: why nothing committed yet, for the debug log.
    */
-  barge?: { since: number; reason: string } | undefined;
+  barge?: { since: number; until: number; reason: string; said: Set<string> } | undefined;
+  /** Flag bargeAberto: recognition also runs while only watching over VOID's voice. */
+  overVoice?: boolean;
+  /** The words over VOID's voice were only an order to stop: they are not a message. */
+  stopped?: boolean;
   /**
    * Flag micAberto: VOID is working and the microphone stays open, volume only, no recognition. Speech heard here is
    * traced (fala.inicio): a message that was cut before the person finished.
@@ -237,7 +250,11 @@ type Capture = {
    * silence is dropped.
    */
   /** Flag vozDoDono with a voiceprint enrolled: the last 8 s of audio and how much belongs to the current utterance. */
-  owner?: { ring: PreRoll; samples: number; voiced: number } | undefined;
+  owner?: { ring: PreRoll; samples: number; voiced: number;
+    /** Flag filtroDono: the judged pieces, the one being heard, the ones being judged, and whether the voice heard now
+     * is someone else's (it does not start a sentence nor hold one open). `heardAt`: the last sound of speech. */
+    pieces: Piece[]; piece?: { from: number; samples: number; voicedMs: number; voiced: number } | undefined;
+    pending: Set<Promise<void>>; foreign: boolean; heardAt: number } | undefined;
   /** Flag wakeAcustico: the 120 ms windows, the last four kept from before the sentence (its first 1.44 s), and the
    * sentence's peak. `chain` ends when every step sent for this sentence has its answer. */
   wake?: { window: WakeWindow; before: Float32Array[]; sentence: WakeSentence | undefined } | undefined;
@@ -744,6 +761,7 @@ export class VoiceInput {
   /** `playback`: VOID's voice is pending or playing. `audible`: sound is actually coming out, which restarts the echo guard. */
   setPlayback(playback: boolean, audible = playback) {
     const capture = this.capture;
+    if (playback && !this.playback && this.sentAt) this.trace("tts.pedido", { desdeEnvioMs: Math.round(performance.now() - this.sentAt) });
     if (audible && !this.audible && capture?.monitoring) capture.monitorStart = performance.now();
     if (playback && audible && !this.audible && voiceTrace.enabled) {
       this.trace("tts.audio", { desdeEnvioMs: this.sentAt ? Math.round(performance.now() - this.sentAt) : undefined });
@@ -788,13 +806,23 @@ export class VoiceInput {
     } else if (this.capture?.monitoring) {
       const capture = this.capture;
       // Keep a short guard interval after stopping output so speaker tails are not transcribed.
-      this.resumeTimer = setTimeout(() => {
+      const resume = () => {
         if (this.capture !== capture || !capture.monitoring || this.playback || this.processing) return;
+        if (capture.barge && this.flags.bargeAberto) {
+          // The reply ended under what the person is saying: the words still have their time to arrive.
+          this.checkBarge(capture);
+          if (capture.barge) this.resumeTimer = setTimeout(resume, 100);
+          if (capture.barge || !capture.monitoring) return;
+        }
         if (capture.barge) this.restoreBarge(capture, "fim da fala");
         capture.monitoring = false;
+        clearTimeout(capture.readyTimer);
+        clearTimeout(capture.restartTimer);
+        this.detach(capture);
         this.reset(capture);
         this.recognize(capture);
-      }, delay || 350);
+      };
+      this.resumeTimer = setTimeout(resume, delay || 350);
     } else if (!this.capture && (this.state.phase === "paused" || this.state.phase === "barge")) {
       this.resumeTimer = setTimeout(() => void this.resume(), delay || 350);
     }
@@ -896,7 +924,10 @@ export class VoiceInput {
 
   private reset(capture: Capture) {
     capture.text = [];
+    capture.times = [];
+    capture.partialTimes = [];
     capture.partial = "";
+    capture.stopped = false;
     capture.startedAt = capture.lastSound = capture.soundFrames = 0;
     capture.heardSound = capture.transcribed = false;
     capture.closing = false;
@@ -950,7 +981,7 @@ export class VoiceInput {
         },
       });
       const capture: Capture = { mic, gate: new NoiseGate(undefined, this.flags.calibracao ? this.calibrator.noise : undefined),
-        openedAt: performance.now(), text: [], partial: "", startedAt: 0, lastSound: 0, soundFrames: 0, peak: 0, heardSound: false,
+        openedAt: performance.now(), text: [], times: [], partialTimes: [], clock: new WordClock(), since: -Infinity, partial: "", startedAt: 0, lastSound: 0, soundFrames: 0, peak: 0, heardSound: false,
         transcribed: false, closing: false, shortEnds: 0, retries: 0, monitoring: false, monitorStart: 0, bargeFrames: 0,
         held: false, heldFrames: 0, noise: { since: performance.now(), sum: 0, count: 0, peak: 0, pcmSum: 0, pcmCount: 0 } };
       this.capture = capture;
@@ -983,7 +1014,10 @@ export class VoiceInput {
     }
   }
 
-  /** While VOID speaks: no recognition (its own voice must not become a message), only the volume watch for barge-in. */
+  /**
+   * While VOID speaks: the volume watch for barge-in. Its own voice must not become a message: recognition is off, or
+   * (flag bargeAberto) runs with nothing of what it hears used until the person's voice lowers VOID's (duck).
+   */
   private monitor(capture: Capture) {
     clearTimeout(capture.readyTimer);
     clearTimeout(capture.endTimer);
@@ -993,6 +1027,7 @@ export class VoiceInput {
     this.reset(capture);
     capture.held = false;
     capture.monitoring = true;
+    capture.overVoice = false;
     capture.monitorStart = performance.now();
     capture.bargeFrames = 0;
     this.set({ phase: "barge", partial: "" });
@@ -1006,18 +1041,27 @@ export class VoiceInput {
     this.debug("barge: duck");
     this.trace("barge.provisorio", { limiar: Number(Math.max(capture.gate.threshold * 2, 0.025).toFixed(4)),
       rms: Number(capture.mic.level().toFixed(4)) });
-    capture.barge = { since: performance.now(), reason: "sem palavras" };
+    const now = performance.now();
+    capture.barge = { since: now, until: now + this.listening.bargeConfirmMs, reason: "sem palavras", said: new Set(this.voice.speaking()) };
     capture.bargeFrames = 0;
     this.reset(capture);
+    // What the recognizer heard until now was VOID.
+    capture.since = now;
     this.voice.duck(true);
-    this.recognize(capture);
+    if (!capture.overVoice) this.recognize(capture);
   }
 
   /** What was heard over the voice so far: words commit; anything else is kept as the reason for a later restore. */
   private checkBarge(capture: Capture) {
+    if (!capture.barge) return;
     const heard = [...capture.text, capture.partial].filter(Boolean).join(" ");
-    const verdict = bargeVerdict(heard, this.voice.speaking(), this.listening.wakeWords, this.listening.wakeMode,
-      this.flags.bargeEstrito ? 2 : 1);
+    // Every part said since the duck: the words of one arrive while the next is playing, or after the last.
+    for (const part of this.voice.speaking()) capture.barge.said.add(part);
+    const open = this.flags.bargeAberto;
+    // After the reply, a "sim" is an answer.
+    const verdict = bargeVerdict(heard, [...capture.barge.said], this.listening.wakeWords, this.listening.wakeMode,
+      this.flags.bargeEstrito && (this.playback || !open) ? 2 : 1, open);
+    if (verdict.commit && verdict.stop) { this.commitBarge(capture); capture.stopped = true; return; }
     // With the VAD, words commit only once the speech under them lasted minSpeechMs (a "real" start).
     if (verdict.commit && capture.vad && !capture.vad.machine.real) { if (capture.barge) capture.barge.reason = "vad: fala curta"; }
     else if (verdict.commit) this.commitBarge(capture);
@@ -1029,8 +1073,9 @@ export class VoiceInput {
     const now = performance.now();
     this.debug("barge: commit");
     this.trace("barge.confirmado", { ms: capture.barge ? Math.round(now - capture.barge.since) : undefined });
+    const speaking = this.playback;
     capture.barge = undefined;
-    capture.monitoring = false;
+    capture.monitoring = capture.overVoice = false;
     this.playback = this.audible = false;
     clearTimeout(this.resumeTimer);
     // Talking over a reply is talking to VOID: no wake word needed for what follows, even over a farewell.
@@ -1041,7 +1086,8 @@ export class VoiceInput {
     capture.heardSound = true;
     if (capture.owner) capture.owner.voiced = capture.owner.samples;
     this.set({ phase: "listening" });
-    this.voice.stop();
+    if (speaking || !this.flags.bargeAberto) this.voice.stop();
+    else this.voice.duck(false);
   }
 
   /** RESTORE: no real words in time (noise, echo, nothing). The voice goes back up; nothing is sent. */
@@ -1049,9 +1095,11 @@ export class VoiceInput {
     this.debug("barge: restore (" + reason + ")");
     this.trace("barge.desfeito", { motivo: reason, ms: capture.barge ? Math.round(performance.now() - capture.barge.since) : undefined });
     capture.barge = undefined;
-    clearTimeout(capture.readyTimer);
-    clearTimeout(capture.restartTimer);
-    this.detach(capture);
+    if (!capture.overVoice) {
+      clearTimeout(capture.readyTimer);
+      clearTimeout(capture.restartTimer);
+      this.detach(capture);
+    }
     this.reset(capture);
     capture.bargeFrames = 0;
     capture.monitorStart = performance.now();
@@ -1060,7 +1108,7 @@ export class VoiceInput {
   }
 
   private recognize(capture: Capture) {
-    if (this.capture !== capture || capture.closing || capture.held || (capture.monitoring && !capture.barge) || !this.speech) return;
+    if (this.capture !== capture || capture.closing || capture.held || (capture.monitoring && !capture.barge && !capture.overVoice) || !this.speech) return;
     const local = this.state.engine === "local";
     try {
       const track = capture.mic.track;
@@ -1085,6 +1133,7 @@ export class VoiceInput {
         this.trace("dicas", { estado: hints, void: hints === "aplicadas" ? wakeBoost : undefined });
       }
       const seen = new Set<number>();
+      const clock = capture.clock = new WordClock();
       const openedAt = performance.now();
       let received = 0;
       capture.peak = 0;
@@ -1101,26 +1150,36 @@ export class VoiceInput {
         if (capture.recognition !== recognition) return;
         clearTimeout(capture.readyTimer);
         this.trace("rec.onstart", { ms: Math.round(performance.now() - openedAt) });
-        if (!capture.closing && !capture.barge) this.set({ phase: this.awakeUntil ? "listening" : "wake" });
+        if (!capture.closing && !capture.barge && !capture.monitoring) this.set({ phase: this.awakeUntil ? "listening" : "wake" });
       };
       recognition.onresult = ({ resultIndex, results }) => {
         if (this.capture !== capture || capture.recognition !== recognition) return;
         capture.retries = 0;
         if (capture.onTrack) this.trackProven = true;
         const partial: string[] = [];
+        const partialTimes: number[] = [];
+        const at = performance.now();
+        clock.hear(Array.from({ length: results.length }, (_, i) => wordsOf(results[i]?.[0]?.transcript ?? "").length), at);
+        // Over VOID's voice, before the person's lowers it, the words are VOID's: followed, never used.
+        const own = capture.monitoring && !capture.barge;
         for (let i = resultIndex; i < results.length; i++) {
           const result = results[i];
           if (!result) continue;
           received++;
           this.trace("rec.resultado", { indice: i, final: result.isFinal, confianca: result[0]?.confidence, texto: result[0]?.transcript.trim() });
+          const times = clock.of(i, at);
+          // The words from before the duck are at the front of the result.
+          const before = times.filter((time) => time < capture.since).length;
+          const fresh = (text: string) => before ? wordsOf(text).slice(before).join(" ") : text;
           if (!result.isFinal) {
-            const text = result[0]?.transcript.trim() ?? "";
-            if (speechText.test(text)) partial.push(text);
+            const text = fresh(result[0]?.transcript.trim() ?? "");
+            if (speechText.test(text)) { partial.push(text); partialTimes.push(...times.slice(before)); }
             continue;
           }
           if (seen.has(i)) continue;
           seen.add(i);
-          const alternatives = Array.from({ length: Math.max(1, result.length ?? 1) }, (_, k) => result[k]?.transcript.trim() ?? "")
+          if (own) continue;
+          const alternatives = Array.from({ length: Math.max(1, result.length ?? 1) }, (_, k) => fresh(result[k]?.transcript.trim() ?? ""))
             .filter((text) => speechText.test(text));
           if (!alternatives.length) continue;
           // Waiting for the wake word, any alternative that has it wins; awake, the recognizer's best guess is used.
@@ -1130,9 +1189,9 @@ export class VoiceInput {
           // A final transcript is evidence of speech even below the VAD volume threshold.
           // VAD still detects silence; it must not discard valid wake words or quiet commands.
           const now = performance.now();
-          this.markStart(capture, now);
-          if (!capture.closing) capture.lastSound = now;
+          this.wordsHeard(capture, now);
           capture.text.push(text);
+          capture.times.push(times.slice(before));
           capture.transcribed = true;
           capture.partial = "";
           this.set({ heard: text });
@@ -1142,11 +1201,14 @@ export class VoiceInput {
               : "wake recusado (modo " + (this.listening.wakeMode ?? "anywhere") + ")");
           if (!this.awakeUntil && !capture.barge && !woke) this.trace("wake.recusado", { texto: [prefix, text].filter(Boolean).join(" "), modo: this.listening.wakeMode ?? "anywhere" });
         }
+        let settled = resultIndex;
+        while (settled < results.length && results[settled]?.isFinal) settled++;
+        clock.settle(settled);
+        if (own) return;
         const open = partial.join(" ");
+        capture.partialTimes = partialTimes;
         if (open && open !== capture.partial) {
-          const now = performance.now();
-          this.markStart(capture, now);
-          if (!capture.closing) capture.lastSound = now;
+          this.wordsHeard(capture, performance.now());
           if (!this.awakeUntil && !capture.closing && this.state.phase === "wake" &&
             matchWake([capture.text.join(" "), open].filter(Boolean).join(" "), this.listening.wakeWords, this.listening.wakeMode)) {
             // Shown as listening right away; the final result still decides what is sent.
@@ -1315,6 +1377,8 @@ export class VoiceInput {
     const match = matchWake(text, this.listening.wakeWords, this.listening.wakeMode);
     if (!match) return;
     this.wake(performance.now() + this.settings.idleMs, "wake");
+    const count = wordsOf(match.command).length;
+    capture.times = count ? [capture.times.flat().slice(-count)] : [];
     capture.text = match.command ? [match.command] : [];
     this.set({ phase: capture.closing ? "transcribing" : "listening" });
   }
@@ -1334,9 +1398,16 @@ export class VoiceInput {
       if (capture.heldFrames === 3) this.speechAfterSend(now);
       return;
     }
+    this.followOwner(capture, loud, now);
     if (capture.monitoring) {
+      if (this.flags.bargeAberto && !capture.overVoice && !capture.barge && (this.voice.duckable?.() ?? true)) {
+        // Its start takes 0.7 to 0.9 s: done now, the first word over VOID's voice is already heard.
+        capture.overVoice = true;
+        this.recognize(capture);
+        if (this.capture !== capture) return;
+      }
       if (capture.barge) {
-        if (now - capture.barge.since >= this.listening.bargeConfirmMs) this.restoreBarge(capture, capture.barge.reason);
+        if (now >= capture.barge.until) this.restoreBarge(capture, capture.barge.reason);
         return;
       }
       if (now - capture.monitorStart < bargeGuardMs) { capture.bargeFrames = 0; return; }
@@ -1354,7 +1425,8 @@ export class VoiceInput {
       this.calibrator.frame(rms, capture.vad.machine.prob, capture.vad.machine.speaking, frameMs);
       this.showCalibrating();
     }
-    const voiced = this.voiced(capture, loud, !!capture.startedAt);
+    // Someone else's voice neither starts the owner's sentence nor holds it open.
+    const voiced = !capture.owner?.foreign && this.voiced(capture, loud, !!capture.startedAt);
     capture.soundFrames = voiced ? capture.soundFrames + 1 : 0;
     if (voiced && (capture.startedAt || capture.soundFrames >= 3)) {
       this.markStart(capture, now);
@@ -1387,7 +1459,7 @@ export class VoiceInput {
     } else if (!capture.startedAt && this.awakeUntil && now >= this.awakeUntil) {
       if (this.state.mode === "hands-free") {
         this.dispatch({ type: "tick", at: now });
-        if (!this.awakeUntil) { capture.text = []; this.set({ phase: "wake" }); }
+        if (!this.awakeUntil) { capture.text = []; capture.times = []; this.set({ phase: "wake" }); }
       } else this.stop("Nenhuma fala detectada. Clique para falar e tente novamente.");
     }
   }
@@ -1398,7 +1470,7 @@ export class VoiceInput {
     const model = by ? { prob: capture.turn?.lastProb === undefined ? undefined : Number(capture.turn.lastProb.toFixed(3)), inferMs: capture.turn?.inferMs } : {};
     this.trace("turno.fim", { por: by ?? (ceiling ? "teto" : "pausa"), forma: ceiling || by ? undefined : shape, pausaMs: ceiling || by ? undefined : pause,
       falaMs: Math.round(capture.lastSound - capture.startedAt), silencioMs: Math.round(performance.now() - capture.lastSound), ...model });
-    this.scoreOwner(capture);
+    if (this.filtering(capture)) this.closePiece(capture); else this.scoreOwner(capture);
     this.scoreWake(capture);
     if (this.awakeUntil) this.set({ phase: "transcribing" });
     if (!capture.recognition) { this.finish(capture); return; }
@@ -1417,10 +1489,19 @@ export class VoiceInput {
       // The final never came: the last partial is the best transcript there is, and it is not dropped.
       this.debug("final ausente; usando o parcial:", JSON.stringify(capture.partial));
       capture.text.push(capture.partial);
+      capture.times.push(capture.partialTimes);
       this.set({ heard: capture.partial });
       capture.partial = "";
       this.detectWake(capture);
     }
+    const judging = this.judging(capture);
+    if (!judging) { this.deliver(capture); return; }
+    void judging.then(() => { if (this.capture === capture) this.deliver(capture); });
+  }
+
+  /** The sentence is complete: it is sent, or not. */
+  private deliver(capture: Capture) {
+    const others = this.dropOthers(capture);
     const text = applyCorrections(capture.text.join(" ").trim(), this.listening.corrections).slice(0, 16_000);
     const key = normalize(text);
     const now = performance.now();
@@ -1431,6 +1512,9 @@ export class VoiceInput {
       this.previous = { text: key, at: now };
       this.sleepNow();
       if (this.capture !== capture) return;
+    } else if (capture.stopped && key && onlyStops(text, this.listening.wakeWords)) {
+      // The order was to stop talking, and VOID did.
+      this.trace("barge.parada", { texto: text });
     } else if (this.awakeUntil && key && !duplicate) {
       this.previous = { text: key, at: now };
       this.dispatch({ type: "frase", wake: true, at: now, idleMs: this.windowMs });
@@ -1448,9 +1532,17 @@ export class VoiceInput {
       this.dispatch({ type: "frase", wake: false, at: now, idleMs: this.windowMs });
       this.set({ refusals: this.state.refusals + 1 });
     }
+    if (others && !key) this.set({ notice: "Ouvi outra voz e ignorei." });
     this.reset(capture);
     if (this.state.partial) this.set({ partial: "" });
     this.recognize(capture);
+  }
+
+  /** New words: a sign of speech, unless they are someone else's. */
+  private wordsHeard(capture: Capture, now: number) {
+    if (capture.owner?.foreign) return;
+    this.markStart(capture, now);
+    if (!capture.closing) capture.lastSound = now;
   }
 
   /** The first sign of speech in an utterance (volume or words). Right after a message, traced with the delay. */
@@ -1550,11 +1642,12 @@ export class VoiceInput {
   /** Keeps the last 8 s of this capture's audio for the owner's score, and loads CAM++ (once per page). */
   private attachOwner(capture: Capture, tap: PcmTap) {
     // `voiced`: how many of the utterance's samples had come when it was last heard (the closing silence is not scored).
-    const owner = { ring: new PreRoll(8), samples: 0, voiced: 0 };
+    const owner: NonNullable<Capture["owner"]> = { ring: new PreRoll(8), samples: 0, voiced: 0, pieces: [], pending: new Set(), foreign: false, heardAt: 0 };
     capture.owner = owner;
     tap.onFrame(({ samples }) => {
       owner.ring.push(samples);
       if (capture.startedAt) owner.samples += samples.length;
+      if (owner.piece) owner.piece.samples += samples.length;
     });
     if (this.ownerJudge) return;
     this.ownerLoader().then(({ judge, ms }) => {
@@ -1587,6 +1680,101 @@ export class VoiceInput {
     }, (error: unknown) => {
       this.trace("dono.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
     });
+  }
+
+  // ---------- flag filtroDono: only the owner's words (owner-filter.ts) ----------
+
+  /** Awake, or over VOID's voice, with the model loaded. Asleep nothing changes: "void" wakes as before. */
+  private filtering(capture: Capture) {
+    return this.flags.filtroDono && this.flags.vozDoDono && !!this.ownerPrint && !!this.ownerJudge && !!capture.owner &&
+      (!!this.awakeUntil || !!capture.barge);
+  }
+
+  /** Cuts what is being said into pieces of up to 2 s, each judged as it ends. */
+  private followOwner(capture: Capture, loud: boolean, now: number) {
+    const owner = capture.owner;
+    if (!owner) return;
+    if (!this.filtering(capture) || (capture.monitoring && !capture.barge)) { owner.piece = undefined; owner.foreign = false; return; }
+    if (this.voiced(capture, loud, !!owner.piece)) {
+      owner.heardAt = now;
+      owner.piece ??= { from: now, samples: 0, voicedMs: 0, voiced: 0 };
+      owner.piece.voicedMs += frameMs;
+      owner.piece.voiced = owner.piece.samples;
+    } else if (now - owner.heardAt >= ownerFilter.gapMs) {
+      owner.foreign = false;
+      this.closePiece(capture);
+    }
+    if (owner.piece && now - owner.piece.from >= ownerFilter.pieceMs) this.closePiece(capture);
+  }
+
+  /** Sends the piece to CAM++, from a quarter of a second before it to a fifth after its last sound. */
+  private closePiece(capture: Capture) {
+    const owner = capture.owner;
+    const piece = owner?.piece;
+    const judge = this.ownerJudge;
+    const enrolled = this.ownerPrint;
+    if (!owner || !piece || !judge || !enrolled) return;
+    owner.piece = undefined;
+    if (piece.voicedMs < ownerFilter.minVoicedMs) return;
+    const audio = owner.ring.read();
+    const end = audio.length - Math.max(0, piece.samples - piece.voiced - pcmRate / 5);
+    const start = Math.max(0, audio.length - piece.samples - pcmRate / 4);
+    const { from } = piece;
+    const to = owner.heardAt;
+    const judged: Promise<void> = judge.voiceprint(audio.slice(start, end)).then(({ print, ms }) => {
+      if (!print) return;
+      const score = cosine(print, enrolled);
+      const mine = pieceVerdict(score);
+      this.trace("dono.trecho", { nota: Number(score.toFixed(3)), ms, audioMs: Math.round(((end - start) / pcmRate) * 1000), meu: mine ?? "dúvida" });
+      if (this.capture === capture && capture.owner === owner) this.judgedPiece(capture, { from, to, mine });
+    }, (error: unknown) => {
+      this.trace("dono.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
+    }).finally(() => { owner.pending.delete(judged); });
+    owner.pending.add(judged);
+  }
+
+  private judgedPiece(capture: Capture, piece: Piece) {
+    const owner = capture.owner!;
+    owner.pieces = [...owner.pieces.filter(({ to }) => piece.to - to < 60_000), piece];
+    if (capture.closing || capture.monitoring) return;
+    if (piece.mine === false) {
+      // Still the same stretch of sound: what goes on is theirs too, until a piece or a silence says otherwise.
+      owner.foreign = performance.now() - owner.heardAt < ownerFilter.gapMs;
+      if (!capture.startedAt || owner.pieces.some(({ mine, to }) => mine !== false && to > capture.startedAt)) return;
+      // Nothing of the sentence is the owner's: it never started. Its words stay until the filter drops them.
+      capture.startedAt = capture.soundFrames = 0;
+      capture.heardSound = false;
+    } else if (owner.foreign) {
+      // The owner spoke over, or after, someone else: the sentence starts where that piece does.
+      owner.foreign = false;
+      if (!capture.startedAt) {
+        this.markStart(capture, piece.from);
+        if (capture.turn) capture.turn.samples = Math.round(((performance.now() - piece.from) / 1000) * pcmRate);
+      }
+      capture.lastSound = owner.heardAt;
+      capture.heardSound = true;
+    }
+  }
+
+  /** The pieces of this sentence still being judged, when the message has to wait for them (up to waitMs). */
+  private judging(capture: Capture): Promise<unknown> | undefined {
+    const owner = capture.owner;
+    if (!owner?.pending.size || !this.filtering(capture)) return undefined;
+    // Every piece so far was the owner's: the end of the sentence is too, and the message does not wait.
+    const heard = owner.pieces.filter(({ to }) => to > capture.startedAt);
+    if (heard.length && heard.every(({ mine }) => mine)) return undefined;
+    return Promise.race([Promise.all(owner.pending), new Promise((resolve) => { setTimeout(resolve, ownerFilter.waitMs); })]);
+  }
+
+  /** Leaves only the owner's words in the sentence; true when any was dropped. */
+  private dropOthers(capture: Capture) {
+    if (!this.filtering(capture) || !capture.owner!.pieces.some(({ mine }) => mine === false)) return false;
+    const { texts, dropped } = keepOwner(capture.text, capture.times, capture.owner!.pieces);
+    if (!dropped) return false;
+    this.trace("dono.descartado", { palavras: dropped, mantidas: texts.reduce((sum, text) => sum + wordsOf(text).length, 0) });
+    capture.text = texts;
+    capture.times = [];
+    return true;
   }
 
   /**
@@ -1680,7 +1868,10 @@ export class VoiceInput {
     if (this.capture !== capture) return;
     if (event.type === "fim" || event.type === "falso") this.trace("vad.fim", { real: event.type === "fim", falaMs: event.falaMs });
     if (!capture.barge) return;
-    if (event.type === "falso") this.restoreBarge(capture, "vad: curta");
+    // "Para" is that short: its word gets a moment to arrive before the volume comes back.
+    if (event.type === "falso" && this.flags.bargeAberto) {
+      capture.barge.until = Math.min(capture.barge.until, performance.now() + shortBargeMs);
+    } else if (event.type === "falso") this.restoreBarge(capture, "vad: curta");
     else if (event.type === "real") this.checkBarge(capture);
   }
 
@@ -1704,7 +1895,7 @@ export class VoiceInput {
     if (capture.barge) { capture.barge = undefined; this.voice.duck(false); }
     this.detach(capture);
     this.reset(capture);
-    capture.monitoring = false;
+    capture.monitoring = capture.overVoice = false;
     capture.held = true;
     capture.heldFrames = 0;
   }
