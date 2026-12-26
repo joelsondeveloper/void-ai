@@ -144,6 +144,8 @@ try {
   await until("recarregada ali atrás, continua parada", seen(false), 14_000);
   await until("descoberta, desenha", seen(true));
   over.kill();
+  // That window hid the mini-VOID too, which looks for it once a second: a click before it is back falls on nothing.
+  await until("o mini-VOID volta", async () => (await look()).visible);
 
   await ask(`move ${middle(dragged).join(" ")}`);
   await ask("right");
