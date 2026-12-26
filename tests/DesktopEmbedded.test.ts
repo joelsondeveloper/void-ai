@@ -30,12 +30,12 @@ function server() {
   return { world, answer, request };
 }
 
-function embedded(options: { claim?: () => Promise<(() => void) | undefined>; elevated?: boolean; exit?: () => void } = {}) {
+function embedded(options: { claim?: () => Promise<(() => void) | undefined>; exit?: () => void } = {}) {
   const { world, request } = server();
   const sent: ToApp[] = [];
   const executor = new SimulatedExecutor();
   const link = new EmbeddedLink({ send: (message) => sent.push(message), fetch: request, executor, version: "t",
-    claim: options.claim ?? (async () => () => {}), elevated: async () => options.elevated === true, ...(options.exit ? { exit: options.exit } : {}),
+    claim: options.claim ?? (async () => () => {}), ...(options.exit ? { exit: options.exit } : {}),
     sleep: (_, signal) => new Promise((resolve) => { const timer = setTimeout(resolve, 5); signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true }); }) });
   const until = async (what: string, ready: () => boolean) => {
     for (let i = 0; i < 400; i++) { if (ready()) return; await new Promise((resolve) => setTimeout(resolve, 5)); }
@@ -51,7 +51,7 @@ test("the Link in the app pairs, runs, pauses and notices that it was revoked", 
   const { world, sent, executor, link, until, last, state, say } = embedded();
   t.after(() => link.stop());
   await link.receive("lixo");
-  await say({ type: "start", server: "https://void.example" });
+  await say({ type: "start", elevated: false, server: "https://void.example" });
   assert.equal(last()?.state, "unpaired");
   await say({ type: "pair", code: "000000", name: "PC" });
   assert.deepEqual(sent.at(-1), { type: "pair-failed", reason: "Código inválido ou vencido." });
@@ -87,17 +87,21 @@ test("the Link in the app pairs, runs, pauses and notices that it was revoked", 
 test("a pause survives a restart of the Link", async (t) => {
   const { world, link, last, state, say } = embedded();
   t.after(() => link.stop());
-  await say({ type: "start", server: "https://void.example", token: "vdl_good", paused: true });
+  await say({ type: "start", elevated: false, server: "https://void.example", token: "vdl_good", paused: true });
   await state("online");
   assert.equal(last()?.paused, true);
   assert.deepEqual(world.hellos, [true]);
+  // This VOID has no push (503): paused, nothing else is asked, and that answer must not read as "no connection".
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(last()?.state, "online");
+  assert.equal(last()?.mode, "poll");
 });
 
 test("before an update the Link finishes the running action, takes no other, and ends", async (t) => {
   let ended = false;
   const { world, executor, link, until, state, say } = embedded({ exit: () => { ended = true; } });
   t.after(() => link.stop());
-  await say({ type: "start", server: "https://void.example", token: "vdl_good" });
+  await say({ type: "start", elevated: false, server: "https://void.example", token: "vdl_good" });
   await state("online");
   let finish = () => {};
   let running = false;
@@ -119,7 +123,7 @@ test("one Link per PC, never as administrator, and only for an https VOID", asyn
   let free = false;
   const waiting = embedded({ claim: async () => free ? () => {} : undefined });
   t.after(() => waiting.link.stop());
-  const started = waiting.say({ type: "start", server: "https://void.example", token: "vdl_good" });
+  const started = waiting.say({ type: "start", elevated: false, server: "https://void.example", token: "vdl_good" });
   await waiting.state("busy");
   await waiting.say({ type: "pair", code: "123456", name: "PC" });
   assert.equal(waiting.sent.at(-1)?.type, "pair-failed");
@@ -128,12 +132,15 @@ test("one Link per PC, never as administrator, and only for an https VOID", asyn
   await started;
   await waiting.state("online");
 
-  const admin = embedded({ elevated: true });
-  await admin.say({ type: "start", server: "https://void.example", token: "vdl_good" });
+  const admin = embedded();
+  await admin.say({ type: "start", elevated: true, server: "https://void.example", token: "vdl_good" });
   assert.equal(admin.last()?.state, "elevated");
+  const unsaid = embedded();
+  await unsaid.say({ type: "start", server: "https://void.example", token: "vdl_good" });
+  assert.equal(unsaid.last()?.state, "elevated", "an app that does not say it is refused too");
   const plain = embedded();
-  await plain.say({ type: "start", server: "http://void.example", token: "vdl_good" });
-  assert.deepEqual([...admin.world.hellos, ...plain.world.hellos, ...plain.sent], []);
+  await plain.say({ type: "start", elevated: false, server: "http://void.example", token: "vdl_good" });
+  assert.deepEqual([...admin.world.hellos, ...unsaid.world.hellos, ...plain.world.hellos, ...plain.sent], []);
 });
 
 test("the lock is taken once and comes back when it is let go", { skip: process.platform === "darwin" }, async () => {
@@ -162,13 +169,27 @@ test("the real process speaks through stdin and stdout and ends with the app", {
     env: { ...process.env, VOID_LINK_DRY_RUN: "1", VOID_LINK_HOME: tempDirectory("void-link-home-") } });
   t.after(() => child.kill());
   world.queue.push({ name: "web.open", params: { url: "github.com" } });
-  child.stdin.write(JSON.stringify({ type: "start", server: `http://127.0.0.1:${(http.address() as AddressInfo).port}`, token: "vdl_good" }) + "\n");
+  child.stdin.write(JSON.stringify({ type: "start", elevated: false, server: `http://127.0.0.1:${(http.address() as AddressInfo).port}`, token: "vdl_good" }) + "\n");
   for await (const line of createInterface({ input: child.stdout })) {
     const message = JSON.parse(line) as ToApp;
-    if (message.type === "state" && message.state === "elevated") return t.skip("this test is running as administrator");
     if (message.type === "action") { assert.ok(message.ok); break; }
   }
   const ended = new Promise((resolve) => child.once("exit", resolve));
   child.stdin.end();
   assert.equal(await ended, 0);
+});
+
+test("the Link that acts on the PC starts without PowerShell", { timeout: 30_000 }, async (t) => {
+  // Without a pairing it runs nothing and calls nobody. Its first question used to go to PowerShell, and a failure ended it.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(path|void_link_dry_run)$/i.test(name)));
+  const child = spawn(process.execPath, ["--import", "tsx", "desktop/embedded-main.ts"], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true,
+    env: { ...env, PATH: tempDirectory("void-link-path-"), VOID_LINK_HOME: tempDirectory("void-link-home-") } });
+  t.after(() => child.kill());
+  child.stdin.write(JSON.stringify({ type: "start", elevated: false, server: "http://127.0.0.1:9" }) + "\n");
+  let state: LinkState | undefined;
+  for await (const line of createInterface({ input: child.stdout })) {
+    const message = JSON.parse(line) as ToApp;
+    if (message.type === "state" && message.state !== "starting") { state = message.state; break; }
+  }
+  assert.equal(state, "unpaired");
 });

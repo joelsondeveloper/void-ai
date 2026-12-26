@@ -18,6 +18,7 @@ use windows_sys::Win32::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
     },
+    UI::Shell::IsUserAnAdmin,
     UI::WindowsAndMessaging::{
         GetLayeredWindowAttributes, GetWindow, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindow, IsWindowVisible, GWL_EXSTYLE,
         GW_HWNDPREV, LWA_ALPHA, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
@@ -112,6 +113,13 @@ pub fn seen(window: isize) -> Option<bool> {
         }
         Some(true)
     }
+}
+
+/// Whether this program, and so the Link it starts, runs as administrator. Asked here and not by the Link, which would
+/// need PowerShell: when that failed, right after an update, the Link ended before connecting.
+pub fn administrator() -> bool {
+    // SAFETY: only reads this process's own token.
+    unsafe { IsUserAnAdmin() != 0 }
 }
 
 fn wide(text: &str) -> Vec<u16> {

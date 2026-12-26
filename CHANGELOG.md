@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.52 — Android: "void" sem tocar, e a bolinha opcional (2026-12-26)
+## 0.4.54 — Android: "void" sem tocar, e a bolinha opcional (2026-12-26)
 
 - **"Ouvir void":** diga "void" com qualquer app aberto; o núcleo aparece por cima, responde e some. Vem desligado. O áudio não sai do celular, e o que não começa com "void" é descartado nele.
 - **"Mostrar bolinha flutuante":** ligada por padrão. Desligada, some na hora e não volta ao reabrir o app. Sem ela, o "void" continua funcionando.
@@ -10,6 +10,12 @@
 - **"Testar e ensinar o void":** o reconhecedor do celular escreve a palavra de vários jeitos. O teste mostra o que ele entendeu e aprende o jeito da sua voz, só no aparelho.
 - **Um "sim" ouvido sem toque não confirma nada**, porque pode ser de qualquer pessoa na sala. Com o celular bloqueado, o VOID pede o desbloqueio antes de responder.
 - **"Gasto de bateria":** o app mede cada modo no próprio celular, fora do carregador.
+
+## 0.4.53 — App de PC: o Link sobe junto com o app (2026-12-26)
+
+- **O Link não cai mais na partida.** Antes de conectar, ele perguntava ao PowerShell se era administrador. Quando o PowerShell falhava, o Link fechava sem aviso e só voltava depois de novas tentativas; num PC, isso levou 31 segundos logo após uma atualização. Agora o próprio app responde, na hora. Rodar como administrador continua recusado.
+- **"Ver status" diz por que o Link caiu**, se isso acontecer.
+- **"Ver status" diz a espera certa** no modo consulta: 3 segundos, ou até 30 com o PC parado.
 
 ## 0.4.51 — VOID mais leve: partículas e modelos de voz (2026-12-24)
 

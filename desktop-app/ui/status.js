@@ -16,13 +16,13 @@ function draw(view) {
   paused = view.paused;
   at("state").textContent = view.status;
   at("state").dataset.mark = view.mark;
-  at("help").textContent = view.state === "online" && paused ? "Nenhuma ação roda até você retomar." : help[view.state];
+  at("help").textContent = view.state === "online" && paused ? "Nenhuma ação roda até você retomar." : help[view.state] + (view.why ? ` Motivo da última queda: ${view.why}` : "");
   at("pair").hidden = view.state !== "unpaired";
   if (!at("name").value) at("name").value = view.computer;
   at("pairing").textContent = view.state === "unpaired" ? view.pairing : "";
   at("pause").hidden = view.state !== "online" && !paused;
   at("pause").textContent = paused ? "Retomar Link" : "Pausar Link";
-  const facts = [["PC", view.name || "—"], ["Conexão", { push: "imediata (push)", poll: "consulta a cada 3 s" }[view.mode] ?? "—"],
+  const facts = [["PC", view.name || "—"], ["Conexão", { push: "imediata (push)", poll: "consulta a cada 3 s (até 30 s com o PC parado)" }[view.mode] ?? "—"],
     ["Escuta", view.voice], ["App", view.app_version], ["Link", view.link_version || "—"]];
   at("facts").replaceChildren(...facts.flatMap(([name, value]) => [element("dt", name), element("dd", value)]));
   at("actions").replaceChildren(...view.actions.length ? view.actions.map(({ at: when, ok, text }) => {

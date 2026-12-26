@@ -3,7 +3,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as wait } from "node:timers/promises";
 import { EmbeddedLink } from "./embedded.js";
 import { SimulatedExecutor, WindowsExecutor } from "./executor.js";
-import { claimLink, isAdministrator, windowsSession } from "./host.js";
+import { claimLink, windowsSession } from "./host.js";
 
 declare const VOID_VERSION: string;
 
@@ -13,7 +13,7 @@ const link = new EmbeddedLink({
   fetch, executor: simulated ? new SimulatedExecutor() : new WindowsExecutor(),
   version: typeof VOID_VERSION === "string" ? VOID_VERSION : "dev",
   // As in link.ts: only the executor that acts on the PC refuses to run as administrator.
-  claim: claimLink, elevated: async () => !simulated && await isAdministrator(),
+  claim: claimLink, simulated,
   exit: () => process.exit(0),
   ...(process.platform === "win32" ? { session: windowsSession } : {}),
   sleep: (ms, signal) => wait(ms, undefined, { signal }).catch(() => {}),

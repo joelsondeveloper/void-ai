@@ -14,7 +14,7 @@ android {
         applicationId "com.voidai.link"
         minSdkVersion rootProject.ext.minSdkVersion
         versionCode 11
-        versionName "0.4.52"
+        versionName "0.4.54"
         // The speech detector is native code; phones have been 64-bit ARM for years, and each extra one weighs 20 MB.
         ndk { abiFilters "arm64-v8a" }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
