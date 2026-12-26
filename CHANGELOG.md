@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.57 — "Voz do dono" e o diagnóstico da voz à vista (2026-12-26)
+
+- **"Voz do dono" aparece sempre** em Configurações › Voz, na web e nos dois apps. Continua desligada: ver a seção não baixa, não grava e não envia nada antes do "Concordo". Ela liga quando você cadastra a voz.
+- **No celular**, a seção explica por que não funciona nele e, se houver uma voz na sua conta, deixa apagá-la da conta e de todos os aparelhos.
+- **Depois de apagar**, a seção continua no lugar, com a confirmação.
+- **Diagnóstico da voz por um botão**, em Avançado › Diagnóstico da escuta. Abre e fecha sem recarregar a página nem perder a conversa.
+- **Sair no meio do cadastro da voz fecha o microfone.** Antes, sair enquanto o modelo baixava, ou uma falha nesse download, deixava o microfone aberto e a escuta parada até recarregar a página.
+
 ## 0.4.56 — Secretário: lembretes, tarefas e horários, no servidor (2026-12-26)
 
 Fase 1A de [docs/research/secretary.md](docs/research/secretary.md). **O aviso na hora ainda não toca:** ele chega com a página (1B) e com os aparelhos (4A), e o VOID diz isso ao guardar.

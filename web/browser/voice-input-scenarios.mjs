@@ -582,6 +582,7 @@ export function voiceInputTests(test, open, assert, command) {
     // Test A: VOID lets the microphone go, and the recognizer runs alone.
     await panel.getByRole("button", { name: "Teste A" }).click();
     await panel.getByRole("button", { name: "Fale agora…" }).waitFor();
+    assert.equal(await panel.getByRole("button", { name: "Fechar", exact: true }).isDisabled(), true, "the panel stays while a test runs");
     assert.equal(await page.evaluate(() => window.inputMock.live), 0);
     await page.evaluate(() => {
       window.inputMock.recognition.onresult({ resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: "void que horas são", confidence: 0.9 } }] });
@@ -597,6 +598,8 @@ export function voiceInputTests(test, open, assert, command) {
     await panel.getByText(/Causa confirmada/).waitFor();
     assert.equal(await page.evaluate(() => window.inputMock.live), 0);
     assert.equal(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth), true, "fits a phone");
+    await panel.getByRole("button", { name: "Fechar", exact: true }).click();
+    await panel.waitFor({ state: "detached" });
   });
 
   test("microphone · touch profile: tap, talk, hear the reply, talk again, and touch to interrupt", { timeout: 60_000 }, async (t) => {

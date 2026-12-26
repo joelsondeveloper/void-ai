@@ -19,13 +19,13 @@ const kinds: VoiceTestKind[] = ["A", "B", "C"];
 /** Sent when a flag changes outside this panel ("Apagar minha voz" turns vozDoDono off). */
 export const voiceFlagsEvent = "void:voz-flags";
 
-export function VoiceDebug({ onTest, onFlags, idle, able, state, owner, calibrations, calibrating }: {
-  onTest: (running: boolean) => void; idle: boolean; able: VoiceCapabilities | undefined;
+export function VoiceDebug({ onClose, onTest, onFlags, idle, able, state, owner, calibrations, calibrating }: {
+  onClose: () => void; onTest: (running: boolean) => void; idle: boolean; able: VoiceCapabilities | undefined;
   /** A flag of the voice plan was switched (saved by the caller). */
   onFlags: (flags: VoiceFlags) => void;
   /** The voice state machine's current state (src/web/voice-state.ts). */
   state: string;
-  /** The owner's voice panel (consent, enrolment, erasure) while vozDoDono is on, or the notice that it was erased. */
+  /** The owner's voice panel (consent, enrolment, erasure), the same as in Settings › Voz. */
   owner?: ReactNode;
   /** The passive calibrations of this page, newest last, and whether the room is still being measured. */
   calibrations: readonly CalibrationRecord[]; calibrating: boolean;
@@ -80,6 +80,7 @@ export function VoiceDebug({ onTest, onFlags, idle, able, state, owner, calibrat
     <header>
       <b>Depuração de voz</b>
       <button type="button" className="button" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{open ? "Recolher" : "Abrir"}</button>
+      <button type="button" className="button" disabled={!!running} onClick={onClose}>Fechar</button>
     </header>
     {open && <>
       <p>Toque em um teste e diga <b>“void, que horas são”</b>. Cada um dura até 9 segundos; a escuta do VOID fica desligada enquanto ele roda.</p>
