@@ -46,8 +46,13 @@ class CoreView(context: Context, private val disc: Boolean = true) : View(contex
 
     private fun wake() {
         if (Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f) { core.settle(); invalidate(); return }
-        if (running || !seen || (core.mode == MiniCore.Mode.OFF && System.nanoTime() > restAt)) return
-        running = true
+        if (running) return
+        when (core.next(seen, System.nanoTime(), restAt)) {
+            MiniCore.Next.NOTHING -> return
+            // The talk may have ended out of sight, with the last drawing of the voice still there.
+            MiniCore.Next.REST -> { core.settle(); invalidate(); return }
+            MiniCore.Next.MOVE -> running = true
+        }
         last = 0L
         Choreographer.getInstance().postFrameCallback(frame)
     }
@@ -55,7 +60,8 @@ class CoreView(context: Context, private val disc: Boolean = true) : View(contex
     private val frame = object : Choreographer.FrameCallback {
         override fun doFrame(at: Long) {
             // Back at rest, or out of sight: no more frames.
-            if (!seen || (core.mode == MiniCore.Mode.OFF && at > restAt)) { running = false; return }
+            val next = core.next(seen, at, restAt)
+            if (next != MiniCore.Next.MOVE) { running = false; if (next == MiniCore.Next.REST) { core.settle(); invalidate() }; return }
             // Asleep between two frames, instead of waking at each refresh of the screen.
             Choreographer.getInstance().postFrameCallbackDelayed(this, WAIT)
             core.step(if (last == 0L) 0.016f else (at - last) / 1e9f, if (core.mode == MiniCore.Mode.SPEAK) MiniCore.voice((at % 1_000_000_000_000L) / 1e9f) else level)

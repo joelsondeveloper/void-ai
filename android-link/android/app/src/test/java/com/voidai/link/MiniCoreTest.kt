@@ -34,6 +34,21 @@ class MiniCoreTest {
         assertTrue(MiniCore().x.contentEquals(rest))
     }
 
+    @Test fun aTalkThatEndsWithTheScreenOffIsAtRestWhenItComesBack() {
+        val core = MiniCore()
+        val rest = MiniCore()
+        core.mode = MiniCore.Mode.SPEAK
+        run(core, 1f)
+        assertEquals(MiniCore.Next.NOTHING, core.next(false, 10, 0))
+        core.mode = MiniCore.Mode.OFF
+        assertEquals("still off", MiniCore.Next.NOTHING, core.next(false, 20, 15))
+        assertEquals("back in time to see it settle", MiniCore.Next.MOVE, core.next(true, 14, 15))
+        assertEquals(MiniCore.Next.REST, core.next(true, 20, 15))
+        core.settle()
+        assertEquals(rest.size, core.size, 0f)
+        for (i in 0 until core.count) assertEquals(hypot(rest.x[i], rest.y[i]), hypot(core.x[i], core.y[i]), 0.02f)
+    }
+
     @Test fun loudnessAndTheRhythmOfTheVoiceStayInRange() {
         assertEquals(0f, MiniCore.heard(-5f)); assertEquals(1f, MiniCore.heard(20f))
         assertTrue((0..2000).all { MiniCore.voice(it / 100f) in 0f..0.46f })
