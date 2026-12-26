@@ -258,11 +258,14 @@ class Ears(private val context: Context, private val sound: Sound, private val o
         val batch = ShortArray(BATCH)
         var was = false
         var quiet = false
+        var turn = 0
         while (open && sound.read(batch)) {
             if (deaf) { if (!was) steps.reset(); was = true; continue }
             was = false
             val level = steps.feed(batch)
             if (on.wantsLevel) main.post { if (open) on.level(level) }
+            // A question to the system's audio service: every 2 s is enough to tell the notification.
+            if (turn++ % 10 != 0) continue
             val now = sound.silenced
             if (now != quiet) { quiet = now; main.post { if (open) on.silenced(now) } }
         }

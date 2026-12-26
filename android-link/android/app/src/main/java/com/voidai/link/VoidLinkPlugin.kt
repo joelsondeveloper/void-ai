@@ -47,8 +47,10 @@ class VoidLinkPlugin : Plugin() {
     private fun listening(state: LinkState): JSObject {
         val rules = state.rules
         val battery = JSArray()
+        val capacity = Around.capacity(context)
         state.meter().totals.entries.sortedByDescending { it.value.ms }.forEach { (name, total) ->
-            battery.put(JSObject().put("name", name).put("hours", total.ms / 3_600_000.0).put("milliAmps", total.milliAmps))
+            battery.put(JSObject().put("name", name).put("hours", total.ms / 3_600_000.0).put("milliAmps", total.milliAmps)
+                .put("percent", capacity?.let { total.milliAmps * 100 / it }))
         }
         return JSObject().put("on", state.listen).put("running", ListenService.running)
             .put("stopped", state.listenStopped?.let(rules::reason))

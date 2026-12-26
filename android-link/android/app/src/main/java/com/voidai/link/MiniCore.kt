@@ -22,6 +22,11 @@ class MiniCore(val count: Int = 160, seed: Int = 7) {
         ERROR(0.3f, 0.09f, 0f, 0.6f, 0f, 0f, 0f, 0f, 0f, 1f, 1.4f, 0f),
     }
 
+    /** What to draw now: nothing out of sight, frames while something happens, and the still image of the rest. */
+    enum class Next { NOTHING, MOVE, REST }
+    fun next(seen: Boolean, now: Long, restAt: Long): Next =
+        if (!seen) Next.NOTHING else if (mode == Mode.OFF && now > restAt) Next.REST else Next.MOVE
+
     private val random = Random(seed)
     private val angle = FloatArray(count) { random.nextFloat() * TURN }
     private val offset = FloatArray(count) { (random.nextFloat() + random.nextFloat() + random.nextFloat() - 1.5f) / 1.5f }

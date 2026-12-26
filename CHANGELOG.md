@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.55 — Android: bolinha parada com a tela apagada, e o gasto por hora (2026-12-26)
+
+- **Tela apagada:** a bolinha não desenha mais nada, nem no meio de uma conversa. Parada, já não desenhava.
+- **"Gasto de bateria"** mostra a média por hora, em % da bateria, e avisa quando o tempo medido é pouco. Antes, "173 mA em 0,4 h" parecia um total.
+- **Escuta:** pergunta ao sistema se outro app está com o microfone a cada 2 s, e não 5 vezes por segundo.
+
 ## 0.4.54 — Android: "void" sem tocar, e a bolinha opcional (2026-12-26)
 
 - **"Ouvir void":** diga "void" com qualquer app aberto; o núcleo aparece por cima, responde e some. Vem desligado. O áudio não sai do celular, e o que não começa com "void" é descartado nele.

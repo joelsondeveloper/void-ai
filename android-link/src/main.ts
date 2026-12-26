@@ -14,7 +14,7 @@ interface Rules {
 }
 interface Listen extends Rules {
   on: boolean; running: boolean; stopped?: string; microphone: boolean; unrestricted: boolean; homeWifi?: string; taught: string[];
-  battery: { name: string; hours: number; milliAmps: number }[];
+  battery: { name: string; hours: number; milliAmps: number; percent?: number }[];
 }
 interface Status {
   paired: boolean; server?: string; deviceName?: string; model: string; paused: boolean; pushReady: boolean;
@@ -144,6 +144,11 @@ function listening({ listen, assistant }: Status) {
   ];
 }
 
+const decimal = (value: number) => value.toFixed(1).replace(".", ",");
+/** Already an average per hour: said so, since a rate beside a time was read as a total. */
+const average = ({ hours: time, milliAmps, percent }: Listen["battery"][number]) =>
+  `${percent ? `${decimal(percent)}% por hora` : `${milliAmps.toFixed(0)} mA`} · medido por ${decimal(time)} h${time < 1 ? " (pouco)" : ""}`;
+
 /** "Testar o void": what the phone understood of each try, only on this screen, and the button that teaches it. */
 function trial(listen: Listen) {
   const list = element("ul", { className: "history" });
@@ -230,8 +235,8 @@ async function render() {
     ...(status.listen.on ? [folded("Escuta do \"void\"", ...listening(status))] : []),
     trial(status.listen),
     folded("Gasto de bateria",
-      element("p", { className: "hint", textContent: "Medido neste celular, fora do carregador, em cada modo. Compare os tempos com a tela apagada." }),
-      element("dl", {}, ...status.listen.battery.map(({ name, hours: time, milliAmps }) => row(name, `${milliAmps.toFixed(0)} mA em ${time.toFixed(1)} h`))),
+      element("p", { className: "hint", textContent: "Quanto da bateria cada modo gasta por hora, em média, neste celular e fora do carregador. É o celular inteiro, não só o VOID: compare os modos com a tela apagada, com 1 h ou mais em cada um." }),
+      element("dl", {}, ...status.listen.battery.map((spent) => row(spent.name, average(spent)))),
       element("button", { className: "quiet", textContent: "Zerar a medição", onclick: () => void VoidLink.resetBattery().then(render) })),
     folded("Últimas ações", history),
     folded("Aparelho e diagnóstico",
