@@ -576,6 +576,8 @@ export class DesktopService {
         ? this.say(turn, `Rotina "${question.name}" apagada.`, { action: `apagar a rotina "${question.name}"`, status: "feito" })
         : `A rotina "${question.name}" já não existia.`;
     }
+    // The secretary answers its own questions before the message gets here (src/web/runtime.ts).
+    if (question.kind === "secretary") return "Essa pergunta venceu. Peça de novo.";
     if (!yes) return `Parei a rotina "${question.name}" antes de ${stepSummary(question.steps[question.next]!)}.`;
     return this.runSteps(question, turn, true);
   }
