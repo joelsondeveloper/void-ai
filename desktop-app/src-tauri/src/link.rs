@@ -21,7 +21,7 @@ use tauri::{AppHandle, Url};
 
 use crate::{
     link_rules::{restart_after, FromLink, State, View},
-    windows::{keep_secret, read_secret, Job},
+    windows::{administrator, keep_secret, read_secret, Job},
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -177,7 +177,7 @@ impl Link {
         *lock(&self.stdin) = child.stdin.take();
         if let (Ok(_), Some(output)) = (&job, output) {
             let (token, paused) = (lock(&self.token).clone(), lock(&self.view).paused);
-            self.say(json!({ "type": "start", "server": self.home.origin().ascii_serialization(), "token": token, "paused": paused }));
+            self.say(json!({ "type": "start", "server": self.home.origin().ascii_serialization(), "token": token, "paused": paused, "elevated": administrator() }));
             for line in BufReader::new(output).lines() {
                 if let Ok(message) = serde_json::from_str(&line?) {
                     self.hear(message);

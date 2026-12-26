@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.53 — App de PC: o Link sobe junto com o app (2026-12-26)
+
+- **O Link não cai mais na partida.** Antes de conectar, ele perguntava ao PowerShell se era administrador. Quando o PowerShell falhava, o Link fechava sem aviso e só voltava depois de novas tentativas; num PC, isso levou 31 segundos logo após uma atualização. Agora o próprio app responde, na hora. Rodar como administrador continua recusado.
+- **"Ver status" diz a espera certa** no modo consulta: 3 segundos, ou até 30 com o PC parado.
+
 ## 0.4.51 — VOID mais leve: partículas e modelos de voz (2026-12-24)
 
 - **Ninguém vendo, nada desenha.** No app de PC, com a janela minimizada, atrás de outra ou em outra área de trabalho, as partículas param e voltam quando ela aparece. Antes, minimizado, o app gastava mais de um núcleo. Precisa do app desta versão.

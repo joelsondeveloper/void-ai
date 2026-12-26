@@ -9,7 +9,8 @@ import { LinkClient, type LinkDeps, LinkError, type LinkTimings, type Mode } fro
  * an argument, an environment variable or a log.
  */
 export type FromApp =
-  | { type: "start"; server: string; token?: string; paused?: boolean }
+  /** elevated: the app runs as administrator, and so would the Link. Unsaid counts as yes. */
+  | { type: "start"; server: string; elevated: boolean; token?: string; paused?: boolean }
   | { type: "pair"; code: string; name: string }
   | { type: "pause"; on: boolean }
   /** An update is about to replace these files: finish what is running and end. */
@@ -30,7 +31,8 @@ export interface EmbeddedDeps {
   executor: Executor;
   version: string;
   claim: () => Promise<(() => void) | undefined>;
-  elevated: () => Promise<boolean>;
+  /** Nothing it does reaches the PC, so it may run as administrator. */
+  simulated?: boolean;
   /** Ends the process. */
   exit?: () => void;
   session?: LinkDeps["session"];
@@ -65,6 +67,7 @@ export class EmbeddedLink {
       this.server = server;
       this.token = typeof message.token === "string" ? message.token : undefined;
       this.paused = message.paused === true;
+      this.refused = !this.deps.simulated && message.elevated !== false;
       this.publish();
       await this.begin();
     } else if (message?.type === "pause" && typeof message.on === "boolean") {
@@ -92,7 +95,6 @@ export class EmbeddedLink {
   stop() { this.session.abort(); }
 
   private async begin() {
-    this.refused = await this.deps.elevated();
     if (this.refused) return this.set("elevated");
     while (!await this.deps.claim()) {
       this.set("busy");
