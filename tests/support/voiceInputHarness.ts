@@ -33,6 +33,10 @@ export class RecognitionMock {
   stop() { this.onend?.(); }
   abort() { if (RecognitionMock.current === this) RecognitionMock.current = null; }
   partial(text: string) { this.onresult?.({ resultIndex: 0, results: [{ isFinal: false, length: 1, 0: { transcript: text } }] }); }
+  /** The whole session so far, as the browser sends it: each result, final or not, from `from`. */
+  results(list: readonly (readonly [string, boolean])[], from = 0) {
+    this.onresult?.({ resultIndex: from, results: list.map(([transcript, isFinal]) => ({ isFinal, length: 1, 0: { transcript } })) });
+  }
   final(text: string) { this.onresult?.({ resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: text } }] }); }
 }
 
@@ -54,6 +58,8 @@ export function voiceInputHarness(t: TestContext, options: {
   vad?: { prob: () => number | Promise<number> } | "fail";
   /** The browser makes a 16 kHz track of the microphone (createMediaStreamDestination). */
   lowTrack?: boolean;
+  /** What VOID is saying. */
+  speaking?: () => string[];
   /** VOID's voice can be lowered (ElevenLabs) or not (the system voice). */
   duckable?: () => boolean;
   /** Smart Turn: the probability each judgment gets (with the audio it was given), or a load that fails. */
@@ -118,7 +124,7 @@ export function voiceInputHarness(t: TestContext, options: {
   let stops = 0;
   let state!: InputState;
   const voice = { duck: (on: boolean) => { ducks.push(on); }, stop: () => { stops++; },
-    speaking: () => ["Era uma vez um castelo muito antigo no alto da montanha."],
+    speaking: () => options.speaking?.() ?? ["Era uma vez um castelo muito antigo no alto da montanha."],
     ...(options.duckable ? { duckable: options.duckable } : {}) };
   const vad = options.vad;
   const loader = vad === "fail" ? () => Promise.reject(new Error("modelo 404"))

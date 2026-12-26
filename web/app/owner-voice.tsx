@@ -8,7 +8,7 @@ import { checkConsistency, checkTake, enrolmentPhrases } from "../../src/web/own
 import { centroid } from "../../src/web/voice-owner.ts";
 import { pcmRate } from "../../src/web/voice-pcm.ts";
 import { audioEngine } from "./audio-engine.ts";
-import { HudAlert, HudButton, HudMeter, HudStack } from "./hud";
+import { HudAlert, HudButton, HudMeter, HudStack, HudSwitch } from "./hud";
 import { MicSession, requestMicrophone } from "./mic-session.ts";
 import { loadOwnerModel, type OwnerJudge, type OwnerLoader } from "./owner.ts";
 import { browserOwnerStore, ownerModelId, type OwnerRecord, type OwnerStore } from "./owner-store.ts";
@@ -138,7 +138,7 @@ type Step =
   | { kind: "enrolling"; index: number; recording: boolean; error: string; redo: number[] }
   | { kind: "saving" };
 
-export function OwnerVoice({ available, ecoTotal, onBusy, onPrint, onErased, loader = loadOwnerModel, store = browserOwnerStore }: {
+export function OwnerVoice({ available, ecoTotal, onBusy, onPrint, onErased, filter, onFilter, loader = loadOwnerModel, store = browserOwnerStore }: {
   /** False on a phone in turn mode: VOID gets no audio of the speech there. */
   available: boolean;
   /** Enrol through the same audio chain the listening uses (Phase 2 flag). */
@@ -149,6 +149,9 @@ export function OwnerVoice({ available, ecoTotal, onBusy, onPrint, onErased, loa
   onPrint: (print: Float32Array | undefined) => void;
   /** "Apagar minha voz" also turns the flag off. The text says what was erased, and where. */
   onErased: (text: string) => void;
+  /** The second switch (flag filtroDono): other voices are dropped while awake. */
+  filter: boolean;
+  onFilter: (on: boolean) => void;
   loader?: OwnerLoader;
   store?: OwnerStore;
 }) {
@@ -325,7 +328,8 @@ export function OwnerVoice({ available, ecoTotal, onBusy, onPrint, onErased, loa
   if (!state.record) return null;
   return <section className="owner-voice" aria-label="Voz do dono">
     {notice}
-    <p className="hud-text">Sua voz está neste aparelho, com o cadastro de {new Date(state.record.created).toLocaleDateString("pt-BR")}. Por enquanto o VOID só dá uma nota a cada frase (no <b>?debug=voz</b>) e não ignora nada.</p>
+    <p className="hud-text">Sua voz está neste aparelho, com o cadastro de {new Date(state.record.created).toLocaleDateString("pt-BR")}. {filter ? "Com o VOID acordado, o que outra pessoa ou a TV disser é ignorado." : "Por enquanto o VOID só dá uma nota a cada frase e não ignora nada."}</p>
+    <HudSwitch label="Ignorar outras vozes" description="Acordado, o VOID só considera o que soa como você. Na dúvida, ele ouve. Não é senha." checked={filter} onChange={onFilter}/>
     <div className="owner-actions">
       <HudButton variant="secondary" onClick={() => { publish({ notice: "" }); setStep({ kind: "consent" }); }}>Cadastrar de novo</HudButton>
       <HudButton variant="destructive" aria-expanded={asking} onClick={() => setAsking(!asking)}>Apagar minha voz</HudButton>
