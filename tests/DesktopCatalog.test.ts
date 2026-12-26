@@ -12,7 +12,7 @@ import { LinkClient } from "../desktop/link-client.js";
 import { FolderRegistry, forbiddenFolder, scripts } from "../desktop/windows.js";
 import { type AliasBook, emptyAliases } from "../src/desktop/aliases.js";
 import { actionNames, actionSpec, androidOnly, capabilities, catalog, groundedIn, validateAction } from "../src/desktop/catalog.js";
-import { clipboardShown, DesktopService } from "../src/desktop/DesktopService.js";
+import { clipboardShown, DesktopService, touchToConfirm } from "../src/desktop/DesktopService.js";
 import { DesktopStore, desktopLimits } from "../src/desktop/DesktopStore.js";
 import { desktopCommand } from "../src/desktop/intents.js";
 import type { Push } from "../src/desktop/push.js";
@@ -210,6 +210,10 @@ for (const backend of backends) test(`[${backend}] a confirma action waits for t
   assert.match(ask!, /Confirma desligar o PC em 30 s no PC\? Diga "sim"/);
   assert.equal(executor.ran.length, 0, "nothing runs before the answer");
   assert.equal(await service.command(turn("sim", "outra-sessao")), undefined, "another session's \"sim\" is just conversation");
+  // The phone's continuous listening: anyone in the room, or the TV, may have said it.
+  assert.equal(await service.command({ ...turn("sim"), handsFree: true }), touchToConfirm);
+  assert.equal(await service.command({ ...turn("sim", "outra-sessao"), handsFree: true }), undefined);
+  assert.equal(executor.ran.length, 0, "heard without a touch, nothing is confirmed, and the question stays");
   assert.match(await service.command(turn("sim")) ?? "", /simulado.*desligar o PC/);
   assert.deepEqual(executor.ran.map(({ name }) => name), ["system.shutdown"]);
   assert.match(await service.command(turn("fecha o chrome")) ?? "", /Confirma fechar chrome/);

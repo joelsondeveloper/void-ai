@@ -24,6 +24,8 @@ class AssistantService : VoiceInteractionService() {
         super.onReady()
         // Android offers the assistant the text and a picture of the open app. The VOID refuses both, always.
         setDisabledShowContext(NO_SCREEN)
+        // Android keeps this process, so the listening's automatic mode notices the charger and the home Wi-Fi from here.
+        Around.start(this)
     }
 
     companion object {
@@ -76,12 +78,20 @@ class UnlockActivity : Activity() {
         asked = true
         getSystemService(KeyguardManager::class.java).requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
             override fun onDismissSucceeded() {
-                startActivity(Intent(this@UnlockActivity, ListenActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                val then = after
+                after = null
+                if (then != null) then()
+                else startActivity(Intent(this@UnlockActivity, ListenActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 finish()
             }
-            override fun onDismissCancelled() = finish()
-            override fun onDismissError() = finish()
+            override fun onDismissCancelled() { after = null; finish() }
+            override fun onDismissError() { after = null; finish() }
         })
+    }
+
+    companion object {
+        /** What was asked by voice with the phone locked: answered only once it is unlocked. */
+        var after: (() -> Unit)? = null
     }
 }
 

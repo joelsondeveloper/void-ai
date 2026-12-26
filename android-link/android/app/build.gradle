@@ -13,8 +13,10 @@ android {
     defaultConfig {
         applicationId "com.voidai.link"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 10
-        versionName "0.4.41"
+        versionCode 11
+        versionName "0.4.54"
+        // The speech detector is native code; phones have been 64-bit ARM for years, and each extra one weighs 20 MB.
+        ndk { abiFilters "arm64-v8a" }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -43,6 +45,9 @@ dependencies {
     testImplementation "junit:junit:$junitVersion"
     // The port between the VOID's page and the app (PageBridge.kt); the same version Capacitor uses.
     implementation "androidx.webkit:webkit:$rootProject.ext.androidxWebkitVersion"
+    // The speech detector (Silero) of the continuous listening, on the phone; the desktop one runs the same file in the tests.
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.31.1'
+    testImplementation 'com.microsoft.onnxruntime:onnxruntime:1.31.1'
     // The real org.json: the one in the unit tests' android.jar is empty.
     testImplementation "org.json:json:20240303"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
@@ -50,6 +55,23 @@ dependencies {
 }
 
 apply from: 'capacitor.build.gradle'
+
+// The voice models have one copy in the repository, the web's; the app takes that very file, checked.
+def voiceModels = layout.buildDirectory.dir('generated/voice-models')
+tasks.register('voiceModels', Copy) {
+    from('../../../web/public/models/silero_vad_16k_op15.onnx')
+    into(voiceModels)
+    doLast {
+        def file = voiceModels.get().file('silero_vad_16k_op15.onnx').asFile
+        def sum = java.security.MessageDigest.getInstance('SHA-256').digest(file.bytes).encodeHex().toString()
+        if (sum != '59892301a48e373121ff29ef512598b4e5ff7ebba1a461e05d490fb3c21b354b') throw new GradleException("Silero changed: $sum")
+    }
+}
+// Android Studio's Java brings an old C++ runtime that crashes the speech detector on Windows. -PtestJava=<java.exe>
+// runs only the tests on another one.
+if (project.hasProperty('testJava')) tasks.withType(Test).configureEach { executable = project.property('testJava') }
+android.sourceSets.main.assets.srcDir(voiceModels.get().asFile)
+preBuild.dependsOn 'voiceModels'
 
 try {
     def servicesJSON = file('google-services.json')

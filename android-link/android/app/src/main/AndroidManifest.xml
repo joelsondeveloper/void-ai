@@ -105,6 +105,12 @@
             </intent-filter>
         </receiver>
 
+        <!-- "Ouvir void": the only service with the microphone, on only by its own switch in the app, off by default. -->
+        <service
+            android:name=".ListenService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
         <!-- For an instant in front, for what Android only lets a visible app do (volume, copy). Not reachable by others. -->
         <activity
             android:name=".FrontActivity"
@@ -157,6 +163,11 @@
     <!-- Talking to the VOID (asked on the first use; the audio stays on the phone), and the floating bubble. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- "Ouvir void". The location is asked only for "Wi-Fi de casa", to know that network's name, which stays on the phone. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Package visibility: only the apps with a home-screen icon (app.open) and what opens a web address (web.open). -->
