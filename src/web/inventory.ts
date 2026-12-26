@@ -126,7 +126,11 @@ export const features: Record<string, Feature> = {
   link: { area: "Painel de controle", name: "Avançado: parear celular e remover aparelhos do Link", web: { file: "web/app/phone-pairing.tsx", has: "QR de pareamento do celular" }, controls: ["Parear celular"], pc: has("configuracoes-Avançado"), android: has("Painel · Avançado") },
 
   // ---------- secretário ----------
-  "secretario-frases": { area: "Secretário", name: "Lembretes, tarefas e horários por texto ou voz (o aviso na hora ainda não existe em lugar nenhum)", web: { file: "src/web/runtime.ts", has: "secretary.command(turn)" }, pc: has(), android: has() },
+  "secretario-frases": { area: "Secretário", name: "Lembretes, tarefas e horários por texto ou voz", web: { file: "src/web/runtime.ts", has: "secretary.command(turn)" }, pc: has(), android: has() },
+  "secretario-aviso": { area: "Secretário", name: "Aviso na hora, falado por um aparelho só, com Feito, Adiar e Dispensar", web: { file: "web/app/secretary-card.tsx", has: "Adiar 10 min" },
+    pc: differs("com o app aberto ou na bandeja; notificação do Windows na Fase 4A"), android: differs("só com o app aberto; alarme e notificação na Fase 4A") },
+  "secretario-painel": { area: "Secretário", name: "Secretário: não perturbe, próximos lembretes, sem resposta, tarefas e horários", web: { file: "web/app/secretary-panel.tsx", has: "Próximos lembretes" },
+    controls: ["Não perturbe"], pc: has("configuracoes-Secretário"), android: has("Painel · Secretário") },
 
   // ---------- só do app ----------
   bolinha: { area: "Só do app", name: "Bolinha flutuante", web: { file: console_, has: "bubble !== undefined &&" }, controls: ["Mostrar bolinha flutuante"], pc: has(), android: differs("ligada na tela do Void Link, com a bolinha nativa") },

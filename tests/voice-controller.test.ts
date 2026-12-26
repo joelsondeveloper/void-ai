@@ -66,6 +66,24 @@ test("ElevenLabs plays a final reply once across SSE snapshots with the selected
   assert.equal(requests, 1);
 });
 
+test("a secretary's notice is spoken without a session, by its token, and replayed as a notice", async () => {
+  const asked: unknown[] = [];
+  const remotes = [audioMock(), audioMock()];
+  const { controller, state } = setup(async (sessionId, key, _signal, request) => { asked.push([sessionId, key, request]); return remotes[asked.length - 1]!; });
+  controller.configure({ enabled: true });
+  assert.equal(controller.canAnnounce(), true);
+  controller.announce("token", "aparelho", "Lembrete: sair.");
+  await setImmediate();
+  remotes[0]!.audio.onplaying?.call(remotes[0]!.audio as unknown as GlobalEventHandlers, new Event("playing"));
+  controller.stop(undefined, "interrupted");
+  assert.equal(state().skipped?.key, "token");
+  controller.replay();
+  await setImmediate();
+  assert.deepEqual(asked, [["", "token", { part: 0, notice: "aparelho" }], ["", "token", { part: 0, notice: "aparelho" }]]);
+  controller.configure({ volume: 0 });
+  assert.equal(controller.canAnnounce(), false);
+});
+
 test("remote failures fall back once and selecting local skips remote entirely", async () => {
   let requests = 0;
   const { controller, engine, state } = setup(async () => {

@@ -30,7 +30,7 @@ const toWorkspace = async (page) => {
   await page.locator(".deck").waitFor();
 };
 const panelButton = (page, name) => page.getByRole("group", { name: "Painéis" }).getByRole("button", { name });
-const tabs = ["Voz", "Aparência", "Respostas", "Uso", "Memória", "Pesquisas", "Segurança", "Avançado"];
+const tabs = ["Voz", "Secretário", "Aparência", "Respostas", "Uso", "Memória", "Pesquisas", "Segurança", "Avançado"];
 
 async function controlPanel(page, tab) {
   await toWorkspace(page);

@@ -1,4 +1,4 @@
-// Phase 2 of the Stark interface (0.4.3): the Control Panel. One window with eight tabs in plain words; the technical
+// Phase 2 of the Stark interface (0.4.3): the Control Panel. One window with nine tabs in plain words; the technical
 // names (environment variables, diagnostics) only in Avançado, folded. Modal: the focus stays inside and Esc gives it back
 // to the control that opened it. Over the Focus it is a side sheet, and the core moves to the free side and stays lit.
 // Shares the mock server of singularity.test.mjs.
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import sharp from "sharp";
 import { axe, maxChroma } from "./hud-scenarios.mjs";
 
-const tabNames = ["Voz", "Aparência", "Respostas", "Uso", "Memória", "Pesquisas", "Segurança", "Avançado"];
+const tabNames = ["Voz", "Secretário", "Aparência", "Respostas", "Uso", "Memória", "Pesquisas", "Segurança", "Avançado"];
 /** An environment variable's name, the way the server reads it (VOID_BARGE_IN, ELEVENLABS_MODEL_ID). */
 const technical = /\b[A-Z][A-Z0-9]*_[A-Z0-9_]{2,}\b/;
 
@@ -59,7 +59,7 @@ async function showThrough(page, panel) {
 }
 
 export function controlPanelTests(test, open, assert, captures, command) {
-  test("Control Panel · eight tabs in plain words, technical names only in Avançado (folded), focus kept inside, Esc gives it back", { timeout: 45_000 }, async (t) => {
+  test("Control Panel · nine tabs in plain words, technical names only in Avançado (folded), focus kept inside, Esc gives it back", { timeout: 45_000 }, async (t) => {
     const page = await open(t, { width: 1280, height: 800 });
     await page.getByRole("button", { name: "Abrir workspace" }).click();
     const opener = page.getByRole("group", { name: "Painéis" }).getByRole("button", { name: "Configurações" });
@@ -107,9 +107,9 @@ export function controlPanelTests(test, open, assert, captures, command) {
     // The arrows move between the tabs and Enter opens one (manual activation); Tab and Shift+Tab never leave the panel.
     await panel.getByRole("tab", { name: "Voz" }).click();
     await page.keyboard.press("ArrowRight");
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Aparência");
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Secretário");
     await page.keyboard.press("Enter");
-    assert.equal(await panel.getByRole("tab", { selected: true }).textContent(), "Aparência");
+    assert.equal(await panel.getByRole("tab", { selected: true }).textContent(), "Secretário");
     await page.keyboard.press("Home");
     await page.keyboard.press("Enter");
     assert.equal(await panel.getByRole("tab", { selected: true }).textContent(), "Voz");

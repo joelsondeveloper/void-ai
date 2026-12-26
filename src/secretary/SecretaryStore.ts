@@ -333,6 +333,12 @@ export class SecretaryStore {
     });
   }
 
+  /** What a device started a moment ago, for its audio. An old token, or another device's, has nothing to say. */
+  async spokenBy(token: string, deviceId: string): Promise<Notice[]> {
+    return (await this.db.all(`${joined} WHERE d.claim_token = ? AND d.device_id = ? AND d.status = 'spoken' AND d.spoken_at > ? ORDER BY d.due_at, d.key`,
+      [token, deviceId, this.now() - 5 * minuteMs])).map(notice);
+  }
+
   /** The last thing said aloud and still without an answer, with whatever was said together with it. */
   async lastSpoken(withinMs: number): Promise<{ token: string; notices: Notice[] } | undefined> {
     const last = await this.db.get("SELECT claim_token FROM secretary_deliveries WHERE status = 'spoken' AND spoken_at > ? ORDER BY spoken_at DESC LIMIT 1", [this.now() - withinMs]);

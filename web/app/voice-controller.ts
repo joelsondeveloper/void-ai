@@ -13,7 +13,8 @@ type RemotePlayback = {
   dispose(): void;
 };
 /** part: which part of the reply; ahead: the first sentence of a reply still being written; sample: the panel's test. */
-export type RemoteRequest = { part: number; ahead?: boolean; sample?: boolean };
+/** notice: a secretary's notice; this page's device id, and the job's key is the token of its claim. */
+export type RemoteRequest = { part: number; ahead?: boolean; sample?: boolean; notice?: string };
 type LoadRemoteVoice = (sessionId: string, turnId: string, signal: AbortSignal, request: RemoteRequest) => Promise<RemotePlayback>;
 type VoiceJob = {
   key: string;
@@ -32,6 +33,8 @@ type VoiceJob = {
   /** Remote parts the server announced. */
   remoteParts?: number;
   sample?: boolean;
+  /** A secretary's notice, not a reply: see RemoteRequest. */
+  notice?: string | undefined;
   utterance?: SpeechSynthesisUtterance;
   abort?: AbortController;
   remote?: RemotePlayback;
@@ -111,7 +114,7 @@ export class VoiceController {
   /** Barge-in: the voice is lowered while the microphone checks whether the user is really talking. */
   private ducked = false;
   /** The reply behind state.skipped, for replay(). */
-  private skippedSource: { key: string; source: string } | undefined;
+  private skippedSource: { key: string; source: string; notice?: string | undefined } | undefined;
   /** VOID_DEBUG_VOICE=1: one line per decision, in this browser's console. */
   private debug: ((line: string) => void) | undefined;
 
@@ -238,8 +241,8 @@ export class VoiceController {
   }
 
   /** A reply that will not be heard: say why, keep it for Reproduzir. */
-  private skip(key: string, source: string, reason: string) {
-    this.skippedSource = { key, source };
+  private skip(key: string, source: string, reason: string, notice?: string) {
+    this.skippedSource = { key, source, notice };
     this.decide(false, reason);
     this.set({ skipped: { key, reason } });
   }
@@ -302,7 +305,23 @@ export class VoiceController {
   /** "Reproduzir" next to a skipped reply. */
   replay() {
     const skipped = this.skippedSource;
-    if (skipped) this.play(skipped.key, skipped.source, true);
+    if (skipped?.notice) this.announce(skipped.key, skipped.notice, skipped.source);
+    else if (skipped) this.play(skipped.key, skipped.source, true);
+  }
+
+  /** Whether a notice would really be heard now. If not, this page must not take it from a device that can speak. */
+  canAnnounce(): boolean {
+    const { enabled, volume, provider, voices } = this.state;
+    return enabled && volume > 0 && !this.autoplayBlocked && (provider === "elevenlabs" || !!voices.length);
+  }
+
+  /** A notice of the secretary, which belongs to no turn. The page asks when nothing else is being said. */
+  announce(token: string, device: string, source: string) {
+    const text = speakableText(source);
+    if (!text) return;
+    this.stop();
+    this.decide(true, "aviso do secretário", "aviso");
+    this.begin({ key: token, source, parts: voiceParts(text), index: 0, ahead: false, notice: device });
   }
 
   /** "Ouvir exemplo" in the voice panel. */
@@ -317,7 +336,7 @@ export class VoiceController {
     this.ducked = false;
     if (!job.sample) this.skippedSource = undefined;
     this.set({ playback: "pending", playingProvider: null, error: "", ...(job.sample ? {} : { skipped: null }) });
-    if (this.state.provider === "elevenlabs" && this.loadRemote && (this.sessionId || job.sample)) {
+    if (this.state.provider === "elevenlabs" && this.loadRemote && (this.sessionId || job.sample || job.notice)) {
       void this.playRemote(job, this.loadRemote);
     } else {
       // Not a fallback when the system voice was chosen; otherwise the server's or the browser's reason.
@@ -352,7 +371,7 @@ export class VoiceController {
     job.remote?.dispose();
     this.set({ playback: "idle", playingProvider: null, error });
     // Nothing was heard (or the reply was cut): the reason goes next to a Reproduzir button, not only to the settings.
-    if (error && !job.started && !job.sample) this.skip(job.key, job.source, error);
+    if (error && !job.started && !job.sample) this.skip(job.key, job.source, error, job.notice);
   }
 
   /** The current part ended: the next one, or wait for the final reply, or done. */
@@ -388,7 +407,7 @@ export class VoiceController {
     };
     try {
       const playback = await load(this.sessionId, job.key, AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]),
-        { part: index, ...(ahead ? { ahead: true } : {}), ...(job.sample ? { sample: true } : {}) });
+        { part: index, ...(ahead ? { ahead: true } : {}), ...(job.sample ? { sample: true } : {}), ...(job.notice ? { notice: job.notice } : {}) });
       if (this.active !== job || job.index !== index) { playback.dispose(); return; }
       job.remote?.dispose();
       job.remote = playback;
@@ -418,7 +437,7 @@ export class VoiceController {
             this.autoplayBlocked = true;
             job.retry = () => void play();
             this.set({ playback: "blocked", error: blocked });
-            this.skip(job.key, job.source, blocked);
+            this.skip(job.key, job.source, blocked, job.notice);
           } else fallback(remoteUnavailable);
         }
       };
@@ -506,7 +525,7 @@ export class VoiceController {
     job.remote?.dispose();
     if (job.utterance) this.engine?.cancel();
     this.set({ playback: "idle", playingProvider: null });
-    if (reason && !job.sample) this.skip(job.key, job.source, reasons[reason]);
+    if (reason && !job.sample) this.skip(job.key, job.source, reasons[reason], job.notice);
   }
 
   dispose() {
@@ -540,9 +559,9 @@ export function browserVoice(update: (state: VoiceState) => void, enabled: boole
 }
 
 async function loadElevenLabs(sessionId: string, turnId: string, signal: AbortSignal, request: RemoteRequest): Promise<RemotePlayback> {
-  const path = request.sample ? "/api/voice/sample"
+  const path = request.sample ? "/api/voice/sample" : request.notice ? "/api/secretary/speech"
     : "/api/sessions/" + encodeURIComponent(sessionId) + "/messages/" + encodeURIComponent(turnId) + "/voice";
-  const body = request.sample ? {} : { ...(request.part ? { part: request.part } : {}), ...(request.ahead ? { ahead: true } : {}) };
+  const body = request.sample ? {} : request.notice ? { token: turnId, device: request.notice, part: request.part } : { ...(request.part ? { part: request.part } : {}), ...(request.ahead ? { ahead: true } : {}) };
   const response = await api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
   if (!response.ok) {
     const failure = await response.json().catch(() => null) as ApiError | null;
