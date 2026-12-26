@@ -563,8 +563,8 @@ export class SecretaryService {
   }
 
   /** Undefined: nothing to say, or another device is saying it. */
-  async claim(deviceId: string): Promise<{ token: string; manner: Claim["manner"]; text: string; keys: string[]; more: boolean; leaseMs: number } | undefined> {
-    const claim = await this.store.claim(deviceId);
+  async claim(deviceId: string, can?: ReadonlyArray<"speak" | "notify">): Promise<{ token: string; manner: Claim["manner"]; text: string; keys: string[]; more: boolean; leaseMs: number } | undefined> {
+    const claim = await this.store.claim(deviceId, can);
     return claim && { token: claim.token, manner: claim.manner, text: await this.say(claim.notices), keys: claim.notices.map(({ key }) => key), more: claim.more, leaseMs: secretaryLimits.leaseMs };
   }
 
@@ -600,7 +600,7 @@ export class SecretaryService {
       enabled: !this.store.readOnly, quiet, hours: describeSchedule(schedule, now),
       reminders: reminders.flatMap(({ id, text, rule, important }) => {
         const next = upcoming.find(({ reminderId }) => reminderId === id);
-        return next ? [{ id, text: toYou(text), when: said(next.dueAt), repeats: rule ? sayRule(rule, today) : null, important }] : [];
+        return next ? [{ id, text: toYou(text), when: said(next.dueAt), repeats: rule ? sayRule(rule, today) : null, important, waiting: next.dueAt < now - secretaryLimits.lateMs }] : [];
       }),
       unanswered: unanswered.map(({ key, text, occurrence, status }) => ({ key, text: toYou(text), when: lateWhen(occurrence, now, zone), missed: status === "missed" })),
       tasks: tasks.map(({ id, title, dueDay, priorityDay }) => ({ id, title: toYou(title), due: dueDay && sayDay(dueDay, today), priority: priorityDay === today })),

@@ -1011,8 +1011,10 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       return json(200, await secretary.sync());
     }
     if (part === "claim") {
-      only("device");
-      return json(200, { claim: await secretary.claim(deviceId()) ?? null });
+      only("device", "can");
+      const { can = ["speak", "notify"] } = data;
+      if (!Array.isArray(can) || !can.length || can.length > 2 || !can.every((manner) => manner === "speak" || manner === "notify")) invalid();
+      return json(200, { claim: await secretary.claim(deviceId(), can as Array<"speak" | "notify">) ?? null });
     }
     if (part === "start") {
       only("device", "token");

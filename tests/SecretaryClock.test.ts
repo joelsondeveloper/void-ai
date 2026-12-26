@@ -24,18 +24,18 @@ function setup(t: TestContext) {
   t.after(() => db.close());
 
   function page(name: string, options: { grace?: number; skew?: number } = {}) {
-    const state = { busy: false, able: true, online: true, card: undefined as NoticeCard | undefined, notified: [] as string[], syncs: 0, calls: [] as string[] };
+    const state = { busy: false, able: true, notifies: true, appears: true, online: true, card: undefined as NoticeCard | undefined, notified: [] as string[], syncs: 0, calls: [] as string[] };
     const device = `pagina-${name}`;
-    const post = async (part: string, body: { token?: string; key?: string; answer?: "done"; minutes?: number }): Promise<unknown> => {
+    const post = async (part: string, body: { token?: string; key?: string; can?: Array<"speak" | "notify">; answer?: "done"; minutes?: number }): Promise<unknown> => {
       state.calls.push(part);
       if (!state.online) throw new TypeError("offline");
       if (part === "sync") { state.syncs++; return service.sync(); }
-      if (part === "claim") return { claim: await service.claim(device) ?? null };
+      if (part === "claim") return { claim: await service.claim(device, body.can) ?? null };
       if (part === "start") return { speak: await service.start(body.token!, device) ?? null };
       return { ok: await service.answer(body.key!, body.answer!, body.minutes ?? 10) > 0 };
     };
     const clock = new SecretaryClock({ device, post: post as never, grace: () => options.grace ?? 0, busy: () => state.busy, canSpeak: () => state.able,
-      speak: (_token, text) => { spoken.push(`${name}: ${text}`); }, notify: (text) => { state.notified.push(text); }, show: (card) => { state.card = card; },
+      speak: (_token, text) => { spoken.push(`${name}: ${text}`); }, canNotify: () => state.notifies, notify: async (text) => { if (state.appears) state.notified.push(text); else state.notifies = false; return state.appears; }, show: (card) => { state.card = card; },
       now: () => time.now + (options.skew ?? 0),
       wait: (run, ms) => { const timer = { at: time.now + ms, run }; timers.add(timer); return () => { timers.delete(timer); }; } });
     t.after(() => clock.dispose());
@@ -165,6 +165,51 @@ test("during work the page notifies and does not speak", async (t) => {
   await clock.sync();
   await advance(31 * minute);
   assert.deepEqual([spoken.length, state.notified, state.card?.silent], [0, ["Lembrete: ligar pro banco."], false]);
+});
+
+test("during work, a page in use that cannot notify leaves the notice to the one that can", async (t) => {
+  const { page, advance, spoken, say } = setup(t);
+  await say("hoje eu trabalho das 9h às 18h");
+  await say("me lembra de ligar pro banco às 10h30");
+  const app = page("app em uso"), chrome = page("chrome", { grace: 8 * second });
+  app.state.notifies = false;
+  for (const { clock } of [app, chrome]) await clock.sync();
+  await advance(35 * minute);
+  assert.deepEqual([spoken.length, app.state.notified, chrome.state.notified], [0, [], ["Lembrete: ligar pro banco."]]);
+  assert.ok(!app.state.calls.includes("claim"));
+  assert.equal(app.state.card, undefined, "its silent card leaves");
+});
+
+test("during work, with nobody able to notify, nobody takes it: silent card, and the panel says it was not told", async (t) => {
+  const { page, advance, spoken, say, service } = setup(t);
+  await say("hoje eu trabalho das 9h às 18h");
+  await say("me lembra de ligar pro banco às 10h30");
+  const app = page("app");
+  app.state.notifies = false;
+  await app.clock.sync();
+  await advance(40 * minute);
+  // Clicks in the page do not push the next question away.
+  for (let click = 0; click < 20; click++) app.clock.nudge();
+  assert.deepEqual([app.state.calls.includes("claim"), app.state.card?.silent, spoken.length], [false, true, 0]);
+  assert.equal((await service.overview()).reminders[0]?.waiting, true);
+  await app.clock.listen();
+  assert.equal(spoken.length, 1, "Ouvir speaks, also at work");
+  assert.equal((await service.overview()).unanswered.length, 1);
+});
+
+test("a notification that did not appear does not count: another device gives it", async (t) => {
+  const { page, advance, say, service } = setup(t);
+  await say("hoje eu trabalho das 9h às 18h");
+  await say("me lembra de ligar pro banco às 10h30");
+  const broken = page("quebrada");
+  broken.state.appears = false;
+  await broken.clock.sync();
+  await advance(31 * minute);
+  assert.deepEqual([broken.state.card?.silent, broken.state.calls.includes("start"), (await service.overview()).unanswered], [true, false, []]);
+  const good = page("boa");
+  await good.clock.sync();
+  await advance(3 * minute);
+  assert.deepEqual(good.state.notified.length, 1);
 });
 
 test("without the server the text shows and nothing is said; back online, it speaks once", async (t) => {

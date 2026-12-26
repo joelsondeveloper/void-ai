@@ -12,7 +12,8 @@ export interface NoticeCard {
   /** Not claimed: this page could not be heard, or has no server. Another device may still say it. */
   silent: boolean;
 }
-type Claimed = { claim: { token: string; manner: "speak" | "notify" } | null };
+type Way = "speak" | "notify";
+type Claimed = { claim: { token: string; manner: Way; text: string } | null };
 type Started = { speak: { text: string; keys: string[] } | null };
 
 export interface ClockDeps {
@@ -25,8 +26,10 @@ export interface ClockDeps {
   busy(): boolean;
   canSpeak(): boolean;
   speak(token: string, text: string): void;
-  /** During work or on the way: the system's notification, with no voice. */
-  notify(text: string): void;
+  /** During work or on the way the notice is the system's notification, with no voice. */
+  canNotify(): boolean;
+  /** False: it did not appear. */
+  notify(text: string): Promise<boolean>;
   show(card: NoticeCard | undefined): void;
   now?: () => number;
   /** Returns what cancels it. */
@@ -135,7 +138,15 @@ export class SecretaryClock {
 
   /** Something changed in the page (a click, the voice ended, the sound was allowed): what was held may go now. */
   nudge() {
-    if (!this.closed && !this.working && this.ready && this.now() >= this.notBefore && this.due().length) void this.attempt();
+    if (!this.closed && !this.working && this.ready && this.now() >= this.notBefore && this.able(this.due())) void this.attempt();
+  }
+
+  private ways(): Way[] { return [...this.deps.canSpeak() ? ["speak"] as const : [], ...this.deps.canNotify() ? ["notify"] as const : []]; }
+
+  /** This page can give at least one of them the way it is due. */
+  private able(due: SyncReply["notices"]) {
+    const ways: string[] = this.ways();
+    return due.some(({ manner }) => ways.includes(manner));
   }
 
   private async attempt() {
@@ -143,13 +154,13 @@ export class SecretaryClock {
     const due = this.due();
     if (!due.length) { this.arm(); return; }
     if (this.deps.busy()) { this.sleep(() => void this.attempt(), clockTimes.busyMs); return; }
-    if (due.some(({ manner }) => manner === "speak") && !this.deps.canSpeak()) {
+    if (!this.able(due)) {
       this.offer(due);
       // Another device may say it meanwhile: the card follows.
       this.sleep(() => void this.sync(), this.retry());
       return;
     }
-    await this.take(true);
+    await this.take(this.ways(), "due");
   }
 
   private offer(due: SyncReply["notices"]) {
@@ -158,23 +169,33 @@ export class SecretaryClock {
     this.show({ keys, text: due.length === 1 ? `Lembrete: ${due[0]!.text}.` : `Lembretes: ${due.map(({ text }) => text).join("; ")}.`, silent: true });
   }
 
-  /** Claims, says "I am about to speak" and only then speaks. The keys it took, or none: another device has them. */
-  private async take(aloud: boolean): Promise<string[]> {
+  /**
+   * Claims, says "I am about to speak" and only then speaks. A notification is the other way round: it only counts as
+   * given after it appeared; otherwise the claim runs out and another device may have it. The keys it took, or none.
+   */
+  private async take(can: Way[], why: "due" | "listen" | "answer"): Promise<string[]> {
     const due = this.due();
     this.working = true;
     this.cancel?.();
     this.waiting = false;
     let keys: string[] = [];
     try {
-      const { claim } = await this.deps.post<Claimed>("claim", { device: this.deps.device });
+      const { claim } = await this.deps.post<Claimed>("claim", { device: this.deps.device, can });
+      if (claim?.manner === "notify" && why === "due" && !await this.deps.notify(claim.text)) {
+        if (this.closed) return [];
+        this.offer(due);
+        this.notBefore = this.now() + clockTimes.lostMs;
+        this.working = false;
+        this.arm();
+        return [];
+      }
       const speak = claim && await this.start(claim.token);
       if (this.closed) return [];
       this.retries = 0;
       if (claim && speak) {
         keys = speak.keys;
         this.show({ keys, text: speak.text, silent: false });
-        if (aloud && claim.manner === "notify") this.deps.notify(speak.text);
-        else if (aloud) this.deps.speak(claim.token, speak.text);
+        if (why === "listen" || (why === "due" && claim.manner === "speak")) this.deps.speak(claim.token, speak.text);
         this.notices = this.notices.filter(({ key }) => !keys.includes(key));
       } else {
         if (this.card?.silent) this.show(undefined);
@@ -203,14 +224,14 @@ export class SecretaryClock {
 
   /** "Ouvir", on a silent card: inside the click, so the browser lets the sound out. */
   async listen(): Promise<void> {
-    if (!this.working) { this.notBefore = 0; await this.take(true); }
+    if (!this.working) { this.notBefore = 0; await this.take(["speak", "notify"], "listen"); }
   }
 
   /** A button of the card. A silent one is taken first, without a sound. False: the server did not take the answer. */
   async answer(answer: NoticeAnswer, minutes = 10): Promise<boolean> {
     const { card } = this;
     if (!card || this.working) return false;
-    const taken = card.silent ? await this.take(false) : [];
+    const taken = card.silent ? await this.take(["speak", "notify"], "answer") : [];
     try {
       for (const key of taken.length ? taken : card.keys) await this.deps.post("answer", { key, answer, ...(answer === "snoozed" ? { minutes } : {}) });
     } catch { return false; }

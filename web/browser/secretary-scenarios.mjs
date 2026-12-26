@@ -2,6 +2,7 @@
 // reminder goes straight to the server's database, already due, so nothing here waits for a clock.
 import { join } from "node:path";
 import { SecretaryStore } from "../../src/secretary/SecretaryStore.ts";
+import { wallClock } from "../../src/secretary/time.ts";
 import { SqliteDatabase } from "../../src/storage/sqlite.ts";
 import { axe } from "./hud-scenarios.mjs";
 
@@ -67,6 +68,34 @@ export function secretaryTests(test, { open, assert, captures, database }) {
     assert.equal(await notice(page).getByRole("button", { name: "Ouvir" }).count(), 0);
     await notice(page).getByRole("button", { name: "Dispensar" }).click();
     await notice(page).waitFor({ state: "detached" });
+  });
+
+  test("secretary · at work, the page without permission leaves the notice to the one that notifies", { timeout: 45_000 }, async (t) => {
+    const allowed = (permission) => async (page) => {
+      await speechMock(page);
+      await page.addInitScript((permission) => {
+        window.notified = [];
+        window.Notification = class { static permission = permission; constructor(_title, { body }) { window.notified.push(body); setTimeout(() => this.onshow?.(), 10); } close() {} };
+      }, permission);
+    };
+    const pages = [await open(t, size, allowed("default")), await open(t, size, allowed("granted"))];
+    const db = new SqliteDatabase(database());
+    // The other scenarios of this server have no hours.
+    t.after(async () => { await db.run("DELETE FROM secretary_schedule"); await db.close(); });
+    const schedule = new SecretaryStore(db), { day } = wallClock(Date.now(), (await schedule.schedule()).zone);
+    await schedule.setDays("day", [{ key: day, span: { start: 0, end: 1440 } }]);
+    const store = await remind(t, "ligar para o banco");
+    // The one without permission is in use and asks first.
+    await pages[0].locator(".focus-brand").click();
+    await pages[0].evaluate(() => { window.dispatchEvent(new Event("focus")); });
+    await notice(pages[0]).waitFor();
+    assert.equal((await store.upcoming())[0].status, "pending");
+    await pages[1].evaluate(() => { window.dispatchEvent(new Event("focus")); });
+    await pages[1].waitForFunction(() => window.notified.length === 1);
+    await notice(pages[1]).waitFor();
+    assert.deepEqual(await Promise.all(pages.map((page) => page.evaluate(() => [window.notified.length, window.said.length]))), [[0, 0], [1, 0]]);
+    await pages[0].evaluate(() => { window.dispatchEvent(new Event("focus")); });
+    await notice(pages[0]).waitFor({ state: "detached" });
   });
 
   test("secretary · the panel lists, cancels after a second click and turns Não perturbe on and off", { timeout: 45_000 }, async (t) => {

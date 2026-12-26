@@ -281,15 +281,16 @@ export class SecretaryStore {
   /**
    * One device takes everything that is due, together: five late reminders are one sentence. Undefined: nothing to say,
    * or another device has it. Each row changes only if it is still free, whatever the caller read before.
+   * `can`: how this device is able to tell. It never takes what it would keep to itself.
    */
-  async claim(deviceId: string): Promise<Claim | undefined> {
+  async claim(deviceId: string, can: readonly Manner[] = ["speak", "notify"]): Promise<Claim | undefined> {
     const now = this.now();
     if (this.readOnly || !(await this.dueNow(this.db, now)).length) return undefined;
     return this.db.transaction("secretary", async (tx) => {
       const schedule = await this.readSchedule(tx);
       await this.settle(tx, now, schedule);
       const due = (await this.dueNow(tx, now)).map((item) => ({ item, manner: mannerAt(schedule, now, { kind: "reminder", important: item.important }).manner }));
-      const manner = (["speak", "notify"] as const).find((wanted) => due.some((one) => one.manner === wanted));
+      const manner = (["speak", "notify"] as const).find((wanted) => can.includes(wanted) && due.some((one) => one.manner === wanted));
       if (!manner) return undefined;
       const token = randomBytes(18).toString("base64url"), notices: Notice[] = [];
       const group = due.filter((one) => one.manner === manner);

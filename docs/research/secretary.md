@@ -269,6 +269,7 @@ Ajustei três coisas na sua ordem: o **contrato de fontes** vem para a Fase 2 (o
 | **6. Padrões** | depende da memória definitiva | a definir |
 
 - Cada fase é uma branch e uma PR, com a próxima versão livre na hora do merge, merge travado pelo sha e CI, prévia e `/api/health` verdes. Paro no fim de cada uma para o seu teste.
+- **Quem reivindica diz o que consegue fazer ali** (falar, notificar). No trabalho, um app ou navegador que não pode notificar mostra só o cartão silencioso e deixa o aviso para outro aparelho. A notificação só conta como dada depois de aparecer.
 - **Na 1B:** o PC com a tela bloqueada ainda não cede a vez ao celular, porque a página não sabe do bloqueio; isso vem com a 4A. A página sem servidor ou sem som pergunta de novo em intervalos que dobram, de 30 s a 1 h, para não manter o banco acordado.
 - A 4A pode correr junto com a 2: são outros arquivos e outras sessões.
 - Toda função nova entra em `src/web/inventory.ts` no mesmo PR, com o estado do PC e do Android.

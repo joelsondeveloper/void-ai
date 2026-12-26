@@ -67,14 +67,14 @@ export function SecretaryPanel({ onChange }: { onChange: () => void }) {
     {!!unanswered.length && <HudStack as="section" gap={3}>
       <h3 className="hud-label hud-muted">Sem resposta</h3>
       <ul className="memory-list">{unanswered.map(({ key, text, when, missed }) => <li key={key}>
-        <div><p>{text}</p><span className="hud-text hud-muted">{when}{missed && " · não foi avisado: nenhum aparelho estava aberto"}</span></div>
+        <div><p>{text}</p><span className="hud-text hud-muted">{when}{missed && " · não foi avisado: nenhum aparelho podia avisar"}</span></div>
         <HudButton variant="secondary" disabled={locked} aria-label={"Feito: " + text} onClick={() => void change("answer", { key, answer: "done" }, "Certo, feito.")}>Feito</HudButton>
       </li>)}</ul>
     </HudStack>}
     <HudStack as="section" gap={3}>
       <h3 className="hud-label hud-muted">Próximos lembretes</h3>
-      {reminders.length ? <ul className="memory-list">{reminders.map(({ id, text, when, repeats, important }) => <li key={id}>
-        <div><p>{text}</p><span className="hud-text hud-muted">{[when, repeats, important && "importante"].filter(Boolean).join(" · ")}</span></div>
+      {reminders.length ? <ul className="memory-list">{reminders.map(({ id, text, when, repeats, important, waiting }) => <li key={id}>
+        <div><p>{text}</p><span className="hud-text hud-muted">{[when, waiting && "ainda não avisado", repeats, important && "importante"].filter(Boolean).join(" · ")}</span></div>
         <HudButton variant="secondary" disabled={locked} aria-label={(asking === id ? "Confirmar o cancelamento de " : "Cancelar ") + text}
           onClick={() => confirmed(id, () => change("reminders", { id, action: "cancel" }, "Lembrete cancelado."))}>{asking === id ? "Confirmar" : "Cancelar"}</HudButton>
       </li>)}</ul> : <p className="hud-text">Nenhum. Diga, por exemplo: “me lembra de tomar o remédio às 15h”.</p>}
@@ -94,7 +94,7 @@ export function SecretaryPanel({ onChange }: { onChange: () => void }) {
     <HudStack as="section" gap={3}>
       <h3 className="hud-label hud-muted">Neste aparelho</h3>
       <p className="hud-text hud-muted">O aviso toca com o VOID aberto. Com vários abertos, só um fala, de preferência o que você está usando.</p>
-      {permission === "default" && <div><HudButton variant="secondary" onClick={() => void Notification.requestPermission().then(setPermission)}>Permitir notificações</HudButton></div>}
+      {permission === "default" && <div><HudButton variant="secondary" onClick={() => void Notification.requestPermission().then((answer) => { setPermission(answer); onChange(); })}>Permitir notificações</HudButton></div>}
       {permission === "denied" && <p className="hud-text hud-muted">As notificações estão bloqueadas neste navegador. Durante o trabalho, o aviso aparece só na página.</p>}
     </HudStack>
   </HudStack>;

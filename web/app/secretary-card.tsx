@@ -19,10 +19,24 @@ export async function secretaryPost<T>(part: string, body: object): Promise<T> {
 /** The apps let the page speak by itself; a browser only after the first click or key. */
 const mayPlay = () => !!desktopShell() || !!appShell() || navigator.userActivation?.hasBeenActive !== false;
 
-function systemNotice(text: string) {
-  try {
-    if (typeof Notification === "function" && Notification.permission === "granted") new Notification("VOID", { body: text, icon: "/icon.svg", tag: "void-secretary" });
-  } catch { /* Chrome on Android only notifies from a service worker: the card is on the screen. */ }
+/** It was tried here and did not appear: until the page is opened again, another device tells. */
+let noticeFailed = false;
+
+/** Not in the apps (theirs comes with the alarm, phase 4A), nor on phones, whose browsers only notify from a service worker. */
+const mayNotify = () => !noticeFailed && !desktopShell() && !appShell() && !/Android|iPhone|iPad/.test(navigator.userAgent) &&
+  typeof Notification === "function" && Notification.permission === "granted";
+
+/** Whether the system showed it. No word from the system counts as no: a repeated notice is better than a lost one. */
+function systemNotice(text: string): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    try {
+      const notice = new Notification("VOID", { body: text, icon: "/icon.svg", tag: "void-secretary" });
+      const timer = setTimeout(() => { notice.close(); resolve(false); }, 5_000);
+      const end = (shown: boolean) => { clearTimeout(timer); resolve(shown); };
+      notice.onshow = () => end(true);
+      notice.onerror = () => end(false);
+    } catch { resolve(false); }
+  }).then((shown) => { noticeFailed = !shown; return shown; });
 }
 
 /**
@@ -41,7 +55,7 @@ export function useSecretary({ voice, busy, turn, voiceReady }: {
     if (!desktopShell()) used.current = performance.now();
     const device = crypto.randomUUID();
     const current = clock.current = new SecretaryClock({
-      device, post: secretaryPost, busy: () => isBusy(), show: setCard, notify: systemNotice,
+      device, post: secretaryPost, busy: () => isBusy(), show: setCard, canNotify: mayNotify, notify: systemNotice,
       grace: () => graceMs(performance.now() - used.current, touchDevice()),
       canSpeak: () => mayPlay() && !!voice.current?.canAnnounce(),
       speak: (token, text) => voice.current?.announce(token, device, text),

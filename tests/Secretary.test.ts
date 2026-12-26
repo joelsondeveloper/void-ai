@@ -236,7 +236,8 @@ for (const backend of ["sqlite", "postgres"] as const) {
     assert.match(await say("me lembra segunda às 13h de ligar pro banco"), /eu só notifico, sem falar/);
     assert.match(await say("me lembra segunda às 14h de tomar o remédio, é importante"), /insisto/);
     clock.now = at("2026-12-28", 13);
-    assert.equal((await service.claim("aparelho-1"))?.manner, "notify");
+    assert.equal(await service.claim("aparelho-3", ["speak"]), undefined, "it cannot notify, so it does not take the notice");
+    assert.equal((await service.claim("aparelho-1", ["notify"]))?.manner, "notify");
     clock.now = at("2026-12-28", 14);
     const both = await service.claim("aparelho-1");
     assert.deepEqual([both?.manner, both?.text, both?.more], ["speak", "Lembrete: tomar o remédio.", true]);
@@ -381,7 +382,7 @@ test("the API: a page syncs, claims, starts and answers; bad input and other ori
   assert.equal((await read()).quiet, null);
   assert.deepEqual(await (await post("secretary/reminders", { id: (await read()).reminders[0]!.id, action: "cancel" })).json(), { ok: true });
   assert.deepEqual([(await read()).reminders, (await read()).tasks], [[], []]);
-  for (const [path, payload] of [["tasks", { id: "x", status: "done" }], ["quiet", { on: "sim" }], ["reminders", { id: claim.keys[0] }], ["claim", {}], ["claim", { device: "x" }], ["start", { device: "navegador-1", token: "curto" }], ["answer", { key: "plano:1", answer: "done" }],
+  for (const [path, payload] of [["tasks", { id: "x", status: "done" }], ["quiet", { on: "sim" }], ["reminders", { id: claim.keys[0] }], ["claim", {}], ["claim", { device: "x" }], ["claim", { device: "navegador-1", can: [] }], ["claim", { device: "navegador-1", can: ["hold"] }], ["start", { device: "navegador-1", token: "curto" }], ["answer", { key: "plano:1", answer: "done" }],
     ["answer", { key: claim.keys[0], answer: "snoozed", minutes: 0 }], ["sync", { text: "fale isto" }]] as const) assert.equal((await post(`secretary/${path}`, payload)).status, 400, path);
   assert.equal((await post("secretary/outra", {})).status, 404);
   assert.equal((await post("secretary/sync", {}, "https://evil.example")).status, 403);

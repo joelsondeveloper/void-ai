@@ -1,15 +1,23 @@
 # Changelog
 
-## 0.4.57 — Secretário: o VOID avisa na hora, uma vez só (2026-12-26)
+## 0.4.58 — Secretário: o VOID avisa na hora, uma vez só (2026-12-26)
 
 Fase 1B de [docs/research/secretary.md](docs/research/secretary.md). **Só toca com o VOID aberto em algum aparelho.** Com o celular bloqueado, o alarme chega na Fase 4A.
 
 - **Um aparelho fala, os outros ficam quietos.** O que você está usando vai primeiro. Se o VOID estiver ouvindo, pensando ou falando, o aviso espera a vez.
 - **Cartão na tela** com "Feito", "Adiar 10 min" e "Dispensar". Ele some se você responder por voz ou em outro aparelho.
 - **Página sem som** (voz desligada, ou o navegador ainda sem um clique) não toma a vez de quem pode falar: mostra o cartão com "Ouvir".
-- **No trabalho e no trajeto,** cartão e notificação do navegador, sem voz. O importante fala.
+- **No trabalho e no trajeto,** cartão e notificação do navegador, sem voz. O importante fala. Um aparelho que não pode notificar deixa o aviso para outro, e o Painel mostra o que ainda não foi avisado.
 - **Sem internet,** o texto aparece e nada é falado: não há como saber se outro aparelho já avisou.
 - **Painel › Secretário:** não perturbe, próximos lembretes, o que ficou sem resposta, tarefas e os seus horários.
+
+## 0.4.57 — "Voz do dono" e o diagnóstico da voz à vista (2026-12-26)
+
+- **"Voz do dono" aparece sempre** em Configurações › Voz, na web e nos dois apps. Continua desligada: ver a seção não baixa, não grava e não envia nada antes do "Concordo". Ela liga quando você cadastra a voz.
+- **No celular**, a seção explica por que não funciona nele e, se houver uma voz na sua conta, deixa apagá-la da conta e de todos os aparelhos.
+- **Depois de apagar**, a seção continua no lugar, com a confirmação.
+- **Diagnóstico da voz por um botão**, em Avançado › Diagnóstico da escuta. Abre e fecha sem recarregar a página nem perder a conversa.
+- **Sair no meio do cadastro da voz fecha o microfone.** Antes, sair enquanto o modelo baixava, ou uma falha nesse download, deixava o microfone aberto e a escuta parada até recarregar a página.
 
 ## 0.4.56 — Secretário: lembretes, tarefas e horários, no servidor (2026-12-26)
 
