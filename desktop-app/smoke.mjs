@@ -22,7 +22,7 @@ const server = createServer(async (request, response) => {
     return say(200, { token: world.token, deviceId: "d", name: body.name });
   }
   if (request.headers.authorization !== "Bearer " + world.token) return say(401, { error: { message: "revogado" } });
-  if (request.url.endsWith("/hello")) { world.hellos++; return say(200, { name: "PC de teste" }); }
+  if (request.url.endsWith("/hello")) { world.hellos++; world.paused = body.paused; return say(200, { name: "PC de teste" }); }
   if (request.url.endsWith("/next")) { const next = world.queue.shift(); return say(200, { action: next ? { id: "a", ...next, expiresInMs: 9e3 } : null }); }
   if (request.url.endsWith("/result")) { world.results.push(body); return say(200, {}); }
   say(503, {});
@@ -56,7 +56,17 @@ const links = () => execFileSync("powershell.exe", ["-NoProfile", "-Command",
 const status = "http://tauri.localhost";
 const heading = () => run(status, "document.getElementById('state').textContent");
 
-const app = spawn(exe, { env, stdio: "ignore" });
+let app = spawn(exe, { env, stdio: "ignore" });
+const administrator = execFileSync("powershell.exe", ["-NoProfile", "-Command",
+  "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)"], { encoding: "utf8" }).trim() === "True";
+/** Closed and opened again, as Windows opens it: no window, and nobody clicks. */
+async function again(environment) {
+  if (app.exitCode === null && app.signalCode === null) app.kill();
+  await until("fechado", () => links().length === 0);
+  await wait(2_000);
+  app = spawn(exe, ["--tray"], { env: environment, stdio: "ignore" });
+}
+const openStatus = () => spawn(exe, ["--status"], { env, stdio: "ignore" });
 try {
   await until("o Link embutido conecta com o token do arquivo do terminal", () => world.hellos > 0);
   await until("e roda a ação (simulada)", () => world.results.length === 1);
@@ -88,6 +98,36 @@ try {
 
   process.kill(app.pid);
   await until("o Link morre com o app", () => links().length === 0);
+
+  let hellos = world.hellos;
+  await again(env);
+  await until("aberto como o Windows abre, o Link conecta sozinho", () => world.hellos > hellos && world.paused === false);
+  openStatus();
+  await until("e o status diz", async () => await heading() === "Link em consulta");
+  await run(status, "document.getElementById('pause').click()");
+  await until("pausado", () => world.paused === true);
+  hellos = world.hellos;
+  await again(env);
+  await until("a pausa continua ao reabrir", () => world.hellos > hellos);
+  const ran = world.results.length;
+  world.queue.push({ name: "web.open", params: { url: "example.com" } });
+  await wait(5_000);
+  assert.deepEqual([world.paused, world.results.length], [true, ran], "paused: nothing runs");
+  openStatus();
+  await until("pausado no status", async () => await heading() === "Link pausado");
+  world.queue.length = 0;
+  await run(status, "document.getElementById('pause').click()");
+  await until("retomado", () => world.paused === false);
+
+  // The Link that acts on the PC, with an empty queue and where PowerShell cannot be found: it used to end at the start.
+  const bare = Object.fromEntries(Object.entries(env).filter(([name]) => !/^(path|void_link_dry_run)$/i.test(name)));
+  await again({ ...bare, PATH: join(process.env.SystemRoot, "System32") });
+  openStatus();
+  await until("sem PowerShell, o Link fica de pé", async () => await heading() === (administrator ? "Link parado: app como administrador" : "Link em consulta"));
+  const [stays] = links();
+  await wait(3_000);
+  assert.deepEqual(links(), [stays], "the same process");
+  app.kill();
 } catch (error) {
   // What the app itself says, before it goes away.
   if (!await heading().catch(() => {})) { spawn(exe, ["--status"], { env, stdio: "ignore" }); await wait(5_000); }

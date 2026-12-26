@@ -16,7 +16,7 @@ function draw(view) {
   paused = view.paused;
   at("state").textContent = view.status;
   at("state").dataset.mark = view.mark;
-  at("help").textContent = view.state === "online" && paused ? "Nenhuma ação roda até você retomar." : help[view.state];
+  at("help").textContent = view.state === "online" && paused ? "Nenhuma ação roda até você retomar." : help[view.state] + (view.why ? ` Motivo da última queda: ${view.why}` : "");
   at("pair").hidden = view.state !== "unpaired";
   if (!at("name").value) at("name").value = view.computer;
   at("pairing").textContent = view.state === "unpaired" ? view.pairing : "";
