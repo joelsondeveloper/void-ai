@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.57 — Secretário: o VOID avisa na hora, uma vez só (2026-12-26)
+
+Fase 1B de [docs/research/secretary.md](docs/research/secretary.md). **Só toca com o VOID aberto em algum aparelho.** Com o celular bloqueado, o alarme chega na Fase 4A.
+
+- **Um aparelho fala, os outros ficam quietos.** O que você está usando vai primeiro. Se o VOID estiver ouvindo, pensando ou falando, o aviso espera a vez.
+- **Cartão na tela** com "Feito", "Adiar 10 min" e "Dispensar". Ele some se você responder por voz ou em outro aparelho.
+- **Página sem som** (voz desligada, ou o navegador ainda sem um clique) não toma a vez de quem pode falar: mostra o cartão com "Ouvir".
+- **No trabalho e no trajeto,** cartão e notificação do navegador, sem voz. O importante fala.
+- **Sem internet,** o texto aparece e nada é falado: não há como saber se outro aparelho já avisou.
+- **Painel › Secretário:** não perturbe, próximos lembretes, o que ficou sem resposta, tarefas e os seus horários.
+
 ## 0.4.56 — Secretário: lembretes, tarefas e horários, no servidor (2026-12-26)
 
 Fase 1A de [docs/research/secretary.md](docs/research/secretary.md). **O aviso na hora ainda não toca:** ele chega com a página (1B) e com os aparelhos (4A), e o VOID diz isso ao guardar.

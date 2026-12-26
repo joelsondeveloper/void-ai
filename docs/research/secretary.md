@@ -1,6 +1,6 @@
 # Agente secretário do VOID: especificação
 
-Pedido em 26/12/2026 e **aprovado pelo Joelson no mesmo dia, com as seis recomendações da seção 15**. Fase 1A (servidor) feita; as outras, não. Só soluções grátis.
+Pedido em 26/12/2026 e **aprovado pelo Joelson no mesmo dia, com as seis recomendações da seção 15**. Fases 1A (servidor) e 1B (página) feitas; as outras, não. Só soluções grátis.
 
 Objetivo: o VOID cuida da agenda, dos lembretes e do dia sem esperar pergunta, em qualquer aparelho, e fala cada coisa **uma vez só**.
 
@@ -259,8 +259,8 @@ Ajustei três coisas na sua ordem: o **contrato de fontes** vem para a Fase 2 (o
 
 | Fase | Entrega | Pronto quando |
 |---|---|---|
-| **1A. Núcleo no servidor** | tabelas, reivindicação, regras de data, lembretes, tarefas, horários, não perturbe, "sim" comum | criar, adiar, insistir e listar por texto; testes de concorrência verdes no Postgres |
-| **1B. A página fala** | sincronização, relógio local, fala por id, cartão na tela, aba "Secretário" no Painel | dois navegadores abertos: um fala, o outro fica quieto |
+| **1A. Núcleo no servidor** (feita) | tabelas, reivindicação, regras de data, lembretes, tarefas, horários, não perturbe, "sim" comum | criar, adiar, insistir e listar por texto; testes de concorrência verdes no Postgres |
+| **1B. A página fala** (feita) | sincronização, relógio local, fala por id, cartão na tela, aba "Secretário" no Painel | dois navegadores abertos: um fala, o outro fica quieto |
 | **4A. Aparelhos** (PC e Android, via paridade) | alarme exato no Android, `wake` que sincroniza, notificação com "Feito" e "Adiar", PC na bandeja | celular bloqueado e app fechado: toca na hora, uma vez |
 | **2. O dia** | contrato de fontes, plano, atualizada, noite, semana, agenda própria, clima, GitHub, feriados | plano uma vez por dia, em um aparelho |
 | **3. Google Agenda** | dois sentidos, recorrentes, conflitos, horário livre, blocos de foco | mudança em um lado aparece no outro, sem duplicar |
@@ -269,7 +269,7 @@ Ajustei três coisas na sua ordem: o **contrato de fontes** vem para a Fase 2 (o
 | **6. Padrões** | depende da memória definitiva | a definir |
 
 - Cada fase é uma branch e uma PR, com a próxima versão livre na hora do merge, merge travado pelo sha e CI, prévia e `/api/health` verdes. Paro no fim de cada uma para o seu teste.
-- **1B espera a PR 93 da voz**, que mexe nos mesmos arquivos. A 1A pode começar antes.
+- **Na 1B:** o PC com a tela bloqueada ainda não cede a vez ao celular, porque a página não sabe do bloqueio; isso vem com a 4A. A página sem servidor ou sem som pergunta de novo em intervalos que dobram, de 30 s a 1 h, para não manter o banco acordado.
 - A 4A pode correr junto com a 2: são outros arquivos e outras sessões.
 - Toda função nova entra em `src/web/inventory.ts` no mesmo PR, com o estado do PC e do Android.
 
@@ -284,8 +284,8 @@ A 1A criou lembretes, tarefas, horários, avisos e ajustes (`014_secretary.sql`)
 | Rota | Quem usa |
 |---|---|
 | `POST /api/secretary/sync`, `/claim`, `/start`, `/answer` | página, pela sessão |
-| `POST /api/secretary/deliveries/:id/speech` | página: o áudio do aviso |
-| `GET` e `POST /api/secretary/…` (listas e ajustes) | Painel |
+| `POST /api/secretary/speech` | página: o áudio do aviso que ela acabou de reivindicar |
+| `GET /api/secretary`, `POST /reminders`, `/tasks`, `/quiet` | Painel |
 | `POST /api/desktop/link/secretary` | PC e Android nativos, pelo token do aparelho |
 | `/api/google/connect`, `/callback` | conexão, como a do Spotify |
 

@@ -20,7 +20,6 @@ export async function secretaryPost<T>(part: string, body: object): Promise<T> {
 const mayPlay = () => !!desktopShell() || !!appShell() || navigator.userActivation?.hasBeenActive !== false;
 
 function systemNotice(text: string) {
-  try { navigator.vibrate?.(200); } catch { /* No motor. */ }
   try {
     if (typeof Notification === "function" && Notification.permission === "granted") new Notification("VOID", { body: text, icon: "/icon.svg", tag: "void-secretary" });
   } catch { /* Chrome on Android only notifies from a service worker: the card is on the screen. */ }

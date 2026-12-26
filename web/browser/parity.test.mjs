@@ -163,6 +163,8 @@ async function walk(page) {
 const onlyInTheWeb = {
   // The app always has the phone's own recognizer; without the pack it offers "Instalar reconhecimento pt-BR".
   "Painel · Voz": ["button · Verificar reconhecimento pt-BR"],
+  // The browser's own permission. The app's notification is the system's, by the Link (secretary, phase 4A).
+  "Painel · Secretário": ["button · Permitir notificações"],
 };
 
 test("the app has every control of the web, on every screen", { timeout: 120_000 }, async (t) => {
