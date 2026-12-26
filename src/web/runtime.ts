@@ -39,6 +39,8 @@ import { ComponentRegistry } from "./ComponentRegistry.js";
 import { databaseFromEnv } from "../storage/index.js";
 import type { Database } from "../storage/database.js";
 import { previewPermission } from "./render-contracts.js";
+import { SecretaryService } from "../secretary/SecretaryService.js";
+import { SecretaryStore } from "../secretary/SecretaryStore.js";
 import { DesktopStore } from "../desktop/DesktopStore.js";
 import { DesktopService, type DesktopOptions } from "../desktop/DesktopService.js";
 import { SpotifyApi, spotifyConfig, type SpotifyConfig, type SpotifyOptions } from "../desktop/spotifyApi.js";
@@ -64,6 +66,8 @@ export function createWebRuntime(options: {
   /** The wake signal of Android devices. Defaults to FCM with FIREBASE_SERVICE_ACCOUNT (tests pass a fake). */
   fcm?: Fcm;
   desktopOptions?: DesktopOptions;
+  /** The secretary's clock (tests), and whether it only reads: a preview neither writes nor speaks. */
+  secretary?: { now?: () => number; readOnly?: boolean };
   /** Overrides Spotify's variables (tests, with a fake fetch). null turns it off. */
   spotify?: (SpotifyOptions & { config: SpotifyConfig }) | null;
 }) {
@@ -177,12 +181,18 @@ export function createWebRuntime(options: {
   const spotify = spotifySettings && new SpotifyApi(spotifySettings, desktopStore, options.spotify ?? {});
   const desktop = new DesktopService(desktopStore, options.push ?? createPush(process.env.ABLY_API_KEY),
     { fcm: options.fcm ?? createFcm(process.env.FIREBASE_SERVICE_ACCOUNT), ...options.desktopOptions, ...(spotify ? { spotify } : {}) });
+  // The secretary (src/secretary): reminders, tasks and hours. It works without a paired device, and shares the open
+  // question of the session with the Void Link, so "sim" always answers the last thing asked.
+  const secretaryNow = options.secretary?.now ?? Date.now;
+  const secretaryStore = new SecretaryStore(storage, secretaryNow, { readOnly: options.secretary?.readOnly === true });
+  const secretary = new SecretaryService(secretaryStore, desktopStore, secretaryNow);
   const main = new MainAgent(router, registry, governance, conversations, {
     // The live server talks in free text with tool calling by default. VOID_CONVERSATION_MODE=decision restores the
     // strict-JSON coordinator. MOCK keeps the coordinator because its local provider only understands that format.
     ...(options.live && !process.env.VOID_CONVERSATION_MODE ? { conversationMode: "tools" as const } : {}),
     // The catalog reaches the model only when a PC is paired; plain commands are recognized either way.
-    desktop: { command: (turn) => desktop.spokenCommand(turn), tools: (turn) => desktop.offeredTools(turn) },
+    desktop: { command: async (turn) => await secretary.command(turn) ?? desktop.spokenCommand(turn),
+      tools: async (turn) => [...secretary.tools(turn), ...await desktop.offeredTools(turn)] },
     ...defaults, routesForEffort: routes, componentCatalog: (sessionId) => components.catalog(sessionId), memory,
     // The user gets a generic failure; the server log gets its cause, without secrets.
     onTurnFailure: (error) => { console.error(`VOID web: o turno falhou: ${cause(error)}`); },
@@ -253,7 +263,7 @@ export function createWebRuntime(options: {
       await components.deleteSession(sessionId);
       await state.forgetSession(sessionId);
     },
-    main, ui, state, auth, ownerVault, desktop, conversations, memory, research, components, permissions, limits, live: !!options.live, available: !!provider,
+    main, ui, state, auth, ownerVault, desktop, secretary, conversations, memory, research, components, permissions, limits, live: !!options.live, available: !!provider,
     /** Which database answers: the local SQLite file or Postgres. */
     storage: typeof storage === "string" ? "sqlite" as const : storage.dialect,
     usage: async () => ({ mode: "observe" as const, windows: await usage?.snapshot() ?? [] }),
@@ -293,7 +303,7 @@ export function createWebRuntime(options: {
       if (purge) clearInterval(purge);
       await flush();
       await Promise.all([conversations.close(), memory.close(), research.close(), checkpoints.close(), usage?.close(),
-        providerUsage.close(), components.close(), paidBudget?.close(), state.close(), auth.close(), ownerVault.close(), desktopStore.close()]);
+        providerUsage.close(), components.close(), paidBudget?.close(), state.close(), auth.close(), ownerVault.close(), desktopStore.close(), secretaryStore.close()]);
       await owned?.close();
     },
   };

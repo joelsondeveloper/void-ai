@@ -67,6 +67,8 @@ function create(env: NodeJS.ProcessEnv, defer: (work: Promise<unknown>) => void)
   const key = env.OPENROUTER_API_KEY?.trim();
   const runtime = createWebRuntime({
     live, ...spending(env), filename, periodicPurge: !hosted,
+    // A preview's database is a copy of production's: there the reminders would be spoken a second time.
+    secretary: { readOnly: deployment(env) === "preview" },
     ...(key ? { key } : {}),
     ...(env.VOID_WEB_MAX_CALLS === undefined ? {} : { maxCalls: Number(env.VOID_WEB_MAX_CALLS) }),
   });

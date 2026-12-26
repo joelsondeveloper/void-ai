@@ -1,12 +1,24 @@
 # Changelog
 
-## 0.4.56 — "Voz do dono" e o diagnóstico da voz à vista (2026-12-26)
+## 0.4.57 — "Voz do dono" e o diagnóstico da voz à vista (2026-12-26)
 
 - **"Voz do dono" aparece sempre** em Configurações › Voz, na web e nos dois apps. Continua desligada: ver a seção não baixa, não grava e não envia nada antes do "Concordo". Ela liga quando você cadastra a voz.
 - **No celular**, a seção explica por que não funciona nele e, se houver uma voz na sua conta, deixa apagá-la da conta e de todos os aparelhos.
 - **Depois de apagar**, a seção continua no lugar, com a confirmação.
 - **Diagnóstico da voz por um botão**, em Avançado › Diagnóstico da escuta. Abre e fecha sem recarregar a página nem perder a conversa.
 - **Sair no meio do cadastro da voz fecha o microfone.** Antes, sair enquanto o modelo baixava, ou uma falha nesse download, deixava o microfone aberto e a escuta parada até recarregar a página.
+
+## 0.4.56 — Secretário: lembretes, tarefas e horários, no servidor (2026-12-26)
+
+Fase 1A de [docs/research/secretary.md](docs/research/secretary.md). **O aviso na hora ainda não toca:** ele chega com a página (1B) e com os aparelhos (4A), e o VOID diz isso ao guardar.
+
+- **Lembretes por texto ou voz,** sem modelo: "me lembra de tomar o remédio às 15h", "daqui a 2 horas", "toda terça e quinta à noite", "de 8 em 8 horas". A data é repetida na resposta; hora em dúvida vira pergunta. Dá para listar, mudar, adiar e cancelar (com "sim").
+- **Uma vez só:** quem vai falar reivindica o aviso no banco, e um só ganha. Atrasados saem juntos, dizendo a hora; importante insiste a cada 10 min, até 3 vezes.
+- **Seus horários por voz:** "meu turno mudou para 14h às 22h", "sexta entro às 6", "amanhã eu folgo", trajeto e sono. No trabalho e no trajeto, só notificação; o importante fala. "Não perturbe até as 18h" e "pode falar".
+- **Tarefas:** "anota na lista: …", "o que falta?", "a prioridade de hoje é …", "terminei …".
+- **"Sim" sem aparelho pareado:** a pergunta aberta é uma só por conversa, comum ao Void Link e ao secretário. Vale a última.
+- **O "sim" é seu:** ouvido sem toque, não confirma; e o modelo não responde por você.
+- **Prévias não gravam nem avisam:** o banco delas é uma cópia do de produção.
 
 ## 0.4.55 — Voz: interromper funciona, e o VOID pode ignorar outras vozes (2026-12-26)
 

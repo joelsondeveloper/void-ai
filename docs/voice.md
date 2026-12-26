@@ -174,7 +174,7 @@ VAD neural, eco `all`, barge-in estrito, Smart Turn, trilha do VOID e calibraç�
 Uma flag nova, desligada por padrão: **Voz do dono: cadastro e nota de cada frase, sem bloquear** (`vozDoDono`). Texto da
 tela, frases e plano aprovados em [voice-owner-consent.md](voice-owner-consent.md).
 
-- **Consentimento antes de tudo.** Desde a 0.4.56 a seção "Voz do dono" está sempre em Configurações › Voz (e no
+- **Consentimento antes de tudo.** Desde a 0.4.57 a seção "Voz do dono" está sempre em Configurações › Voz (e no
   `?debug=voz`), com a flag desligada; ela liga quando uma voz é cadastrada ou recebida. Nada é baixado nem gravado antes de **Concordo e quero cadastrar** (teste de navegador confere).
 - **Cadastro guiado de 8 frases** (`web/app/owner-voice.tsx`, lógica em `src/web/owner-enrolment.ts`). São seis de perto,
   uma delas mais baixinho ("como se fosse tarde da noite"), e duas de onde você costuma falar. Entre elas, comandos
