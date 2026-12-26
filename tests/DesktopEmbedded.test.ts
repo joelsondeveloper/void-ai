@@ -91,6 +91,10 @@ test("a pause survives a restart of the Link", async (t) => {
   await state("online");
   assert.equal(last()?.paused, true);
   assert.deepEqual(world.hellos, [true]);
+  // This VOID has no push (503): paused, nothing else is asked, and that answer must not read as "no connection".
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(last()?.state, "online");
+  assert.equal(last()?.mode, "poll");
 });
 
 test("before an update the Link finishes the running action, takes no other, and ends", async (t) => {

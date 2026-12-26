@@ -177,7 +177,7 @@ impl Link {
         // Read to the end, or the Link would stop at a full pipe. Shown only in the status window.
         let (tell, error) = mpsc::channel();
         if let Some(errors) = child.stderr.take() {
-            thread::spawn(move || tell.send(BufReader::new(errors).lines().map_while(Result::ok).filter_map(|line| error_in(&line)).last()));
+            thread::spawn(move || tell.send(BufReader::new(errors).split(b'\n').map_while(Result::ok).filter_map(|line| error_in(&String::from_utf8_lossy(&line))).last()));
         }
         *lock(&self.stdin) = child.stdin.take();
         if let (Ok(_), Some(output)) = (&job, output) {
