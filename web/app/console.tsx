@@ -226,12 +226,10 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const [microphoneSetup, setMicrophoneSetup] = useState(false);
   const [browserRecognition, setBrowserRecognition] = useState(false);
   const [preferBrowserEngine, setPreferBrowserEngine] = useState(false);
-  const [voiceDebug] = useState(voiceDebugRequested);
+  const [voiceDebug, setVoiceDebug] = useState(voiceDebugRequested);
   const voiceTesting = useRef(false);
   // The voice plan's flags as the panels show them (saved in localStorage by voice-telemetry.ts).
   const [voiceFlags, setVoiceFlags] = useState(loadVoiceFlags);
-  // "Apagar minha voz" turns the flag off, which hides the panel: its confirmation stays here.
-  const [ownerErased, setOwnerErased] = useState("");
   const [environment, setEnvironment] = useState<VoiceEnvironment>();
   const [pageReturn, setPageReturn] = useState(0);
   const [voicePause, setVoicePause] = useState(2);
@@ -927,8 +925,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const engineName = engineInUse === "local" ? "reconhecimento no aparelho" : engineInUse === "browser" ? "serviço do navegador" : "nenhum";
   const packName = inputState?.status === "available" ? "instalado" : inputState?.status === "downloadable" ? "baixável"
     : inputState?.status === "downloading" ? "baixando" : inputState?.status === "checking" ? "verificando" : "indisponível";
-  function eraseOwner(text: string) {
-    setOwnerErased(text);
+  function eraseOwner() {
     const next = { ...loadVoiceFlags(), vozDoDono: false, filtroDono: false };
     saveVoiceFlags(next);
     setVoiceFlags(next);
@@ -937,26 +934,38 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   }
   // The voiceprint shared between devices: an erasure on another one reaches this copy, whatever the flag says.
   useEffect(() => watchOwnerPrint((print) => input.current?.configureOwner(print), eraseOwner), []);
-  // Phase 4: the owner's voice (consent, enrolment, "Apagar minha voz"), only with the flag on. Not on a phone in turn
-  // mode, where VOID gets no audio of the speech.
-  const ownerVoice = voiceFlags.vozDoDono ? <OwnerVoice available={!touchOnly} ecoTotal={voiceFlags.ecoTotal}
+  // Phase 4: the owner's voice (consent, enrolment, "Apagar minha voz"). Always in sight; the flag stays off until a
+  // voice is enrolled here. On a phone in turn mode VOID gets no audio of the speech: only the notice and the account.
+  const ownerVoice = <OwnerVoice available={!touchOnly} on={voiceFlags.vozDoDono} ecoTotal={voiceFlags.ecoTotal}
     onBusy={(busy) => {
       voiceTesting.current = busy;
       if (busy) input.current?.stop();
     }}
-    onPrint={(print) => input.current?.configureOwner(print)}
-    filter={voiceFlags.filtroDono} onFilter={(on) => changeFlags({ ...loadVoiceFlags(), filtroDono: on })}
-    onErased={eraseOwner}/> : ownerErased ? <p className="hud-text" role="status">{ownerErased}</p> : null;
+    onPrint={(print) => {
+      if (print && !loadVoiceFlags().vozDoDono) changeFlags({ ...loadVoiceFlags(), vozDoDono: true });
+      input.current?.configureOwner(print);
+    }}
+    filter={voiceFlags.filtroDono} onFilter={(on) => changeFlags({ ...loadVoiceFlags(), ...(on ? { vozDoDono: true } : {}), filtroDono: on })}
+    onErased={eraseOwner}/>;
   // The same switches in the ?debug=voz panel and here: each one follows the other.
   const changeFlags = (flags: VoiceFlags) => {
     saveVoiceFlags(flags);
     setVoiceFlags(flags);
-    if (flags.vozDoDono) setOwnerErased("");
     input.current?.configureFlags(flags);
     if (flags.vozDoDono) void loadOwnerPrint().then((print) => input.current?.configureOwner(print));
     voiceTelemetry.start(flags.metricas);
     window.dispatchEvent(new Event(voiceFlagsEvent));
   };
+  /** The voice diagnosis, without loading the page again: the conversation stays. The address follows, as the PC app's
+   * tray reads it and a reload keeps the panel. */
+  function showVoiceDebug(on: boolean) {
+    voiceTrace.enabled = on || voiceFlags.metricas;
+    if (on) voiceTelemetry.start(voiceFlags.metricas);
+    setVoiceDebug(on);
+    const url = new URL(window.location.href);
+    if (on) url.searchParams.set("debug", "voz"); else url.searchParams.delete("debug");
+    window.history.replaceState(window.history.state, "", url);
+  }
   // Painel de controle (docs/design/linguagem-visual.md): plain words only. Environment variables, codes and diagnosis
   // live in Avançado, folded.
   const voiceTab = <HudStack gap={5}>
@@ -1005,10 +1014,10 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       {inputState?.error && <p className="hud-text" role="status">{inputState.error}</p>}
       {environment?.advice && <p className="hud-text" role="status">{environment.advice}</p>}
     </HudStack>
-    {ownerVoice && <HudStack gap={4}>
+    <HudStack gap={4}>
       <h3 className="hud-label hud-muted">Voz do dono</h3>
       {ownerVoice}
-    </HudStack>}
+    </HudStack>
     <HudStack gap={4}>
       <h3 className="hud-label hud-muted">Saída</h3>
       {voiceState ? <>
@@ -1103,7 +1112,9 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
           <p className="hud-text">Perfil deste aparelho · {profile.name}. {profile.interaction}; para interromper: {profile.bargeIn}.</p>
           <ol className="hud-text" aria-label="Formas de reconhecer a fala, em ordem">{profile.steps.map((step) => <li key={step.kind}>{describeStep(step, profile.active)}</li>)}</ol>
         </>}
-        <p className="hud-text hud-muted">Para ver cada evento do microfone, abra o endereço com <code>?debug=voz</code>.</p>
+        <p className="hud-text hud-muted">Para ver cada evento do microfone e testar a escuta. Fica só nesta página; nada é enviado.</p>
+        <div><HudButton variant="secondary" aria-expanded={voiceDebug} onClick={() => showVoiceDebug(!voiceDebug)}>
+          {voiceDebug ? "Fechar o diagnóstico da voz" : "Abrir o diagnóstico da voz"}</HudButton></div>
       </HudStack>
     </HudDisclosure>
     <HudDisclosure summary="Uso e limites">
@@ -1227,7 +1238,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
         src={`/api/sessions/${sessionId}/components/${component.id}/${component.version}`}/>}
     </HudWindow>);
 
-  const core = <>{voiceDebug && <VoiceDebug able={capabilities} idle={!playing} state={voiceNow} owner={ownerVoice}
+  const core = <>{voiceDebug && <VoiceDebug onClose={() => showVoiceDebug(false)} able={capabilities} idle={!playing} state={voiceNow} owner={ownerVoice}
     calibrations={inputState?.calibrations ?? []} calibrating={!!inputState?.calibrating} onFlags={changeFlags} onTest={(running) => {
     // The test needs the microphone for itself: VOID's own capture goes off and does not come back by itself.
     voiceTesting.current = running;

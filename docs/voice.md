@@ -174,8 +174,8 @@ VAD neural, eco `all`, barge-in estrito, Smart Turn, trilha do VOID e calibraç�
 Uma flag nova, desligada por padrão: **Voz do dono: cadastro e nota de cada frase, sem bloquear** (`vozDoDono`). Texto da
 tela, frases e plano aprovados em [voice-owner-consent.md](voice-owner-consent.md).
 
-- **Consentimento antes de tudo.** Com a flag ligada, o painel "Voz do dono" aparece em Configurações › Voz e no
-  `?debug=voz`. Nada é baixado nem gravado antes de **Concordo e quero cadastrar** (teste de navegador confere).
+- **Consentimento antes de tudo.** Desde a 0.4.56 a seção "Voz do dono" está sempre em Configurações › Voz (e no
+  `?debug=voz`), com a flag desligada; ela liga quando uma voz é cadastrada ou recebida. Nada é baixado nem gravado antes de **Concordo e quero cadastrar** (teste de navegador confere).
 - **Cadastro guiado de 8 frases** (`web/app/owner-voice.tsx`, lógica em `src/web/owner-enrolment.ts`). São seis de perto,
   uma delas mais baixinho ("como se fosse tarde da noite"), e duas de onde você costuma falar. Entre elas, comandos
   seus: "abre o YouTube no celular", "toca Djavan no Spotify".
@@ -221,7 +221,7 @@ Segundo interruptor da voz do dono (`filtroDono`; precisa de `vozDoDono` e do ca
 Opcional e desligada até você concordar, na tela **Voz do dono**, com um consentimento próprio. O desenho e os limites estão no adendo de [research/voice-owner.md](research/voice-owner.md); o texto, em [voice-owner-consent.md](voice-owner-consent.md).
 
 - **Ligar:** no aparelho com a voz cadastrada, **Usar em todos os meus aparelhos**. Depois **Adicionar aparelho** mostra um código de 16 letras e números, que vale 10 minutos e uma vez.
-- **No aparelho novo:** entre na conta, ligue a flag **Voz do dono** no `?debug=voz`, toque em **Usar a voz da minha conta** e digite o código.
+- **No aparelho novo:** entre na conta, abra **Configurações › Voz › Voz do dono**, toque em **Usar a voz da minha conta** e digite o código.
 - **O servidor não lê nada.** O aparelho cifra a média da impressão com AES-GCM antes de enviar, e o código só existe nas duas telas (`src/web/owner-sync.ts`). O banco guarda o pacote, a versão do modelo, os aparelhos e a data do consentimento (`src/web/owner-vault.ts`, tabelas `voice_print*`). As rotas `/api/voice-print` exigem a sessão.
 - **Apagar minha voz** apaga aqui e no servidor na hora. Cada outro aparelho apaga ao abrir o VOID com internet, mesmo com a flag desligada, e a tela lista quem ainda não confirmou. Sem internet, o pedido fica guardado e é repetido.
 - **Parar de sincronizar** apaga só o pacote do servidor.
@@ -434,7 +434,7 @@ Vale quando o ponteiro principal é o dedo (`(pointer: coarse)`) **e** o motor �
 
 ### Depuração sem cabo: `?debug=voz` (Fase 0 da migração)
 
-Abra o VOID com `?debug=voz` no fim do endereço (`https://void-ai-roan.vercel.app/?debug=voz`). Um painel aparece por cima da página, nos dois modos, com:
+Em **Configurações › Avançado › Diagnóstico da escuta**, toque em **Abrir o diagnóstico da voz**: abre e fecha sem recarregar, na web e nos dois apps. Ou abra o VOID com `?debug=voz` no fim do endereço (`https://void-ai-roan.vercel.app/?debug=voz`). Um painel aparece por cima da página, nos dois modos, com:
 
 - **Parciais em uma linha:** os `rec.resultado final=false` de uma frase dividem uma linha, com o último texto, `parciais` (quantos) e `duranteMs`. A hora da linha é a do primeiro. O final tem linha própria; frase sem ele é uma que ficou só com o parcial.
 - **Eventos** em memória (os últimos 400; a tela mostra 80), do mais novo para o mais antigo: `mic.pedido`, `mic.aberto`, `mic.mudo`, `mic.fechado` (o `getUserMedia` do VOID); `rec.inicio`, `rec.onstart`, `rec.audiostart`, `rec.speechstart`, `rec.resultado` (com confiança), `rec.erro` (inclui `no-speech`), `rec.fim` (duração, resultados e o pico do microfone do VOID na mesma sessão), `rec.reinicio`, `rec.abortado`; `turno.fim` (por pausa ou teto), `turno.enviado`, `tts.audio` (tempo entre o envio e o primeiro som).

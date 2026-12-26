@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
+import { enrolled } from "./parity.mjs";
 
 // Voice plan, Phase 1: the PCM tap on a real Chromium with a real (fake-device) microphone fed by a committed WAV
 // fixture, under the production build's Content-Security-Policy. Only the recognizer is replaced (it would try the
@@ -67,7 +68,7 @@ function quietRecognizer(flags) {
 }
 
 /** `expected`: console errors the test provokes on purpose (a refusal it checks), matched and left out. */
-async function open(t, flags, expected = [], device = {}) {
+async function open(t, flags, expected = [], device = {}, path = "/?debug=voz") {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce", permissions: ["microphone"], ...device });
   t.after(() => context.close());
   const page = await context.newPage();
@@ -81,7 +82,7 @@ async function open(t, flags, expected = [], device = {}) {
   // Everything the page fetched, from the first request: the test of the flags off checks that no model came.
   const responses = [];
   page.on("response", (response) => responses.push(response));
-  const response = await page.goto(base + "/?debug=voz");
+  const response = await page.goto(base + path);
   await page.locator('[aria-label="Estado do sistema"]').filter({ hasText: "MOCK" }).waitFor();
   return { page, responses, csp: response.headers()["content-security-policy"] ?? "" };
 }
@@ -271,26 +272,6 @@ test("Wake word acústica: without the trained \"void\" model a trace says so; w
   assert.deepEqual([...new Set(responses.map((response) => new URL(response.url()).origin))], [base], "nothing leaves this origin");
 });
 
-/** An enrolled voice, kept as owner-store.ts keeps it, without the minute the enrolment takes. */
-async function enrolled() {
-  const secret = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const centroid = Array.from({ length: 192 }, (_, at) => Math.sin(at) / 10);
-  const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, secret,
-    new TextEncoder().encode(JSON.stringify({ model: "campplus-zh-en-advanced", created: Date.now(), centroid, prints: [centroid] })));
-  await new Promise((done, fail) => {
-    const request = indexedDB.open("void-voice-owner", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("vault");
-    request.onerror = () => fail(request.error);
-    request.onsuccess = () => {
-      const change = request.result.transaction("vault", "readwrite");
-      change.objectStore("vault").put(secret, "key");
-      change.objectStore("vault").put({ iv, data }, "print");
-      change.oncomplete = () => { request.result.close(); done(); };
-    };
-  });
-}
-
 test("Voz do dono between devices: its own consent, the code, and Apagar minha voz reaches both", { timeout: 120_000 }, async (t) => {
   const flags = { vozDoDono: true };
   const first = await open(t, flags);
@@ -346,6 +327,106 @@ test("Voz do dono on a phone in turn mode: shown as unavailable, nothing downloa
   assert.equal(await panel(page).getByRole("button", { name: "Cadastrar minha voz" }).count(), 0);
   assert.deepEqual(responses.map((response) => new URL(response.url()).pathname).filter((path) => path.startsWith("/models/")), []);
 });
+
+const phone = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+const quiet = { pcm: false, micAberto: false, metricas: false, vad: false, fimDeTurno: false };
+/** The Control Panel on one tab, on a computer or a phone. */
+async function controlPanel(page, tab) {
+  await page.locator('[aria-label="Estado do sistema"]').filter({ hasText: "MOCK" }).waitFor();
+  if (await page.locator(".focus-shell").count()) await page.locator(".focus-enter").evaluate((node) => node.click());
+  await page.getByRole("button", { name: "Configurações", exact: true }).first().evaluate((node) => node.click());
+  const dialog = page.getByRole("dialog", { name: "Painel de controle" });
+  await dialog.getByRole("tab", { name: tab, exact: true }).click();
+  return dialog;
+}
+const ownerSection = (dialog) => dialog.getByRole("region", { name: "Voz do dono" });
+const storedFlags = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("void:voz-flags") ?? "{}"));
+
+test("Settings › Voz always shows Voz do dono: off, and nothing downloaded, recorded or sent before Concordo", { timeout: 60_000 }, async (t) => {
+  const { page, responses } = await open(t, quiet, [], {}, "/");
+  const sent = [];
+  page.on("request", (request) => { if (request.method() !== "GET") sent.push(request.url()); });
+  const microphones = await page.evaluate(() => window.__gum);
+  const dialog = await controlPanel(page, "Voz");
+  await ownerSection(dialog).getByText("Nenhuma voz cadastrada neste aparelho.").waitFor();
+  assert.equal(await panel(page).count(), 0, "without the diagnosis");
+  await ownerSection(dialog).getByRole("button", { name: "Cadastrar minha voz" }).click();
+  const consent = dialog.getByRole("region", { name: "Reconhecer a sua voz" });
+  await consent.getByRole("button", { name: "Concordo e quero cadastrar" }).waitFor();
+  await consent.getByRole("button", { name: "Agora não" }).click();
+  await ownerSection(dialog).getByRole("button", { name: "Cadastrar minha voz" }).waitFor();
+  assert.deepEqual(responses.map((response) => new URL(response.url()).pathname).filter((path) => /^\/models\/|owner\.worker/.test(path)), []);
+  assert.equal(await page.evaluate(() => window.__gum), microphones, "no microphone was opened for it");
+  assert.deepEqual(sent, []);
+  const flags = await storedFlags(page);
+  assert.deepEqual([!!flags.vozDoDono, !!flags.filtroDono], [false, false], "seeing it turns nothing on");
+  assert.equal(await page.evaluate(async () => (await indexedDB.databases()).some((db) => db.name === "void-voice-owner" )), false, "and keeps nothing");
+});
+
+test("Settings › Voz: a voice kept here with the flag off says so, the filter turns it on, and the section stays after Apagar", { timeout: 60_000 }, async (t) => {
+  const { page } = await open(t, quiet, [], {}, "/");
+  await page.evaluate(enrolled);
+  await page.reload();
+  const section = ownerSection(await controlPanel(page, "Voz"));
+  await section.getByText(/O reconhecimento está desligado/).waitFor();
+  const others = section.getByRole("switch", { name: "Ignorar outras vozes" });
+  assert.equal(await others.getAttribute("aria-checked"), "false");
+  await others.click();
+  await section.getByText(/o que outra pessoa ou a TV disser é ignorado/).waitFor();
+  let flags = await storedFlags(page);
+  assert.deepEqual([flags.vozDoDono, flags.filtroDono], [true, true]);
+  await section.getByRole("button", { name: "Apagar minha voz" }).click();
+  await section.getByRole("button", { name: "Apagar de vez" }).click();
+  await section.getByText("Sua voz foi apagada deste aparelho.").waitFor();
+  await section.getByRole("button", { name: "Cadastrar minha voz" }).waitFor();
+  flags = await storedFlags(page);
+  assert.deepEqual([flags.vozDoDono, flags.filtroDono], [false, false]);
+});
+
+test("Settings › Voz on a phone: the notice, the account's voice erased from there, and the confirmation in the section", { timeout: 90_000 }, async (t) => {
+  const computer = await open(t, quiet, [], {}, "/");
+  await computer.page.evaluate(enrolled);
+  await computer.page.reload();
+  const there = ownerSection(await controlPanel(computer.page, "Voz"));
+  await there.getByRole("button", { name: "Usar em todos os meus aparelhos" }).click();
+  await there.getByRole("button", { name: "Concordo e quero sincronizar" }).click();
+  await there.getByText(/Pronto: sua voz está sincronizada/).waitFor();
+
+  const { page, responses } = await open(t, quiet, [], phone, "/");
+  const section = ownerSection(await controlPanel(page, "Voz"));
+  await section.getByText(/Voz do dono indisponível neste aparelho/).waitFor();
+  assert.equal(await section.getByRole("button", { name: "Cadastrar minha voz" }).count(), 0);
+  await section.getByRole("button", { name: "Apagar da conta e de todos" }).click();
+  await section.getByRole("button", { name: "Apagar de vez" }).click();
+  await section.getByText(/Sua voz foi apagada deste aparelho e do servidor/).waitFor();
+  await section.getByText(/Voz do dono indisponível neste aparelho/).waitFor();
+  assert.equal(await section.getByRole("button", { name: "Apagar da conta e de todos" }).count(), 0);
+  assert.equal((await (await fetch(base + "/api/voice-print")).json()).state, "none");
+  assert.deepEqual(responses.map((response) => new URL(response.url()).pathname).filter((path) => path.startsWith("/models/")), []);
+});
+
+for (const [where, device] of [["a computer", {}], ["a phone", phone]]) {
+  test("Avançado opens and closes the voice diagnosis on " + where + ", on the same page", { timeout: 60_000 }, async (t) => {
+    const { page } = await open(t, quiet, [/404/], device, "/"); // Spotify, not set up here, answers 404 and its switch stays hidden.
+    const dialog = await controlPanel(page, "Avançado");
+    await page.evaluate(() => { window.__same = true; });
+    await dialog.locator("summary", { hasText: "Diagnóstico da escuta" }).click();
+    await dialog.getByRole("button", { name: "Abrir o diagnóstico da voz" }).click();
+    await panel(page).waitFor();
+    assert.equal(new URL(page.url()).search, "?debug=voz", "a reload keeps it, and the tray of the PC app sees it");
+    await panel(page).getByText(/perfil/).first().waitFor();
+    if (process.env.VOID_SCREENSHOTS) await page.screenshot({ path: join(process.env.VOID_SCREENSHOTS, "diagnostico-" + where.slice(2) + ".png") });
+    await panel(page).getByRole("button", { name: "Fechar", exact: true }).click();
+    await panel(page).waitFor({ state: "detached" });
+    // And by the same button that opened it.
+    const button = dialog.getByRole("button", { name: /o diagnóstico da voz$/ });
+    await button.click();
+    await panel(page).waitFor();
+    await button.evaluate((node) => node.click());
+    await panel(page).waitFor({ state: "detached" });
+    assert.deepEqual([new URL(page.url()).search, await page.evaluate(() => window.__same)], ["", true], "never loaded again");
+  });
+}
 
 test("Silero VAD: the model and onnxruntime-web load from this origin under the CSP and hear the fixture's speech", { timeout: 60_000 }, async (t) => {
   const { page } = await open(t, { pcm: false, micAberto: false, metricas: false, vad: true });

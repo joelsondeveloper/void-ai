@@ -1,8 +1,8 @@
 "use client";
 
 // The owner's voice (voice plan, Phase 4), with the consent text approved in docs/voice-owner-consent.md: the consent
-// screen, the guided enrolment of eight sentences, and "Apagar minha voz". Shown only with the flag "vozDoDono" on.
-// Nothing is downloaded before "Concordo"; the voiceprint stays in this browser (owner-store.ts).
+// screen, the guided enrolment of eight sentences, and "Apagar minha voz". Always in sight; the flag "vozDoDono" goes
+// on with a voice kept here. Nothing is downloaded before "Concordo"; the voiceprint stays in this browser (owner-store.ts).
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { checkConsistency, checkTake, enrolmentPhrases } from "../../src/web/owner-enrolment.ts";
 import { centroid } from "../../src/web/voice-owner.ts";
@@ -18,8 +18,8 @@ import { voiceTrace } from "./voice-recorder.ts";
 
 // ---------- what this page knows about the voiceprint, shared by every place that shows it ----------
 
-type Known = { loaded: boolean; record: OwnerRecord | undefined; notice: string };
-let known: Known = { loaded: false, record: undefined, notice: "" };
+type Known = { loaded: boolean; record: OwnerRecord | undefined; notice: string; /** Erasures on this page: the account is asked again after each. */ erased: number };
+let known: Known = { loaded: false, record: undefined, notice: "", erased: 0 };
 const listeners = new Set<() => void>();
 const publish = (next: Partial<Known>) => { known = { ...known, ...next }; listeners.forEach((listener) => listener()); };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -62,7 +62,7 @@ function readPrint(store: OwnerStore, ask: () => Promise<SyncNews>): Promise<Flo
  * Asks when the page opens, comes back to the screen or gets the network again, and every hour (more often would keep
  * the free database awake). A device that shares nothing asks nothing.
  */
-export function watchOwnerPrint(onPrint: (print: Float32Array | undefined) => void, onErased: (text: string) => void): () => void {
+export function watchOwnerPrint(onPrint: (print: Float32Array | undefined) => void, onErased: () => void): () => void {
   let last = 0;
   const check = async () => {
     if (!ownerSync.link() && !ownerSync.erasurePending()) return;
@@ -70,7 +70,7 @@ export function watchOwnerPrint(onPrint: (print: Float32Array | undefined) => vo
     last = Date.now();
     const news = await ownerSync.refresh().catch(() => "offline" as const);
     if (news === "off") return;
-    if (news === "erased") { forget(newsText.erased!); onPrint(undefined); onErased(newsText.erased!); return; }
+    if (news === "erased") { forget(newsText.erased!); onPrint(undefined); onErased(); return; }
     reading = undefined;
     onPrint(await readPrint(browserOwnerStore, async () => news));
   };
@@ -93,7 +93,7 @@ export function watchOwnerPrint(onPrint: (print: Float32Array | undefined) => vo
 
 function forget(notice: string) {
   reading = Promise.resolve(undefined);
-  publish({ loaded: true, record: undefined, notice });
+  publish({ loaded: true, record: undefined, notice, erased: known.erased + 1 });
 }
 
 // ---------- recording one sentence from the microphone ----------
@@ -138,17 +138,19 @@ type Step =
   | { kind: "enrolling"; index: number; recording: boolean; error: string; redo: number[] }
   | { kind: "saving" };
 
-export function OwnerVoice({ available, ecoTotal, onBusy, onPrint, onErased, filter, onFilter, loader = loadOwnerModel, store = browserOwnerStore }: {
+export function OwnerVoice({ available, on, ecoTotal, onBusy, onPrint, onErased, filter, onFilter, loader = loadOwnerModel, store = browserOwnerStore }: {
   /** False on a phone in turn mode: VOID gets no audio of the speech there. */
   available: boolean;
+  /** The flag vozDoDono: each sentence is compared with the voice kept here. */
+  on: boolean;
   /** Enrol through the same audio chain the listening uses (Phase 2 flag). */
   ecoTotal: boolean;
   /** The enrolment needs the microphone: VOID's own listening stops while it runs. */
   onBusy: (busy: boolean) => void;
   /** The enrolled voiceprint, or undefined once erased. */
   onPrint: (print: Float32Array | undefined) => void;
-  /** "Apagar minha voz" also turns the flag off. The text says what was erased, and where. */
-  onErased: (text: string) => void;
+  /** "Apagar minha voz" also turns the flags off. */
+  onErased: () => void;
   /** The second switch (flag filtroDono): other voices are dropped while awake. */
   filter: boolean;
   onFilter: (on: boolean) => void;
@@ -262,20 +264,21 @@ export function OwnerVoice({ available, ecoTotal, onBusy, onPrint, onErased, fil
       : told ? "Sua voz foi apagada deste aparelho e do servidor. Os outros aparelhos apagam quando abrirem o VOID com internet."
       : "Sua voz foi apagada deste aparelho, mas o servidor não respondeu. O VOID tenta de novo sozinho; abra-o com internet para concluir.";
     forget(text);
-    onErased(text);
+    onErased();
   }
 
   const shared = !!ownerSync.link();
-  const sync = <OwnerSyncPanel record={state.record} available={available} onJoined={(record) => use(record, "Pronto: este aparelho já conhece a sua voz.")}
+  const sync = <OwnerSyncPanel key={state.erased} record={state.record} available={available} onJoined={(record) => use(record, "Pronto: este aparelho já conhece a sua voz.")}
     onEraseAccount={(group) => void erase(group)}/>;
 
+  const notice = state.notice && <p className="hud-text" role="status">{state.notice}</p>;
+
   if (!available) return <section className="owner-voice" aria-label="Voz do dono">
+    {notice}
     <p className="hud-text hud-muted" role="status">Voz do dono indisponível neste aparelho: no celular, o VOID não recebe o áudio da fala (o reconhecedor do sistema abre o microfone sozinho).</p>
     {sync}
   </section>;
   if (!state.loaded) return <p className="hud-text hud-muted">Verificando a voz cadastrada…</p>;
-
-  const notice = state.notice && <p className="hud-text" role="status">{state.notice}</p>;
 
   if (step?.kind === "enrolling" || step?.kind === "saving") {
     if (step.kind === "saving") return <section className="owner-voice" aria-label="Cadastro da voz"><p className="hud-text" role="status">Conferindo as 8 frases…</p></section>;
@@ -328,8 +331,8 @@ export function OwnerVoice({ available, ecoTotal, onBusy, onPrint, onErased, fil
   if (!state.record) return null;
   return <section className="owner-voice" aria-label="Voz do dono">
     {notice}
-    <p className="hud-text">Sua voz está neste aparelho, com o cadastro de {new Date(state.record.created).toLocaleDateString("pt-BR")}. {filter ? "Com o VOID acordado, o que outra pessoa ou a TV disser é ignorado." : "Por enquanto o VOID só dá uma nota a cada frase e não ignora nada."}</p>
-    <HudSwitch label="Ignorar outras vozes" description="Acordado, o VOID só considera o que soa como você. Na dúvida, ele ouve. Não é senha." checked={filter} onChange={onFilter}/>
+    <p className="hud-text">Sua voz está neste aparelho, com o cadastro de {new Date(state.record.created).toLocaleDateString("pt-BR")}. {!on ? "O reconhecimento está desligado: nenhuma frase é comparada com ela." : filter ? "Com o VOID acordado, o que outra pessoa ou a TV disser é ignorado." : "Por enquanto o VOID só dá uma nota a cada frase e não ignora nada."}</p>
+    <HudSwitch label="Ignorar outras vozes" description="Acordado, o VOID só considera o que soa como você. Na dúvida, ele ouve. Não é senha." checked={on && filter} onChange={onFilter}/>
     <div className="owner-actions">
       <HudButton variant="secondary" onClick={() => { publish({ notice: "" }); setStep({ kind: "consent" }); }}>Cadastrar de novo</HudButton>
       <HudButton variant="destructive" aria-expanded={asking} onClick={() => setAsking(!asking)}>Apagar minha voz</HudButton>

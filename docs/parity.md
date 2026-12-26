@@ -59,10 +59,10 @@ Os testes não usam microfone nem conta de verdade: "tem" não quer dizer que fo
 
 | Função da web | PC | Android |
 |---|---|---|
-| Encontrar "Voz do dono" em Configurações › Voz | **falta**: só aparece depois de ligada em ?debug=voz, e a escolha é de cada aparelho. A web tem o mesmo problema | **falta**: o mesmo, e no celular deve mostrar o aviso e o que dá para fazer com a conta |
+| Encontrar "Voz do dono" em Configurações › Voz | tem | tem |
 | Consentimento, cadastro de 8 frases, cadastrar de novo | tem | **falta**: Fase D do Android: no celular, web ou app, o reconhecedor fica com o microfone e a página não recebe o som; a tela avisa |
 | Nota de cada frase (só observa, não bloqueia) | tem ¹ | **falta**: Fase D do Android |
-| Ignorar outras vozes (desligado por padrão) | tem ¹ | **falta**: Fase D do Android |
+| Ignorar outras vozes (desligado por padrão) | tem | **falta**: Fase D do Android |
 | Sincronizar entre aparelhos por código, e parar | tem | **falta**: receber a voz só faz sentido com a Fase D |
 | Apagar minha voz: deste aparelho, da conta e de todos | tem ¹ | tem ¹ |
 
@@ -78,7 +78,7 @@ Os testes não usam microfone nem conta de verdade: "tem" não quer dizer que fo
 
 | Função da web | PC | Android |
 |---|---|---|
-| Abrir o ?debug=voz | diferente: só pelo menu da bandeja → Diagnóstico da voz; falta um botão em Avançado | diferente: só pelo Void Link → Aparelho e diagnóstico; falta um botão em Avançado |
+| Abrir e fechar o diagnóstico da voz (?debug=voz) por um botão em Avançado, sem perder a conversa | tem | tem |
 | Eventos, testes A, B e C, flags, métricas, calibração e Copiar tudo | tem | tem |
 | Wake word acústica, só observando | tem | diferente: sem efeito na página; a do app chega na Fase E |
 | Avançado: diagnóstico da escuta, uso e limites, voz de saída | tem | tem |
@@ -111,15 +111,9 @@ Os testes não usam microfone nem conta de verdade: "tem" não quer dizer que fo
 ## O que falta, em ordem
 
 1. **Voz.** A interrupção (barge-in) e o filtro do dono estão em correção na própria web. O app de PC abre a mesma página e recebe a correção junto; falta conferir com microfone real. No Android, a página não recebe o som: o equivalente é a escuta do app (Fases C e D).
-2. **"Voz do dono" à vista.** Hoje só aparece depois de ligada no `?debug=voz`, e a escolha é de cada aparelho. Aceite:
-   - Configurações › Voz mostra a seção sempre, na web e nos dois apps, sem passar pelo `?debug=voz`;
-   - continua desligada, e nada é baixado, gravado ou enviado antes de "Concordo";
-   - no celular, a seção mostra o aviso e, se houver voz na conta, "Apagar da conta e de todos";
-   - depois de apagar, a seção continua à vista, com a confirmação do que foi apagado.
-3. **`?debug=voz` à mão.** Aceite: um botão em Avançado › Diagnóstico da escuta abre e fecha o diagnóstico nos três. Os atalhos da bandeja e do Void Link continuam.
-4. **Só a animação.** Já existe nos três: Configurações › Aparência › Tela limpa. A escolha é de cada aparelho. Falta conferir no PC e no celular do dono: ligar, falar com um toque, mostrar os controles, continuar ligada ao reabrir.
-5. **Passkey no Android** (PR joelsondeveloper/void-ai#88), depois do teste do dono.
-6. **Voz do dono de verdade no Android** (Fase D): cadastro, nota e sincronização dentro do app, primeiro só observando.
+2. **Só a animação.** Já existe nos três: Configurações › Aparência › Tela limpa. A escolha é de cada aparelho. Falta conferir no PC e no celular do dono: ligar, falar com um toque, mostrar os controles, continuar ligada ao reabrir.
+3. **Passkey no Android** (PR joelsondeveloper/void-ai#88), depois do teste do dono.
+4. **Voz do dono de verdade no Android** (Fase D): cadastro, nota e sincronização dentro do app, primeiro só observando.
 
 ## Auditoria (24/12/2026)
 
