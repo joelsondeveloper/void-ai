@@ -46,8 +46,8 @@ Os testes não usam microfone nem conta de verdade: "tem" não quer dizer que fo
 
 | Função da web | PC | Android |
 |---|---|---|
-| Estados desligado, dormindo, acordado, pensando e falando | tem | diferente: igual à web no celular: não há dormindo, o microfone desliga e o toque acorda. A escuta contínua é do app (PR 83) |
-| "void" acorda | tem | diferente: pela escuta contínua do próprio app, na PR 83; na página, o toque |
+| Estados desligado, dormindo, acordado, pensando e falando | tem | diferente: igual à web no celular: não há dormindo, o microfone desliga e o toque acorda. A escuta contínua é do app |
+| "void" acorda | tem | diferente: pela escuta contínua do próprio app; na página, o toque |
 | "Dorme", sem o modelo, e dormir depois do silêncio | tem | tem |
 | Mãos livres e o silêncio que encerra a frase | tem | tem |
 | Interromper o VOID falando (barge-in) | tem | diferente: igual à web no celular: um toque interrompe, porque no celular, web ou app, o reconhecedor fica com o microfone e a página não recebe o som; a tela avisa |
@@ -160,7 +160,7 @@ As preferências são de cada aparelho e de cada navegador: a tela limpa ligada 
 - **No app do Android ainda não há passkey.** A WebView precisa de uma mudança no app (fase 3 de [research/passkeys.md](research/passkeys.md)). Até lá o botão não aparece e a senha funciona.
 - **No Android, "Como o VOID te escuta" fica fixo em "No próprio aparelho".** Na web dá para escolher o serviço do navegador, que envia o áudio. No app o áudio nunca sai do celular.
 - **"Verificar reconhecimento pt-BR" não aparece com o pacote instalado.** Sem o pacote, aparece "Instalar reconhecimento pt-BR".
-- **"Dormindo", esperando o "void", não existe no celular** (no PC existe), nem na web: lá, depois da conversa, o microfone desliga e o toque acorda. A escuta contínua chega na Fase C.
+- **"Dormindo", esperando o "void", não existe no celular** (no PC existe), nem na web: lá, depois da conversa, o microfone desliga e o toque acorda. O app tem a escuta contínua (tela do app → Ouvir "void"), que fica fora da página e responde por cima de qualquer app.
 - **Ajustes da escuta** (VAD, eco, Smart Turn, trilha, calibração): os interruptores e os padrões são os mesmos nos três. No celular, web ou app, não têm efeito, pelo mesmo motivo da voz do dono, e a tela avisa.
 - **Voz do dono**: a página não cadastra nem usa a voz em nenhum celular (web ou app), porque lá ela não recebe o áudio da fala. A voz sincronizada na conta pode ser apagada de lá.
 

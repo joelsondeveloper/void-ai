@@ -2,8 +2,10 @@ package com.voidai.link
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioFormat
 import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.speech.ModelDownloadListener
 import android.speech.RecognitionListener
 import android.speech.RecognitionSupport
@@ -64,7 +66,8 @@ class DeviceSpeech(private val context: Context, private val on: Events) {
         })
     }
 
-    fun start() {
+    /** `sound`: the audio to recognize (16 kHz, one channel, 16 bits) instead of the microphone. */
+    fun start(sound: ParcelFileDescriptor? = null) {
         cancel()
         if (Build.VERSION.SDK_INT < 33 || !here()) {
             return on.failed("Este celular não tem o reconhecimento de fala no aparelho. O VOID não usa o da nuvem.", "service-not-allowed")
@@ -72,6 +75,11 @@ class DeviceSpeech(private val context: Context, private val on: Events) {
         val speech = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         recognizer = speech
         speech.setRecognitionListener(Listener(speech))
+        // EXTRA_BIASING_STRINGS changed nothing on the owner's phone: "void" came out the same with and without it.
+        if (sound != null) return speech.startListening(request().putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, sound)
+            .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+            .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+            .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, RATE))
         speech.checkRecognitionSupport(request(), context.mainExecutor, object : RecognitionSupportCallback {
             override fun onSupportResult(support: RecognitionSupport) {
                 if (recognizer !== speech) return

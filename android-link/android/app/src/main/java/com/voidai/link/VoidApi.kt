@@ -13,7 +13,7 @@ import java.net.URL
  */
 class VoidApi(private val origin: String) {
     class SignedOut : Exception("sem login")
-    class Refused(message: String) : Exception(message)
+    class Refused(message: String, val status: Int = 0) : Exception(message)
     data class Voice(val audio: ByteArray, val parts: Int)
 
     val signedIn: Boolean get() = cookie() != null
@@ -42,7 +42,7 @@ class VoidApi(private val origin: String) {
         if (status >= 300) {
             val text = connection.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
             connection.disconnect()
-            throw Refused(Talk.error(text, "O VOID recusou o pedido ($status)."))
+            throw Refused(Talk.error(text, "O VOID recusou o pedido ($status)."), status)
         }
         return connection
     }
@@ -59,8 +59,18 @@ class VoidApi(private val origin: String) {
     }
 
     /** Sends what was heard, as the turn with this id (a UUID). */
-    fun send(session: String, id: String, message: String) {
-        text("/api/sessions/$session/messages", JSONObject().put("id", id).put("message", message).put("effort", "auto").put("source", "voice"))
+    fun send(session: String, id: String, message: String, handsFree: Boolean) {
+        val body = JSONObject().put("id", id).put("message", message).put("effort", "auto").put("source", "voice")
+        val path = "/api/sessions/$session/messages"
+        if (!handsFree) { text(path, body); return }
+        body.put("handsFree", true)
+        try { text(path, body) } catch (refused: Refused) {
+            // A server from before 0.4.49 does not know the mark. Then the app itself keeps back whatever could confirm.
+            if (refused.status != 400) throw refused
+            if (Wake.confirms(message)) throw Refused("Pela escuta contínua eu não confirmo. Toque na bolinha e diga \"sim\".")
+            body.remove("handsFree")
+            text(path, body)
+        }
     }
 
     /** Follows the session's events until the turn ends. The server closes the stream now and then: it is opened again. */

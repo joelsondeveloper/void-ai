@@ -222,10 +222,10 @@ class VoidActivity : ComponentActivity() {
         }
     }
 
-    override fun onStart() { super.onStart(); BubbleService.cover(1) }
+    override fun onStart() { super.onStart(); BubbleService.cover(1); ListenService.hold(this) }
 
     /** Out of sight the microphone is always closed, whatever the page does. */
-    override fun onStop() { super.onStop(); BubbleService.cover(-1); bridge.hush("aborted") }
+    override fun onStop() { super.onStop(); BubbleService.cover(-1); bridge.hush("aborted"); ListenService.free(this) }
 
     companion object {
         const val VOICE_DIAGNOSIS = "com.voidai.link.VOICE_DIAGNOSIS"
