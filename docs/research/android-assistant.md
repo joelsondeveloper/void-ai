@@ -232,6 +232,16 @@ A escuta contínua se desliga sozinha em três casos, e cada um tem ajuste na te
 
 Uma TV ou conversa por perto é, portanto, o caso caro: sem um modelo próprio da palavra, o reconhecedor precisa ler o começo de cada trecho. É o que a Fase E resolve. A bateria se mede fora do cabo, em "Gasto de bateria".
 
+**Bateria, medida pelo dono na 0.4.49** (uso normal no meio, tempos curtos; média do celular inteiro, bateria de cerca de 5.000 mAh):
+
+| Modo | Tela apagada | Tela ligada |
+|---|---|---|
+| Sem ouvir, sem bolinha | 42 mA em 0,2 h | 309 mA em 0,1 h |
+| Ouvindo, sem bolinha | 173 mA em 0,4 h | 363 mA em 1 h |
+| Ouvindo, com bolinha | 186 mA em 0,2 h | 357 mA em 0,3 h |
+
+A bolinha quase não pesa (13 mA, dentro da margem de tempos tão curtos). A escuta com a tela apagada, sim: cerca de 130 mA a mais, perto de 2,6% da bateria por hora. Falta repetir com 1 h ou mais por modo.
+
 ### 5.4 "Hi Bixby" + Quick Command (avaliado, não testado no aparelho)
 
 É a única detecção por DSP que a Samsung deixa ao alcance do dono sem ser o app do sistema. Um comando rápido da Bixby pode abrir o app **Falar com o VOID**, que tem ícone próprio. Custo de bateria do VOID: zero. Limites: a palavra continua sendo "Hi Bixby", são dois passos (chamar e dizer o comando), e a Bixby precisa estar ativa e ouvindo. Serve de alternativa para quem quiser bateria máxima; não substitui o "void".

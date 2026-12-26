@@ -164,6 +164,8 @@ test("the talk is quiet: the panel only opens when asked or when a button is nee
   assert.match(talk, /card = LinearLayout\(this\)\.apply \{\s+visibility = View\.GONE/);
   // The core's tap, the core's swipe, the caption's tap, and the missing permission.
   assert.equal(talk.match(/(?<!fun )expand\(\)/g)?.length, 4);
+  assert.match(kotlin("CoreView.kt"), /val seen: Boolean get\(\) = shown && lit/);
+  assert.match(kotlin("CoreView.kt"), /lit = intent\.action == Intent\.ACTION_SCREEN_ON/);
   assert.match(kotlin("CoreView.kt"), /if \(!seen \|\| \(core\.mode == MiniCore\.Mode\.OFF && at > restAt\)\) \{ running = false; return \}/);
   // The measuring door exists only in the debug build, and only for adb.
   assert.match(readFileSync(root + "debug/AndroidManifest.xml", "utf8"), /MoodReceiver"[^>]*android:permission="android\.permission\.DUMP"/);

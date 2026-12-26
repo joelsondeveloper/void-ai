@@ -1,10 +1,14 @@
 package com.voidai.link
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.Choreographer
 import android.view.View
@@ -21,7 +25,10 @@ class CoreView(context: Context, private val disc: Boolean = true) : View(contex
     private val points = Array(SHADES) { FloatArray(core.count * 2) }
     private val used = IntArray(SHADES)
     private var running = false
-    private var seen = false
+    /** On a window that shows, and with the screen on: a window over the apps still counts as visible when the screen goes off. */
+    private val seen: Boolean get() = shown && lit
+    private var shown = false
+    private var lit = true
     private var last = 0L
     private var restAt = 0L
     /** How loud what is being heard is, 0 to 1. */
@@ -59,8 +66,27 @@ class CoreView(context: Context, private val disc: Boolean = true) : View(contex
 
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
-        seen = isVisible
+        shown = isVisible
         if (isVisible) wake()
+    }
+
+    // Not onScreenStateChanged: it takes the always-on display for a screen that is on.
+    private val screen = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            lit = intent.action == Intent.ACTION_SCREEN_ON
+            if (lit) wake()
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        lit = context.getSystemService(PowerManager::class.java).isInteractive
+        context.registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) })
+    }
+
+    override fun onDetachedFromWindow() {
+        try { context.unregisterReceiver(screen) } catch (_: IllegalArgumentException) {}
+        super.onDetachedFromWindow()
     }
 
     override fun onDraw(canvas: Canvas) {

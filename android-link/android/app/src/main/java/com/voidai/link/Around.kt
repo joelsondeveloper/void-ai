@@ -56,6 +56,12 @@ object Around {
     val charging: Boolean get() = (sticky()?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
     val battery: Int
         get() = sticky()?.let { it.getIntExtra(BatteryManager.EXTRA_LEVEL, 100) * 100 / it.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1) } ?: 100
+    /** What the full battery holds now, in mAh, by the phone's own count; null when it does not say. */
+    fun capacity(any: Context): Double? = any.getSystemService(BatteryManager::class.java).run {
+        val charge = getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
+        val level = getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        if (charge > 0 && level in 1..100) charge / 1000.0 / level * 100 else null
+    }
     val hour: Int get() = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     val home: Boolean get() = wifi != null && wifi == LinkState(context).homeWifi
 
