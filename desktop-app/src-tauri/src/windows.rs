@@ -3,8 +3,13 @@
 
 use std::{io, os::windows::io::AsRawHandle, process::Child, ptr, slice};
 
+use windows_sys::core::BOOL;
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, HANDLE},
+    Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, HANDLE, HWND, LPARAM, RECT},
+    Graphics::{
+        Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
+        Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO},
+    },
     Security::Credentials::{
         CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
     },
@@ -13,7 +18,101 @@ use windows_sys::Win32::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
     },
+    UI::WindowsAndMessaging::{
+        GetLayeredWindowAttributes, GetWindow, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindow, IsWindowVisible, GWL_EXSTYLE,
+        GW_HWNDPREV, LWA_ALPHA, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_EX_TRANSPARENT,
+    },
 };
+
+use crate::mini_core::{hides, part, Area};
+
+/// Windows keeps a window of another virtual desktop, or of a suspended app, "visible" but cloaked.
+fn cloaked(window: HWND) -> bool {
+    let mut cloaked = 0u32;
+    // SAFETY: the buffer and its size are of the u32 above.
+    let asked = unsafe { DwmGetWindowAttribute(window, DWMWA_CLOAKED as u32, (&raw mut cloaked).cast(), size_of::<u32>() as u32) };
+    asked == 0 && cloaked != 0
+}
+
+fn area(window: HWND) -> Option<Area> {
+    let mut rect = RECT::default();
+    // SAFETY: fills in the rectangle above, or fails.
+    (unsafe { GetWindowRect(window, &mut rect) } != 0).then_some(Area { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom })
+}
+
+/// May let what is behind it through: translucent, open to the mouse, or an overlay drawn by the graphics card (a browser
+/// is drawn by it too, but is an ordinary window).
+fn see_through(window: HWND) -> bool {
+    // SAFETY: reads the style and the opacity, into the buffers given.
+    unsafe {
+        let style = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;
+        let (mut alpha, mut flags) = (0u8, 0u32);
+        let mut solid = || GetLayeredWindowAttributes(window, ptr::null_mut(), &mut alpha, &mut flags) != 0 && flags == LWA_ALPHA && alpha == 255;
+        style & WS_EX_TRANSPARENT != 0
+            || (style & WS_EX_NOREDIRECTIONBITMAP != 0 && style & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) != 0)
+            || (style & WS_EX_LAYERED != 0 && !solid())
+    }
+}
+
+/// Each monitor's area free of the taskbar.
+fn screens() -> Vec<Area> {
+    unsafe extern "system" fn each(monitor: HMONITOR, _: HDC, _: *mut RECT, found: LPARAM) -> BOOL {
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        // SAFETY: the structure has its size filled in, and `found` is the list below, alive during the enumeration.
+        unsafe {
+            if GetMonitorInfoW(monitor, &mut info) != 0 {
+                let RECT { left, top, right, bottom } = info.rcWork;
+                (*(found as *mut Vec<Area>)).push(Area { left, top, right, bottom });
+            }
+        }
+        1
+    }
+    let mut found = Vec::new();
+    // SAFETY: the callback only runs during this call, with the list above.
+    unsafe { EnumDisplayMonitors(ptr::null_mut(), ptr::null(), Some(each), &raw mut found as LPARAM) };
+    found
+}
+
+/// Whether someone can see this window: not minimized, not on another virtual desktop and not wholly behind the ones above.
+/// The browser is told to work behind other windows (rules::BROWSER_ARGS), so it never finds out by itself.
+/// `None` when the window is gone.
+pub fn seen(window: isize) -> Option<bool> {
+    let window = window as HWND;
+    // SAFETY: only reads about windows; Windows checks each handle, and a window that goes away makes the call fail.
+    unsafe {
+        if IsWindow(window) == 0 {
+            return None;
+        }
+        if IsIconic(window) != 0 || cloaked(window) {
+            return Some(false);
+        }
+        let Some(mine) = area(window) else { return Some(true) };
+        let mut parts: Vec<Area> = screens().into_iter().filter_map(|screen| part(mine, screen)).collect();
+        if parts.is_empty() {
+            return Some(true);
+        }
+        let mut above = window;
+        // The order may change during the walk: the limit keeps it from going around forever.
+        for _ in 0..500 {
+            above = GetWindow(above, GW_HWNDPREV);
+            if above.is_null() {
+                break;
+            }
+            if IsWindowVisible(above) == 0 || IsIconic(above) != 0 {
+                continue;
+            }
+            let Some(over) = area(above) else { continue };
+            if parts.iter().any(|&part| hides(over, part)) && !see_through(above) && !cloaked(above) {
+                parts.retain(|&part| !hides(over, part));
+                if parts.is_empty() {
+                    return Some(false);
+                }
+            }
+        }
+        Some(true)
+    }
+}
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()

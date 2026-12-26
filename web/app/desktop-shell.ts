@@ -25,6 +25,8 @@ export interface DesktopShell {
   readonly mini?: boolean;
   /** Whether the mini-VOID opens with the app. Undefined in an app without this choice. */
   readonly bubble?: boolean;
+  /** False while the window is minimized or behind another one. Undefined in an app that does not tell. */
+  readonly seen?: boolean;
   report(report: ShellReport): void;
 }
 
