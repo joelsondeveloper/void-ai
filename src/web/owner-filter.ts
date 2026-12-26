@@ -18,6 +18,10 @@ export const ownerFilter = {
   lagMs: [300, 1_200] as const,
   /** A word outside every judged piece follows the closest one up to this far. */
   nearMs: 1_000,
+  /** Speech too weak to judge between two pieces of someone else's voice, this close together, is theirs too. */
+  bridgeMs: 4_000,
+  /** This many pieces of someone else's voice, and none that may be the owner's: the whole sentence is theirs. */
+  allOthers: 2,
 };
 
 /** One judged piece of audio (performance.now() times). `mine` is undefined in doubt, or with too little speech. */
@@ -34,7 +38,13 @@ function verdictAt(at: number, pieces: readonly Piece[]): boolean | undefined {
     if (!away && piece.mine === undefined) return undefined;
     if (piece.mine !== undefined && (away < distance || !best && away <= distance)) { best = piece; distance = away; }
   }
-  return best?.mine;
+  if (best) return best.mine;
+  let before: Piece | undefined, after: Piece | undefined;
+  for (const piece of pieces) {
+    if (piece.to < at && (!before || piece.to > before.to)) before = piece;
+    if (piece.from > at && (!after || piece.from < after.from)) after = piece;
+  }
+  return before?.mine === false && after?.mine === false && after.from - before.to <= ownerFilter.bridgeMs ? false : undefined;
 }
 
 /** Whether a word that showed up at `heard` is dropped: someone else's voice, and never the owner's within the lag. */
@@ -48,6 +58,14 @@ export const wordsOf = (text: string) => text.split(/\s+/).filter(Boolean);
 /** The words of the owner in `texts`, with when each word showed up, and how many were dropped. */
 export function keepOwner(texts: readonly string[], times: readonly (readonly number[])[], pieces: readonly Piece[]) {
   let dropped = 0;
+  const heard = times.flat();
+  const first = Math.min(...heard) - ownerFilter.lagMs[1];
+  const last = Math.max(...heard);
+  // Only the pieces of these words: the ones judged in an earlier sentence say nothing about this one.
+  const during = pieces.filter(({ from, to }) => to >= first && from <= last);
+  if (during.length >= ownerFilter.allOthers && during.every(({ mine }) => mine === false)) {
+    return { texts: [], dropped: texts.reduce((sum, text) => sum + wordsOf(text).length, 0) };
+  }
   const kept = texts.map((text, at) => {
     const words = wordsOf(text);
     const mine = words.filter((_, k) => { const heard = times[at]?.[k]; return heard === undefined || !dropsWord(heard, pieces); });

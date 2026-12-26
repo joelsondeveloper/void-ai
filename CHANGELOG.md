@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.57 — Voz: interromper também a voz do sistema, e respostas honestas do PC (2026-12-26)
+
+Do teste do dono com a 0.4.55.
+
+- **Interromper a voz do sistema:** quando a ElevenLabs não falava, nada interrompia o VOID, nem "para". Agora o reconhecimento também fica ligado sobre a voz do sistema, com as mesmas regras contra o eco. Só conta como eco o que ela disse nos últimos segundos.
+- **Ignorar outras vozes:** uma frase com dois ou mais trechos de outra voz, e nenhum que possa ser seu, não é enviada. Antes passavam as palavras entre um trecho e outro.
+- **Ações no PC:** se o PC recebeu o pedido e ainda não respondeu, o VOID diz "Mandei abrir…, mas ainda não tive a confirmação", e não que deu errado. Ele espera até 14 s, em vez de 8, quando o PC já começou.
+- **Dois VOIDs abertos:** o mesmo pedido, ouvido por duas conversas em até 5 s, roda uma vez só.
+- **Log:** `tts.audio` diz qual voz falou e por que não foi a ElevenLabs.
+
 ## 0.4.56 — Secretário: lembretes, tarefas e horários, no servidor (2026-12-26)
 
 Fase 1A de [docs/research/secretary.md](docs/research/secretary.md). **O aviso na hora ainda não toca:** ele chega com a página (1B) e com os aparelhos (4A), e o VOID diz isso ao guardar.

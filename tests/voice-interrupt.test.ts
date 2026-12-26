@@ -138,11 +138,37 @@ test("the reply ends while the person is already answering: the answer is not lo
   assert.equal(h.stops(), 0, "there was no voice left to stop");
 });
 
-test("over the system voice, which cannot be lowered, no recognizer runs", async (t) => {
-  const { h, advance } = await setup(t, { bargeEstrito: true, bargeAberto: true }, { duckable: () => false });
+// The owner's test of 2026-12-26 with 0.4.55: ElevenLabs was not speaking, and nothing at all interrupted the system voice.
+for (const [said, sent] of [["espera", []], ["abre o youtube", ["abre o youtube"]]] as const) {
+  test(`the system voice, which cannot be lowered, is interrupted too: "${said}"`, async (t) => {
+    const { h, advance, until, of } = await setup(t, { bargeEstrito: true, bargeAberto: true }, { duckable: () => false });
+    h.input.setPlayback(true, true);
+    await until(() => of("rec.inicio").length === 2, "recognition over the voice");
+    await advance(1_500);
+    h.setLevel(0.1);
+    await until(() => of("barge.provisorio").length === 1, "the first stage");
+    recognition()!.partial(said);
+    assert.equal(h.stops(), 1);
+    recognition()!.final(said);
+    h.setLevel(0);
+    await until(() => sent.length ? h.sent.length === 1 : of("barge.parada").length === 1, "the end of the sentence");
+    assert.deepEqual(h.sent, sent);
+  });
+}
+
+test("the system voice at full volume in the microphone never interrupts itself", async (t) => {
+  const { h, advance, of } = await setup(t, { bargeEstrito: true, bargeAberto: true }, { duckable: () => false });
   h.input.setPlayback(true, true);
-  await advance(1_500);
-  assert.equal(recognition(), null);
+  await advance(900);
+  h.setLevel(0.1);
+  const words = reply.replace(/[.,]/g, "").toLowerCase().split(" ");
+  for (let at = 1; at <= words.length; at++) {
+    recognition()!.partial(words.slice(0, at).join(" "));
+    await advance(500);
+  }
+  assert.ok(of("barge.provisorio").length >= 1);
+  assert.equal(h.stops(), 0);
+  assert.deepEqual(h.sent, []);
 });
 
 // ---------- the owner's filter ----------
@@ -157,6 +183,24 @@ test("words by when they were said: someone else's go, the owner's stay, and in 
   assert.equal(dropsWord(2_600, pieces), false, "at the border it may still be the owner's last word");
   assert.equal(dropsWord(9_000, pieces), false, "far from any piece nothing is known");
   assert.equal(dropsWord(4_500, [{ from: 2_000, to: 6_000, mine: undefined }]), false);
+});
+
+test("nothing of a sentence said only by others is left, not even between the judged pieces", () => {
+  // The owner's log: 15 s of a video, three pieces of 0.13 to 0.16, and 14 words that went through between them.
+  const words = Array.from({ length: 45 }, (_, i) => "palavra" + i).join(" ");
+  const times = Array.from({ length: 45 }, (_, i) => 367_060 + i * 296);
+  const pieces = [[368_010, 370_010], [372_250, 374_250], [376_730, 378_730]].map(([from, to]) => ({ from: from!, to: to!, mine: false as boolean | undefined }));
+  assert.deepEqual(keepOwner(["cabelos não", words], [[365_960, 365_960], times], pieces), { texts: [], dropped: 47 });
+  // A piece in doubt, or the owner's: only the words around it stay.
+  for (const mine of [undefined, true]) {
+    const { texts, dropped } = keepOwner([words], [times], [...pieces, { from: 378_800, to: 380_800, mine }]);
+    assert.ok(texts.length === 1 && dropped >= 30, String(mine));
+  }
+  // One piece alone does not condemn a short request said before it.
+  assert.deepEqual(keepOwner(["abre o youtube", "novela das nove"], [[900, 900, 1_000], [4_000, 4_200, 4_500]],
+    [{ from: 2_500, to: 4_500, mine: false }]).texts, ["abre o youtube"]);
+  // Pieces of an earlier sentence do not count for this one.
+  assert.deepEqual(keepOwner(["sim"], [[400_000]], pieces).texts, ["sim"]);
 });
 
 test("a word keeps its time when the browser moves it to another result or corrects it", () => {

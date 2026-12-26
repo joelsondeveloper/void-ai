@@ -544,6 +544,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
       stop: () => voice.current?.stop(undefined, "interrupted"),
       speaking: () => voice.current?.speaking() ?? [],
       duckable: () => voice.current?.duckable() ?? false,
+      source: () => voice.current?.source(),
     });
     input.current = controller;
     controller.configureCalibration(loadCalibration()?.voz, saveCalibration);

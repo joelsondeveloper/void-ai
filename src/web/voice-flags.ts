@@ -17,7 +17,7 @@ export type VoiceFlags = {
    * sound over VOID's voice that the model calls a misfire gives the volume back at once. */
   vad: boolean;
   /** Phase 2: stricter barge-in. Two words that are not a backchannel ("tá", "ok", "uhum") to interrupt, the noise floor
-   * frozen while VOID speaks, and no voice barge-in over the system voice (speechSynthesis cannot be lowered). */
+   * frozen while VOID speaks, and no voice barge-in over the system voice (it cannot be lowered) unless bargeAberto is on. */
   bargeEstrito: boolean;
   /** The recognizer already runs while VOID speaks (over a voice that can be lowered), instead of starting at the duck:
    * its 0.7 to 0.9 s start ate the interruption. Stop words ("para", "espera", "void") alone interrupt at once. */
@@ -68,7 +68,7 @@ export const classicVoiceFlags: VoiceFlags = { pcm: false, micAberto: false, met
 export const listeningSwitches = {
   vad: ["Separar fala de ruído", "Um modelo neste aparelho decide o que é fala."],
   ecoTotal: ["Cancelar o som do computador", "Tira do microfone o que toca nas caixas de som, quando o navegador permite."],
-  bargeEstrito: ["Exigir duas palavras para interromper", "“Tá” ou “ok” não param o VOID. Com a voz do sistema, só um toque interrompe."],
+  bargeEstrito: ["Exigir duas palavras para interromper", "“Tá” ou “ok” não param o VOID. “Para” e “espera” param."],
   bargeAberto: ["Ouvir você enquanto o VOID fala", "“Para”, “espera”, “chega”, “silêncio” ou “void” param a fala na hora."],
   fimDeTurno: ["Esperar você terminar de pensar", "Um modelo neste aparelho ouve se a frase acabou, em vez de contar só o silêncio."],
   trilhaUnica: ["Um microfone só", "O serviço do navegador ouve o mesmo som que o VOID, já sem eco."],

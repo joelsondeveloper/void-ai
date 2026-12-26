@@ -33,6 +33,8 @@ type VoiceJob = {
   remoteParts?: number;
   sample?: boolean;
   utterance?: SpeechSynthesisUtterance;
+  /** Where in the part the system voice is (its word events); undefined when it reports none. */
+  spokenAt?: number | undefined;
   abort?: AbortController;
   remote?: RemotePlayback;
   retry?: () => void;
@@ -76,6 +78,15 @@ const reasons = {
 export const localSample = "Olá, eu sou o VOID. É assim que eu vou ler as respostas para você.";
 /** Barge-in lowers the voice to this share of its volume while it checks for real words (duck). */
 const duckGain = 0.3;
+/** Characters of the system voice's sentence that may still come back as echo: about 4 s said and 1 s ahead, at 1.5×. */
+const spokenBehind = 90;
+const spokenAhead = 30;
+/** `text` from `from` to `to`, widened so that no word is cut. */
+function wholeWords(text: string, from: number, to: number) {
+  while (from > 0 && /\S/.test(text[from - 1]!)) from--;
+  while (to < text.length && /\S/.test(text[to]!)) to++;
+  return text.slice(from, to);
+}
 const quotaCodes = new Set(["voice_quota", "voice_usage_limit", "voice_cooldown", "voice_rate_limit"]);
 export class RemoteVoiceError extends Error {
   constructor(message: string, readonly code = "") { super(message); }
@@ -226,7 +237,23 @@ export class VoiceController {
   speaking(): string[] {
     const job = this.active;
     if (!job) return [];
+    // The system voice reports each word: only what it said in the last seconds, or is about to say, can come back as
+    // echo. Long replies almost always have a "para" somewhere.
+    if (job.local && job.spokenAt !== undefined) {
+      const text = job.parts[job.index] ?? "";
+      const from = job.spokenAt - spokenBehind;
+      const last = job.parts[job.index - 1] ?? "";
+      const before = from < 0 ? wholeWords(last, Math.max(0, last.length + from), last.length) : "";
+      return [before, wholeWords(text, Math.max(0, from), job.spokenAt + spokenAhead)].filter(Boolean);
+    }
     return [job.parts[job.index], job.parts[job.index - 1]].filter((part): part is string => !!part);
+  }
+
+  /** The voice playing now, for the debug log. */
+  source(): { voz: string; motivo?: string } | undefined {
+    const spoken = this.state.spokenBy;
+    if (!spoken) return undefined;
+    return { voz: spoken.provider === "elevenlabs" ? "elevenlabs" : "sistema", ...(spoken.reason ? { motivo: spoken.reason } : {}) };
   }
 
   private get providerLabel() {
@@ -462,6 +489,7 @@ export class VoiceController {
     try {
       const utterance = this.utterance(text);
       job.utterance = utterance;
+      job.spokenAt = undefined;
       utterance.voice = voice;
       utterance.lang = "pt-BR";
       utterance.volume = volume * this.gain;
@@ -471,6 +499,7 @@ export class VoiceController {
         if (!current()) return;
         this.started(job, "local");
       };
+      utterance.onboundary = (event) => { if (current()) job.spokenAt = event.charIndex; };
       utterance.onend = () => { if (current()) this.next(job); };
       utterance.onerror = (event) => {
         if (!current()) return;
