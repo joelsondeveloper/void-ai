@@ -1,11 +1,17 @@
 # Changelog
 
-## 0.4.52 — Voz: interromper funciona, e o VOID pode ignorar outras vozes (2026-12-26)
+## 0.4.54 — Voz: interromper funciona, e o VOID pode ignorar outras vozes (2026-12-26)
 
 - **Interromper o VOID falando:** o reconhecimento já fica ligado enquanto ele fala, em vez de começar quando você fala (o que levava de 0,7 a 0,9 s e perdia a palavra). A espera por palavras passa de 1,5 para 3 s.
 - **Palavras de parada:** "para", "espera", "chega", "silêncio" e "void", sozinhas, param a fala na hora e não viram mensagem. A voz do próprio VOID não interrompe, nem quando o reconhecedor a entende errado.
 - **Ignorar outras vozes** (desligado; em Configurações › Voz › Voz do dono, para quem cadastrou a voz): acordado, cada trecho de até 2 s recebe uma nota. O que é de outra pessoa sai da mensagem e não segura a frase aberta; na dúvida, fica.
 - **Ações no PC:** a resposta não espera mais o aviso ao PC sair, nem a frase caprichada depois de 4 s de espera. O tempo de cada etapa aparece no log (`tts.pedido` e `tts.audio`).
+
+## 0.4.53 — App de PC: o Link sobe junto com o app (2026-12-26)
+
+- **O Link não cai mais na partida.** Antes de conectar, ele perguntava ao PowerShell se era administrador. Quando o PowerShell falhava, o Link fechava sem aviso e só voltava depois de novas tentativas; num PC, isso levou 31 segundos logo após uma atualização. Agora o próprio app responde, na hora. Rodar como administrador continua recusado.
+- **"Ver status" diz por que o Link caiu**, se isso acontecer.
+- **"Ver status" diz a espera certa** no modo consulta: 3 segundos, ou até 30 com o PC parado.
 
 ## 0.4.51 — VOID mais leve: partículas e modelos de voz (2026-12-24)
 

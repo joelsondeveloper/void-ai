@@ -9,7 +9,7 @@ use std::{
     process::{ChildStdin, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering::SeqCst},
-        Mutex, MutexGuard,
+        mpsc, Mutex, MutexGuard,
     },
     thread,
     time::{Duration, Instant},
@@ -20,8 +20,8 @@ use serde_json::json;
 use tauri::{AppHandle, Url};
 
 use crate::{
-    link_rules::{restart_after, FromLink, State, View},
-    windows::{keep_secret, read_secret, Job},
+    link_rules::{error_in, restart_after, FromLink, State, View},
+    windows::{administrator, keep_secret, read_secret, Job},
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -155,29 +155,34 @@ impl Link {
         }
     }
 
-    /// One life of the process, from its start to its end.
-    fn live(&self, folder: &Path, changed: &dyn Fn()) -> io::Result<()> {
+    /// One life of the process, from its start to its end. Says why it ended.
+    fn live(&self, folder: &Path, changed: &dyn Fn()) -> io::Result<String> {
         self.running.store(true, SeqCst);
         let ended = self.process(folder, changed);
         self.running.store(false, SeqCst);
         ended
     }
 
-    fn process(&self, folder: &Path, changed: &dyn Fn()) -> io::Result<()> {
+    fn process(&self, folder: &Path, changed: &dyn Fn()) -> io::Result<String> {
         let mut child = Command::new(folder.join("node.exe"))
             .arg(folder.join("link.mjs"))
             .env_remove("NODE_OPTIONS")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()?;
         let job = Job::holding(&child);
         let output = child.stdout.take();
+        // Read to the end, or the Link would stop at a full pipe. Shown only in the status window.
+        let (tell, error) = mpsc::channel();
+        if let Some(errors) = child.stderr.take() {
+            thread::spawn(move || tell.send(BufReader::new(errors).split(b'\n').map_while(Result::ok).filter_map(|line| error_in(&String::from_utf8_lossy(&line))).last()));
+        }
         *lock(&self.stdin) = child.stdin.take();
         if let (Ok(_), Some(output)) = (&job, output) {
             let (token, paused) = (lock(&self.token).clone(), lock(&self.view).paused);
-            self.say(json!({ "type": "start", "server": self.home.origin().ascii_serialization(), "token": token, "paused": paused }));
+            self.say(json!({ "type": "start", "server": self.home.origin().ascii_serialization(), "token": token, "paused": paused, "elevated": administrator() }));
             for line in BufReader::new(output).lines() {
                 if let Ok(message) = serde_json::from_str(&line?) {
                     self.hear(message);
@@ -187,8 +192,11 @@ impl Link {
         }
         *lock(&self.stdin) = None;
         let _ = child.kill();
-        child.wait()?;
-        job.map(drop)
+        let ended = child.wait()?;
+        job?;
+        // A program the Link opened may still hold the pipe: the Link starts again without waiting for it.
+        let error = error.recv_timeout(Duration::from_secs(1)).ok().flatten();
+        Ok(error.unwrap_or_else(|| ended.to_string()))
     }
 
     fn set(&self, state: State) {
@@ -214,9 +222,10 @@ pub fn keep_running(app: &AppHandle, link: fn(&AppHandle) -> &Link, changed: fn(
                 thread::sleep(Duration::from_millis(200));
             }
             let began = Instant::now();
-            let _ = link.live(&folder, &|| changed(&app));
+            let why = link.live(&folder, &|| changed(&app)).unwrap_or_else(|error| error.to_string());
             failures = if began.elapsed() > Duration::from_secs(60) { 1 } else { failures + 1 };
             link.set(State::Down);
+            lock(&link.view).why = why;
             changed(&app);
             thread::sleep(restart_after(failures));
         }
