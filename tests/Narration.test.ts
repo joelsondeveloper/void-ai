@@ -98,11 +98,11 @@ test("a fact is cleaned before it leaves: no path, link, Spotify URI, e-mail or 
 // --- From the actions: what the model may get, and nothing else ----------------------------------------------------
 
 /** A paired PC with a simulated Link whose results carry everything the model must never see. */
-async function desktop(t: TestContext) {
+async function desktop(t: TestContext, wake: () => Promise<boolean> = async () => true) {
   const db = new SqliteDatabase(join(mkdtempSync(join(tmpdir(), "void-narration-")), "d.sqlite"));
   t.after(() => db.close());
   const store = new DesktopStore(db);
-  const service = new DesktopService(store, { configured: true, token: () => { throw new Error("not used"); }, async wake() { return true; } },
+  const service = new DesktopService(store, { configured: true, token: () => { throw new Error("not used"); }, wake },
     { waitMs: 300, pollMs: 5, settleMs: 1, sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, Math.min(ms, 5)); }) });
   const { code } = await store.createPairingCode();
   const paired = await store.pair({ code, name: "PC do Joelson", platform: "windows", capabilities: [...capabilities] });
@@ -205,8 +205,8 @@ function context(): AgentContext {
   return { executionId: "e", signal: new AbortController().signal, permissions: new Set(), budgetLimit: 0, metadata: {} };
 }
 
-async function voidWith(t: TestContext, provider: (requests: ModelRequest[]) => ModelProvider, timeoutMs?: number, tools = false) {
-  const { service, executor } = await desktop(t);
+async function voidWith(t: TestContext, provider: (requests: ModelRequest[]) => ModelProvider, timeoutMs?: number, tools = false, wake?: () => Promise<boolean>) {
+  const { service, executor } = await desktop(t, wake);
   const directory = mkdtempSync(join(tmpdir(), "void-narration-chat-"));
   const checkpoints = new SqlCheckpointStore(join(directory, "c.sqlite"));
   const conversations = new SqlConversationStore(join(directory, "c.sqlite"));
@@ -252,6 +252,21 @@ test("a shortcut runs the action before the model, and the model's sentence is s
   assert.ok((requests[0]!.maxOutputTokens ?? 0) <= narrationLimits.maxOutputTokens);
   noForbidden(JSON.stringify(requests[0]!.messages), "the model's request");
   assert.deepEqual((await conversations.history("s", 1)).map(({ content }) => content), ["abre o bloco de notas", "Bloco de notas aberto. Mais uma página em branco contra a entropia."]);
+});
+
+test("a PC whose wake signal never leaves still answers; and after 4 s waiting for it, the fixed sentence is said at once", async (t) => {
+  const { ask, requests, executor } = await voidWith(t, answering(() => "Uma frase caprichada."), undefined, false, () => new Promise(() => {}));
+  assert.equal(await ask("abre o bloco de notas"), "Uma frase caprichada.", "a quick action is still narrated");
+  assert.equal(executor.ran.length, 1);
+  // The clock jumps while the PC runs the action.
+  const now = Date.now;
+  const run = executor.run.bind(executor);
+  executor.run = async (...args: Parameters<typeof run>) => { const jumped = now() + narrationLimits.lateMs; Date.now = () => jumped; return run(...args); };
+  t.after(() => { Date.now = now; });
+  const late = await ask("abre o bloco de notas");
+  assert.equal(executor.ran.length, 2);
+  assert.ok(late && late !== "Uma frase caprichada.");
+  assert.equal(requests.length, 1, "the model was not asked again");
 });
 
 test("nothing on the forbidden list reaches the model, whatever the action returned", async (t) => {
