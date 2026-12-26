@@ -62,7 +62,9 @@ export type Pending =
   | { kind: "save"; routine: { id?: string; name: string; steps: RoutineStep[] } }
   | { kind: "delete"; id: string; name: string }
   /** A routine stopped at a step that asks first; `failed` and `done` are what already happened. */
-  | { kind: "run"; name: string; steps: RoutineStep[]; next: number; done: number; failed: string[] };
+  | { kind: "run"; name: string; steps: RoutineStep[]; next: number; done: number; failed: string[] }
+  /** The secretary's (src/secretary): one open question per session, whoever asked it. */
+  | { kind: "secretary"; about: unknown };
 
 export interface LogEntry { at: number; deviceId: string | null; actionId: string | null; event: string; name: string | null; detail: string | null }
 
@@ -507,7 +509,13 @@ export class DesktopStore {
     await this.db.run("UPDATE desktop_actions SET status = 'refused', finished_at = ? WHERE session_id = ? AND status = 'awaiting'", [now, sessionId]);
     await this.db.run(`INSERT INTO desktop_pending (session_id, kind, payload, created_at, expires_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (session_id) DO UPDATE SET kind = excluded.kind, payload = excluded.payload, created_at = excluded.created_at, expires_at = excluded.expires_at`,
-      [sessionId, pending.kind, JSON.stringify(pending), now, now + (pending.kind === "save" ? desktopLimits.draftMs : desktopLimits.confirmMs)]);
+      [sessionId, pending.kind, JSON.stringify(pending), now, now + (pending.kind === "save" || pending.kind === "secretary" ? desktopLimits.draftMs : desktopLimits.confirmMs)]);
+  }
+
+  /** The session's open question, left open. */
+  async question(sessionId: string): Promise<Pending | undefined> {
+    const row = await this.db.get("SELECT payload FROM desktop_pending WHERE session_id = ? AND expires_at > ?", [sessionId, this.now()]);
+    return row ? parseJson<Pending | undefined>(row.payload, undefined) : undefined;
   }
 
   async dropQuestion(sessionId: string): Promise<void> {

@@ -969,6 +969,39 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     return missing();
   }
 
+  /**
+   * /api/secretary/*: what is coming, and who speaks it (src/secretary, docs/research/secretary.md). A page claims what
+   * is due, says "start" right before the sound, and only then speaks the text that came back.
+   */
+  async function secretaryRoute(request: Request, method: string, part: string | undefined): Promise<Response> {
+    const { secretary } = runtime;
+    if (part === undefined && method === "GET") return json(200, await secretary.overview());
+    if (!["sync", "claim", "start", "answer"].includes(part ?? "") || method !== "POST") missing();
+    const data = await body(request, 1024);
+    const only = (...keys: string[]) => { if (Object.keys(data).some((key) => !keys.includes(key))) invalid(); };
+    const deviceId = () => typeof data.device === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(data.device) ? data.device : invalid();
+    if (part === "sync") {
+      only();
+      return json(200, await secretary.sync());
+    }
+    if (part === "claim") {
+      only("device");
+      return json(200, { claim: await secretary.claim(deviceId()) ?? null });
+    }
+    if (part === "start") {
+      only("device", "token");
+      if (typeof data.token !== "string" || !/^[A-Za-z0-9_-]{24}$/.test(data.token)) invalid();
+      if (secretary.store.readOnly) return json(200, { speak: null });
+      return json(200, { speak: await secretary.start(data.token, deviceId()) ?? null });
+    }
+    only("key", "answer", "minutes");
+    const { key, answer, minutes = 10 } = data;
+    if (typeof key !== "string" || !/^lembrete:[0-9a-f-]{36}:\d{1,16}:\d{1,6}$/.test(key) || (answer !== "done" && answer !== "snoozed" && answer !== "ignored") ||
+        !Number.isSafeInteger(minutes) || (minutes as number) < 1 || (minutes as number) > 7 * 1440) invalid();
+    if (secretary.store.readOnly) conflict("Uma prévia não grava lembretes.");
+    return json(200, { ok: await secretary.answer(key, answer, minutes as number) > 0 });
+  }
+
   /** /api/desktop/*: the owner of the VOID manages pairing and devices (session cookie). */
   async function desktopOwner(request: Request, method: string, part: string | undefined, id: string | undefined, extra: string | undefined,
     host: string): Promise<Response> {
@@ -1233,9 +1266,13 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     } else if (resource === "cron" && sessionId === "purge" && subresource === undefined && method === "GET") {
       if (!bearer(request, options.cronSecret)) throw new HttpError(401, "unauthorized", "Segredo do agendador ausente ou inválido.");
       return json(200, { ok: true, research: await research.purgeExpired(),
-        state: await state.sweep() + await runtime.auth.sweep() + await runtime.ownerVault.sweep() + await runtime.desktop.store.sweep() });
+        state: await state.sweep() + await runtime.auth.sweep() + await runtime.ownerVault.sweep() + await runtime.desktop.store.sweep() +
+          await runtime.secretary.store.sweep() });
     } else if (resource === "spotify") {
       return spotifyRoute(request, method, sessionId, subresource, url, host);
+    } else if (resource === "secretary") {
+      if (subresource !== undefined) missing();
+      return secretaryRoute(request, method, sessionId);
     } else if (resource === "reator") {
       return reactor(request, sessionId, subresource);
     } else if (resource === "desktop") {
