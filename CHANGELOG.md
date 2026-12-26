@@ -1,11 +1,22 @@
 # Changelog
 
-## 0.4.54 — Voz: interromper funciona, e o VOID pode ignorar outras vozes (2026-12-26)
+## 0.4.55 — Voz: interromper funciona, e o VOID pode ignorar outras vozes (2026-12-26)
 
 - **Interromper o VOID falando:** o reconhecimento já fica ligado enquanto ele fala, em vez de começar quando você fala (o que levava de 0,7 a 0,9 s e perdia a palavra). A espera por palavras passa de 1,5 para 3 s.
 - **Palavras de parada:** "para", "espera", "chega", "silêncio" e "void", sozinhas, param a fala na hora e não viram mensagem. A voz do próprio VOID não interrompe, nem quando o reconhecedor a entende errado.
 - **Ignorar outras vozes** (desligado; em Configurações › Voz › Voz do dono, para quem cadastrou a voz): acordado, cada trecho de até 2 s recebe uma nota. O que é de outra pessoa sai da mensagem e não segura a frase aberta; na dúvida, fica.
 - **Ações no PC:** a resposta não espera mais o aviso ao PC sair, nem a frase caprichada depois de 4 s de espera. O tempo de cada etapa aparece no log (`tts.pedido` e `tts.audio`).
+
+## 0.4.54 — Android: "void" sem tocar, e a bolinha opcional (2026-12-26)
+
+- **"Ouvir void":** diga "void" com qualquer app aberto; o núcleo aparece por cima, responde e some. Vem desligado. O áudio não sai do celular, e o que não começa com "void" é descartado nele.
+- **"Mostrar bolinha flutuante":** ligada por padrão. Desligada, some na hora e não volta ao reabrir o app. Sem ela, o "void" continua funcionando.
+- **Em etapas, para gastar pouco:** volume sempre, detector de fala só com som, reconhecedor só com fala. Medido no celular do dono: 0,6% do tempo de um núcleo em silêncio.
+- **Desliga sozinha** com menos de 25% de bateria, após 30 min sem "void" ou no horário que você escolher, e diz por quê. A notificação mostra o tempo ligada.
+- **Liga sozinha**, se você quiser, carregando ou no Wi-Fi de casa. Precisa do VOID como assistente padrão.
+- **"Testar e ensinar o void":** o reconhecedor do celular escreve a palavra de vários jeitos. O teste mostra o que ele entendeu e aprende o jeito da sua voz, só no aparelho.
+- **Um "sim" ouvido sem toque não confirma nada**, porque pode ser de qualquer pessoa na sala. Com o celular bloqueado, o VOID pede o desbloqueio antes de responder.
+- **"Gasto de bateria":** o app mede cada modo no próprio celular, fora do carregador.
 
 ## 0.4.53 — App de PC: o Link sobe junto com o app (2026-12-26)
 

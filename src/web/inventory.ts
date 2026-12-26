@@ -68,8 +68,8 @@ export const features: Record<string, Feature> = {
 
   // ---------- voz: ouvir ----------
   "voz-estados": { area: "Voz: ouvir", name: "Estados desligado, dormindo, acordado, pensando e falando", web: { file: "src/web/voice-state.ts", has: "dormindo" }, pc: has("voz"),
-    android: differs("igual à web no celular: não há dormindo, o microfone desliga e o toque acorda. A escuta contínua é do app (PR 83)") },
-  "voz-wake": { area: "Voz: ouvir", name: "\"void\" acorda", web: { file: "src/web/voice-listening.ts", has: "export function matchWake" }, pc: has("voz"), android: differs("pela escuta contínua do próprio app, na PR 83; na página, o toque") },
+    android: differs("igual à web no celular: não há dormindo, o microfone desliga e o toque acorda. A escuta contínua é do app") },
+  "voz-wake": { area: "Voz: ouvir", name: "\"void\" acorda", web: { file: "src/web/voice-listening.ts", has: "export function matchWake" }, pc: has("voz"), android: differs("pela escuta contínua do próprio app; na página, o toque") },
   "voz-dorme": { area: "Voz: ouvir", name: "\"Dorme\", sem o modelo, e dormir depois do silêncio", web: { file: input, has: '"Dorme"' }, controls: ["Dormir depois de"], pc: has("voz"), android: has("Painel · Voz") },
   "voz-maos-livres": { area: "Voz: ouvir", name: "Mãos livres e o silêncio que encerra a frase", web: { file: console_, has: 'label="Mãos livres"' }, controls: ["Mãos livres", "Silêncio que encerra a frase"],
     pc: has("configuracoes-Voz"), android: has("Painel · Voz") },

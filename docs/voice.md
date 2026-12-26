@@ -205,7 +205,7 @@ tela, frases e plano aprovados em [voice-owner-consent.md](voice-owner-consent.m
   1 s de fala e 0,5% com 2 s; detalhes em [voice-owner-consent.md](voice-owner-consent.md). No teste de navegador, a
   mesma voz do cadastro tirou 0,91–0,93. Tempo: ~550 ms por frase de 1–2 s no Node com a máquina carregada, no worker.
 
-### Ignorar outras vozes (0.4.54, desligado por padrão)
+### Ignorar outras vozes (0.4.55, desligado por padrão)
 
 Segundo interruptor da voz do dono (`filtroDono`; precisa de `vozDoDono` e do cadastro). Só acordado: dormindo, nada muda. Código em `src/web/owner-filter.ts`.
 
@@ -408,7 +408,7 @@ Vale quando o ponteiro principal é o dedo (`(pointer: coarse)`) **e** o motor �
 ### Barge-in (interromper o Void falando)
 
 - Só no modo mãos livres. `VOID_BARGE_IN=on|off`, padrão **on**.
-- Enquanto o Void fala, o microfone fica aberto com `echoCancellation`, `noiseSuppression` e `autoGainControl`. Com `bargeAberto` (ligada por padrão, 0.4.54), o reconhecimento também já roda, quando a voz pode ser abaixada: nada do que ele ouve é usado até o duck, e as palavras de antes do duck são do VOID e saem da mensagem. Sem a flag, só o detector de volume roda, até haver som.
+- Enquanto o Void fala, o microfone fica aberto com `echoCancellation`, `noiseSuppression` e `autoGainControl`. Com `bargeAberto` (ligada por padrão, 0.4.55), o reconhecimento também já roda, quando a voz pode ser abaixada: nada do que ele ouve é usado até o duck, e as palavras de antes do duck são do VOID e saem da mensagem. Sem a flag, só o detector de volume roda, até haver som.
 - Janela de proteção: os primeiros **700 ms** depois que o áudio começa a sair são ignorados (cauda do alto-falante). Depois, há três estados:
   - **duck**: som acima de `max(limiar × 2, 0,025)` por **280 ms** seguidos não para nada. A voz cai para **0,3** do volume (o `<audio>` da ElevenLabs na hora; a voz do sistema a partir da próxima frase, porque o navegador não muda o volume de uma frase já tocando) e o reconhecimento começa sobre a mesma captura.
   - **commit**: sai um texto que passaria pelo envio normal (palavras reais, não só hesitação, não só a palavra de ativação) e que **não é eco**: comparado sem acento e sem caixa, por palavras, com a parte que o Void fala agora e a anterior; 60% ou mais das palavras ouvidas ali é eco. Aí a voz para ("interrompida", com **Reproduzir**) e o que foi dito vira a próxima mensagem, sem precisar de "Void".

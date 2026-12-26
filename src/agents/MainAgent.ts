@@ -78,6 +78,8 @@ export interface MainRequest {
   spoken?: boolean;
   /** The kind of device the user speaks from: the Void Link acts on that one unless the message names another. */
   from?: "phone" | "computer";
+  /** Heard with no touch (the phone's continuous listening): it may ask, but not confirm. */
+  handsFree?: boolean;
   context: AgentContext;
   effort?: Effort;
   turnId?: string;
@@ -390,7 +392,8 @@ export class MainAgent {
     if (candidate && acceptsTool(candidate)) return this.runShortcut(input, message, candidate, limits, emit);
     // A plain PC command ("abre o bloco de notas") goes straight to the paired PC, before and instead of the model.
     const askedAt = Date.now();
-    const desktopResult = await this.options.desktop?.command({ sessionId: input.sessionId, turnId: input.turnId, message, from: input.from });
+    const desktopResult = await this.options.desktop?.command({ sessionId: input.sessionId, turnId: input.turnId, message, from: input.from,
+      ...(input.handsFree ? { handsFree: true } : {}) });
     if (desktopResult !== undefined) {
       // The action already ran: only its sentence is left, and a failure here can only bring back the fixed one.
       if (typeof desktopResult !== "string" && desktopResult.shown !== undefined) emit({ type: "shown", text: desktopResult.shown });
