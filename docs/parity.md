@@ -99,6 +99,12 @@ Os testes não usam microfone nem conta de verdade: "tem" não quer dizer que fo
 | Avançado: conversa com o Sonnet | tem | tem |
 | Avançado: parear celular e remover aparelhos do Link | tem | tem |
 
+### Secretário
+
+| Função da web | PC | Android |
+|---|---|---|
+| Lembretes, tarefas e horários por texto ou voz (o aviso na hora ainda não existe em lugar nenhum) | tem ¹ | tem ¹ |
+
 ### Só do app
 
 | Função da web | PC | Android |

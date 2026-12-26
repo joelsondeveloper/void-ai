@@ -123,6 +123,9 @@ export const features: Record<string, Feature> = {
   "conversa-forte": { area: "Painel de controle", name: "Avançado: conversa com o Sonnet", web: { file: "web/app/strong-conversation.tsx", has: "Conversa com o Sonnet" }, controls: ["Conversa com o Sonnet 5.5"], pc: has("configuracoes-Avançado"), android: has("Painel · Avançado") },
   link: { area: "Painel de controle", name: "Avançado: parear celular e remover aparelhos do Link", web: { file: "web/app/phone-pairing.tsx", has: "QR de pareamento do celular" }, controls: ["Parear celular"], pc: has("configuracoes-Avançado"), android: has("Painel · Avançado") },
 
+  // ---------- secretário ----------
+  "secretario-frases": { area: "Secretário", name: "Lembretes, tarefas e horários por texto ou voz (o aviso na hora ainda não existe em lugar nenhum)", web: { file: "src/web/runtime.ts", has: "secretary.command(turn)" }, pc: has(), android: has() },
+
   // ---------- só do app ----------
   bolinha: { area: "Só do app", name: "Bolinha flutuante", web: { file: console_, has: "bubble !== undefined &&" }, controls: ["Mostrar bolinha flutuante"], pc: has(), android: differs("ligada na tela do Void Link, com a bolinha nativa") },
 };
