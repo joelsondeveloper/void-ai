@@ -1,6 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "VOID",
+  "version": "../../package.json",
+  "mainBinaryName": "VOID",
   "identifier": "app.void.desktop",
   "build": { "frontendDist": "../ui" },
   "app": { "windows": [], "security": {
@@ -8,7 +10,20 @@
     "csp": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src ipc: http://ipc.localhost"
   } },
   "bundle": {
-    "active": false,
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"]
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "VOID",
+    "shortDescription": "VOID no PC",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "resources": { "../link/node.exe": "link/node.exe", "../link/link.mjs": "link/link.mjs" },
+    "windows": { "nsis": { "installMode": "currentUser", "languages": ["PortugueseBR"], "installerHooks": "installer.nsh" } }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/joelsondeveloper/void-ai/releases/download/desktop-latest/latest.json"],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc5QkU4MTM0QTcxNDlGOUEKUldTYW54U25OSUcrZVRIdGFiUjJYaWlva0NRaTQ3SkhieHlzZEhZdWhvYVIwUXppTGJURk8vekwK",
+      "requireSignedVersion": true,
+      "windows": { "installMode": "quiet" }
+    }
   }
 }

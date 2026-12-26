@@ -423,6 +423,7 @@ Vale quando o ponteiro principal é o dedo (`(pointer: coarse)`) **e** o motor �
 
 Abra o VOID com `?debug=voz` no fim do endereço (`https://void-ai-roan.vercel.app/?debug=voz`). Um painel aparece por cima da página, nos dois modos, com:
 
+- **Parciais em uma linha:** os `rec.resultado final=false` de uma frase dividem uma linha, com o último texto, `parciais` (quantos) e `duranteMs`. A hora da linha é a do primeiro. O final tem linha própria; frase sem ele é uma que ficou só com o parcial.
 - **Eventos** em memória (os últimos 400; a tela mostra 80), do mais novo para o mais antigo: `mic.pedido`, `mic.aberto`, `mic.mudo`, `mic.fechado` (o `getUserMedia` do VOID); `rec.inicio`, `rec.onstart`, `rec.audiostart`, `rec.speechstart`, `rec.resultado` (com confiança), `rec.erro` (inclui `no-speech`), `rec.fim` (duração, resultados e o pico do microfone do VOID na mesma sessão), `rec.reinicio`, `rec.abortado`; `turno.fim` (por pausa ou teto), `turno.enviado`, `tts.audio` (tempo entre o envio e o primeiro som).
 - **Contadores:** `mute` são sessões do reconhecedor que terminaram sem nenhum resultado, `muteInARow` as seguidas. `rec.fim` com `resultados=0` e `picoMic` alto é o sinal de microfone perdido: o VOID ouviu som e o reconhecedor, não.
 - **Teste A/B** do relatório (`docs/research/voice-any-device.md`), sem console: **A** só o reconhecimento; **B** com o microfone do VOID aberto junto; **C** só o reconhecimento com `continuous=false`. A escuta do VOID fica desligada enquanto o teste roda.

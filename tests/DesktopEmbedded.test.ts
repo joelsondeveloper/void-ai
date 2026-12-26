@@ -30,12 +30,12 @@ function server() {
   return { world, answer, request };
 }
 
-function embedded(options: { claim?: () => Promise<(() => void) | undefined>; elevated?: boolean } = {}) {
+function embedded(options: { claim?: () => Promise<(() => void) | undefined>; elevated?: boolean; exit?: () => void } = {}) {
   const { world, request } = server();
   const sent: ToApp[] = [];
   const executor = new SimulatedExecutor();
   const link = new EmbeddedLink({ send: (message) => sent.push(message), fetch: request, executor, version: "t",
-    claim: options.claim ?? (async () => () => {}), elevated: async () => options.elevated === true,
+    claim: options.claim ?? (async () => () => {}), elevated: async () => options.elevated === true, ...(options.exit ? { exit: options.exit } : {}),
     sleep: (_, signal) => new Promise((resolve) => { const timer = setTimeout(resolve, 5); signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true }); }) });
   const until = async (what: string, ready: () => boolean) => {
     for (let i = 0; i < 400; i++) { if (ready()) return; await new Promise((resolve) => setTimeout(resolve, 5)); }
@@ -91,6 +91,28 @@ test("a pause survives a restart of the Link", async (t) => {
   await state("online");
   assert.equal(last()?.paused, true);
   assert.deepEqual(world.hellos, [true]);
+});
+
+test("before an update the Link finishes the running action, takes no other, and ends", async (t) => {
+  let ended = false;
+  const { world, executor, link, until, state, say } = embedded({ exit: () => { ended = true; } });
+  t.after(() => link.stop());
+  await say({ type: "start", server: "https://void.example", token: "vdl_good" });
+  await state("online");
+  let finish = () => {};
+  let running = false;
+  const run = executor.run.bind(executor);
+  executor.run = async (...action) => { running = true; await new Promise<void>((resolve) => { finish = resolve; }); return run(...action); };
+  world.queue.push({ name: "web.open", params: { url: "github.com" } }, { name: "web.open", params: { url: "example.com" } });
+  await until("the action started", () => running);
+  const left = say({ type: "leave" });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(ended, false, "not in the middle of an action");
+  finish();
+  await left;
+  assert.equal(ended, true);
+  assert.equal(world.results.length, 1, "VOID got its answer");
+  assert.equal(world.queue.length, 1, "the next one waits for the new version");
 });
 
 test("one Link per PC, never as administrator, and only for an https VOID", async (t) => {

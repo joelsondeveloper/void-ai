@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.49 — Android: "void" sem tocar, e a bolinha opcional (2026-12-24)
+## 0.4.52 — Android: "void" sem tocar, e a bolinha opcional (2026-12-26)
 
 - **"Ouvir void":** diga "void" com qualquer app aberto; o núcleo aparece por cima, responde e some. Vem desligado. O áudio não sai do celular, e o que não começa com "void" é descartado nele.
 - **"Mostrar bolinha flutuante":** ligada por padrão. Desligada, some na hora e não volta ao reabrir o app. Sem ela, o "void" continua funcionando.
@@ -10,6 +10,25 @@
 - **"Testar e ensinar o void":** o reconhecedor do celular escreve a palavra de vários jeitos. O teste mostra o que ele entendeu e aprende o jeito da sua voz, só no aparelho.
 - **Um "sim" ouvido sem toque não confirma nada**, porque pode ser de qualquer pessoa na sala. Com o celular bloqueado, o VOID pede o desbloqueio antes de responder.
 - **"Gasto de bateria":** o app mede cada modo no próprio celular, fora do carregador.
+
+## 0.4.50 — Voz: o log do ?debug=voz cabe um teste inteiro (2026-12-24)
+
+- **Uma linha por frase:** os resultados parciais de uma frase agora dividem uma linha só, com o último texto, quantos foram (`parciais`) e por quanto tempo (`duranteMs`). Antes, cada parcial era uma linha, e os 400 eventos acabavam em poucas frases.
+- O resultado final continua em linha própria, e os contadores e as métricas não mudam.
+
+## 0.4.49 — App de PC: instalador, início com o Windows e atualização automática (2026-12-24)
+
+Fase 4 de [docs/research/desktop-app.md](docs/research/desktop-app.md).
+
+- **Instalador** em português, só para o seu usuário e sem administrador, com o Void Link junto. Remover pelo Windows apaga tudo; marcando "apagar os dados", também o pareamento.
+- **Inicia com o Windows**, na bandeja e já ouvindo. Se a internet ainda não voltou, espera por ela. Desliga em "Iniciar com o Windows", no menu da bandeja.
+- **Atualiza sozinho** pelas Releases do GitHub, só com pacote assinado pela chave do projeto. Espera as janelas fechadas, o VOID em silêncio e o Link terminar a ação, e volta na bandeja. "Atualizar agora", no menu, não espera.
+- **O Link se despede:** antes de atualizar, termina o que está rodando, responde ao VOID e deixa o próximo pedido para a versão nova.
+
+## 0.4.48 — Opção "Mostrar bolinha flutuante" no app de PC (2026-12-24)
+
+- **Configurações → Aparência**, só dentro do app. Ligada por padrão: o mini-VOID aparece ao abrir o app. Desligada, some na hora e não volta, nem ao reabrir; o clique no ícone da bandeja passa a abrir o VOID. Esconder pelo X ou pelo clique direito vale só até abrir o app de novo.
+- A escolha fica salva neste PC.
 
 ## 0.4.47 — Voz do dono entre os seus aparelhos (2026-12-24)
 

@@ -7,9 +7,18 @@ mod link_rules;
 mod mini;
 mod mini_core;
 mod rules;
+mod update;
 mod windows;
 
-use std::{fs, path::PathBuf, process::Command, sync::Mutex, thread};
+use std::{
+    fs,
+    net::{TcpStream, ToSocketAddrs},
+    path::PathBuf,
+    process::Command,
+    sync::Mutex,
+    thread,
+    time::Duration,
+};
 
 use link::Link;
 use link_rules::Mark;
@@ -28,6 +37,8 @@ use tauri_plugin_opener::OpenerExt;
 
 const WINDOW: &str = "main";
 const STATUS: &str = "status";
+/// How Windows starts the app: no window.
+const TRAY: &str = "--tray";
 
 struct Tray {
     status: MenuItem<Wry>,
@@ -35,6 +46,8 @@ struct Tray {
     retry: MenuItem<Wry>,
     pause: MenuItem<Wry>,
     mini: MenuItem<Wry>,
+    autostart: CheckMenuItem<Wry>,
+    update: MenuItem<Wry>,
     /// The dot the icon has now.
     mark: Mutex<Mark>,
 }
@@ -47,6 +60,7 @@ struct Shell {
     tray: Tray,
     link: Link,
     mini: Mini,
+    update: update::Asked,
 }
 
 fn shell(app: &AppHandle) -> tauri::State<'_, Shell> {
@@ -86,7 +100,9 @@ fn show_state(app: &AppHandle) {
     let text = format!("{} · {}", now.status(), link.status());
     let _ = state.tray.status.set_text(&text);
     let _ = state.tray.pause.set_text(if link.paused { "Retomar Link" } else { "Pausar Link" });
-    let _ = state.tray.mini.set_text(if now.settings.mini { "Esconder mini-VOID" } else { "Mostrar mini-VOID" });
+    let _ = state.tray.mini.set_text(if now.mini { "Esconder mini-VOID" } else { "Mostrar mini-VOID" });
+    let _ = state.tray.mini.set_enabled(now.settings.bubble);
+    let _ = state.tray.autostart.set_checked(now.settings.autostart && update::installed().is_some());
     let _ = state.tray.listening.set_checked(now.listens());
     let _ = state.tray.listening.set_enabled(!now.edge);
     let _ = state.tray.retry.set_enabled(now.edge);
@@ -138,6 +154,27 @@ fn open(app: &AppHandle, front: bool) {
     });
 }
 
+/// Behind the tray icon from the start. Windows opens its programs before the Wi-Fi: a page that failed to load would
+/// never listen, so VOID has to answer first.
+fn open_in_tray(app: &AppHandle) {
+    if !voice(app, |voice| voice.listens()) {
+        return;
+    }
+    let app = app.clone();
+    thread::spawn(move || {
+        let home = shell(&app).home.clone();
+        let place = (home.host_str().unwrap_or_default().to_owned(), home.port_or_known_default().unwrap_or(443));
+        let answers = || place.to_socket_addrs().is_ok_and(|mut found| found.any(|at| TcpStream::connect_timeout(&at, Duration::from_secs(5)).is_ok()));
+        while !answers() {
+            thread::sleep(Duration::from_secs(3));
+        }
+        // Opened by the person meanwhile, or the listening turned off: nothing to do.
+        if app.get_webview_window(WINDOW).is_none() && voice(&app, |voice| voice.listens()) {
+            open(&app, false);
+        }
+    });
+}
+
 /// The page's voice diagnosis, which the web opens by its address (?debug=voz). Asked again, it goes away.
 fn diagnose(app: &AppHandle) {
     let app = app.clone();
@@ -167,7 +204,8 @@ fn create(app: &AppHandle, front: bool) -> tauri::Result<WebviewWindow> {
     let bridge = include_str!("bridge.js")
         .replace("__ORIGIN__", &format!("{:?}", home.origin().ascii_serialization()))
         .replace("__LISTENING__", listening)
-        .replace("__MINI__", if voice(app, |voice| voice.settings.mini) { "true" } else { "false" });
+        .replace("__MINI__", if voice(app, |voice| voice.mini) { "true" } else { "false" })
+        .replace("__BUBBLE__", if voice(app, |voice| voice.settings.bubble) { "true" } else { "false" });
     let (navigating, linking) = (app.clone(), app.clone());
     let window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(home.clone()))
         .title("VOID")
@@ -201,7 +239,10 @@ fn create(app: &AppHandle, front: bool) -> tauri::Result<WebviewWindow> {
             to_tray(&closing);
         }
         // Without the page nobody listens: the mini-VOID goes still.
-        WindowEvent::Destroyed => shell(&app).mini.set(Mode::Off, 0.0),
+        WindowEvent::Destroyed => {
+            voice(&app, |voice| voice.core = Mode::Off);
+            shell(&app).mini.set(Mode::Off, 0.0);
+        }
         _ => {}
     });
     Ok(window)
@@ -211,9 +252,9 @@ fn tell_page(window: &WebviewWindow, what: &str, on: bool) {
     let _ = window.eval(format!("window.dispatchEvent(new CustomEvent('void:desktop', {{ detail: {{ {what}: {on} }} }}))"));
 }
 
-/// The mini-VOID on screen or not, kept between runs.
+/// The mini-VOID on screen or not, until the app opens again.
 fn show_mini(app: &AppHandle, on: bool) {
-    voice(app, |voice| voice.settings.mini = on);
+    let on = voice(app, |voice| voice.float(on));
     publish(app);
     if on { float(app) } else { shell(app).mini.hide() }
     mini_seen(app, on);
@@ -332,7 +373,7 @@ async fn link_view(app: AppHandle) -> serde_json::Value {
     }
     .into();
     view["voice"] = voice(&app, |voice| voice.status()).into();
-    view["app_version"] = env!("CARGO_PKG_VERSION").into();
+    view["app_version"] = app.package_info().version.to_string().into();
     view["computer"] = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into()).into();
     view
 }
@@ -359,7 +400,14 @@ async fn report(app: AppHandle, report: Report) {
             publish(&app);
         }
         Report::RecognitionFailed { reason } => fall_back(&app, &reason),
-        Report::Core { mode, level } => shell(&app).mini.set(mode, level),
+        Report::Core { mode, level } => {
+            voice(&app, |voice| voice.core = mode);
+            shell(&app).mini.set(mode, level);
+        }
+        Report::Bubble { on } => {
+            voice(&app, |voice| voice.settings.bubble = on);
+            show_mini(&app, on);
+        }
         // Only the page is told that it is visible; the window stays off the screen.
         Report::Sound { stuck } => {
             if let Some(window) = app.get_webview_window(WINDOW).filter(|window| !window.is_visible().unwrap_or(true)) {
@@ -370,8 +418,56 @@ async fn report(app: AppHandle, report: Report) {
     }
 }
 
+/// The click on the tray icon. With the mini-VOID turned off in the settings, it opens VOID.
 fn toggle_mini(app: &AppHandle) {
-    show_mini(app, !voice(app, |voice| voice.settings.mini));
+    let (bubble, mini) = voice(app, |voice| (voice.settings.bubble, voice.mini));
+    if bubble { show_mini(app, !mini) } else { open(app, true) }
+}
+
+/// "Iniciar com o Windows". A copy that was not installed never does: its folder may go away.
+fn start_with_windows(app: &AppHandle) {
+    let Some(exe) = update::installed() else { return };
+    let command = voice(app, |voice| voice.settings.autostart).then(|| format!("\"{}\" --tray", exe.display()));
+    if let Err(error) = windows::start_with_windows("VOID", command.as_deref()) {
+        notify(app, "Não consegui mudar o início com o Windows", &error.to_string());
+    }
+}
+
+struct Updates(AppHandle);
+
+impl update::Host for Updates {
+    fn asked(&self) -> &update::Asked {
+        &self.0.state::<Shell>().inner().update
+    }
+    fn quiet(&self) -> bool {
+        let seen = [WINDOW, STATUS].iter().filter_map(|name| self.0.get_webview_window(name)).any(|window| window.is_visible().unwrap_or(true));
+        voice(&self.0, |voice| voice.quiet(seen))
+    }
+    fn failed(&self, version: &str) -> bool {
+        voice(&self.0, |voice| voice.settings.update_failed == version)
+    }
+    fn found(&self, version: &str) {
+        let state = shell(&self.0);
+        let item = &state.tray.update;
+        let _ = item.set_text(format!("Atualizar agora para {version}"));
+        let _ = item.set_enabled(true);
+    }
+    fn prepare(&self, version: &str, limit: Duration) -> bool {
+        if !shell(&self.0).link.leave(limit) {
+            return false;
+        }
+        voice(&self.0, |voice| voice.settings.updating = version.into());
+        publish(&self.0);
+        true
+    }
+    fn undo(&self, why: &str, asked: bool) {
+        voice(&self.0, |voice| voice.settings.updating.clear());
+        publish(&self.0);
+        shell(&self.0).link.stay();
+        if asked {
+            notify(&self.0, "O VOID não atualizou", why);
+        }
+    }
 }
 
 fn setup(app: &AppHandle) -> tauri::Result<()> {
@@ -383,10 +479,15 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
     let voice_debug = MenuItem::with_id(app, "voice-debug", "Diagnóstico da voz", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "Pausar Link", true, None::<&str>)?;
     let details = MenuItem::with_id(app, "details", "Ver status", true, None::<&str>)?;
+    let installed = update::installed().is_some();
+    let autostart = CheckMenuItem::with_id(app, "autostart", "Iniciar com o Windows", installed, true, None::<&str>)?;
+    let version = app.package_info().version.to_string();
+    let known = if update::enabled(app) { format!("VOID {version}") } else { format!("VOID {version} · sem atualização automática") };
+    let renew = MenuItem::with_id(app, "update", known, false, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
     let line = PredefinedMenuItem::separator(app)?;
     let last = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&status, &line, &show, &mini, &listening, &retry, &pause, &details, &voice_debug, &last, &quit])?;
+    let menu = Menu::with_items(app, &[&status, &line, &show, &mini, &listening, &retry, &pause, &details, &voice_debug, &last, &autostart, &renew, &quit])?;
     let icon = app.default_window_icon().cloned().expect("the icon is part of the program");
     TrayIconBuilder::with_id("void")
         .icon(icon)
@@ -404,6 +505,12 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
             "pause" => pause_link(app, !shell(app).link.view().paused),
             "details" => open_status(app),
             "voice-debug" => diagnose(app),
+            "autostart" => {
+                voice(app, |voice| voice.settings.autostart = !voice.settings.autostart);
+                publish(app);
+                start_with_windows(app);
+            }
+            "update" => shell(app).update.ask(),
             "quit" => app.exit(0),
             _ => {}
         })
@@ -415,21 +522,34 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
         .build(app)?;
     let home = rules::home(std::env::var("VOID_DESKTOP_URL").ok().as_deref());
     let settings = load_settings(app);
-    let floating = settings.mini;
+    // Opened by Windows, or again after an update: nobody asked for a window.
+    let behind = !settings.updating.is_empty() || std::env::args().any(|arg| arg == TRAY);
+    let floating = settings.bubble;
     app.manage(Shell {
         link: Link::new(home.clone(), settings.link_paused),
         home,
-        voice: Mutex::new(Voice { settings, edge: false, muted: false }),
+        voice: Mutex::new(Voice { settings, edge: false, muted: false, core: Mode::Off, mini: floating }),
         opening: Mutex::new(()),
         mini: Mini::default(),
-        tray: Tray { status, listening, retry, pause, mini, mark: Mutex::new(Mark::None) },
+        update: update::Asked::default(),
+        tray: Tray { status, listening, retry, pause, mini, autostart, update: renew, mark: Mutex::new(Mark::None) },
     });
+    let landed = voice(app, |voice| voice.landed(&version));
     publish(app);
+    start_with_windows(app);
+    match landed {
+        Some(true) => notify(app, "VOID atualizado", &format!("Agora na versão {version}.")),
+        Some(false) => notify(app, "A atualização do VOID não instalou", "Para tentar de novo, use o ícone da bandeja."),
+        None => {}
+    }
+    if update::enabled(app) {
+        update::keep_updated(app, Updates(app.clone()));
+    }
     link::keep_running(app, |app| &app.state::<Shell>().inner().link, show_state);
     if floating {
         float(app);
     }
-    open(app, true);
+    if behind { open_in_tray(app) } else { open(app, true) }
     Ok(())
 }
 
@@ -440,11 +560,13 @@ fn main() {
             match args.get(1).map(String::as_str) {
                 Some("--status") => open_status(app),
                 Some("--mini") => show_mini(app, true),
+                Some(TRAY) => {}
                 _ => open(app, true),
             }
         }))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![report, link_view, link_pair, link_pause])
         .setup(|app| Ok(setup(app.handle())?))
         .build(tauri::generate_context!())

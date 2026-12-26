@@ -1,0 +1,89 @@
+name: App de PC na Release
+
+# Each VOID Release gets the PC app's installer, if the app changed since the last one, and the installed apps find it.
+# The only place where the updates' private key exists: it never runs for a pull request.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+jobs:
+  needed:
+    if: startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.look.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          fetch-depth: 0
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          KEY: ${{ secrets.VOID_UPDATE_KEY != '' }}
+        run: |
+          skip() { echo "::notice::$1"; echo "build=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          public=$(node -p 'require("./desktop-app/src-tauri/tauri.conf.json").plugins.updater.pubkey')
+          if [ -z "$public" ] || [ "$KEY" != true ]; then skip "Sem a chave das atualizações: rode desktop-app/update-key.ps1."; fi
+          [ "v$(node -p 'require("./package.json").version')" = "$TAG" ] || { echo "::error::A tag $TAG não é a versão do package.json"; exit 1; }
+          if gh release download desktop-latest -p latest.json -O last.json; then
+            last="v$(node -p 'require("./last.json").version')"
+            [ "$(printf '%s\n' "$last" "$TAG" | sort -V | tail -1)" = "$TAG" ] && [ "$last" != "$TAG" ] || skip "O app já está na $last."
+            if git diff --quiet "$last" "$TAG" -- desktop-app desktop src/desktop scripts/build-desktop-link.mjs; then skip "O app não mudou desde a $last."; fi
+          elif gh release view desktop-latest > /dev/null 2>&1; then
+            echo "Release desktop-latest ainda sem latest.json"
+          fi
+          echo "build=true" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: needed
+    if: needs.needed.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop-app
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm ci --ignore-scripts && npm run build:link
+        working-directory: .
+      - name: node.exe is the signed one
+        shell: pwsh
+        run: |
+          $signature = Get-AuthenticodeSignature link/node.exe
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'OpenJS Foundation') { exit 1 }
+      - run: npm run build -- -- --locked
+      - name: Sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.VOID_UPDATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: npx tauri signer sign --app-version "${TAG#v}" src-tauri/target/release/bundle/nsis/VOID_${TAG#v}_x64-setup.exe > /dev/null
+      # The installer first, and only then the manifest that sends the installed apps to it.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          setup="src-tauri/target/release/bundle/nsis/VOID_${TAG#v}_x64-setup.exe"
+          public=$(node -p 'require("./src-tauri/tauri.conf.json").plugins.updater.pubkey')
+          node manifest.mjs "$setup" "${TAG#v}" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$(basename "$setup")" "$public" latest.json
+          gh release upload "$TAG" "$setup" --clobber
+          gh release view desktop-latest > /dev/null 2>&1 || gh release create desktop-latest --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "App de PC: endereço das atualizações" --notes "O app de PC instalado lê o latest.json daqui. Para instalar, use o VOID_…_x64-setup.exe da Release da versão."
+          gh release upload desktop-latest latest.json --clobber

@@ -151,9 +151,9 @@ O aviso deve aparecer **só na primeira instalação**, porque o arquivo vem do 
 ### Atualização
 
 - O [atualizador do Tauri](https://v2.tauri.app/plugin/updater/) verifica ao iniciar e a cada 6 horas. Só instala um pacote assinado com a **chave do projeto**, que é grátis e independente do Windows.
-- A instalação espera o Link terminar a ação atual e a escuta estar dormindo. O app encerra o Link antes, porque o Windows não substitui um `node.exe` em uso, e reabre na bandeja.
+- A instalação espera 30 segundos de silêncio: janelas fechadas, escuta dormindo e o Link sem ação no meio. **Atualizar agora**, na bandeja, não espera. O app encerra o Link antes, porque o Windows não substitui um `node.exe` em uso, e reabre na bandeja.
 - **Endereço próprio, não o "latest".** Este repositório publica uma Release a cada versão do site, e o `releases/latest` apontaria para uma sem o app. O manifesto fica numa Release fixa, `desktop-latest`; os instaladores ficam na Release da versão.
-- O instalador é gerado no GitHub Actions, grátis para repositório público. Seu PC não precisa compilar Rust.
+- O instalador é gerado no GitHub Actions quando a Release é criada, só se o app mudou, grátis para repositório público. Seu PC não precisa compilar Rust.
 - **Perder a chave** impede atualizar os apps já instalados: seria preciso reinstalar à mão. Ela fica nos Secrets do GitHub, com uma cópia sua fora do repositório.
 
 ## 6. Memória esperada
@@ -226,10 +226,11 @@ Pedido em 24/12/2026. Fica depois do Link embutido porque a antiga fase da escut
 | O que | Como |
 |---|---|
 | **Abrir** | Clique no ícone da bandeja ou **Mostrar mini-VOID** no menu. **Abrir VOID** continua no menu |
+| **Mostrar bolinha flutuante** | Em Configurações → Aparência, ligada por padrão e salva neste PC. Ligada, o mini-VOID aparece ao abrir o app. Desligada, some na hora e nada o traz de volta: o clique na bandeja abre o VOID |
 | **Janela** | Redonda, sem borda, transparente, sempre por cima e fora da barra de tarefas. Não rouba o foco do que você está digitando |
 | **Clique** | Abre a janela completa |
 | **Arrastar** | Muda de lugar e lembra a posição. Se o monitor sumir, volta para um canto visível |
-| **Esconder** | Clique direito ou um X pequeno, que só aparece com o mouse em cima |
+| **Esconder** | Clique direito ou um X pequeno, que só aparece com o mouse em cima. Vale até o app abrir de novo |
 | **Alça na borda** (opcional) | Faixa fina na borda da tela que revela o mini-VOID ao passar o mouse. Entra por último, se o resto ficar leve |
 | **Tela cheia** | Some com jogo ou vídeo em tela cheia e volta depois |
 

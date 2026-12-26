@@ -62,6 +62,8 @@ pub enum Report {
     Sound { stuck: bool },
     /// What VOID is doing, and how loud, for the mini-VOID.
     Core { mode: Mode, level: f32 },
+    /// "Mostrar bolinha flutuante", in the page's settings.
+    Bubble { on: bool },
 }
 
 /// Kept between runs.
@@ -75,14 +77,23 @@ pub struct Settings {
     pub link_paused: bool,
     /// The last recognizer failure, for diagnosis only.
     pub last_failure: String,
-    /// The mini-VOID is on screen, and where the person left it.
-    pub mini: bool,
+    /// "Mostrar bolinha flutuante": the mini-VOID opens with the app. Off, nothing brings it. (0.4.45 kept in `mini`
+    /// whether it was on screen, off until asked for; that is not this choice.)
+    pub bubble: bool,
+    /// Where the person left it.
     pub mini_at: Option<(i32, i32)>,
+    /// "Iniciar com o Windows". Only an installed app does it.
+    pub autostart: bool,
+    /// The version whose installer was started, until the app opens again and sees whether it is the one running.
+    pub updating: String,
+    /// The version that did not install by itself: only the person's click tries it again.
+    pub update_failed: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { tray: true, link_paused: false, last_failure: String::new(), mini: false, mini_at: None }
+        Self { tray: true, link_paused: false, last_failure: String::new(), bubble: true, mini_at: None,
+            autostart: true, updating: String::new(), update_failed: String::new() }
     }
 }
 
@@ -102,6 +113,10 @@ pub struct Voice {
     pub edge: bool,
     /// The microphone was turned off in the page that is open now.
     pub muted: bool,
+    /// What VOID is doing in the page that is open now.
+    pub core: Mode,
+    /// The mini-VOID is on screen. Hidden by the person, it is back the next time the app opens.
+    pub mini: bool,
 }
 
 impl Voice {
@@ -121,8 +136,30 @@ impl Voice {
         if on { self.switch(true) } else { self.muted = true }
     }
 
+    /// Shows or hides the mini-VOID, as far as the settings let it. Returns whether it is on screen.
+    pub fn float(&mut self, on: bool) -> bool {
+        self.mini = on && self.settings.bubble;
+        self.mini
+    }
+
     pub fn closed(&self) -> Closed {
         if self.listens() { Closed::Tray } else { Closed::Gone }
+    }
+
+    /// Nobody is talking to VOID, so the app may close and open again. `seen`: one of its windows is on screen.
+    pub fn quiet(&self, seen: bool) -> bool {
+        !seen && matches!(self.core, Mode::Off | Mode::Sleep)
+    }
+
+    /// The first thing after opening: whether the update that closed the app is the one running now.
+    pub fn landed(&mut self, current: &str) -> Option<bool> {
+        let wanted = std::mem::take(&mut self.settings.updating);
+        if wanted.is_empty() {
+            return None;
+        }
+        let landed = wanted == current;
+        self.settings.update_failed = if landed { String::new() } else { wanted };
+        Some(landed)
     }
 
     /// True the first time only: Edge opens once.
@@ -219,11 +256,44 @@ mod tests {
     }
 
     #[test]
+    fn the_mini_void_opens_with_the_app_unless_the_settings_say_no() {
+        let old: Settings = serde_json::from_str(r#"{"mini":false,"mini_at":[3,4]}"#).unwrap();
+        assert!(old.bubble, "on by default, also for who comes from 0.4.45");
+        assert_eq!(old.mini_at, Some((3, 4)));
+        let mut voice = Voice { settings: old, ..Voice::default() };
+        assert!(voice.float(true));
+        assert!(!voice.float(false));
+        assert!(voice.settings.bubble, "hidden is not turned off");
+        voice.settings.bubble = false;
+        assert!(!voice.float(true));
+        let kept: Settings = serde_json::from_str(&serde_json::to_string(&voice.settings).unwrap()).unwrap();
+        assert!(!kept.bubble);
+    }
+
+    #[test]
+    fn an_update_waits_for_silence_and_is_tried_once() {
+        let mut voice = Voice::default();
+        for (core, quiet) in [(Mode::Off, true), (Mode::Sleep, true), (Mode::Listen, false), (Mode::Think, false), (Mode::Speak, false)] {
+            voice.core = core;
+            assert_eq!(voice.quiet(false), quiet, "{core:?}");
+            assert!(!voice.quiet(true), "never under the person's eyes");
+        }
+        assert_eq!(voice.landed("0.5.0"), None);
+        voice.settings.updating = "0.5.1".into();
+        assert_eq!(voice.landed("0.5.0"), Some(false));
+        assert_eq!((voice.settings.updating.as_str(), voice.settings.update_failed.as_str()), ("", "0.5.1"));
+        voice.settings.updating = "0.5.1".into();
+        assert_eq!(voice.landed("0.5.1"), Some(true));
+        assert_eq!(voice.settings.update_failed, "");
+    }
+
+    #[test]
     fn reads_what_the_page_sends() {
         let report = |text| serde_json::from_str::<Report>(text);
         assert!(matches!(report(r#"{"type":"listening","on":false}"#), Ok(Report::Listening { on: false })));
         assert!(matches!(report(r#"{"type":"recognition-failed","reason":"network"}"#), Ok(Report::RecognitionFailed { .. })));
         assert!(matches!(report(r#"{"type":"sound","stuck":true}"#), Ok(Report::Sound { stuck: true })));
+        assert!(matches!(report(r#"{"type":"bubble","on":false}"#), Ok(Report::Bubble { on: false })));
         assert!(report(r#"{"type":"run","command":"x"}"#).is_err());
     }
 }

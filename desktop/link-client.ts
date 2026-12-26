@@ -62,6 +62,7 @@ export class LinkClient {
   /** The VOID answered 401 to a fetch made while listening: the device was revoked. */
   private revoked = false;
   private again = false;
+  private finishing = false;
 
   constructor(private readonly server: string, private readonly token: string, private readonly deps: LinkDeps) {
     this.timings = { ...linkTimings, ...deps.timings };
@@ -99,15 +100,21 @@ export class LinkClient {
       try {
         do {
           this.again = false;
-          for (let round = 0; round < 10 && !this.paused; round++) {
+          for (let round = 0; round < 10 && !this.paused && !this.finishing; round++) {
             const { action } = await this.call("next") as { action: { id: string; name: string; params: unknown; expiresInMs: number } | null };
             if (!action) break;
             await this.execute(action);
           }
-        } while (this.again && !this.paused);
+        } while (this.again && !this.paused && !this.finishing);
       } finally { this.draining = undefined; }
     })();
     return this.draining;
+  }
+
+  /** Takes nothing more from the queue, and ends when the action that is running has answered VOID. */
+  async finish(): Promise<void> {
+    this.finishing = true;
+    await this.draining?.catch(() => {});
   }
 
   private async execute(action: { id: string; name: string; params: unknown; expiresInMs: number }) {
