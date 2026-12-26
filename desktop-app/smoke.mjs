@@ -122,11 +122,14 @@ try {
   // The Link that acts on the PC, with an empty queue and where PowerShell cannot be found: it used to end at the start.
   const bare = Object.fromEntries(Object.entries(env).filter(([name]) => !/^(path|void_link_dry_run)$/i.test(name)));
   await again({ ...bare, PATH: join(process.env.SystemRoot, "System32") });
+  // Only once it is the one running: opened too soon, the second VOID.exe would stay instead, with PowerShell and simulated.
+  await until("reaberto sem PowerShell", () => links().length === 1);
   openStatus();
   await until("sem PowerShell, o Link fica de pé", async () => await heading() === (administrator ? "Link parado: app como administrador" : "Link em consulta"));
   const [stays] = links();
   await wait(3_000);
   assert.deepEqual(links(), [stays], "the same process");
+  assert.equal(app.exitCode, null, "and it is the Link of the app without PowerShell");
   app.kill();
 } catch (error) {
   // What the app itself says, before it goes away.
