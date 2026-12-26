@@ -18,6 +18,8 @@ export interface ActionResult { ok: boolean; detail: string }
 export interface Executor {
   readonly kind: "simulated" | "windows";
   run(name: string, params: unknown): Promise<ActionResult>;
+  /** Called once connected: gets ready behind the scenes what the first request would wait for. Never throws. */
+  prepare?(): void;
 }
 
 /** Dry run: says what it would do and touches nothing (tests, CI, `npm run link -- --dry-run`). */
@@ -120,12 +122,16 @@ export interface WindowsDeps {
   countdownMs?: number;
 }
 
+/** After this the list of apps is still used, and the request that used it renews it behind. */
+const appsFreshMs = 10 * 60_000;
+
 const countdownWords: Record<string, string> = { "system.sleep": "suspender", "system.restart": "reiniciar", "system.shutdown": "desligar" };
 
 /** The real executor for Windows. */
 export class WindowsExecutor implements Executor {
   readonly kind = "windows";
   private apps: { at: number; list: StartApp[] } | undefined;
+  private loading: Promise<StartApp[]> | undefined;
   private known: Record<string, string> | undefined;
   private readonly files = new FileIndex();
   private sleepTimer: ReturnType<typeof setTimeout> | undefined;
@@ -156,9 +162,28 @@ export class WindowsExecutor implements Executor {
       ? [{ name: item.Name as string, appId: item.AppID as string }] : []);
   }
 
-  private async appList(): Promise<StartApp[]> {
-    if (!this.apps || Date.now() - this.apps.at > 10 * 60_000) this.apps = { at: Date.now(), list: await this.listApps() };
-    return this.apps.list;
+  prepare() {
+    if (!this.apps) void this.loadApps().catch(() => {});
+  }
+
+  /** One reading at a time: Get-StartApps takes 4 to 7 s on a slow PC, and VOID gives up on the action soon after. */
+  private loadApps(): Promise<StartApp[]> {
+    this.loading ??= this.listApps().then((list) => {
+      // Windows answering nothing does not erase the apps already known.
+      if (list.length || !this.apps) this.apps = { at: Date.now(), list };
+      return this.apps.list;
+    }).finally(() => { this.loading = undefined; });
+    return this.loading;
+  }
+
+  /** Looks in the list at hand. Only a miss waits for a new reading: the app may have been installed just now. */
+  private async inApps<T>(find: (apps: readonly StartApp[]) => T | undefined): Promise<T | undefined> {
+    if (!this.apps) return find(await this.loadApps());
+    const { at, list } = this.apps;
+    const found = find(list);
+    if (found === undefined) return find(await this.loadApps().catch(() => list));
+    if (Date.now() - at > appsFreshMs) void this.loadApps().catch(() => {});
+    return found;
   }
 
   /** Every folder file.find and file.open may touch: the known ones and those the user registered here. */
@@ -183,7 +208,7 @@ export class WindowsExecutor implements Executor {
     try {
       switch (checked.spec.name) {
         case "app.open": {
-          const found = resolveSpoken(String(p.name), await this.appList());
+          const found = await this.inApps((apps) => resolveSpoken(String(p.name), apps));
           if (!found) return { ok: false, detail: `não achei um app chamado "${p.name}"` };
           if ("candidates" in found) return { ok: false, detail: `há mais de um app: ${found.candidates.map((app) => app.name).join(", ")}. Diga qual` };
           if (!appIdPattern.test(found.app.appId)) return { ok: false, detail: "identificador de app inválido" };
@@ -208,7 +233,8 @@ export class WindowsExecutor implements Executor {
           const uri = checked.spec.name === "spotify.open" ? "spotify:"
             : checked.spec.name === "spotify.search" ? "spotify:search:" + encodeURIComponent(String(p.query)) : p.uri;
           if (typeof uri !== "string") return { ok: false, detail: "faltou o link salvo" };
-          if (!(await this.appList()).some((app) => words(app.name).includes("spotify"))) return { ok: false, detail: "o Spotify não está instalado neste PC" };
+          const installed = await this.inApps((apps) => apps.find((app) => words(app.name).includes("spotify")));
+          if (!installed) return { ok: false, detail: "o Spotify não está instalado neste PC" };
           await this.start("explorer.exe", [uri]);
           // Opening a link shows it and does not start the music. A play command would resume what was paused before, not
           // the list just opened (both tested on 2026-12-19), so nothing is pressed.

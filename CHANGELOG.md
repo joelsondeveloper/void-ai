@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.58 — O Link abre apps sem esperar o Windows (2026-12-26)
+
+- **"Abre o Spotify" responde na hora.** O Link pedia ao Windows a lista de apps no primeiro pedido, e outra vez a cada 10 minutos. Isso leva de 4 a 7 segundos num PC lento, e o VOID dizia que não deu certo enquanto o app abria. Agora a lista é lida em segundo plano assim que o Link conecta.
+- **Lista antiga serve na hora** e é renovada por trás, só quando há um pedido. Parado, o Link não lê nada.
+- **App instalado há pouco é encontrado:** antes de dizer que não achou, o Link lê a lista mais uma vez.
+
 ## 0.4.57 — "Voz do dono" e o diagnóstico da voz à vista (2026-12-26)
 
 - **"Voz do dono" aparece sempre** em Configurações › Voz, na web e nos dois apps. Continua desligada: ver a seção não baixa, não grava e não envia nada antes do "Concordo". Ela liga quando você cadastra a voz.
