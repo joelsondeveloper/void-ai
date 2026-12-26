@@ -84,7 +84,8 @@ export class LinkClient {
       body: JSON.stringify({ ...(this.mode ? { mode: this.mode } : {}), paused: this.paused, ...extra }),
       signal: AbortSignal.timeout(20_000),
     }).catch((error) => { this.deps.onReach?.(false); throw error; });
-    this.deps.onReach?.(response.status < 500);
+    // 503 to "token" is VOID saying it has no push, not VOID being away: a paused Link asks nothing else that would correct it.
+    this.deps.onReach?.(response.status < 500 || (operation === "token" && response.status === 503));
     const data = await response.json().catch(() => ({})) as Record<string, unknown>;
     if (!response.ok) {
       const error = data.error as { message?: string } | undefined;
