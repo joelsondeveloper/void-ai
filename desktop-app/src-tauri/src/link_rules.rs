@@ -59,6 +59,8 @@ pub enum Mark {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct View {
     pub state: State,
+    /// Why the Link last ended, until it is up again.
+    pub why: String,
     pub mode: Option<Mode>,
     pub paused: bool,
     pub name: String,
@@ -73,6 +75,9 @@ impl View {
         match line {
             FromLink::State { state, mode, paused, name, version } => {
                 (self.state, self.mode, self.paused, self.link_version) = (state, mode, paused, version);
+                if state != State::Starting {
+                    self.why.clear();
+                }
                 if !name.is_empty() {
                     self.name = name;
                 }
@@ -117,6 +122,13 @@ impl View {
     }
 }
 
+/// Node's own account of what ended the Link: the line that names the error, among the code and the stack around it.
+pub fn error_in(line: &str) -> Option<String> {
+    let (kind, _) = line.split_once(':')?;
+    let name = kind.split(" [").next()?;
+    (name.ends_with("Error") && name.chars().all(|c| c.is_ascii_alphanumeric())).then(|| line.trim().chars().take(160).collect())
+}
+
 /// How long to wait before starting the Link again after it ended `failures` times in a row.
 pub fn restart_after(failures: usize) -> Duration {
     Duration::from_secs([1, 2, 5, 15, 60][failures.clamp(1, 5) - 1])
@@ -153,6 +165,21 @@ pub fn badge(rgba: &[u8], width: u32, height: u32, mark: Mark) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_why_the_link_ended_until_it_is_up_again() {
+        assert_eq!(error_in("Error: spawn powershell.exe ENOENT").as_deref(), Some("Error: spawn powershell.exe ENOENT"));
+        assert_eq!(error_in("TypeError [ERR_X]: ruim\r").as_deref(), Some("TypeError [ERR_X]: ruim"));
+        for other in ["node:internal/child_process:285", "      const err = new Error(x);", "    at f (a.js:1:2)", "Node.js v22.24.0", ""] {
+            assert_eq!(error_in(other), None, "{other}");
+        }
+        let mut view = View { why: "Error: x".into(), ..View::default() };
+        let line = |state| serde_json::from_str(&format!(r#"{{"type":"state","state":"{state}","mode":null,"paused":false,"name":"","version":"1"}}"#)).unwrap();
+        view.hear(line("starting"));
+        assert_eq!(view.why, "Error: x");
+        view.hear(line("online"));
+        assert_eq!(view.why, "");
+    }
 
     fn hear(view: &mut View, text: &str) -> Option<String> {
         view.hear(serde_json::from_str(text).unwrap())
