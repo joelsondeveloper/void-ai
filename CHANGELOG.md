@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.51 — VOID mais leve: partículas e modelos de voz (2026-12-24)
+
+- **Ninguém vendo, nada desenha.** No app de PC, com a janela minimizada, atrás de outra ou em outra área de trabalho, as partículas param e voltam quando ela aparece. Antes, minimizado, o app gastava mais de um núcleo. Precisa do app desta versão.
+- **Em repouso, 20 quadros por segundo.** Dormindo ou desligado, o núcleo anda menos de meio pixel por quadro. Conversando, com o mouse por perto ou com janelas se formando, segue o ritmo da tela.
+- **Cada partícula custa menos**, com a mesma aparência. Na bancada (tela cheia, i5-1235U), o repouso foi de 97% para 27% de um núcleo, e a escuta, de 99% para 63%.
+- **Modelos de voz saem da memória** depois de 2 minutos sem uso: o de fim de frase devolve cerca de 100 MB, e o da voz do dono, 150 MB. Voltam em cerca de meio segundo, quando alguém começa a falar.
+
 ## 0.4.50 — Voz: o log do ?debug=voz cabe um teste inteiro (2026-12-24)
 
 - **Uma linha por frase:** os resultados parciais de uma frase agora dividem uma linha só, com o último texto, quantos foram (`parciais`) e por quanto tempo (`duranteMs`). Antes, cada parcial era uma linha, e os 400 eventos acabavam em poucas frases.

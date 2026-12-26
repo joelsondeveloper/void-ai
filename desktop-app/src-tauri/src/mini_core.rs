@@ -244,9 +244,36 @@ pub fn full_screen(window: Area, monitor: Area, title_bar: bool, class: &str) ->
         && window.right >= monitor.right && window.bottom >= monitor.bottom
 }
 
+/// The part of a window that can be on screen in this area of a monitor. A window may be larger than the screen.
+pub fn part(window: Area, area: Area) -> Option<Area> {
+    let part = Area {
+        left: window.left.max(area.left),
+        top: window.top.max(area.top),
+        right: window.right.min(area.right),
+        bottom: window.bottom.min(area.bottom),
+    };
+    (part.left < part.right && part.top < part.bottom).then_some(part)
+}
+
+/// A window above hides all of what is behind it.
+pub fn hides(above: Area, behind: Area) -> bool {
+    above.left <= behind.left && above.top <= behind.top && above.right >= behind.right && above.bottom >= behind.bottom
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_maximized_window_hides_one_larger_than_the_screen() {
+        let area = |left, top, right, bottom| Area { left, top, right, bottom };
+        let (void, screen, maximized) = (area(83, 0, 1283, 800), area(0, 0, 1366, 728), area(-8, -8, 1374, 736));
+        assert!(!hides(maximized, void), "its bottom is below the screen");
+        assert_eq!(part(void, screen), Some(area(83, 0, 1283, 728)));
+        assert!(hides(maximized, part(void, screen).unwrap()));
+        assert!(!hides(area(120, 0, 1366, 728), part(void, screen).unwrap()));
+        assert_eq!(part(void, area(1366, 0, 3286, 1040)), None, "nothing of it on the other monitor");
+    }
 
     const ALL: [Mode; 7] = [Mode::Off, Mode::Sleep, Mode::Listen, Mode::Think, Mode::Research, Mode::Speak, Mode::Error];
     const SCREEN: Area = Area { left: 0, top: 0, right: 1920, bottom: 1040 };
