@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.52 — Voz: interromper funciona, e o VOID pode ignorar outras vozes (2026-12-26)
+
+- **Interromper o VOID falando:** o reconhecimento já fica ligado enquanto ele fala, em vez de começar quando você fala (o que levava de 0,7 a 0,9 s e perdia a palavra). A espera por palavras passa de 1,5 para 3 s.
+- **Palavras de parada:** "para", "espera", "chega", "silêncio" e "void", sozinhas, param a fala na hora e não viram mensagem. A voz do próprio VOID não interrompe, nem quando o reconhecedor a entende errado.
+- **Ignorar outras vozes** (desligado; em Configurações › Voz › Voz do dono, para quem cadastrou a voz): acordado, cada trecho de até 2 s recebe uma nota. O que é de outra pessoa sai da mensagem e não segura a frase aberta; na dúvida, fica.
+- **Ações no PC:** a resposta não espera mais o aviso ao PC sair, nem a frase caprichada depois de 4 s de espera. O tempo de cada etapa aparece no log (`tts.pedido` e `tts.audio`).
+
+## 0.4.51 — VOID mais leve: partículas e modelos de voz (2026-12-24)
+
+- **Ninguém vendo, nada desenha.** No app de PC, com a janela minimizada, atrás de outra ou em outra área de trabalho, as partículas param e voltam quando ela aparece. Antes, minimizado, o app gastava mais de um núcleo. Precisa do app desta versão.
+- **Em repouso, 20 quadros por segundo.** Dormindo ou desligado, o núcleo anda menos de meio pixel por quadro. Conversando, com o mouse por perto ou com janelas se formando, segue o ritmo da tela.
+- **Cada partícula custa menos**, com a mesma aparência. Na bancada (tela cheia, i5-1235U), o repouso foi de 97% para 27% de um núcleo, e a escuta, de 99% para 63%.
+- **Modelos de voz saem da memória** depois de 2 minutos sem uso: o de fim de frase devolve cerca de 100 MB, e o da voz do dono, 150 MB. Voltam em cerca de meio segundo, quando alguém começa a falar.
+
 ## 0.4.50 — Voz: o log do ?debug=voz cabe um teste inteiro (2026-12-24)
 
 - **Uma linha por frase:** os resultados parciais de uma frase agora dividem uma linha só, com o último texto, quantos foram (`parciais`) e por quanto tempo (`duranteMs`). Antes, cada parcial era uma linha, e os 400 eventos acabavam em poucas frases.

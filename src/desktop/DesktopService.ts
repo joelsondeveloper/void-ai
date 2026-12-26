@@ -259,7 +259,8 @@ export class DesktopService {
     let warnedMs: number | undefined;
     const woken = this.wake(device).then((sent) => { warnedMs = Date.now() - started; return sent; });
     // The PC's Link also asks by itself, so nothing waits for its signal to leave (up to 3 s); a phone only runs with it.
-    if (device.platform === "android" ? !await woken : void woken.catch(() => {})) {
+    if (device.platform !== "android") woken.catch(() => {});
+    else if (!await woken) {
       // Not run later by surprise: the action is withdrawn at once.
       await this.store.withdraw(queued.id);
       const note = otherNote(other);

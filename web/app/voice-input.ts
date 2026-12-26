@@ -10,6 +10,7 @@ import type { PcmTap } from "./pcm-tap.ts";
 import { loadSilero, VadRunner, type VadLoader } from "./vad.ts";
 import { loadSmartTurn, type TurnJudge, type TurnLoader } from "./turn.ts";
 import { turnStep } from "../../src/web/turn-decision.ts";
+import { ModelAwayError } from "./model-worker.ts";
 import { loadOwnerModel, type OwnerJudge, type OwnerLoader } from "./owner.ts";
 import { loadWakeModel, type WakeJudge, type WakeLoader } from "./wake.ts";
 import { Calibrator, defaultTuning, type CalibrationRecord } from "../../src/web/voice-calibration.ts";
@@ -422,6 +423,7 @@ export class VoiceInput {
   private wake(until: number, reason: string) {
     this.suspended = undefined;
     this.debug("acordado: sim, " + clock(until - performance.now()) + " (" + reason + ")");
+    if (this.flags.fimDeTurno) this.turnJudge?.warm?.();
     this.dispatch({ type: "acordar", by: reason, until });
   }
 
@@ -1551,6 +1553,8 @@ export class VoiceInput {
     capture.startedAt = now;
     this.calibrator.begin();
     if (capture.owner) capture.owner.samples = capture.owner.voiced = 0;
+    // Smart Turn leaves the memory while nobody speaks: back by the end of this sentence.
+    if (this.awakeUntil && this.flags.fimDeTurno) this.turnJudge?.warm?.();
     if (capture.turn) { capture.turn.samples = 0; capture.turn.answer = capture.turn.lastProb = capture.turn.inferMs = undefined; capture.turn.running = false; capture.turn.stretch++; }
     this.speechAfterSend(now);
   }
@@ -1697,6 +1701,7 @@ export class VoiceInput {
     if (!this.filtering(capture) || (capture.monitoring && !capture.barge)) { owner.piece = undefined; owner.foreign = false; return; }
     if (this.voiced(capture, loud, !!owner.piece)) {
       owner.heardAt = now;
+      if (!owner.piece) this.ownerJudge?.warm?.();
       owner.piece ??= { from: now, samples: 0, voicedMs: 0, voiced: 0 };
       owner.piece.voicedMs += frameMs;
       owner.piece.voiced = owner.piece.samples;
@@ -1857,8 +1862,9 @@ export class VoiceInput {
       this.trace("turno.avaliado", { prob: Number(prob.toFixed(3)), ms, silencioMs: silence, audioMs: Math.round((take / pcmRate) * 1000) });
     }, (error: unknown) => {
       turn.running = false;
-      // The model failed: back to the pause rule for the rest of the page.
-      if (this.turnJudge === judge) { this.turnJudge = undefined; this.turnGone = true; }
+      // The model failed: back to the pause rule for the rest of the page. One that only could not be brought back into
+      // memory (no network) is asked again in the next sentence.
+      if (this.turnJudge === judge && !(error instanceof ModelAwayError)) { this.turnJudge = undefined; this.turnGone = true; }
       this.trace("turno.erro", { motivo: error instanceof Error ? error.name + ": " + error.message : String(error) });
     });
   }

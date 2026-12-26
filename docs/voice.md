@@ -205,6 +205,17 @@ tela, frases e plano aprovados em [voice-owner-consent.md](voice-owner-consent.m
   1 s de fala e 0,5% com 2 s; detalhes em [voice-owner-consent.md](voice-owner-consent.md). No teste de navegador, a
   mesma voz do cadastro tirou 0,91–0,93. Tempo: ~550 ms por frase de 1–2 s no Node com a máquina carregada, no worker.
 
+### Ignorar outras vozes (0.4.52, desligado por padrão)
+
+Segundo interruptor da voz do dono (`filtroDono`; precisa de `vozDoDono` e do cadastro). Só acordado: dormindo, nada muda. Código em `src/web/owner-filter.ts`.
+
+- **Trechos:** a fala é cortada a cada 2 s, ou em 0,7 s de silêncio, e o CAM++ compara cada trecho com a sua impressão (`dono.trecho`). Menos de 1 s de fala não é julgado: a sua própria voz dá nota baixa em pedaços curtos.
+- **Notas:** 0,50 ou mais é você; abaixo de 0,40 é outra pessoa; entre os dois é dúvida, e nada é descartado. No teste do dono (26/12/2026): dono 0,66 a 0,83, outra pessoa 0,24; no de 24/12, dono 0,48 a 0,81 e TV 0,15 a 0,29.
+- **Palavras:** o reconhecedor não dá a hora de cada palavra; vale a hora em que ela apareceu, com folga de 0,3 a 1,2 s. Uma palavra sai só quando toda a folga cai em trecho de outra pessoa (`dono.descartado`).
+- **Fim da frase:** a voz de outra pessoa não começa a sua frase nem a segura aberta. A mensagem espera no máximo 1,5 s pela última nota, e só quando ainda não há certeza.
+- **Se falhar** (modelo, memória, demora): a mensagem vai inteira.
+- **Limites:** duas vozes ao mesmo tempo ficam no mesmo trecho e não são separadas; perto da troca de voz podem sobrar uma ou duas palavras; outra pessoa ainda pode dizer "void" ou interromper a fala. Não é senha.
+
 ### Voz do dono entre os seus aparelhos (0.4.47)
 
 Opcional e desligada até você concordar, na tela **Voz do dono**, com um consentimento próprio. O desenho e os limites estão no adendo de [research/voice-owner.md](research/voice-owner.md); o texto, em [voice-owner-consent.md](voice-owner-consent.md).
@@ -397,11 +408,13 @@ Vale quando o ponteiro principal é o dedo (`(pointer: coarse)`) **e** o motor �
 ### Barge-in (interromper o Void falando)
 
 - Só no modo mãos livres. `VOID_BARGE_IN=on|off`, padrão **on**.
-- Enquanto o Void fala, o microfone fica aberto com `echoCancellation`, `noiseSuppression` e `autoGainControl`. Só o detector de volume roda, até haver som.
+- Enquanto o Void fala, o microfone fica aberto com `echoCancellation`, `noiseSuppression` e `autoGainControl`. Com `bargeAberto` (ligada por padrão, 0.4.52), o reconhecimento também já roda, quando a voz pode ser abaixada: nada do que ele ouve é usado até o duck, e as palavras de antes do duck são do VOID e saem da mensagem. Sem a flag, só o detector de volume roda, até haver som.
 - Janela de proteção: os primeiros **700 ms** depois que o áudio começa a sair são ignorados (cauda do alto-falante). Depois, há três estados:
   - **duck**: som acima de `max(limiar × 2, 0,025)` por **280 ms** seguidos não para nada. A voz cai para **0,3** do volume (o `<audio>` da ElevenLabs na hora; a voz do sistema a partir da próxima frase, porque o navegador não muda o volume de uma frase já tocando) e o reconhecimento começa sobre a mesma captura.
   - **commit**: sai um texto que passaria pelo envio normal (palavras reais, não só hesitação, não só a palavra de ativação) e que **não é eco**: comparado sem acento e sem caixa, por palavras, com a parte que o Void fala agora e a anterior; 60% ou mais das palavras ouvidas ali é eco. Aí a voz para ("interrompida", com **Reproduzir**) e o que foi dito vira a próxima mensagem, sem precisar de "Void".
-  - **restore**: nada disso em `VOID_BARGE_CONFIRM_MS` (padrão **1.500 ms**): o volume volta, o reconhecimento desliga e nada é enviado.
+  - **restore**: nada disso em `VOID_BARGE_CONFIRM_MS` (padrão **3.000 ms**): o volume volta e nada é enviado. Um som curto demais para o VAD ("para") tem 1,2 s para a palavra chegar.
+  - **palavras de parada** (`bargeAberto`): "para", "pare", "espera", "espere", "chega", "silêncio" ou a palavra de ativação, sozinhas, param na hora e não são enviadas (`barge.parada`). Se o VOID está dizendo a mesma palavra, ou uma que comece com as mesmas quatro letras, é eco e não interrompe.
+  - **a fala acaba com você no meio da frase:** o que você está dizendo continua valendo, e um "sim" já é resposta.
 - `VOID_DEBUG_VOICE=1` mostra `[voz] barge: duck`, `barge: commit` e `barge: restore (sem palavras | ruído | wake | eco | fim da fala)`.
 - Com `VOID_BARGE_IN=off`, o comportamento antigo volta: microfone fechado enquanto o Void fala.
 
@@ -525,7 +538,7 @@ Painel de controle → Voz (Saída): ativar voz, provedor (ElevenLabs ou voz do 
 | `VOID_WAKE_MODE` | servidor → navegador | `anywhere` | `start` só acorda com o wake no começo da frase |
 | `VOID_VOICE_CORRECTIONS` | servidor → navegador | — | correções extras `de=para;de=para` |
 | `VOID_BARGE_IN` | servidor → navegador | `on` | `off` fecha o microfone enquanto o Void fala |
-| `VOID_BARGE_CONFIRM_MS` | servidor → navegador | `1500` | quanto tempo o duck espera palavras reais antes do restore (500 a 5.000) |
+| `VOID_BARGE_CONFIRM_MS` | servidor → navegador | `3000` | quanto tempo o duck espera palavras reais antes do restore (500 a 5.000) |
 | `VOID_DEBUG_VOICE` | servidor e navegador | — | `1` liga os traços no console do navegador (o que foi ouvido, wake, barge, janela acordada, cada decisão de falar) e uma linha por pedido de voz no terminal do servidor |
 | `VOID_ELEVENLABS_TTS` | servidor | — | `1` permite a ElevenLabs |
 | `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL_ID` | servidor | —, —, flash | chave, voz e modelo |

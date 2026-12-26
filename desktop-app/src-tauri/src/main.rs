@@ -232,6 +232,7 @@ fn create(app: &AppHandle, front: bool) -> tauri::Result<WebviewWindow> {
             NewWindowResponse::Deny
         })
         .build()?;
+    watch(&window);
     let (app, closing) = (app.clone(), window.clone());
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } if voice(&app, |voice| voice.closed()) == Closed::Tray => {
@@ -246,6 +247,24 @@ fn create(app: &AppHandle, front: bool) -> tauri::Result<WebviewWindow> {
         _ => {}
     });
     Ok(window)
+}
+
+/// Tells the page when nobody can see it, so that it stops drawing. Told again every few seconds: a page that was still
+/// loading did not hear it. Ends with the window.
+fn watch(window: &WebviewWindow) {
+    let Ok(handle) = window.hwnd().map(|handle| handle.0 as isize) else { return };
+    let window = window.clone();
+    thread::spawn(move || {
+        let (mut told, mut since) = (true, 0);
+        while let Some(seen) = windows::seen(handle) {
+            since += 1;
+            if seen != told || (!seen && since >= 10) {
+                (told, since) = (seen, 0);
+                tell_page(&window, "seen", seen);
+            }
+            thread::sleep(Duration::from_millis(500));
+        }
+    });
 }
 
 fn tell_page(window: &WebviewWindow, what: &str, on: bool) {

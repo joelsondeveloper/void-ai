@@ -376,11 +376,12 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   // In the PC app: the mini-VOID follows this state, with the window closed too.
   const [miniSeen, setMiniSeen] = useState(false);
   const [bubble, setBubble] = useState<boolean>();
+  const [unseen, setUnseen] = useState(false);
   useEffect(() => setBubble(desktopShell()?.bubble), []);
   useEffect(() => {
     const shell = desktopShell();
     if (shell?.mini === undefined) return;
-    const seen = () => setMiniSeen(!!shell.mini);
+    const seen = () => { setMiniSeen(!!shell.mini); setUnseen(shell.seen === false); };
     seen();
     window.addEventListener(desktopEvent, seen);
     return () => window.removeEventListener(desktopEvent, seen);
@@ -1232,7 +1233,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     voiceTesting.current = running;
     if (running) input.current?.stop();
   }}/>}<VoidCore key="void-core" mode={coreMode} tone={coreTone} dim={coreDim} docked={mode !== "focus"} level={coreLevel}
-    sound={coreSound} tremor={clean ? inputState?.refusals ?? 0 : 0} effects={effects} covered={narrow && panel !== null} boot
+    sound={coreSound} tremor={clean ? inputState?.refusals ?? 0 : 0} effects={effects} covered={narrow && panel !== null} unseen={unseen} boot
     onUndock={() => applyLayout({ type: "switch_mode", mode: "focus" })}/></>;
 
   if (mode === "focus") {

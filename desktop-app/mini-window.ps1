@@ -16,6 +16,7 @@ public class Mini {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern void mouse_event(int flags, int x, int y, int data, IntPtr extra);
+  [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int how);
   static int app;
   public static void Start(int id) { SetProcessDPIAware(); app = id; }
   static IntPtr Find(string name) {
@@ -36,6 +37,7 @@ public class Mini {
       B(h != IntPtr.Zero), B(h != IntPtr.Zero && IsWindowVisible(h)), r.L, r.T, r.R - r.L, h == IntPtr.Zero ? 0 : GetWindowLong(h, -20),
       B(h != IntPtr.Zero && GetForegroundWindow() == h), B(main != IntPtr.Zero && IsWindowVisible(main)));
   }
+  public static void Show(int how) { ShowWindowAsync(Find("VOID"), how); }
   public static void Move(int x, int y) { SetCursorPos(x, y); mouse_event(1, 0, 0, 0, IntPtr.Zero); Thread.Sleep(150); }
   public static void Button(int flag) { mouse_event(flag, 0, 0, 0, IntPtr.Zero); Thread.Sleep(150); }
   public static void Shot(string file) {
@@ -66,6 +68,8 @@ while ($line = [Console]::In.ReadLine()) {
     'up' { [Mini]::Button(4); '{}' }
     'right' { [Mini]::Button(8); [Mini]::Button(16); '{}' }
     'shot' { [Mini]::Shot($a); '{}' }
+    'minimize' { [Mini]::Show(6); '{}' }
+    'restore' { [Mini]::Show(9); '{}' }
     'cost' { Get-Cost }
   }
 }

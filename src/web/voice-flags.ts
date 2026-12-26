@@ -56,7 +56,7 @@ export const voiceFlagNames: Record<keyof VoiceFlags, string> = {
   trilhaUnica: "Reconhecimento do navegador na trilha do VOID (Fase 3)",
   calibracao: "Calibração passiva do ambiente e da voz",
   vozDoDono: "Voz do dono: cadastro e nota de cada frase, sem bloquear (Fase 4)",
-  filtroDono: "Voz do dono: ignorar as outras vozes enquanto acordado (precisa do cadastro)",
+  filtroDono: "Ignorar as outras vozes enquanto acordado (precisa da voz cadastrada)",
   wakeAcustico: "Wake word acústica “void”, só observando (Fase 5)",
 };
 

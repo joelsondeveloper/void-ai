@@ -34,6 +34,8 @@ export interface VoidCoreProps {
   effects?: CoreEffects;
   /** An opaque sheet covers the whole screen (a phone): the core rests unless particles are flying. */
   covered?: boolean;
+  /** Nobody can see the page (the PC app minimized, or behind another window): nothing is drawn. */
+  unseen?: boolean;
   /** Boot (phase 5): the sleeping dust condenses into the current state when the core mounts (login, reload). */
   boot?: boolean;
 }
@@ -43,14 +45,14 @@ export interface VoidCoreProps {
  * carry over between Focus and Workspace: it grows to fill Focus and shrinks into a corner orb in Workspace.
  */
 export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, tremor = 0, count = 1600, effects = "full", covered = false,
-  boot = false }: VoidCoreProps) {
+  unseen = false, boot = false }: VoidCoreProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const swarm = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<ParticleEngine | null>(null);
   const shown = useRef(tremor);
   const host = useRef<HTMLDivElement>(null);
-  const latest = useRef({ mode, tone, dim, docked, level, sound, count, effects, covered });
-  latest.current = { mode, tone, dim, docked, level, sound, count, effects, covered };
+  const latest = useRef({ mode, tone, dim, docked, level, sound, count, effects, covered, unseen });
+  latest.current = { mode, tone, dim, docked, level, sound, count, effects, covered, unseen };
   const booting = useRef(boot);
 
   useEffect(() => {
@@ -108,6 +110,9 @@ export function VoidCore({ mode, tone, dim, docked, level, sound, onUndock, trem
     // A sound that fails (a partial Web Audio) never breaks the page.
     try { if (resting(from) !== resting(mode)) chime(audio, resting(from)); } catch { /* Silent. */ }
   }, [mode]);
+
+  // A core at its resting pace, or stopped because nobody saw it, answers a change at once.
+  useEffect(() => { engineRef.current?.refresh(); }, [mode, tone, dim, docked, effects, covered, unseen]);
 
   useEffect(() => {
     if (tremor > shown.current) engineRef.current?.tremble();

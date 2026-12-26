@@ -130,6 +130,21 @@ try {
   await ask("up");
   await until("o clique abre a janela inteira", async () => (await look()).window);
 
+  // The page draws only while someone can see it: the browser itself never tells it (rules::BROWSER_ARGS).
+  const seen = (value) => async () => await page("voidDesktop.seen") === value;
+  await until("à vista, a página desenha", seen(true));
+  await ask("minimize");
+  await until("minimizada, a página para de desenhar", seen(false));
+  await ask("restore");
+  await until("de volta, desenha", seen(true));
+  const over = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script("full-screen.ps1"), "12"], { stdio: "ignore" });
+  await until("atrás de outra janela, para", seen(false));
+  await page("location.reload()");
+  await wait(1_000);
+  await until("recarregada ali atrás, continua parada", seen(false), 14_000);
+  await until("descoberta, desenha", seen(true));
+  over.kill();
+
   await ask(`move ${middle(dragged).join(" ")}`);
   await ask("right");
   await until("o clique direito esconde", async () => !(await look()).exists);
