@@ -10,7 +10,10 @@
   // "Mostrar bolinha flutuante": only the page changes it.
   const bubbleKey = "void:desktop-bubble";
   let bubble = (sessionStorage.getItem(bubbleKey) ?? "__BUBBLE__") === "true";
+  // Minimized or behind another window: the page stops drawing. The app tells it again after every load.
+  let seen = true;
   window.addEventListener("void:desktop", (event) => {
+    if (typeof event.detail?.seen === "boolean") seen = event.detail.seen;
     if (typeof event.detail?.mini === "boolean") sessionStorage.setItem(miniKey, String(mini = event.detail.mini));
     if (typeof event.detail?.listening === "boolean") remember(event.detail.listening);
   });
@@ -63,6 +66,7 @@
     get listening() { return listening; },
     get mini() { return mini; },
     get bubble() { return bubble; },
+    get seen() { return seen; },
     report(report) {
       // Turning the microphone off in the page lasts until it reloads, as in a browser. Turning it on also undoes the
       // tray's switch.

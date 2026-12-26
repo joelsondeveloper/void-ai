@@ -119,7 +119,8 @@ try {
 
   spawnSync(join(folder, "uninstall.exe"), ["/S"]);
   await until("remover apaga o programa", () => !existsSync(folder));
-  assert.equal(startsWithWindows(), "", "and it no longer starts with Windows");
+  // The registry is the last thing the uninstaller cleans, after the folder.
+  await until("e tira do início do Windows", () => startsWithWindows() === "");
   console.log("Instalador completo.");
 } finally {
   for (const id of apps()) try { process.kill(id); } catch { /* already gone */ }
