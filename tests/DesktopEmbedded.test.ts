@@ -84,6 +84,23 @@ test("the Link in the app pairs, runs, pauses and notices that it was revoked", 
   await state("unpaired");
 });
 
+test("the executor gets ready once the Link is connected, and never when it may not run", async (t) => {
+  const { world, executor, link, until, say } = embedded();
+  t.after(() => link.stop());
+  let hellosBefore = -1;
+  Object.assign(executor, { prepare: () => { hellosBefore = world.hellos.length; } });
+  await say({ type: "start", elevated: false, server: "https://void.example", token: "vdl_good" });
+  await until("prepared", () => hellosBefore >= 0);
+  assert.equal(hellosBefore, 1, "after VOID answered, so it does not compete with connecting");
+
+  const refused = embedded();
+  let prepared = false;
+  Object.assign(refused.executor, { prepare: () => { prepared = true; } });
+  await refused.say({ type: "start", elevated: true, server: "https://void.example", token: "vdl_good" });
+  await refused.state("elevated");
+  assert.equal(prepared, false);
+});
+
 test("a pause survives a restart of the Link", async (t) => {
   const { world, link, last, state, say } = embedded();
   t.after(() => link.stop());
