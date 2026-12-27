@@ -15,6 +15,10 @@ export const desktopLimits = {
   pairingFailures: 5,
   /** An action not claimed by the Link in this time expires and never runs. */
   queueMs: 30_000,
+  /** The same action asked by another conversation within this time is one request heard by two open VOIDs. */
+  repeatMs: 5_000,
+  /** The PC took the action and is still at it (a first look at the installed apps takes 4 to 7 s): the turn waits this long. */
+  claimedWaitMs: 14_000,
   /** Actions one device may receive per minute. */
   actionsPerMinute: 20,
   /** Requests one Link may make per minute (3 s polling is 20). */
@@ -278,16 +282,34 @@ export class DesktopStore {
     });
   }
 
-  /** Queues a validated action. Refused when the device is paused or past its per-minute limit. */
+  /** Whether the device's Link is alive and working: it took an action a moment ago and has not answered it yet. */
+  async busy(deviceId: string): Promise<boolean> {
+    return !!await this.db.get("SELECT id FROM desktop_actions WHERE device_id = ? AND status = 'claimed' AND claimed_at > ? LIMIT 1",
+      [deviceId, this.now() - desktopLimits.queueMs]);
+  }
+
+  /**
+   * Queues a validated action. The same one, asked a moment ago by another conversation, is returned instead of being
+   * queued again (never one that waits for "sim", nor one whose result is private). Refused when the device is paused or
+   * past its per-minute limit.
+   */
   async enqueue(input: { deviceId: string; name: string; params: Record<string, unknown>; risk: Risk; sessionId?: string; turnId?: string;
-    /** Wait for the user's "sim" instead of going to the Link now. */ awaiting?: boolean }):
+    /** Wait for the user's "sim" instead of going to the Link now. */ awaiting?: boolean;
+    /** The result is read once, by the turn that asked. */ privateResult?: boolean }):
     Promise<QueuedAction | { refused: "paused" | "rate" | "unknown_device" }> {
     const now = this.now();
     const id = randomUUID();
+    let repeated: string | undefined;
     const refused = await this.db.transaction("desktop:device:" + input.deviceId, async (tx) => {
       const row = await tx.get("SELECT paused FROM desktop_devices WHERE id = ? AND revoked_at IS NULL", [input.deviceId]);
       if (!row) return "unknown_device" as const;
       if (Number(row.paused) === 1) return "paused" as const;
+      if (!input.awaiting && !input.privateResult && input.sessionId) {
+        const same = await tx.get(`SELECT id FROM desktop_actions WHERE device_id = ? AND name = ? AND params = ? AND session_id <> ?
+          AND status IN ('queued', 'claimed', 'done') AND confirm_until IS NULL AND created_at > ? ORDER BY rowid DESC LIMIT 1`,
+          [input.deviceId, input.name, JSON.stringify(input.params), input.sessionId, now - desktopLimits.repeatMs]);
+        if (same) { repeated = String(same.id); return undefined; }
+      }
       const recent = await tx.get("SELECT COUNT(*) AS n FROM desktop_actions WHERE device_id = ? AND created_at > ?",
         [input.deviceId, now - 60_000]);
       if (Number(recent?.n ?? 0) >= desktopLimits.actionsPerMinute) return "rate" as const;
@@ -301,6 +323,10 @@ export class DesktopStore {
     if (refused) {
       await this.log("refused", { deviceId: input.deviceId, name: input.name, detail: refused });
       return { refused };
+    }
+    if (repeated) {
+      await this.log("repeated", { deviceId: input.deviceId, actionId: repeated, name: input.name });
+      return (await this.action(repeated))!;
     }
     await this.log(input.awaiting ? "awaiting_confirmation" : "requested", { deviceId: input.deviceId, actionId: id, name: input.name });
     return (await this.action(id))!;

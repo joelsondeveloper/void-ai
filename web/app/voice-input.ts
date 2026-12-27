@@ -180,6 +180,8 @@ export interface BargeVoice {
   speaking(): string[];
   /** The voice can be lowered mid-sentence (ElevenLabs audio); the system voice (speechSynthesis) cannot. */
   duckable?(): boolean;
+  /** Which voice is speaking and, for the system voice in place of ElevenLabs, why: only for the debug log. */
+  source?(): { voz: string; motivo?: string | undefined } | undefined;
 }
 const silentVoice: BargeVoice = { duck() {}, stop() {}, speaking: () => [] };
 
@@ -766,7 +768,7 @@ export class VoiceInput {
     if (playback && !this.playback && this.sentAt) this.trace("tts.pedido", { desdeEnvioMs: Math.round(performance.now() - this.sentAt) });
     if (audible && !this.audible && capture?.monitoring) capture.monitorStart = performance.now();
     if (playback && audible && !this.audible && voiceTrace.enabled) {
-      this.trace("tts.audio", { desdeEnvioMs: this.sentAt ? Math.round(performance.now() - this.sentAt) : undefined });
+      this.trace("tts.audio", { desdeEnvioMs: this.sentAt ? Math.round(performance.now() - this.sentAt) : undefined, ...this.voice.source?.() });
       this.sentAt = 0;
     }
     this.audible = playback && audible;
@@ -782,6 +784,9 @@ export class VoiceInput {
   private get bargeIn() {
     return this.listening.bargeIn && this.state.mode === "hands-free" && !this.turns;
   }
+
+  /** VOID's voice is sounding, or its audio is ready: before that there is nothing to interrupt. */
+  private get sounding() { return this.audible || (this.voice.duckable?.() ?? true); }
 
   private reconcile(delay = 0) {
     if (!this.state.mode) return;
@@ -1402,7 +1407,7 @@ export class VoiceInput {
     }
     this.followOwner(capture, loud, now);
     if (capture.monitoring) {
-      if (this.flags.bargeAberto && !capture.overVoice && !capture.barge && (this.voice.duckable?.() ?? true)) {
+      if (this.flags.bargeAberto && !capture.overVoice && !capture.barge && this.sounding) {
         // Its start takes 0.7 to 0.9 s: done now, the first word over VOID's voice is already heard.
         capture.overVoice = true;
         this.recognize(capture);
@@ -1413,8 +1418,9 @@ export class VoiceInput {
         return;
       }
       if (now - capture.monitorStart < bargeGuardMs) { capture.bargeFrames = 0; return; }
-      // Strict barge-in: the system voice cannot be lowered mid-sentence, so over it the voice never interrupts.
-      if (this.flags.bargeEstrito && this.voice.duckable && !this.voice.duckable()) { capture.bargeFrames = 0; return; }
+      // The system voice cannot be lowered mid-sentence. Only with the recognizer already open (bargeAberto) can words
+      // over it be told from its own; without it, the voice does not interrupt it.
+      if (this.flags.bargeEstrito && (!this.flags.bargeAberto || !this.sounding) && this.voice.duckable && !this.voice.duckable()) { capture.bargeFrames = 0; return; }
       // Over the reply, the bar is higher than for a quiet room: echo cancellation leaves some residue. With the VAD,
       // the model must also hear speech.
       const over = rms >= Math.max(capture.gate.threshold * 2, 0.025);

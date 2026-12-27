@@ -405,6 +405,50 @@ test("the turn refuses actions the model drew from research or that the user nev
   await assert.rejects(tools.find(({ spec }) => spec.name === "pc_web_open")!.run({ url: "file:///C:/x" }, new AbortController().signal), /http ou https/);
 });
 
+// The owner's test of 2026-12-26: two open VOIDs heard "abra meu spotify"; the PC opened it after the 8 s and both said it had not.
+test("one request heard by two VOIDs runs once, and both hear how it ended", async (t) => {
+  const db = new SqliteDatabase(join(tempDirectory("void-desktop-twice-"), "d.sqlite"));
+  t.after(() => db.close());
+  const time = clock();
+  const store = new DesktopStore(db, time.now);
+  const { code } = await store.createPairingCode();
+  const paired = await store.pair({ code, name: "PC", platform: "windows", capabilities: ["web", "apps", "clipboard"] });
+  assert.ok("device" in paired);
+  const deviceId = paired.device.id;
+  const ask = async (sessionId: string, extra: { awaiting?: boolean; privateResult?: boolean; name?: string } = {}) => {
+    const queued = await store.enqueue({ deviceId, name: "spotify.open", params: {}, risk: "livre", sessionId, ...extra });
+    assert.ok("id" in queued);
+    return queued.id;
+  };
+  const first = await ask("chrome");
+  assert.equal(await ask("app"), first, "the other conversation follows the same action");
+  assert.notEqual(await ask("chrome"), first, "the same conversation asking again is a new request");
+  assert.notEqual(await ask("a", { awaiting: true }), await ask("b", { awaiting: true }), "a question belongs to its conversation");
+  assert.notEqual(await ask("a", { privateResult: true, name: "clipboard.read" }), await ask("b", { privateResult: true, name: "clipboard.read" }));
+  time.advance(desktopLimits.repeatMs);
+  assert.notEqual(await ask("app"), first, "later, it is another request");
+  assert.ok((await store.recentLog()).some(({ event, actionId }) => event === "repeated" && actionId === first));
+});
+
+test("an action the PC took and has not answered is never told as a failure", async (t) => {
+  const db = new SqliteDatabase(join(tempDirectory("void-desktop-unsure-"), "d.sqlite"));
+  t.after(() => db.close());
+  const store = new DesktopStore(db);
+  const service = new DesktopService(store, fakePush(), { waitMs: 150, pollMs: 10 });
+  const { code } = await store.createPairingCode();
+  const paired = await store.pair({ code, name: "PC", platform: "windows", capabilities: ["web", "apps"] });
+  assert.ok("device" in paired);
+  const facts: unknown[] = [];
+  const turn = (sessionId: string) => ({ sessionId, message: "abre", report: (spoken: { fact?: unknown }) => { facts.push(spoken.fact); } });
+  const slow = service.request("app.open", { name: "Calculadora" }, turn("a"), "command");
+  let taken;
+  while (!taken) taken = await store.claimNext(paired.device.id);
+  // Another one waits behind it, in the queue of a Link that is working.
+  const behind = service.request("web.open", { url: "https://a.com/" }, turn("a"), "command");
+  for (const answer of await Promise.all([slow, behind])) assert.match(answer, /^Mandei .+ no PC, mas ainda não tive a confirmação\.$/);
+  assert.deepEqual(facts, [], "no model rewords what is not known");
+});
+
 test("app names resolve through the Start menu list, aliases and an honest ambiguity", async () => {
   const apps = [
     { name: "Bloco de Notas", appId: "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App" },

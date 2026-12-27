@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.60 — Voz: interromper também a voz do sistema, e respostas honestas do PC (2026-12-26)
+
+Do teste do dono com a 0.4.55.
+
+- **Interromper a voz do sistema:** quando a ElevenLabs não falava, nada interrompia o VOID, nem "para". Agora o reconhecimento também fica ligado sobre a voz do sistema, com as mesmas regras contra o eco. Só conta como eco o que ela disse nos últimos segundos.
+- **Ignorar outras vozes:** uma frase com dois ou mais trechos de outra voz, e nenhum que possa ser seu, não é enviada. Antes passavam as palavras entre um trecho e outro.
+- **Ações no PC:** se o PC recebeu o pedido e ainda não respondeu, o VOID diz "Mandei abrir…, mas ainda não tive a confirmação", e não que deu errado. Ele espera até 14 s, em vez de 8, quando o PC já começou.
+- **"Espera" sobre um aviso do secretário** só cala o som: o cartão fica na tela, sem resposta.
+- **Dois VOIDs abertos:** o mesmo pedido, ouvido por duas conversas em até 5 s, roda uma vez só.
+- **Prévia sem chave de modelo** responde com frases fixas (história de uns 40 s, ações simuladas) para testar a voz sem gastar. A produção não muda.
+- **Log:** `tts.audio` diz qual voz falou e por que não foi a ElevenLabs.
+
 ## 0.4.59 — Secretário: o VOID avisa na hora, uma vez só (2026-12-26)
 
 Fase 1B de [docs/research/secretary.md](docs/research/secretary.md). **Só toca com o VOID aberto em algum aparelho.** Com o celular bloqueado, o alarme chega na Fase 4A.

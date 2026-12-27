@@ -96,6 +96,7 @@ const linkHelp = "Para salvar, diga \"salva a playlist foco com o link …\" e c
 export class DesktopService {
   private readonly waitMs: number;
   private readonly phoneWaitMs: number;
+  private readonly claimedWaitMs: number;
   private readonly pollMs: number;
   private readonly settleMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -109,6 +110,7 @@ export class DesktopService {
     this.spotifySettleMs = options.spotifySettleMs;
     this.waitMs = options.waitMs ?? desktopLimits.privateMs;
     this.phoneWaitMs = options.waitMs ?? desktopLimits.phoneWaitMs;
+    this.claimedWaitMs = options.waitMs ?? desktopLimits.claimedWaitMs;
     this.pollMs = options.pollMs ?? 250;
     this.settleMs = options.settleMs ?? 2_500;
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => { setTimeout(resolve, ms); }));
@@ -233,7 +235,8 @@ export class DesktopService {
     const { device, other } = choice;
     const awaiting = checked.risk === "confirma";
     const queued = await this.store.enqueue({ deviceId: device.id, name: spec.name, params: queuedParams, risk: checked.risk,
-      sessionId: turn.sessionId, ...(turn.turnId ? { turnId: turn.turnId } : {}), awaiting });
+      sessionId: turn.sessionId, ...(turn.turnId ? { turnId: turn.turnId } : {}), awaiting,
+      privateResult: !!spec.privateResult });
     const action = actionWords(spec.name, queuedParams, spec.summary(queuedParams));
     if ("refused" in queued) return this.refusal(queued.refused, turn, { action, target: kindOf(device) });
     if (awaiting) {
@@ -271,7 +274,9 @@ export class DesktopService {
         { action: actionWords(spec.name, queued.params, spec.summary(queued.params)), target: kindOf(device), status: "offline",
           reason: "não consegui avisar o aparelho; é preciso conferir a internet dele e abrir o app Void Link", ...(note ? { note } : {}) });
     }
-    const final = await this.wait(queued, device);
+    const final = await this.wait(queued, device, !spec.privateResult);
+    // Still in the queue of a Link that is busy with another action: it will run, so "não respondeu" would be a lie.
+    const unsure = final.status === "claimed" || (final.status === "queued" && await this.store.busy(device.id));
     // Where the time of a slow action went; never what was asked.
     console.info(`VOID Link: ${spec.name} · ${placeOf(device)} · ${device.mode ?? "sem modo"} · aviso ${warnedMs ?? "?"} ms · total ${Date.now() - started} ms · ${final.status}`);
     // The clipboard is read once by this turn and then wiped from the database.
@@ -282,6 +287,7 @@ export class DesktopService {
       turn.show(read.result?.detail ?? "A área de transferência está vazia.");
       return clipboardShown;
     }
+    if (unsure) return this.say(turn, `Mandei ${spec.summary(read.params)} no ${device.name}, mas ainda não tive a confirmação.`);
     const text = this.outcome(read, device, spec, other);
     return this.say(turn, text, this.outcomeFact(read, device, spec, other));
   }
@@ -306,13 +312,16 @@ export class DesktopService {
     }
   }
 
-  private async wait(queued: QueuedAction, device: Device): Promise<QueuedAction> {
-    const until = Date.now() + (device.platform === "android" ? this.phoneWaitMs : this.waitMs);
+  /** `longer`: an action the device already took gets more time to answer. */
+  private async wait(queued: QueuedAction, device: Device, longer = false): Promise<QueuedAction> {
+    const started = Date.now();
+    let until = Date.now() + (device.platform === "android" ? this.phoneWaitMs : this.waitMs);
     let current = queued;
     while (Date.now() < until) {
       await this.sleep(this.pollMs);
       current = await this.store.action(queued.id) ?? current;
       if (current.status === "done" || current.status === "failed" || current.status === "expired" || current.status === "refused") break;
+      if (longer && current.status === "claimed") until = Math.max(until, started + this.claimedWaitMs);
     }
     return current;
   }
@@ -321,7 +330,6 @@ export class DesktopService {
     switch (action.status) {
       case "done": return action.result?.detail || `Feito: ${spec.summary(action.params)}.`;
       case "failed": return `O ${device.name} não conseguiu ${spec.summary(action.params)}: ${action.result?.detail ?? "erro desconhecido"}.`;
-      case "claimed": return `O ${device.name} recebeu o pedido e ainda está trabalhando nele (${spec.summary(action.params)}).`;
       case "refused": return `O ${device.name} recusou o pedido.`;
       default: return `O ${device.name} não respondeu. O pedido vale por ${desktopLimits.queueMs / 1000} s; confira se o Void Link está ${
         device.platform === "android" ? "instalado e com internet" : "aberto"}.${offer(other)}`;
@@ -651,7 +659,7 @@ export class DesktopService {
       }
       const { device } = choice;
       const queued = await this.store.enqueue({ deviceId: device.id, name: spec.name, params, risk: checked.risk,
-        sessionId: turn.sessionId, ...(turn.turnId ? { turnId: turn.turnId } : {}) });
+        sessionId: turn.sessionId, ...(turn.turnId ? { turnId: turn.turnId } : {}), privateResult: !!spec.privateResult });
       if ("refused" in queued) {
         const text = report(" " + this.refusal(queued.refused));
         return queued.refused === "paused" ? end(text, "pausado", { target: kindOf(device) }) : text;

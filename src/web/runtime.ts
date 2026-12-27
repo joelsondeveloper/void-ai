@@ -68,6 +68,8 @@ export function createWebRuntime(options: {
   desktopOptions?: DesktopOptions;
   /** The secretary's clock (tests), and whether it only reads: a preview neither writes nor speaks. */
   secretary?: { now?: () => number; readOnly?: boolean };
+  /** Fixed answers of a preview without a model key (rehearsal.ts), in place of the Void Link and of any model. */
+  rehearsal?: (message: string) => string | undefined;
   /** Overrides Spotify's variables (tests, with a fake fetch). null turns it off. */
   spotify?: (SpotifyOptions & { config: SpotifyConfig }) | null;
 }) {
@@ -191,8 +193,8 @@ export function createWebRuntime(options: {
     // strict-JSON coordinator. MOCK keeps the coordinator because its local provider only understands that format.
     ...(options.live && !process.env.VOID_CONVERSATION_MODE ? { conversationMode: "tools" as const } : {}),
     // The catalog reaches the model only when a PC is paired; plain commands are recognized either way.
-    desktop: { command: async (turn) => await secretary.command(turn) ?? desktop.spokenCommand(turn),
-      tools: async (turn) => [...secretary.tools(turn), ...await desktop.offeredTools(turn)] },
+    desktop: { command: async (turn) => await secretary.command(turn) ?? (options.rehearsal ? options.rehearsal(turn.message) : desktop.spokenCommand(turn)),
+      tools: async (turn) => options.rehearsal ? [] : [...secretary.tools(turn), ...await desktop.offeredTools(turn)] },
     ...defaults, routesForEffort: routes, componentCatalog: (sessionId) => components.catalog(sessionId), memory,
     // The user gets a generic failure; the server log gets its cause, without secrets.
     onTurnFailure: (error) => { console.error(`VOID web: o turno falhou: ${cause(error)}`); },

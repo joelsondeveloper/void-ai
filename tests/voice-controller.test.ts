@@ -315,3 +315,45 @@ test("a reply the Android app reads itself is not read again by the page open be
   await setImmediate();
   assert.deepEqual(asked, ["typed"]);
 });
+
+test("what may come back as echo of the system voice: only the words said in the last seconds, never cut", () => {
+  const { controller, engine, state } = setup();
+  engine.voices = [voice("Daniel")];
+  engine.dispatchEvent(new Event("voiceschanged"));
+  controller.configure({ enabled: true });
+  controller.selectSession("a");
+  controller.observe(snapshot([]));
+  const text = "Vou para casa agora mesmo, " + "e depois de muito tempo andando devagar pela rua ".repeat(3) + "chego ao fim.";
+  controller.observe(snapshot([turn("new", text)]));
+  const spoken = engine.spoken[0]!;
+  assert.match(controller.speaking().join(" "), /para casa/, "without word events, the whole sentence");
+  spoken.onstart?.call(spoken, {} as SpeechSynthesisEvent);
+  assert.equal(controller.source()?.voz, "sistema");
+  const at = (charIndex: number) => { spoken.onboundary?.call(spoken, { charIndex } as SpeechSynthesisEvent); return controller.speaking().join(" "); };
+  assert.match(at(4), /^Vou para casa/);
+  const later = at(spoken.text.length - 5);
+  assert.doesNotMatch(later, /para/);
+  assert.ok(later.split(" ").every((word) => spoken.text.split(" ").includes(word)), later);
+  assert.equal(state().playback, "speaking");
+});
+
+test("a secretary's notice interrupted by voice only goes quiet: it is kept for \"Ouvir\" and never said again by itself", () => {
+  const { controller, engine, state } = setup();
+  engine.voices = [voice("Daniel")];
+  engine.dispatchEvent(new Event("voiceschanged"));
+  controller.configure({ enabled: true });
+  controller.selectSession("a");
+  controller.observe(snapshot([]));
+  controller.announce("token", "device", "Está na hora do remédio.");
+  const spoken = engine.spoken[0]!;
+  spoken.onstart?.call(spoken, {} as SpeechSynthesisEvent);
+  assert.match(controller.speaking().join(" "), /remédio/, "its own words count as echo");
+  controller.stop(undefined, "interrupted");
+  assert.equal(engine.cancelled, 1);
+  assert.equal(state().playback, "idle");
+  assert.equal(state().skipped?.key, "token");
+  controller.observe(snapshot([]));
+  assert.equal(engine.spoken.length, 1);
+  controller.replay();
+  assert.equal(engine.spoken.length, 2);
+});

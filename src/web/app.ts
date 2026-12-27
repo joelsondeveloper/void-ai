@@ -4,6 +4,7 @@ import { createWebHandler } from "./api.js";
 import { createAuth, type AuthSettings } from "./auth.js";
 import { passkeySettings } from "./passkeys.js";
 import { webDatabasePath } from "./paths.js";
+import { rehearse, rehearsing } from "./rehearsal.js";
 import { createWebRuntime } from "./runtime.js";
 
 /** What Vercel gives a Hobby function (maxDuration 300 s), less the margin to write the partial answer. */
@@ -66,7 +67,7 @@ function create(env: NodeJS.ProcessEnv, defer: (work: Promise<unknown>) => void)
   }
   const key = env.OPENROUTER_API_KEY?.trim();
   const runtime = createWebRuntime({
-    live, ...spending(env), filename, periodicPurge: !hosted,
+    live: live && !rehearsing(env), ...(rehearsing(env) ? { rehearsal: rehearse } : {}), ...spending(env), filename, periodicPurge: !hosted,
     // A preview's database is a copy of production's: there the reminders would be spoken a second time.
     secretary: { readOnly: deployment(env) === "preview" },
     ...(key ? { key } : {}),
