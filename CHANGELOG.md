@@ -9,6 +9,7 @@ Do teste do dono com a 0.4.55.
 - **Ações no PC:** se o PC recebeu o pedido e ainda não respondeu, o VOID diz "Mandei abrir…, mas ainda não tive a confirmação", e não que deu errado. Ele espera até 14 s, em vez de 8, quando o PC já começou.
 - **"Espera" sobre um aviso do secretário** só cala o som: o cartão fica na tela, sem resposta.
 - **Dois VOIDs abertos:** o mesmo pedido, ouvido por duas conversas em até 5 s, roda uma vez só.
+- **Prévia sem chave de modelo** responde com frases fixas (história de uns 40 s, ações simuladas) para testar a voz sem gastar. A produção não muda.
 - **Log:** `tts.audio` diz qual voz falou e por que não foi a ElevenLabs.
 
 ## 0.4.59 — Secretário: o VOID avisa na hora, uma vez só (2026-12-26)

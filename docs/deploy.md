@@ -60,6 +60,7 @@ Faça o **primeiro deploy de produção antes de qualquer preview**: é ele que 
 - Migrações são sempre aditivas, para a versão anterior continuar funcionando durante e depois do build.
 - O banco guarda a qual ambiente pertence. Um preview apontado para o banco de produção **falha no build** (e o contrário também). Se isso acontecer por engano num banco novo, corrija as variáveis; se o banco certo ficou com a marca errada, apague a linha: `DELETE FROM void_environment;` no editor SQL da Neon.
 - O preview não gasta crédito pago: modelos pagos e ElevenLabs são desligados pelo código. Pesquisa (Tavily) e modelos free usam as cotas gratuitas das mesmas chaves.
+- Preview **sem** `OPENROUTER_API_KEY`: responde com frases fixas (`src/web/rehearsal.ts`), sem modelo e sem mandar ações ao PC. "Me conta uma história" fala uns 40 s; "abre o YouTube" vira uma ação simulada. Serve para testar a voz.
 - Os previews ficam atrás da proteção de deploy da própria Vercel, além do login do VOID.
 
 ## Conferir: smoke
