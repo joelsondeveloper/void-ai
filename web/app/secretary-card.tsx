@@ -30,7 +30,8 @@ const mayNotify = () => !noticeFailed && !desktopShell() && !appShell() && !/And
 function systemNotice(text: string): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     try {
-      const notice = new Notification("VOID", { body: text, icon: "/icon.svg", tag: "void-secretary" });
+      // No tag: with one, a second notice would replace the first without a sound, or without showing at all.
+      const notice = new Notification("VOID", { body: text, icon: "/icon.svg" });
       const timer = setTimeout(() => { notice.close(); resolve(false); }, 5_000);
       const end = (shown: boolean) => { clearTimeout(timer); resolve(shown); };
       notice.onshow = () => end(true);

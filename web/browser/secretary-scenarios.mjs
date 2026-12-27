@@ -75,7 +75,7 @@ export function secretaryTests(test, { open, assert, captures, database }) {
       await speechMock(page);
       await page.addInitScript((permission) => {
         window.notified = [];
-        window.Notification = class { static permission = permission; constructor(_title, { body }) { window.notified.push(body); setTimeout(() => this.onshow?.(), 10); } close() {} };
+        window.Notification = class { static permission = permission; constructor(_title, { body, tag }) { window.notified.push(body + (tag ?? "")); setTimeout(() => this.onshow?.(), 10); } close() {} };
       }, permission);
     };
     const pages = [await open(t, size, allowed("default")), await open(t, size, allowed("granted"))];
@@ -93,6 +93,7 @@ export function secretaryTests(test, { open, assert, captures, database }) {
     await pages[1].evaluate(() => { window.dispatchEvent(new Event("focus")); });
     await pages[1].waitForFunction(() => window.notified.length === 1);
     await notice(pages[1]).waitFor();
+    assert.deepEqual(await pages[1].evaluate(() => window.notified), ["Lembrete: ligar para o banco."], "no tag: a second notice does not replace it");
     assert.deepEqual(await Promise.all(pages.map((page) => page.evaluate(() => [window.notified.length, window.said.length]))), [[0, 0], [1, 0]]);
     await pages[0].evaluate(() => { window.dispatchEvent(new Event("focus")); });
     await notice(pages[0]).waitFor({ state: "detached" });
