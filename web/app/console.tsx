@@ -14,6 +14,8 @@ import { Workspace } from "./workspace";
 import { ProviderPanel } from "./provider-panel";
 import { MemoryPanel } from "./memory-panel";
 import { ResearchPanel } from "./research-panel";
+import { SecretaryCard, useSecretary } from "./secretary-card";
+import { SecretaryPanel } from "./secretary-panel";
 import { SecurityPanel } from "./security-panel";
 import { SpotifySwitch } from "./spotify-switch";
 import { StrongConversation } from "./strong-conversation";
@@ -167,10 +169,10 @@ function runState(snapshot: Snapshot | null): RunState {
 }
 
 /** The Control Panel's tabs and the panel id each one belongs to (ui-contracts' panelRegistry stays the contract). */
-type ControlTab = "voz" | "aparencia" | "respostas" | "uso" | "memoria" | "pesquisas" | "seguranca" | "avancado";
+type ControlTab = "voz" | "secretario" | "aparencia" | "respostas" | "uso" | "memoria" | "pesquisas" | "seguranca" | "avancado";
 type ControlPanelId = "settings" | "usage" | "memory" | "research";
 const panelTabs: Record<ControlPanelId, ControlTab> = { settings: "voz", usage: "uso", memory: "memoria", research: "pesquisas" };
-const tabPanels: Record<ControlTab, ControlPanelId> = { voz: "settings", aparencia: "settings", respostas: "settings", seguranca: "settings", avancado: "settings",
+const tabPanels: Record<ControlTab, ControlPanelId> = { voz: "settings", secretario: "settings", aparencia: "settings", respostas: "settings", seguranca: "settings", avancado: "settings",
   uso: "usage", memoria: "memory", pesquisas: "research" };
 const effortLabels: Record<Effort, string> = { auto: "Automática", low: "Curta", medium: "Média", high: "Profunda", max: "Máxima" };
 const effortHints: Record<Effort, string> = {
@@ -328,6 +330,10 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   const activeRun = current?.active?.executionId ? current.executions.find((run) => run.id === current.active?.executionId) : undefined;
   const researching = !!activeRun?.steps.some((step) => step.status === "running" && step.agentId.startsWith("research"));
   const [clock, setClock] = useState(0);
+  // A notice waits while VOID thinks, speaks or hears a sentence being said.
+  const secretary = useSecretary({ voice, busy: !!activeTurnId || !!optimisticTurn || busy || playing || !!inputState?.partial,
+    turn: activeTurnId ? "" : latestTurn?.id ?? "", voiceReady: !!system && !!voice.current?.canAnnounce() });
+  const notice = secretary.card;
   // The Workspace top links scroll sideways on a phone; the edge with links past it fades (as the tabs do).
   const [topLinks, setTopLinks] = useState<HTMLDivElement | null>(null);
   const topMore = useEdgeMore(topLinks);
@@ -409,7 +415,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
   }, [activeTurnId, speaking, latestTurn?.id, latestReply]);
   const focusCaption = coreMode === "error" ? coreModes.error.caption
     : coreMode === "think" || coreMode === "research" ? (activeDraft.trim() ? activeDraft.slice(-240) : coreModes[coreMode].caption)
-      : coreMode === "speak" ? (latestReply ?? activeDraft).slice(-280)
+      : coreMode === "speak" ? (notice && !activeTurnId ? "" : latestReply ?? activeDraft).slice(-280)
         : coreMode === "listen" ? (inputState?.partial ? "“" + inputState.partial + "”" : latestReply ? latestReply.slice(-280) : coreModes.listen.caption)
           : latestReply && replyUntil > clock ? latestReply.slice(-280)
             : coreMode === "sleep" ? coreModes.sleep.caption : touchTalk ? "Toque para falar." : coreModes.off.caption;
@@ -1200,7 +1206,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
 
   const generated = panel === "generated" ? layout.generated : null;
   const component = generated?.component;
-  // The Control Panel is one window with eight tabs: each panel id opens its tab (voice intents keep working), and a tab
+  // The Control Panel is one window with nine tabs: each panel id opens its tab (voice intents keep working), and a tab
   // change moves the layout to that panel without remounting the window. Over the Focus it is a side sheet, so the core
   // stays in view beside it.
   const controlPanel = panel !== null && panel in panelTabs;
@@ -1215,6 +1221,7 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     ? <HudWindow key="control-panel" title="Painel de controle" width={600} sheet={mode === "focus"} onClose={() => dismissPanel(panel)}>
       <HudTabs label="Painel de controle" value={controlTab} onChange={chooseTab} tabs={[
         { id: "voz", label: "Voz", content: voiceTab },
+        { id: "secretario", label: "Secretário", content: <SecretaryPanel onChange={() => void secretary.sync()}/> },
         { id: "aparencia", label: "Aparência", content: appearanceTab },
         { id: "respostas", label: "Respostas", content: answersTab },
         { id: "uso", label: "Uso", content: <ProviderPanel/> },
@@ -1248,7 +1255,8 @@ export function Console({ onSignOut }: { onSignOut?: (() => Promise<void>) | und
     if (running) input.current?.stop();
   }}/>}<VoidCore key="void-core" mode={coreMode} tone={coreTone} dim={coreDim} docked={mode !== "focus"} level={coreLevel}
     sound={coreSound} tremor={clean ? inputState?.refusals ?? 0 : 0} effects={effects} covered={narrow && panel !== null} unseen={unseen} boot
-    onUndock={() => applyLayout({ type: "switch_mode", mode: "focus" })}/></>;
+    onUndock={() => applyLayout({ type: "switch_mode", mode: "focus" })}/>
+    <SecretaryCard card={notice} canListen={!!voiceState?.enabled && voiceState.volume > 0} listen={secretary.listen} answer={secretary.answer}/></>;
 
   if (mode === "focus") {
     const latest = chatTurns.at(-1);

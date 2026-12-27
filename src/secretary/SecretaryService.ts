@@ -25,8 +25,8 @@ type About =
   | { op: "sleep"; kind: "sleepday" | "sleepweek"; spans: { key: string; span: Span }[] };
 
 const previewReply = "Esta é uma prévia: aqui o secretário não grava nem avisa. Use o VOID de produção.";
-/** Until the page and the apps speak on time (phases 1B and 4A), the answer says so: a silent reminder is a trap. */
-const notYet = " Por enquanto eu só guardo: o aviso na hora chega na próxima etapa.";
+/** Until the phone rings by itself (phase 4A) the answer says so: a reminder nobody hears is a trap. */
+const whileOpen = " Eu aviso se o VOID estiver aberto em algum aparelho.";
 const ackMs = 30 * minuteMs, snoozeMs = 12 * hourMs, defaultSnoozeMs = 10 * minuteMs;
 
 // --- Subjects and matching -------------------------------------------------------------------------------------------
@@ -99,7 +99,8 @@ const own = (source: string, match: RegExpExecArray, group: number) => {
   return range ? source.slice(...range) : "";
 };
 
-export interface SyncReply { enabled: boolean; now: number; revision: number; notices: { key: string; text: string; at: number; manner: string; important: boolean }[] }
+/** `open`: said and not answered yet. A card whose notices left this list was answered on another device, or by voice. */
+export interface SyncReply { enabled: boolean; now: number; revision: number; open: string[]; notices: { key: string; text: string; at: number; manner: string; important: boolean }[] }
 
 /**
  * The secretary: plain phrases about reminders, tasks and hours, answered by the code before any model, and the
@@ -271,7 +272,7 @@ export class SecretaryService {
     if (saved === "full") return `Já há ${secretaryLimits.reminders} lembretes ativos. Cancele algum antes.`;
     const { manner } = mannerAt({ ...schedule, override: null }, when.at, { kind: "reminder", important });
     return `Certo: ${this.sayTime(when.at, when.kind === "repeat" ? when.rule : null, schedule.zone)}: ${toYou(text)}.` +
-      (important ? " Como é importante, eu insisto até você responder." : manner === "notify" ? " Nessa hora você vai estar no trabalho ou no trajeto: eu só notifico, sem falar." : "") + notYet;
+      (important ? " Como é importante, eu insisto até você responder." : manner === "notify" ? " Nessa hora você vai estar no trabalho ou no trajeto: eu só notifico, sem falar." : "") + whileOpen;
   }
 
   private sayTime(at: number, rule: Rule | null, zone: string): string {
@@ -364,7 +365,7 @@ export class SecretaryService {
     }
     recognized();
     await this.store.answer({ token: last.token }, "snoozed", at);
-    return `Adiado: ${joinWords(last.notices.map(({ text }) => toYou(text)))}, ${sayWhen(at, this.now(), schedule.zone)}.${notYet}`;
+    return `Adiado: ${joinWords(last.notices.map(({ text }) => toYou(text)))}, ${sayWhen(at, this.now(), schedule.zone)}.${whileOpen}`;
   }
 
   // --- Quiet -------------------------------------------------------------------------------------------------------------
@@ -554,15 +555,16 @@ export class SecretaryService {
 
   async sync(): Promise<SyncReply> {
     const now = this.now(), notices = await this.store.sync(), schedule = await this.store.schedule();
-    return { enabled: !this.store.readOnly, now, revision: await this.store.revision(), notices: notices.map((notice) => {
+    return { enabled: !this.store.readOnly, now, revision: await this.store.revision(),
+      open: this.store.readOnly ? [] : (await this.store.unanswered()).filter(({ status }) => status === "spoken").map(({ key }) => key), notices: notices.map((notice) => {
       const due = Math.max(now, notice.dueAt), { manner, until } = mannerAt(schedule, due, { kind: "reminder", important: notice.important });
       return { key: notice.key, text: toYou(notice.text), at: manner === "hold" && until ? until : notice.dueAt, manner: manner === "hold" ? "speak" : manner, important: notice.important };
     }) };
   }
 
   /** Undefined: nothing to say, or another device is saying it. */
-  async claim(deviceId: string): Promise<{ token: string; manner: Claim["manner"]; text: string; keys: string[]; more: boolean; leaseMs: number } | undefined> {
-    const claim = await this.store.claim(deviceId);
+  async claim(deviceId: string, can?: ReadonlyArray<"speak" | "notify">): Promise<{ token: string; manner: Claim["manner"]; text: string; keys: string[]; more: boolean; leaseMs: number } | undefined> {
+    const claim = await this.store.claim(deviceId, can);
     return claim && { token: claim.token, manner: claim.manner, text: await this.say(claim.notices), keys: claim.notices.map(({ key }) => key), more: claim.more, leaseMs: secretaryLimits.leaseMs };
   }
 
@@ -572,17 +574,44 @@ export class SecretaryService {
     return notices.length ? { text: await this.say(notices), keys: notices.map(({ key }) => key) } : undefined;
   }
 
-  private async say(notices: Notice[]) { return announcement(notices, this.now(), (await this.store.schedule()).zone); }
+  /** The same sentence `start` returned, for the audio: written again here, never taken from the page. */
+  async speech(token: string, deviceId: string): Promise<string | undefined> {
+    const notices = await this.store.spokenBy(token, deviceId);
+    return notices.length ? this.say(notices) : undefined;
+  }
+
+  /** The time is that of the start: the audio asked for a second later says the same words. */
+  private async say(notices: Notice[]) {
+    return announcement(notices, notices[0]?.spokenAt ?? this.now(), (await this.store.schedule()).zone);
+  }
 
   /** A button of a notice: "Feito", "Adiar", "Dispensar". */
   async answer(key: string, answer: "done" | "snoozed" | "ignored", minutes: number): Promise<number> {
     return (await this.store.answer({ key }, answer, answer === "snoozed" ? this.now() + minutes * minuteMs : undefined)).length;
   }
 
-  /** What the panel lists. */
+  /** Panel › Secretário, ready to show: the page computes no date. */
   async overview() {
     const [reminders, upcoming, unanswered, tasks, schedule] = await Promise.all([this.store.reminders(), this.store.upcoming(), this.store.unanswered(), this.store.tasks(), this.store.schedule()]);
-    return { reminders, upcoming, unanswered, tasks, schedule, hours: describeSchedule(schedule, this.now()) };
+    const now = this.now(), { zone } = schedule, today = wallClock(now, zone).day;
+    const quiet = schedule.override?.mode === "quiet" && schedule.override.until > now ? sayWhen(schedule.override.until, now, zone) : null;
+    const said = (at: number) => at < now ? lateWhen(at, now, zone) : sayWhen(at, now, zone);
+    return {
+      enabled: !this.store.readOnly, quiet, hours: describeSchedule(schedule, now),
+      reminders: reminders.flatMap(({ id, text, rule, important }) => {
+        const next = upcoming.find(({ reminderId }) => reminderId === id);
+        return next ? [{ id, text: toYou(text), when: said(next.dueAt), repeats: rule ? sayRule(rule, today) : null, important, waiting: next.dueAt < now - secretaryLimits.lateMs }] : [];
+      }),
+      unanswered: unanswered.map(({ key, text, occurrence, status }) => ({ key, text: toYou(text), when: lateWhen(occurrence, now, zone), missed: status === "missed" })),
+      tasks: tasks.map(({ id, title, dueDay, priorityDay }) => ({ id, title: toYou(title), due: dueDay && sayDay(dueDay, today), priority: priorityDay === today })),
+    };
+  }
+
+  /** The panel's "Não perturbe": the same as saying it. */
+  async quiet(on: boolean): Promise<string> {
+    if (on) return await this.hush("", () => {}) ?? "";
+    await this.store.setSetting("override", null);
+    return "Certo, voltei a falar.";
   }
 }
 

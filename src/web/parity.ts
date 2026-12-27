@@ -34,6 +34,9 @@ export const needs: Record<string, Need> = {
   "navigator.credentials": { gives: "entrar com a digital ou o Windows Hello", android: [
     // The app does not say "passkeys" yet (docs/research/passkeys.md, Phase 3): there the button does not show and the password works.
     { file: "web/app/passkey.ts", has: "VoidApp\\/\\S+ passkeys" }] },
+  Notification: { gives: "o aviso do secretário durante o trabalho, fora da página", android: [
+    // Not in the apps yet: the card is on the page, and the system's notification comes with the alarm (secretary, phase 4A).
+    { file: "web/app/secretary-panel.tsx", has: "!desktopShell() && !appShell()" }], pc: [{ file: "web/app/secretary-panel.tsx", has: "!desktopShell() && !appShell()" }] },
   "navigator.userActivation": { gives: "saber se já houve um toque", android: "webview" },
   "navigator.userAgent": { gives: "reconhecer o app", android: "webview" },
   requestFullscreen: { gives: "tela cheia", android: [{ file: app("VoidActivity.kt"), has: "override fun onShowCustomView" }, { file: app("VoidActivity.kt"), has: "override fun onHideCustomView" }], pc: [{ file: pc("bridge.js"), has: 'event.key !== "F11"' }] },

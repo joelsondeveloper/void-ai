@@ -976,30 +976,81 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
   async function secretaryRoute(request: Request, method: string, part: string | undefined): Promise<Response> {
     const { secretary } = runtime;
     if (part === undefined && method === "GET") return json(200, await secretary.overview());
-    if (!["sync", "claim", "start", "answer"].includes(part ?? "") || method !== "POST") missing();
+    if (!["sync", "claim", "start", "speech", "answer", "reminders", "tasks", "quiet"].includes(part ?? "") || method !== "POST") missing();
+    const fetchSite = request.headers.get("sec-fetch-site");
+    if (fetchSite && fetchSite !== "same-origin") throw new HttpError(403, "invalid_origin", "Origem da solicitação não autorizada.");
+    if (part === "speech") return noticeSpeech(request);
     const data = await body(request, 1024);
     const only = (...keys: string[]) => { if (Object.keys(data).some((key) => !keys.includes(key))) invalid(); };
-    const deviceId = () => typeof data.device === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(data.device) ? data.device : invalid();
+    const deviceId = () => noticeDevice(data.device);
+    const writable = () => { if (secretary.store.readOnly) conflict("Uma prévia não grava lembretes."); };
+    const itemId = () => typeof data.id === "string" && uuid.test(data.id) ? data.id : invalid();
+    if (part === "reminders") {
+      only("id", "action");
+      if (data.action !== "cancel") invalid();
+      const id = itemId();
+      writable();
+      return json(200, { ok: await secretary.store.cancelReminders([id]) > 0 });
+    }
+    if (part === "tasks") {
+      only("id", "status");
+      const { status } = data;
+      if (status !== "done" && status !== "removed") invalid();
+      const id = itemId();
+      writable();
+      return json(200, { ok: await secretary.store.updateTask(id, { status }) });
+    }
+    if (part === "quiet") {
+      only("on");
+      if (typeof data.on !== "boolean") invalid();
+      writable();
+      return json(200, { text: await secretary.quiet(data.on) });
+    }
     if (part === "sync") {
       only();
       return json(200, await secretary.sync());
     }
     if (part === "claim") {
-      only("device");
-      return json(200, { claim: await secretary.claim(deviceId()) ?? null });
+      only("device", "can");
+      const { can = ["speak", "notify"] } = data;
+      if (!Array.isArray(can) || !can.length || can.length > 2 || !can.every((manner) => manner === "speak" || manner === "notify")) invalid();
+      return json(200, { claim: await secretary.claim(deviceId(), can as Array<"speak" | "notify">) ?? null });
     }
     if (part === "start") {
       only("device", "token");
-      if (typeof data.token !== "string" || !/^[A-Za-z0-9_-]{24}$/.test(data.token)) invalid();
+      const token = noticeToken(data.token);
       if (secretary.store.readOnly) return json(200, { speak: null });
-      return json(200, { speak: await secretary.start(data.token, deviceId()) ?? null });
+      return json(200, { speak: await secretary.start(token, deviceId()) ?? null });
     }
     only("key", "answer", "minutes");
     const { key, answer, minutes = 10 } = data;
     if (typeof key !== "string" || !/^lembrete:[0-9a-f-]{36}:\d{1,16}:\d{1,6}$/.test(key) || (answer !== "done" && answer !== "snoozed" && answer !== "ignored") ||
         !Number.isSafeInteger(minutes) || (minutes as number) < 1 || (minutes as number) > 7 * 1440) invalid();
-    if (secretary.store.readOnly) conflict("Uma prévia não grava lembretes.");
+    writable();
     return json(200, { ok: await secretary.answer(key, answer, minutes as number) > 0 });
+  }
+
+  const noticeDevice = (value: unknown) => typeof value === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(value) ? value : invalid();
+  const noticeToken = (value: unknown) => typeof value === "string" && /^[A-Za-z0-9_-]{24}$/.test(value) ? value : invalid();
+
+  /** The audio of a notice this device has just started. The page names it; the words come from the database. */
+  function noticeSpeech(request: Request): Promise<Response> {
+    const entry = { part: "0", ahead: false };
+    return speak(request, "aviso", entry, async () => {
+      const data = await body(request, 1024);
+      const { part = 0 } = data;
+      if (typeof part !== "number" || !Number.isSafeInteger(part) || part < 0 || part > 32 ||
+          Object.keys(data).some((key) => !["token", "device", "part"].includes(key))) invalid();
+      entry.part = String(part);
+      const said = await runtime.secretary.speech(noticeToken(data.token), noticeDevice(data.device));
+      const parts = said ? voiceParts(speakableText(said)) : [], text = parts[part];
+      if (!text) missing();
+      const service = voice ?? unconfigured();
+      return async (abort) => ({
+        audio: await service.stream({ text, ...(part > 0 ? { previousText: parts[part - 1] } : {}), ...(parts[part + 1] ? { nextText: parts[part + 1] } : {}) }, abort),
+        headers: { "X-Voice-Part": String(part), "X-Voice-Parts": String(parts.length) },
+      });
+    });
   }
 
   /** /api/desktop/*: the owner of the VOID manages pairing and devices (session cookie). */

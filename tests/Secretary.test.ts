@@ -172,7 +172,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
     await say("me lembra de regar as plantas às 22h");
     clock.now = at("2026-12-28", 9);
     assert.equal(await speak("aparelho-1"), undefined);
-    assert.ok((await service.overview()).unanswered.some(({ text: said, status }) => said === "regar as plantas" && status === "missed"));
+    assert.ok((await service.overview()).unanswered.some(({ text: said, missed }) => said === "regar as plantas" && missed));
   });
 
   check("a recurring reminder: only the last one missed counts, and the next one is already waiting", async ({ clock, service, say, speak, next }) => {
@@ -236,7 +236,8 @@ for (const backend of ["sqlite", "postgres"] as const) {
     assert.match(await say("me lembra segunda às 13h de ligar pro banco"), /eu só notifico, sem falar/);
     assert.match(await say("me lembra segunda às 14h de tomar o remédio, é importante"), /insisto/);
     clock.now = at("2026-12-28", 13);
-    assert.equal((await service.claim("aparelho-1"))?.manner, "notify");
+    assert.equal(await service.claim("aparelho-3", ["speak"]), undefined, "it cannot notify, so it does not take the notice");
+    assert.equal((await service.claim("aparelho-1", ["notify"]))?.manner, "notify");
     clock.now = at("2026-12-28", 14);
     const both = await service.claim("aparelho-1");
     assert.deepEqual([both?.manner, both?.text, both?.more], ["speak", "Lembrete: tomar o remédio.", true]);
@@ -361,10 +362,27 @@ test("the API: a page syncs, claims, starts and answers; bad input and other ori
   assert.deepEqual(await (await post("secretary/claim", { device: "navegador-2" })).json(), { claim: null });
   const { speak } = await (await post("secretary/start", { device: "navegador-1", token: claim.token })).json() as { speak: { text: string } };
   assert.equal(speak.text, "Lembrete: tomar o remédio.");
+  assert.deepEqual((await (await post("secretary/sync", {})).json() as { open: string[] }).open, claim.keys, "said, and still open");
+  // The audio is only for the device that started it, and never of a text the page sends. No voice is set up here.
+  assert.equal((await post("secretary/speech", { device: "navegador-2", token: claim.token })).status, 404);
+  assert.equal((await post("secretary/speech", { device: "navegador-1", token: claim.token, text: "outra coisa" })).status, 400);
+  assert.equal((await post("secretary/speech", { device: "navegador-1", token: claim.token })).status, 503);
   assert.deepEqual(await (await post("secretary/answer", { key: claim.keys[0], answer: "done" })).json(), { ok: true });
   const overview = await (await handler(new Request(`https://${site}/api/secretary`, { headers: { host: site } }))).json() as { reminders: unknown[] };
   assert.deepEqual(overview.reminders, []);
-  for (const [path, payload] of [["claim", {}], ["claim", { device: "x" }], ["start", { device: "navegador-1", token: "curto" }], ["answer", { key: "plano:1", answer: "done" }],
+  await runtime.secretary.store.addTask({ title: "comprar pão" });
+  const read = async () => await (await handler(new Request(`https://${site}/api/secretary`, { headers: { host: site } }))).json() as
+    { quiet: string | null; tasks: { id: string }[]; reminders: { id: string; text: string; when: string }[] };
+  assert.deepEqual(await (await post("secretary/tasks", { id: (await read()).tasks[0]!.id, status: "done" })).json(), { ok: true });
+  await runtime.secretary.command({ sessionId: "p", message: "me lembra de ligar pra minha mãe às 18h" });
+  assert.deepEqual((await read()).reminders.map(({ text, when }) => [text, when]), [["ligar pra sua mãe", "hoje, às 18h"]]);
+  assert.match((await (await post("secretary/quiet", { on: true })).json() as { text: string }).text, /^Certo, fico quieto até/);
+  assert.ok((await read()).quiet);
+  await post("secretary/quiet", { on: false });
+  assert.equal((await read()).quiet, null);
+  assert.deepEqual(await (await post("secretary/reminders", { id: (await read()).reminders[0]!.id, action: "cancel" })).json(), { ok: true });
+  assert.deepEqual([(await read()).reminders, (await read()).tasks], [[], []]);
+  for (const [path, payload] of [["tasks", { id: "x", status: "done" }], ["quiet", { on: "sim" }], ["reminders", { id: claim.keys[0] }], ["claim", {}], ["claim", { device: "x" }], ["claim", { device: "navegador-1", can: [] }], ["claim", { device: "navegador-1", can: ["hold"] }], ["start", { device: "navegador-1", token: "curto" }], ["answer", { key: "plano:1", answer: "done" }],
     ["answer", { key: claim.keys[0], answer: "snoozed", minutes: 0 }], ["sync", { text: "fale isto" }]] as const) assert.equal((await post(`secretary/${path}`, payload)).status, 400, path);
   assert.equal((await post("secretary/outra", {})).status, 404);
   assert.equal((await post("secretary/sync", {}, "https://evil.example")).status, 403);

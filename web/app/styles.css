@@ -287,6 +287,11 @@ select, input[type=number] { min-width: 0; padding: 6px 8px; border: var(--v-hai
 .focus-talk:focus-visible { outline: var(--v-focus-w) solid var(--v-focus); outline-offset: var(--v-focus-off); }
 .focus-talk-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center; pointer-events: auto; }
 .focus-notice { color: var(--v-fg-2); }
+/* A notice of the secretary: over any screen, under the windows, until someone answers it. */
+.secretary-card { position: fixed; z-index: var(--v-z-command); top: calc(max(56px, env(safe-area-inset-top)) + 8px); left: 50%; transform: translateX(-50%);
+  width: min(460px, calc(100vw - 24px)); padding: var(--v-s4); border: var(--v-hair) solid var(--v-line-ui); background: var(--v-sheet); color: var(--v-fg); }
+.secretary-card p { margin: 0; overflow-wrap: anywhere; line-height: 1.5; }
+.secretary-actions { display: flex; flex-wrap: wrap; gap: var(--v-s2); margin-top: var(--v-s3); }
 /* The passive calibration: a quiet word next to the microphone status, gone in a few seconds. */
 .voice-calibrating { color: var(--v-fg-2); font-size: .75rem; }
 /* Tela limpa (docs/clean-screen.md): only the core. The whole core is the "Clique para falar" button. */
