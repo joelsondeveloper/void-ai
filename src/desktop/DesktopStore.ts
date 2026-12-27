@@ -45,6 +45,8 @@ export interface Device {
   lastSeenAt: number | null; mode: LinkMode | null; paused: boolean; linkPaused: boolean;
   /** An Android device whose app gave its Firebase token (the token itself never leaves the store). */
   pushReady: boolean;
+  /** Its app gives the secretary's notices by itself (docs/research/secretary.md, phase 4A). */
+  secretary: boolean;
 }
 
 export interface QueuedAction {
@@ -86,6 +88,7 @@ function device(row: Row): Device {
     mode: row.mode === "push" || row.mode === "poll" ? row.mode : null,
     paused: Number(row.paused) === 1, linkPaused: Number(row.link_paused) === 1,
     pushReady: typeof row.fcm_token === "string" && row.fcm_token.length > 0,
+    secretary: Number(row.secretary) === 1,
   };
 }
 
@@ -140,6 +143,7 @@ export class DesktopStore {
       if (!columns.includes("confirm_until")) raw.exec("ALTER TABLE desktop_actions ADD COLUMN confirm_until INTEGER");
       const deviceColumns = raw.prepare("PRAGMA table_info(desktop_devices)").all().map((column) => String(column.name));
       if (!deviceColumns.includes("fcm_token")) raw.exec("ALTER TABLE desktop_devices ADD COLUMN fcm_token TEXT");
+      if (!deviceColumns.includes("secretary")) raw.exec("ALTER TABLE desktop_devices ADD COLUMN secretary INTEGER NOT NULL DEFAULT 0");
     });
     this.db = db;
     this.closeDatabase = close;
@@ -231,6 +235,15 @@ export class DesktopStore {
 
   async setCapabilities(id: string, capabilities: string[]): Promise<void> {
     await this.db.run("UPDATE desktop_devices SET capabilities = ? WHERE id = ?", [JSON.stringify(capabilities), id]);
+  }
+
+  async setSecretary(id: string, on: boolean): Promise<void> {
+    await this.db.run("UPDATE desktop_devices SET secretary = ? WHERE id = ?", [on ? 1 : 0, id]);
+  }
+
+  /** A paired phone that rings by itself, with VOID closed. */
+  async phoneRings(): Promise<boolean> {
+    return (await this.linkDevices()).some((item) => item.platform === "android" && item.secretary && item.pushReady);
   }
 
   async devices(): Promise<Device[]> {

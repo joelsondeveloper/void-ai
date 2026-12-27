@@ -1,6 +1,6 @@
 # Agente secretário do VOID: especificação
 
-Pedido em 26/12/2026 e **aprovado pelo Joelson no mesmo dia, com as seis recomendações da seção 15**. Fases 1A (servidor) e 1B (página) feitas; as outras, não. Só soluções grátis.
+Pedido em 26/12/2026 e **aprovado pelo Joelson no mesmo dia, com as seis recomendações da seção 15**. Fases 1A (servidor) e 1B (página) feitas; da 4A, a parte do servidor. As outras, não. Só soluções grátis.
 
 Objetivo: o VOID cuida da agenda, dos lembretes e do dia sem esperar pergunta, em qualquer aparelho, e fala cada coisa **uma vez só**.
 
@@ -87,7 +87,7 @@ Se o VOID estiver ouvindo, pensando ou falando, o aviso espera a vez.
 
 ### Sem internet na hora
 
-Sem o servidor não há como saber se outro aparelho já falou. O celular mostra uma **notificação silenciosa** com o texto guardado e não fala; ao voltar a internet, acerta o estado. Pode haver aviso visual em dobro, nunca fala em dobro.
+Sem o servidor não há como saber se outro aparelho já falou. O celular **toca e vibra, sem voz**, com o texto guardado (decisão de 26/12/2026); ao voltar a internet, acerta o estado. Pode haver um toque em dobro, nunca fala em dobro.
 
 ### Atrasados
 
@@ -248,7 +248,7 @@ O resumo é montado pelo código como fatos; o modelo só escreve a fala, sem fe
 
 - **Convite, e-mail, notícia e título de PR são texto de terceiros.** Entram como dados. Um turno que os leu não executa ações do Link nem cria compromissos (a trava `untrusted` já existe).
 - **Confirmação:** só o seu "sim", na mesma sessão, em até 60 s, para a última pergunta.
-- **Tela bloqueada:** a notificação mostra "Lembrete do VOID", sem o texto. Mostrar o texto é opção sua.
+- **Tela bloqueada:** a notificação mostra "Lembrete do VOID", sem o texto. Mostrar o texto é uma opção em Configurações, em cada aparelho.
 - **Prévias da Vercel não falam nem escrevem.** O banco de prévia é uma *cópia da produção*: sem essa trava, uma prévia repetiria seus lembretes. As chaves do Google e do GitHub só existem em Production.
 - **Logs** sem texto de lembrete, compromisso ou e-mail. Avisos antigos são apagados em 90 dias, e há um "Apagar tudo do secretário" no Painel.
 - **Alarme nativo:** usa o token do aparelho, que só pode sincronizar, reivindicar e responder avisos. Não lê a agenda nem cria nada.
@@ -261,7 +261,7 @@ Ajustei três coisas na sua ordem: o **contrato de fontes** vem para a Fase 2 (o
 |---|---|---|
 | **1A. Núcleo no servidor** (feita) | tabelas, reivindicação, regras de data, lembretes, tarefas, horários, não perturbe, "sim" comum | criar, adiar, insistir e listar por texto; testes de concorrência verdes no Postgres |
 | **1B. A página fala** (feita) | sincronização, relógio local, fala por id, cartão na tela, aba "Secretário" no Painel | dois navegadores abertos: um fala, o outro fica quieto |
-| **4A. Aparelhos** (PC e Android, via paridade) | alarme exato no Android, `wake` que sincroniza, notificação com "Feito" e "Adiar", PC na bandeja | celular bloqueado e app fechado: toca na hora, uma vez |
+| **4A. Aparelhos** (servidor feito; PC e Android em PRs próprias, pelo [contrato](../secretary-devices.md)) | alarme exato no Android, `wake` que sincroniza, notificação com "Feito" e "Adiar", PC na bandeja | celular bloqueado e app fechado: toca na hora, uma vez |
 | **2. O dia** | contrato de fontes, plano, atualizada, noite, semana, agenda própria, clima, GitHub, feriados | plano uma vez por dia, em um aparelho |
 | **3. Google Agenda** | dois sentidos, recorrentes, conflitos, horário livre, blocos de foco | mudança em um lado aparece no outro, sem duplicar |
 | **4B. Lugares** | geofence e tempo de deslocamento | "quando eu chegar em casa" funciona sem a posição sair do celular |
@@ -270,7 +270,8 @@ Ajustei três coisas na sua ordem: o **contrato de fontes** vem para a Fase 2 (o
 
 - Cada fase é uma branch e uma PR, com a próxima versão livre na hora do merge, merge travado pelo sha e CI, prévia e `/api/health` verdes. Paro no fim de cada uma para o seu teste.
 - **Quem reivindica diz o que consegue fazer ali** (falar, notificar). No trabalho, um app ou navegador que não pode notificar mostra só o cartão silencioso e deixa o aviso para outro aparelho. A notificação só conta como dada depois de aparecer.
-- **Na 1B:** o PC com a tela bloqueada ainda não cede a vez ao celular, porque a página não sabe do bloqueio; isso vem com a 4A. A página sem servidor ou sem som pergunta de novo em intervalos que dobram, de 30 s a 1 h, para não manter o banco acordado.
+- **Pausar o Link não pausa lembretes** (decisão de 26/12/2026).
+- **PC com a tela bloqueada:** o servidor já o faz ceder a vez ao celular que toca, quando o app do PC disser que está bloqueado. A página sem servidor ou sem som pergunta de novo em intervalos que dobram, de 30 s a 1 h, para não manter o banco acordado.
 - A 4A pode correr junto com a 2: são outros arquivos e outras sessões.
 - Toda função nova entra em `src/web/inventory.ts` no mesmo PR, com o estado do PC e do Android.
 
@@ -287,7 +288,7 @@ A 1A criou lembretes, tarefas, horários, avisos e ajustes (`014_secretary.sql`)
 | `POST /api/secretary/sync`, `/claim`, `/start`, `/answer` | página, pela sessão |
 | `POST /api/secretary/speech` | página: o áudio do aviso que ela acabou de reivindicar |
 | `GET /api/secretary`, `POST /reminders`, `/tasks`, `/quiet` | Painel |
-| `POST /api/desktop/link/secretary` | PC e Android nativos, pelo token do aparelho |
+| `POST /api/desktop/link/secretary` | PC e Android nativos, pelo token do aparelho ([contrato](../secretary-devices.md)) |
 | `/api/google/connect`, `/callback` | conexão, como a do Spotify |
 
 ## 14. Testes

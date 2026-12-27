@@ -91,14 +91,28 @@ export class SecretaryStore {
 
   close(): Promise<void> { return this.closeDatabase(); }
 
+  /** Called after each write, for the signal to the devices. */
+  onWrite: (() => void) | undefined;
+
   /** Every write goes through here: one at a time, and the revision tells the devices that something changed. */
-  private write<T>(action: (tx: Queryable) => Promise<T>): Promise<T> {
-    if (this.readOnly) return Promise.reject(new SecretaryReadOnly());
-    return this.db.transaction("secretary", async (tx) => {
+  private async write<T>(action: (tx: Queryable) => Promise<T>): Promise<T> {
+    if (this.readOnly) throw new SecretaryReadOnly();
+    const written = await this.db.transaction("secretary", async (tx) => {
       const result = await action(tx);
       await tx.run(`INSERT INTO secretary_settings (key, value) VALUES ('revision', '1')
         ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(secretary_settings.value AS BIGINT) + 1 AS TEXT)`);
       return result;
+    });
+    this.onWrite?.();
+    return written;
+  }
+
+  /** What the devices were last told about, replaced (src/secretary/signal.ts). Not a write: the list did not change. */
+  swapSignalled(marks: string[]): Promise<string[]> {
+    return this.db.transaction("secretary", async (tx) => {
+      const before = json<string[]>((await tx.get("SELECT value FROM secretary_settings WHERE key = 'signalled'"))?.value, []);
+      await SecretaryStore.put(tx, "signalled", marks);
+      return before;
     });
   }
 
@@ -324,13 +338,37 @@ export class SecretaryStore {
         spoken.push({ ...item, status: "spoken", spokenAt: item.spokenAt ?? now });
         if (item.status === "spoken") continue;
         await tx.run("UPDATE secretary_deliveries SET status = 'spoken', spoken_at = ?, lease_until = NULL WHERE key = ? AND claim_token = ?", [now, item.key, token]);
-        const rule = json<Rule | null>(row.rule, null);
-        if (rule) await this.scheduleNext(tx, item.reminderId, rule, Math.max(now, item.occurrence), schedule!);
-        if (item.important && item.tries < secretaryLimits.insistTimes) {
-          await this.enqueue(tx, item.reminderId, item.occurrence, now + secretaryLimits.insistMs, item.attempt + 1, item.tries + 1);
-        }
+        await this.afterSpoken(tx, item, json<Rule | null>(row.rule, null), now, schedule!);
       }
       return spoken;
+    });
+  }
+
+  /** The next time of a recurring reminder, and the return of an important one. */
+  private async afterSpoken(tx: Queryable, item: Notice, rule: Rule | null, now: number, schedule: Schedule) {
+    if (rule) await this.scheduleNext(tx, item.reminderId, rule, Math.max(now, item.occurrence), schedule);
+    if (item.important && item.tries < secretaryLimits.insistTimes) {
+      await this.enqueue(tx, item.reminderId, item.occurrence, now + secretaryLimits.insistMs, item.attempt + 1, item.tries + 1);
+    }
+  }
+
+  /**
+   * A device without internet already gave these, and says so when it is back. Only what nobody else gave changes, so
+   * saying it twice is the same as once. How many changed.
+   */
+  told(keys: readonly string[], at: number, deviceId: string): Promise<number> {
+    const now = this.now();
+    return this.write(async (tx) => {
+      const rows = await tx.all(`${joined} WHERE d.key IN (${marks(keys)}) AND d.due_at <= ?
+        AND (d.status IN ('pending', 'missed') OR (d.status = 'claimed' AND (d.lease_until <= ? OR d.device_id = ?)))`, [...keys, now + minuteMs, now, deviceId]);
+      const schedule = rows.length ? await this.readSchedule(tx) : undefined, token = randomBytes(18).toString("base64url");
+      for (const row of rows) {
+        const item = notice(row);
+        await tx.run("UPDATE secretary_deliveries SET status = 'spoken', spoken_at = ?, device_id = ?, claim_token = ?, lease_until = NULL WHERE key = ?",
+          [Math.min(now, Math.max(at, item.dueAt)), deviceId, token, item.key]);
+        await this.afterSpoken(tx, item, json<Rule | null>(row.rule, null), now, schedule!);
+      }
+      return rows.length;
     });
   }
 

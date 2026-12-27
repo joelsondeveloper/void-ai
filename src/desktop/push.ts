@@ -33,7 +33,7 @@ export interface Push {
   readonly configured: boolean;
   token(channel: string, clientId: string): { token: string; expiresAt: number } | undefined;
   /** Never throws: a lost signal is covered by the Link's safety fetch. */
-  wake(channel: string): Promise<boolean>;
+  wake(channel: string, about?: "secretary"): Promise<boolean>;
 }
 
 export function createPush(value: string | undefined, fetcher: typeof fetch = fetch, now: () => number = Date.now): Push {
@@ -41,13 +41,13 @@ export function createPush(value: string | undefined, fetcher: typeof fetch = fe
   return {
     configured: !!key,
     token: (channel, clientId) => key ? subscribeToken(key, channel, clientId, now()) : undefined,
-    async wake(channel) {
+    async wake(channel, about) {
       if (!key) return false;
       try {
         const response = await fetcher(`${ablyHost}/channels/${encodeURIComponent(channel)}/messages?clientType=server`, {
           method: "POST",
           headers: { Authorization: "Basic " + Buffer.from(`${key.name}:${key.secret}`).toString("base64"), "Content-Type": "application/json" },
-          body: JSON.stringify({ name: "wake" }),
+          body: JSON.stringify({ name: about ?? "wake" }),
           signal: AbortSignal.timeout(3_000),
         });
         return response.ok;

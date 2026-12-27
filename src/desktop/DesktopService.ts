@@ -169,6 +169,18 @@ export class DesktopService {
     return result === "sent";
   }
 
+  /** Some paired device gives the secretary's notices by itself. */
+  async givesNotices(): Promise<boolean> { return (await this.store.linkDevices()).some(({ secretary }) => secretary); }
+
+  /** The coming notices changed: the devices that give them ask for the list. A paused Link does too; it only pauses actions. */
+  async wakeSecretary(soon: boolean): Promise<void> {
+    await Promise.all((await this.store.linkDevices()).filter(({ secretary }) => secretary).map(async (device) => {
+      if (device.platform !== "android") { await this.push.wake(device.channel, "secretary"); return; }
+      const token = await this.store.fcmToken(device.id);
+      if (token && await this.fcm.wake(token, { soon }) === "gone") await this.store.setFcmToken(device.id, undefined);
+    }));
+  }
+
   /**
    * The same phone paired again replaces its old records: same Firebase token (same installation), or the same name
    * with a token that is gone (the app was reinstalled). Two phones that both answer Firebase stay, whatever their names.

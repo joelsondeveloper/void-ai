@@ -82,6 +82,11 @@ test("the wake is data only, high priority, 30 s, with no content; the access to
   assert.equal(send.url, "https://fcm.googleapis.com/v1/projects/void-teste-123/messages:send");
   assert.equal(send.auth, "Bearer ya29.acesso-1");
   assert.deepEqual(JSON.parse(send.body), { message: { token: fcmToken, data: { wake: "1" }, android: { priority: "HIGH", ttl: "30s" } } });
+  // The secretary's: still no content. Urgent only when the phone is about to show something; kept for a day, one at a time.
+  for (const [soon, priority] of [[false, "NORMAL"], [true, "HIGH"]] as const) {
+    await fcm.wake(fcmToken, { soon });
+    assert.deepEqual(JSON.parse(google.calls.at(-1)!.body), { message: { token: fcmToken, data: { wake: "secretary" }, android: { priority, ttl: "86400s", collapse_key: "secretary" } } });
+  }
   const grant = new URLSearchParams(google.calls[0]!.body);
   assert.equal(grant.get("grant_type"), "urn:ietf:params:oauth:grant-type:jwt-bearer");
   now += 3_600_000;
@@ -119,7 +124,7 @@ test("a dead token is 'gone', a refused access token is renewed once, and nothin
 
 function device(id: string, platform: "windows" | "android", extra: Partial<Device> = {}): Device {
   return { id, name: platform === "android" ? `Celular ${id}` : `PC ${id}`, platform, channel: "voidlink-" + id, createdAt: 1, lastSeenAt: null,
-    mode: null, paused: false, linkPaused: false, pushReady: true,
+    mode: null, paused: false, linkPaused: false, pushReady: true, secretary: false,
     capabilities: platform === "android" ? ["apps", "web", "media", "system", "text"] : ["web", "apps", "files", "media", "system", "text", "windows"],
     ...extra };
 }

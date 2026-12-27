@@ -40,6 +40,7 @@ import { databaseFromEnv } from "../storage/index.js";
 import type { Database } from "../storage/database.js";
 import { previewPermission } from "./render-contracts.js";
 import { SecretaryService } from "../secretary/SecretaryService.js";
+import { SecretarySignal } from "../secretary/signal.js";
 import { SecretaryStore } from "../secretary/SecretaryStore.js";
 import { DesktopStore } from "../desktop/DesktopStore.js";
 import { DesktopService, type DesktopOptions } from "../desktop/DesktopService.js";
@@ -186,6 +187,9 @@ export function createWebRuntime(options: {
   const secretaryNow = options.secretary?.now ?? Date.now;
   const secretaryStore = new SecretaryStore(storage, secretaryNow, { readOnly: options.secretary?.readOnly === true });
   const secretary = new SecretaryService(secretaryStore, desktopStore, secretaryNow);
+  const secretarySignal = new SecretarySignal({ coming: () => secretary.coming(), swapSignalled: (marks) => secretaryStore.swapSignalled(marks) }, desktop,
+    (error) => { console.warn(`VOID secretário: os aparelhos não foram avisados da mudança: ${cause(error)}`); });
+  secretaryStore.onWrite = () => secretarySignal.changed();
   const main = new MainAgent(router, registry, governance, conversations, {
     // The live server talks in free text with tool calling by default. VOID_CONVERSATION_MODE=decision restores the
     // strict-JSON coordinator. MOCK keeps the coordinator because its local provider only understands that format.
@@ -252,7 +256,7 @@ export function createWebRuntime(options: {
   }
   /** Waits for the writes started from callbacks (usage, costs, traces): before a function is suspended or closed. */
   async function flush(): Promise<void> {
-    await Promise.all([usage?.flush(), providerUsage.flush(), paidBudget?.flush(), components.flush(), state.flush()]);
+    await Promise.all([usage?.flush(), providerUsage.flush(), paidBudget?.flush(), components.flush(), state.flush(), secretarySignal.settled()]);
   }
   return {
     /** A conversation and what was kept only for it. Memory records and research notes are the user's and stay. */

@@ -16,6 +16,8 @@ export interface Questions {
   takeQuestion(sessionId: string): Promise<Pending | undefined>;
   dropQuestion(sessionId: string): Promise<void>;
   pendingConfirmation(sessionId: string): Promise<unknown>;
+  /** A paired phone that rings with VOID closed. */
+  phoneRings(): Promise<boolean>;
 }
 
 type About =
@@ -25,7 +27,7 @@ type About =
   | { op: "sleep"; kind: "sleepday" | "sleepweek"; spans: { key: string; span: Span }[] };
 
 const previewReply = "Esta é uma prévia: aqui o secretário não grava nem avisa. Use o VOID de produção.";
-/** Until the phone rings by itself (phase 4A) the answer says so: a reminder nobody hears is a trap. */
+/** Said until a paired phone rings by itself (phase 4A): a reminder nobody hears is a trap. */
 const whileOpen = " Eu aviso se o VOID estiver aberto em algum aparelho.";
 const ackMs = 30 * minuteMs, snoozeMs = 12 * hourMs, defaultSnoozeMs = 10 * minuteMs;
 
@@ -272,8 +274,10 @@ export class SecretaryService {
     if (saved === "full") return `Já há ${secretaryLimits.reminders} lembretes ativos. Cancele algum antes.`;
     const { manner } = mannerAt({ ...schedule, override: null }, when.at, { kind: "reminder", important });
     return `Certo: ${this.sayTime(when.at, when.kind === "repeat" ? when.rule : null, schedule.zone)}: ${toYou(text)}.` +
-      (important ? " Como é importante, eu insisto até você responder." : manner === "notify" ? " Nessa hora você vai estar no trabalho ou no trajeto: eu só notifico, sem falar." : "") + whileOpen;
+      (important ? " Como é importante, eu insisto até você responder." : manner === "notify" ? " Nessa hora você vai estar no trabalho ou no trajeto: eu só notifico, sem falar." : "") + await this.reach();
   }
+
+  private async reach() { return await this.questions.phoneRings() ? "" : whileOpen; }
 
   private sayTime(at: number, rule: Rule | null, zone: string): string {
     const now = this.now();
@@ -365,7 +369,7 @@ export class SecretaryService {
     }
     recognized();
     await this.store.answer({ token: last.token }, "snoozed", at);
-    return `Adiado: ${joinWords(last.notices.map(({ text }) => toYou(text)))}, ${sayWhen(at, this.now(), schedule.zone)}.${whileOpen}`;
+    return `Adiado: ${joinWords(last.notices.map(({ text }) => toYou(text)))}, ${sayWhen(at, this.now(), schedule.zone)}.${await this.reach()}`;
   }
 
   // --- Quiet -------------------------------------------------------------------------------------------------------------
@@ -554,16 +558,34 @@ export class SecretaryService {
   // --- Devices ---------------------------------------------------------------------------------------------------------------
 
   async sync(): Promise<SyncReply> {
-    const now = this.now(), notices = await this.store.sync(), schedule = await this.store.schedule();
-    return { enabled: !this.store.readOnly, now, revision: await this.store.revision(),
-      open: this.store.readOnly ? [] : (await this.store.unanswered()).filter(({ status }) => status === "spoken").map(({ key }) => key), notices: notices.map((notice) => {
-      const due = Math.max(now, notice.dueAt), { manner, until } = mannerAt(schedule, due, { kind: "reminder", important: notice.important });
-      return { key: notice.key, text: toYou(notice.text), at: manner === "hold" && until ? until : notice.dueAt, manner: manner === "hold" ? "speak" : manner, important: notice.important };
-    }) };
+    // The revision first: a change in the middle is asked for again.
+    const now = this.now(), revision = await this.store.revision(), notices = await this.store.sync();
+    return { enabled: !this.store.readOnly, now, revision,
+      open: this.store.readOnly ? [] : (await this.store.unanswered()).filter(({ status }) => status === "spoken").map(({ key }) => key),
+      notices: await this.timed(notices, now) };
   }
 
-  /** Undefined: nothing to say, or another device is saying it. */
-  async claim(deviceId: string, can?: ReadonlyArray<"speak" | "notify">): Promise<{ token: string; manner: Claim["manner"]; text: string; keys: string[]; more: boolean; leaseMs: number } | undefined> {
+  /** When and how each one is to be given, by the user's hours. */
+  private async timed(notices: Notice[], now: number): Promise<SyncReply["notices"]> {
+    const schedule = await this.store.schedule();
+    return notices.map((notice) => {
+      const due = Math.max(now, notice.dueAt), { manner, until } = mannerAt(schedule, due, { kind: "reminder", important: notice.important });
+      return { key: notice.key, text: toYou(notice.text), at: manner === "hold" && until ? until : notice.dueAt, manner: manner === "hold" ? "speak" : manner, important: notice.important };
+    });
+  }
+
+  /** For the signal to the devices (src/secretary/signal.ts): a plain read. */
+  async coming(): Promise<{ now: number; notices: SyncReply["notices"] }> {
+    const now = this.now();
+    return { now, notices: await this.timed(await this.store.upcoming(now + secretaryLimits.horizonMs), now) };
+  }
+
+  /**
+   * Undefined: nothing to say, or another device is saying it. `locked`: nobody is at this computer, so with a phone
+   * that rings it takes nothing; the phone is with the user, and tells late if it was off.
+   */
+  async claim(deviceId: string, can?: ReadonlyArray<"speak" | "notify">, locked = false): Promise<{ token: string; manner: Claim["manner"]; text: string; keys: string[]; more: boolean; leaseMs: number } | undefined> {
+    if (locked && await this.questions.phoneRings()) return undefined;
     const claim = await this.store.claim(deviceId, can);
     return claim && { token: claim.token, manner: claim.manner, text: await this.say(claim.notices), keys: claim.notices.map(({ key }) => key), more: claim.more, leaseMs: secretaryLimits.leaseMs };
   }
@@ -585,9 +607,10 @@ export class SecretaryService {
     return announcement(notices, notices[0]?.spokenAt ?? this.now(), (await this.store.schedule()).zone);
   }
 
-  /** A button of a notice: "Feito", "Adiar", "Dispensar". */
-  async answer(key: string, answer: "done" | "snoozed" | "ignored", minutes: number): Promise<number> {
-    return (await this.store.answer({ key }, answer, answer === "snoozed" ? this.now() + minutes * minuteMs : undefined)).length;
+  /** A button of a notice: "Feito", "Adiar", "Dispensar". `at`: when it was pressed, if there was no internet then. */
+  async answer(key: string, answer: "done" | "snoozed" | "ignored", minutes: number, at?: number): Promise<number> {
+    const now = this.now(), pressed = Math.min(at ?? now, now);
+    return (await this.store.answer({ key }, answer, answer === "snoozed" ? Math.max(now, pressed + minutes * minuteMs) : undefined)).length;
   }
 
   /** Panel › Secretário, ready to show: the page computes no date. */
