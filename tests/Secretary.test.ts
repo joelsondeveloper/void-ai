@@ -159,32 +159,40 @@ for (const backend of ["sqlite", "postgres"] as const) {
     assert.equal(await speak("aparelho-1"), "Lembrete: sair.");
   });
 
-  check("late: how much has passed, all in one sentence, and after a day only in the list", async ({ clock, service, say, speak }) => {
+  check("late: nobody gave it, and the first device says so, all in one sentence, even days later", async ({ clock, service, say, speak }) => {
     await say("me lembra do dentista às 15h");
     clock.now = at("2026-12-26", 15, 20);
-    assert.equal(await speak("aparelho-1"), "Você tinha um lembrete às 15h: dentista. Já faz 20 minutos.");
+    assert.equal(await speak("aparelho-1"), "Não avisado na hora: dentista, às 15h. Já faz 20 minutos.");
     assert.equal(await speak("aparelho-2"), undefined);
     for (const [index, h] of [16, 17, 18, 19, 20].entries()) await say(`me lembra da coisa ${"klmnp"[index]} às ${h}h`);
     clock.now = at("2026-12-26", 21);
     const text = await speak("aparelho-2");
-    assert.match(text!, /^Você tinha 5 lembretes: coisa k, às 16h; .*coisa p, às 20h\.$/);
+    assert.match(text!, /^Você tinha 5 lembretes não avisados na hora: coisa k, às 16h; .*coisa p, às 20h\.$/);
     assert.equal(await speak("aparelho-1"), undefined);
     await say("me lembra de regar as plantas às 22h");
-    clock.now = at("2026-12-28", 9);
-    assert.equal(await speak("aparelho-1"), undefined);
-    assert.ok((await service.overview()).unanswered.some(({ text: said, missed }) => said === "regar as plantas" && missed));
+    clock.now = at("2026-12-31", 9);
+    assert.deepEqual((await service.sync()).notices.map(({ text: said }) => said), ["regar as plantas"]);
+    assert.match((await speak("aparelho-1"))!, /^Não avisado na hora: regar as plantas, .*às 22h\. Já faz 4 dias\.$/);
+    assert.equal(await speak("aparelho-2"), undefined);
+    // Snoozed, it was given before: late, but not as if nobody had said it.
+    await say("me lembra de sair às 10h");
+    clock.now = at("2026-12-31", 10);
+    await speak("aparelho-1");
+    await say("adia 10 minutos");
+    clock.now = at("2026-12-31", 10, 30);
+    assert.equal(await speak("aparelho-1"), "Você tinha um lembrete às 10h: sair. Já faz 30 minutos.");
   });
 
   check("a recurring reminder: only the last one missed counts, and the next one is already waiting", async ({ clock, service, say, speak, next }) => {
     await say("me lembra todo dia às 11h de beber água");
     clock.now = at("2026-12-30", 11, 30);
-    assert.equal(await speak("aparelho-1"), "Você tinha um lembrete às 11h: beber água. Já faz 30 minutos.");
+    assert.equal(await speak("aparelho-1"), "Não avisado na hora: beber água, às 11h. Já faz 30 minutos.");
     assert.deepEqual(await next(), ["2026-12-31 11:00 beber água"]);
     assert.equal(await say("feito"), "Certo, feito por hoje.");
-    // Weekly and away for days: too late to speak, and it goes on.
+    // Weekly and away for days: said late, and it goes on.
     await say("me lembra toda sexta às 9h de mandar o relatório");
     clock.now = at("2027-01-04", 12);
-    await service.sync();
+    assert.match((await speak("aparelho-1"))!, /mandar o relatório/);
     assert.ok((await next()).includes("2027-01-08 09:00 mandar o relatório"));
   });
 
@@ -278,7 +286,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
     assert.equal(await speak("aparelho-1"), "Lembrete: tomar o remédio.");
     await say("feito");
     assert.equal(await say("pode falar"), "Certo, voltei a falar.");
-    assert.match((await speak("aparelho-1"))!, /^Você tinha 2 lembretes: regar as plantas, às 15h; ligar pro João, às 16h\.$/);
+    assert.match((await speak("aparelho-1"))!, /^Você tinha 2 lembretes não avisados na hora: regar as plantas, às 15h; ligar pro João, às 16h\.$/);
   });
 
   check("não perturbe por 2 horas is a length, not 14h", async ({ service, say }) => {

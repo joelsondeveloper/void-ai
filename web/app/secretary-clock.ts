@@ -38,6 +38,8 @@ export interface ClockDeps {
 
 export const clockTimes = {
   busyMs: 1_000,
+  /** Later than this, the silent card says that nobody gave it. */
+  lateMs: 120_000,
   /** Asking again while a card waits for someone, or with no server. It doubles each time, up to longestMs: a forgotten page must not keep the database awake. */
   retryMs: 30_000,
   /** After losing a claim: past the lease (45 s), the winner has spoken or its turn is free again. */
@@ -166,7 +168,8 @@ export class SecretaryClock {
   private offer(due: SyncReply["notices"]) {
     const keys = due.map(({ key }) => key);
     if (this.card?.silent && this.card.keys.join() === keys.join()) return;
-    this.show({ keys, text: due.length === 1 ? `Lembrete: ${due[0]!.text}.` : `Lembretes: ${due.map(({ text }) => text).join("; ")}.`, silent: true });
+    const late = due.every(({ at }) => this.now() - at > clockTimes.lateMs) ? due.length === 1 ? "Ainda não avisado: " : "Ainda não avisados: " : "";
+    this.show({ keys, text: due.length === 1 ? `${late || "Lembrete: "}${due[0]!.text}.` : `${late || "Lembretes: "}${due.map(({ text }) => text).join("; ")}.`, silent: true });
   }
 
   /**

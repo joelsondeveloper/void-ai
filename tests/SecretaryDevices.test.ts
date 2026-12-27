@@ -122,6 +122,21 @@ test("a locked computer takes nothing while a phone rings by itself, and does wh
   assert.ok((await pc.ask<Claim>("claim", { locked: true })).claim);
 });
 
+test("PC locked and phone off: nobody gives it, and the first one back says so, days later too, and once", async (t) => {
+  const { clock, pair, say } = host(t);
+  const pc = await pair("windows"), phone = await pair("android");
+  await say("me lembra de pagar o boleto às 15h");
+  clock.now = at(15);
+  assert.equal((await pc.ask<Claim>("claim", { locked: true })).claim, null);
+  clock.now = at(9, 0, "2026-12-29");
+  assert.equal((await pc.ask<Claim>("claim", { locked: true })).claim, null);
+  assert.equal((await pc.ask<SyncReply>("sync")).notices.length, 1);
+  const { claim } = await pc.ask<Claim>("claim", { locked: false });
+  assert.match(claim!.text, /^Não avisado na hora: pagar o boleto, .*às 15h\. Já faz 2 dias\.$/);
+  await pc.ask("start", { token: claim!.token });
+  assert.equal((await phone.ask<Claim>("claim")).claim, null);
+});
+
 test("the signal: once for each change of what is to come, urgent only with a new time, and never for what was said", async (t) => {
   const { clock, pair, say, phones, pcs, fcm, runtime } = host(t);
   await pair("android", "antigo", false);

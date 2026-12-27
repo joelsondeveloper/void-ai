@@ -8,7 +8,7 @@ import { dayMs, defaultZone, type Day, hourMs, minuteMs, nextOccurrence, type Ru
  * Reminders, tasks, hours and notices of the secretary, on SQLite or Postgres (migrations/postgres/014_secretary.sql).
  * A notice (delivery) is spoken once: devices know the next ones and, when the time comes, claim them here.
  *
- *   pending → claimed (45 s) → spoken → answered          also: skipped, missed (24 h late), cancelled
+ *   pending → claimed (45 s) → spoken → answered          also: skipped, cancelled ("missed" until 0.4.60)
  *
  * "spoken" is written before the sound. A device that dies in between leaves a silent notice, never a repeated one.
  */
@@ -16,8 +16,6 @@ export const secretaryLimits = {
   leaseMs: 45_000,
   /** Later than this, the notice says how much time has passed. */
   lateMs: 2 * minuteMs,
-  /** Later than this it is no longer spoken: it stays in the list of what was missed. */
-  missedMs: dayMs,
   /** What a device learns in advance. */
   horizonMs: 2 * dayMs,
   /** An important reminder without an answer comes back this often, this many times. */
@@ -245,13 +243,12 @@ export class SecretaryStore {
 
   // --- Notices: claim, speak, answer ---------------------------------------------------------------------------------
 
-  /** Anything late enough to need `settle`: read first, so that a quiet sync writes nothing. */
+  /** A recurring reminder whose time has passed may need `settle`: read first, so that a quiet sync writes nothing. */
   private async stale(now: number): Promise<boolean> {
-    return !!await this.db.get(`${joined} WHERE d.due_at <= ? AND ${free.replaceAll("status", "d.status").replaceAll("lease_until", "d.lease_until")}
-      AND (r.rule IS NOT NULL OR d.due_at <= ?) LIMIT 1`, [now, now, now - secretaryLimits.missedMs]);
+    return !!await this.db.get(`${joined} WHERE d.due_at <= ? AND ${free.replaceAll("status", "d.status").replaceAll("lease_until", "d.lease_until")} AND r.rule IS NOT NULL LIMIT 1`, [now, now]);
   }
 
-  /** Of a recurring reminder missed several times only the last one counts; a day late, a notice is no longer spoken. */
+  /** Of a recurring reminder missed several times only the last one counts. What nobody gave waits for the first device, however late. */
   private async settle(tx: Queryable, now: number, schedule: Schedule): Promise<void> {
     const rows = await tx.all(`${joined} WHERE d.due_at <= ? AND ${free.replaceAll("status", "d.status").replaceAll("lease_until", "d.lease_until")}`, [now, now]);
     for (const row of rows) {
@@ -265,13 +262,10 @@ export class SecretaryStore {
           last = at;
         }
       }
-      const missed = (last || late.dueAt) <= now - secretaryLimits.missedMs;
       if (last) {
         await tx.run("UPDATE secretary_deliveries SET status = 'skipped' WHERE key = ?", [late.key]);
         await this.enqueue(tx, late.reminderId, last, last);
-        if (missed) await tx.run("UPDATE secretary_deliveries SET status = 'missed' WHERE key = ? AND status = 'pending'", [`lembrete:${late.reminderId}:${last}:0`]);
-      } else if (missed) await tx.run("UPDATE secretary_deliveries SET status = 'missed' WHERE key = ?", [late.key]);
-      if (missed && rule) await this.scheduleNext(tx, late.reminderId, rule, now, schedule);
+      }
     }
   }
 
