@@ -104,7 +104,9 @@ Os testes não usam microfone nem conta de verdade: "tem" não quer dizer que fo
 
 | Função da web | PC | Android |
 |---|---|---|
-| Lembretes, tarefas e horários por texto ou voz (o aviso na hora ainda não existe em lugar nenhum) | tem ¹ | tem ¹ |
+| Lembretes, tarefas e horários por texto ou voz | tem ¹ | tem ¹ |
+| Aviso na hora, falado por um aparelho só, com Feito, Adiar e Dispensar | diferente: com o app aberto ou na bandeja; notificação do Windows na Fase 4A | diferente: só com o app aberto; alarme e notificação na Fase 4A |
+| Secretário: não perturbe, próximos lembretes, sem resposta, tarefas e horários | tem | tem |
 
 ### Só do app
 

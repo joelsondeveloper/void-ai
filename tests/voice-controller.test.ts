@@ -66,6 +66,24 @@ test("ElevenLabs plays a final reply once across SSE snapshots with the selected
   assert.equal(requests, 1);
 });
 
+test("a secretary's notice is spoken without a session, by its token, and replayed as a notice", async () => {
+  const asked: unknown[] = [];
+  const remotes = [audioMock(), audioMock()];
+  const { controller, state } = setup(async (sessionId, key, _signal, request) => { asked.push([sessionId, key, request]); return remotes[asked.length - 1]!; });
+  controller.configure({ enabled: true });
+  assert.equal(controller.canAnnounce(), true);
+  controller.announce("token", "aparelho", "Lembrete: sair.");
+  await setImmediate();
+  remotes[0]!.audio.onplaying?.call(remotes[0]!.audio as unknown as GlobalEventHandlers, new Event("playing"));
+  controller.stop(undefined, "interrupted");
+  assert.equal(state().skipped?.key, "token");
+  controller.replay();
+  await setImmediate();
+  assert.deepEqual(asked, [["", "token", { part: 0, notice: "aparelho" }], ["", "token", { part: 0, notice: "aparelho" }]]);
+  controller.configure({ volume: 0 });
+  assert.equal(controller.canAnnounce(), false);
+});
+
 test("remote failures fall back once and selecting local skips remote entirely", async () => {
   let requests = 0;
   const { controller, engine, state } = setup(async () => {
@@ -317,4 +335,25 @@ test("what may come back as echo of the system voice: only the words said in the
   assert.doesNotMatch(later, /para/);
   assert.ok(later.split(" ").every((word) => spoken.text.split(" ").includes(word)), later);
   assert.equal(state().playback, "speaking");
+});
+
+test("a secretary's notice interrupted by voice only goes quiet: it is kept for \"Ouvir\" and never said again by itself", () => {
+  const { controller, engine, state } = setup();
+  engine.voices = [voice("Daniel")];
+  engine.dispatchEvent(new Event("voiceschanged"));
+  controller.configure({ enabled: true });
+  controller.selectSession("a");
+  controller.observe(snapshot([]));
+  controller.announce("token", "device", "Está na hora do remédio.");
+  const spoken = engine.spoken[0]!;
+  spoken.onstart?.call(spoken, {} as SpeechSynthesisEvent);
+  assert.match(controller.speaking().join(" "), /remédio/, "its own words count as echo");
+  controller.stop(undefined, "interrupted");
+  assert.equal(engine.cancelled, 1);
+  assert.equal(state().playback, "idle");
+  assert.equal(state().skipped?.key, "token");
+  controller.observe(snapshot([]));
+  assert.equal(engine.spoken.length, 1);
+  controller.replay();
+  assert.equal(engine.spoken.length, 2);
 });

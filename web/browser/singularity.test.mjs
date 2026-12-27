@@ -18,6 +18,7 @@ import { hudTests } from "./hud-scenarios.mjs";
 import { workspaceTests } from "./workspace-scenarios.mjs";
 import { displayTests } from "./display-scenarios.mjs";
 import { finishTests } from "./finish-scenarios.mjs";
+import { secretaryTests } from "./secretary-scenarios.mjs";
 
 let server, generatedServer, generatedBase, liveServer, browser, directory, base;
 const captures = process.env.VOID_WEB_SCREENSHOTS;
@@ -391,6 +392,7 @@ displayTests(test, { open, assert, captures, command, enterWorkspace });
 finishTests(test, { open, assert, captures, command, enterWorkspace });
 voiceListeningTests(test, openWorkspace, assert);
 desktopTests(test, openWorkspace, assert);
+secretaryTests(test, { open, assert, captures, database: () => join(directory, "history.sqlite") });
 
 test("Focus · core only, the Control Panel as a side sheet, windows that move without dragging, and Workspace by command", { timeout: 50_000 }, async (t) => {
   const page = await open(t, { width: 1440, height: 900 });

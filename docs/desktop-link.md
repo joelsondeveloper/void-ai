@@ -81,7 +81,7 @@ A ação roda primeiro, sem esperar modelo nenhum. Depois o VOID diz o resultado
 ## Segurança (seção 5 da especificação)
 
 - **Só catálogo, dos dois lados.** O mesmo `src/desktop/catalog.ts` valida na API, antes de enfileirar, e no Link, antes de executar. Endereços são só http/https, sem credenciais nem `file:`.
-- **Execução sem shell.** `spawn`/`execFile` com lista de argumentos. Apps abrem por `explorer.exe shell:AppsFolder\<AppID>` a partir de `Get-StartApps`. O PowerShell só roda scripts fixos via `-EncodedCommand`, com os parâmetros em JSON numa variável de ambiente.
+- **Execução sem shell.** `spawn`/`execFile` com lista de argumentos. Apps abrem por `explorer.exe shell:AppsFolder\<AppID>` a partir de `Get-StartApps` (lido em segundo plano quando o Link conecta; depois de 10 minutos a lista ainda serve, e o pedido que a usou a renova por trás; um nome que não está nela provoca uma nova leitura antes do "não achei"). O PowerShell só roda scripts fixos via `-EncodedCommand`, com os parâmetros em JSON numa variável de ambiente.
 - **Origem do pedido.** Os comandos diretos vêm da mensagem do usuário. As ferramentas do modelo (`pc_*`) recusam se as palavras do usuário neste turno (ou um apelido dele) não apontam para a ação, ou se entrou no turno texto de pesquisa, nota guardada ou área de transferência.
 - **Confirmação.** Só a mensagem "sim" do usuário confirma; o modelo não tem como.
 - **Arquivos.** `file.open` só aceita o id de um arquivo listado na sessão, dentro das pastas permitidas, e nunca programas, scripts, atalhos ou instaladores.

@@ -1,14 +1,32 @@
 # Changelog
 
-## 0.4.58 — Voz: interromper também a voz do sistema, e respostas honestas do PC (2026-12-26)
+## 0.4.60 — Voz: interromper também a voz do sistema, e respostas honestas do PC (2026-12-26)
 
 Do teste do dono com a 0.4.55.
 
 - **Interromper a voz do sistema:** quando a ElevenLabs não falava, nada interrompia o VOID, nem "para". Agora o reconhecimento também fica ligado sobre a voz do sistema, com as mesmas regras contra o eco. Só conta como eco o que ela disse nos últimos segundos.
 - **Ignorar outras vozes:** uma frase com dois ou mais trechos de outra voz, e nenhum que possa ser seu, não é enviada. Antes passavam as palavras entre um trecho e outro.
 - **Ações no PC:** se o PC recebeu o pedido e ainda não respondeu, o VOID diz "Mandei abrir…, mas ainda não tive a confirmação", e não que deu errado. Ele espera até 14 s, em vez de 8, quando o PC já começou.
+- **"Espera" sobre um aviso do secretário** só cala o som: o cartão fica na tela, sem resposta.
 - **Dois VOIDs abertos:** o mesmo pedido, ouvido por duas conversas em até 5 s, roda uma vez só.
 - **Log:** `tts.audio` diz qual voz falou e por que não foi a ElevenLabs.
+
+## 0.4.59 — Secretário: o VOID avisa na hora, uma vez só (2026-12-26)
+
+Fase 1B de [docs/research/secretary.md](docs/research/secretary.md). **Só toca com o VOID aberto em algum aparelho.** Com o celular bloqueado, o alarme chega na Fase 4A.
+
+- **Um aparelho fala, os outros ficam quietos.** O que você está usando vai primeiro. Se o VOID estiver ouvindo, pensando ou falando, o aviso espera a vez.
+- **Cartão na tela** com "Feito", "Adiar 10 min" e "Dispensar". Ele some se você responder por voz ou em outro aparelho.
+- **Página sem som** (voz desligada, ou o navegador ainda sem um clique) não toma a vez de quem pode falar: mostra o cartão com "Ouvir".
+- **No trabalho e no trajeto,** cartão e notificação do navegador, sem voz. O importante fala. Um aparelho que não pode notificar deixa o aviso para outro, e o Painel mostra o que ainda não foi avisado.
+- **Sem internet,** o texto aparece e nada é falado: não há como saber se outro aparelho já avisou.
+- **Painel › Secretário:** não perturbe, próximos lembretes, o que ficou sem resposta, tarefas e os seus horários.
+
+## 0.4.58 — O Link abre apps sem esperar o Windows (2026-12-26)
+
+- **"Abre o Spotify" responde na hora.** O Link pedia ao Windows a lista de apps no primeiro pedido, e outra vez a cada 10 minutos. Isso leva de 4 a 7 segundos num PC lento, e o VOID dizia que não deu certo enquanto o app abria. Agora a lista é lida em segundo plano assim que o Link conecta.
+- **Lista antiga serve na hora** e é renovada por trás, só quando há um pedido. Parado, o Link não lê nada.
+- **App instalado há pouco é encontrado:** antes de dizer que não achou, o Link lê a lista mais uma vez.
 
 ## 0.4.57 — "Voz do dono" e o diagnóstico da voz à vista (2026-12-26)
 

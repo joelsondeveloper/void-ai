@@ -146,6 +146,7 @@ export class EmbeddedLink {
         if (typeof hello.name === "string") this.name = hello.name;
         this.publish();
         attempt = 0;
+        this.deps.executor.prepare?.();
         await client.run(signal);
       } catch (error) {
         if (signal.aborted) return;

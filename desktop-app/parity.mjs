@@ -15,6 +15,8 @@ const exe = resolve(process.argv[2] ?? ".", "VOID.exe"), debug = 9333;
 const declared = {
   // The mini-VOID is a window of the app: a browser has nothing to show or hide.
   "configuracoes-Aparência": [{ line: /^\s*"switch · Mostrar bolinha flutuante",?$/ }],
+  // The browser's own permission. The app's notification is Windows', by the Link (secretary, phase 4A).
+  "configuracoes-Secretário": [{ line: /^\s*"button · Permitir notificações",?$/ }],
 };
 
 async function serve(port) {

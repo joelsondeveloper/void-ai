@@ -32,7 +32,7 @@ test("each row is still true: the web has it, the comparison in the app exists, 
     [["painel-", /\["Operações", "Uso", "Memória", "Pesquisas"\]/], ["configuracoes-", /const tabs = \[(.*?)\]/]].some(([start, list]) =>
       by.startsWith(start as string) && (pcItems.match(list as RegExp)?.[0] ?? "").includes(`"${by.slice((start as string).length)}"`));
   const tabs = [...read(join(page, "console.tsx")).matchAll(/\{ id: "\w+", label: "([^"]+)", content:/g)].map(([, label]) => label);
-  assert.equal(tabs.length, 8, "the tabs of the Control Panel");
+  assert.equal(tabs.length, 9, "the tabs of the Control Panel");
   const comparedOnAndroid = (by: string) => by.startsWith("Painel · ") ? tabs.includes(by.slice("Painel · ".length)) && android.includes('shot("Painel · " + tab)') : android.includes(`"${by}"`);
   const side = (id: string, value: Side, compared: (by: string) => boolean) => {
     if (value.state === "tem" && value.by) assert.ok(compared(value.by), `${id}: nothing compares "${value.by}" in the app any more`);
