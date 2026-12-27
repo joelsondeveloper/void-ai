@@ -55,6 +55,7 @@ async function run(dryRun: boolean) {
   const hello = await client.call("hello", { capabilities }) as { name?: string; paused?: boolean; push?: boolean };
   log(`Void Link de "${hello.name ?? saved.name}" conectado a ${saved.server} (${dryRun ? "simulado" : "executor Windows"}).` +
     `${hello.paused ? " Pausado no VOID: diga \"retomar Link\"." : ""} Teclas: p pausa/retoma, q sai.`);
+  executor.prepare?.();
   const stop = new AbortController();
   if (process.stdin.isTTY) {
     process.stdin.setRawMode(true);

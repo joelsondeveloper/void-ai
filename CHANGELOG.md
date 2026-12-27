@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.58 — Secretário: o VOID avisa na hora, uma vez só (2026-12-26)
+## 0.4.59 — Secretário: o VOID avisa na hora, uma vez só (2026-12-26)
 
 Fase 1B de [docs/research/secretary.md](docs/research/secretary.md). **Só toca com o VOID aberto em algum aparelho.** Com o celular bloqueado, o alarme chega na Fase 4A.
 
@@ -10,6 +10,12 @@ Fase 1B de [docs/research/secretary.md](docs/research/secretary.md). **Só toca 
 - **No trabalho e no trajeto,** cartão e notificação do navegador, sem voz. O importante fala. Um aparelho que não pode notificar deixa o aviso para outro, e o Painel mostra o que ainda não foi avisado.
 - **Sem internet,** o texto aparece e nada é falado: não há como saber se outro aparelho já avisou.
 - **Painel › Secretário:** não perturbe, próximos lembretes, o que ficou sem resposta, tarefas e os seus horários.
+
+## 0.4.58 — O Link abre apps sem esperar o Windows (2026-12-26)
+
+- **"Abre o Spotify" responde na hora.** O Link pedia ao Windows a lista de apps no primeiro pedido, e outra vez a cada 10 minutos. Isso leva de 4 a 7 segundos num PC lento, e o VOID dizia que não deu certo enquanto o app abria. Agora a lista é lida em segundo plano assim que o Link conecta.
+- **Lista antiga serve na hora** e é renovada por trás, só quando há um pedido. Parado, o Link não lê nada.
+- **App instalado há pouco é encontrado:** antes de dizer que não achou, o Link lê a lista mais uma vez.
 
 ## 0.4.57 — "Voz do dono" e o diagnóstico da voz à vista (2026-12-26)
 
