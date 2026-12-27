@@ -44,8 +44,8 @@ export function serviceJwt(account: FcmAccount, nowMs: number): string {
 /** sent: FCM took it. gone: the token is dead (app uninstalled or token rotated); forget it. */
 export type WakeResult = "sent" | "gone" | "failed" | "unconfigured";
 
-/** `soon`: a new notice is close, and the phone is about to show it. */
-export interface SecretaryWake { soon: boolean }
+/** `urgent`: there is a new alarm to set, and a sleeping phone must know in time. */
+export interface SecretaryWake { urgent: boolean }
 
 export interface Fcm {
   readonly configured: boolean;
@@ -81,10 +81,10 @@ export function createFcm(value: string | undefined, fetcher: typeof fetch = fet
 
   async function send(token: string, bearer: string, secretary?: SecretaryWake): Promise<Response> {
     // The change of the list shows nothing on the phone, and Google lowers the priority of apps whose urgent messages
-    // show nothing, which would also delay the actions. So it is urgent only when a notice is about to appear.
+    // show nothing, which would also delay the actions. So it is urgent only when the phone has a new alarm to set.
     // https://firebase.google.com/docs/cloud-messaging/android-message-priority
     const message = secretary
-      ? { data: { wake: "secretary" }, android: { priority: secretary.soon ? "HIGH" : "NORMAL", ttl: "86400s", collapse_key: "secretary" } }
+      ? { data: { wake: "secretary" }, android: { priority: secretary.urgent ? "HIGH" : "NORMAL", ttl: "86400s", collapse_key: "secretary" } }
       : { data: { wake: "1" }, android: { priority: "HIGH", ttl: "30s" } };
     return fetcher(`https://fcm.googleapis.com/v1/projects/${account!.projectId}/messages:send`, {
       method: "POST",

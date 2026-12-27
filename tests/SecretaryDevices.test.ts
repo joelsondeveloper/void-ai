@@ -90,6 +90,23 @@ test("given without internet: told once or twice it is the same, it never rings 
   assert.equal((await runtime.secretary.store.upcoming()).length, 1);
 });
 
+test("the answer to a claim is lost: the phone rings as without internet, says so, and it does not ring again", async (t) => {
+  const { clock, pair, say } = host(t);
+  const phone = await pair("android"), pc = await pair("windows");
+  await say("me lembra de sair às 15h");
+  await say("me lembra de voltar às 16h");
+  clock.now = at(15);
+  const { claim } = await phone.ask<Claim>("claim");
+  // Within the lease, still the phone's; and after it, still free.
+  assert.deepEqual(await phone.ask("told", { keys: claim!.keys, at: at(15) }), { ok: true, changed: 1 });
+  clock.now = at(16);
+  const second = (await phone.ask<Claim>("claim")).claim!;
+  clock.now = at(16, 5);
+  assert.deepEqual(await phone.ask("told", { keys: second.keys, at: at(16) }), { ok: true, changed: 1 });
+  assert.equal((await pc.ask<Claim>("claim")).claim, null);
+  assert.equal((await phone.ask<Claim>("claim")).claim, null);
+});
+
 test("a locked computer takes nothing while a phone rings by itself, and does when there is none", async (t) => {
   const { clock, pair, say, runtime } = host(t);
   const pc = await pair("windows"), old = await pair("android", "antigo", false);
@@ -105,17 +122,18 @@ test("a locked computer takes nothing while a phone rings by itself, and does wh
   assert.ok((await pc.ask<Claim>("claim", { locked: true })).claim);
 });
 
-test("the signal: once for each change of what is to come, urgent only when it is close, and never for what was said", async (t) => {
+test("the signal: once for each change of what is to come, urgent only with a new time, and never for what was said", async (t) => {
   const { clock, pair, say, phones, pcs, fcm, runtime } = host(t);
   await pair("android", "antigo", false);
-  await say("me lembra de sair às 14h");
+  await say("me lembra de sair às 18h");
   assert.deepEqual([phones, pcs], [[], []], "no device gives notices");
   const phone = await pair("android"), pc = await pair("windows");
   phones.length = 0;
-  await say("me lembra de tomar o remédio às 15h");
-  assert.deepEqual([phones, pcs], [[{ soon: false }], ["secretary"]]);
+  await say("me lembra de tomar o remédio às 17h");
+  assert.deepEqual([phones, pcs], [[{ urgent: true }], ["secretary"]]);
+  await say("me lembra de tirar o bolo daqui a 40 minutos");
+  assert.deepEqual(phones.at(-1), { urgent: true });
   await say("me lembra de ligar daqui a 5 minutos");
-  assert.deepEqual(phones.at(-1), { soon: true });
   // A task changes nothing here; a reminder for next week is beyond what a device keeps.
   const sent = phones.length;
   await say("anota na lista: comprar pão");
@@ -123,10 +141,10 @@ test("the signal: once for each change of what is to come, urgent only when it i
   assert.equal(phones.length, sent);
   // Hours change how a notice is given.
   await say("hoje eu trabalho das 13h às 18h");
-  assert.deepEqual([phones.length, phones.at(-1)], [sent + 1, { soon: false }]);
+  assert.deepEqual([phones.length, phones.at(-1)], [sent + 1, { urgent: false }]);
   await say("cancela o lembrete de sair");
   await say("sim");
-  assert.equal(phones.length, sent + 2);
+  assert.deepEqual([phones.length, phones.at(-1)], [sent + 2, { urgent: false }]);
   clock.now = at(10, 5);
   const { claim } = await phone.ask<Claim>("claim");
   await phone.ask("start", { token: claim!.token });
@@ -135,6 +153,14 @@ test("the signal: once for each change of what is to come, urgent only when it i
   assert.equal(phones.length, sent + 2, "said and answered: nothing to come has changed");
   await pc.ask("sync");
   assert.equal(phones.length, sent + 2);
+  // Firebase is out for a moment: the next write, whatever it is, tells the phone.
+  fcm.result = "failed";
+  await say("me lembra de jantar às 19h");
+  fcm.result = "sent";
+  await say("anota na lista: comprar leite");
+  assert.deepEqual([phones.length, phones.at(-1)], [sent + 4, { urgent: true }]);
+  await say("anota na lista: comprar café");
+  assert.equal(phones.length, sent + 4);
   // The app was removed: Firebase says so and the phone no longer counts.
   fcm.result = "gone";
   await say("me lembra de voltar às 17h");

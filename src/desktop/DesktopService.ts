@@ -172,13 +172,16 @@ export class DesktopService {
   /** Some paired device gives the secretary's notices by itself. */
   async givesNotices(): Promise<boolean> { return (await this.store.linkDevices()).some(({ secretary }) => secretary); }
 
-  /** The coming notices changed: the devices that give them ask for the list. A paused Link does too; it only pauses actions. */
-  async wakeSecretary(soon: boolean): Promise<void> {
-    await Promise.all((await this.store.linkDevices()).filter(({ secretary }) => secretary).map(async (device) => {
-      if (device.platform !== "android") { await this.push.wake(device.channel, "secretary"); return; }
+  /** The coming notices changed: the devices that give them ask for the list. A paused Link does too; it only pauses actions. False: a phone could not be told. */
+  async wakeSecretary(urgent: boolean): Promise<boolean> {
+    const told = await Promise.all((await this.store.linkDevices()).filter(({ secretary }) => secretary).map(async (device) => {
+      if (device.platform !== "android") { await this.push.wake(device.channel, "secretary"); return true; }
       const token = await this.store.fcmToken(device.id);
-      if (token && await this.fcm.wake(token, { soon }) === "gone") await this.store.setFcmToken(device.id, undefined);
+      const result = token ? await this.fcm.wake(token, { urgent }) : "gone";
+      if (token && result === "gone") await this.store.setFcmToken(device.id, undefined);
+      return result !== "failed";
     }));
+    return told.every(Boolean);
   }
 
   /**

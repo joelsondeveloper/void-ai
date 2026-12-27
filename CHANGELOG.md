@@ -5,7 +5,7 @@
 Parte do servidor da Fase 4A ([contrato](docs/secretary-devices.md)). **Nada muda ainda para você:** o lembrete com o VOID fechado chega com as próximas versões do app do Android e do PC.
 
 - **O celular e o PC pareados** passam a poder saber dos próximos lembretes, reivindicar, avisar e responder, com o próprio token. Ele não lê tarefas nem horários e não cria nada.
-- **Sinal sem conteúdo** quando a lista muda, com prioridade alta só se o aviso estiver próximo.
+- **Sinal sem conteúdo** quando a lista muda, urgente só se houver um horário novo.
 - **Sem internet na hora:** o aparelho avisa e depois conta ao servidor, para o lembrete não se repetir.
 - **PC com a tela bloqueada** cede a vez ao celular que toca.
 - **"Eu aviso se o VOID estiver aberto"** some da resposta quando houver um celular pareado que toque sozinho.

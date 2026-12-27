@@ -1,8 +1,4 @@
 import { createHash } from "node:crypto";
-import { minuteMs } from "./time.js";
-
-/** A new notice this close is worth an urgent signal; the others can wait for the phone to wake up by itself. */
-const soonMs = 15 * minuteMs;
 
 export interface SignalSource {
   /** What the devices should have scheduled, soonest first. */
@@ -12,7 +8,8 @@ export interface SignalSource {
 }
 export interface SignalTarget {
   givesNotices(): Promise<boolean>;
-  wakeSecretary(soon: boolean): Promise<void>;
+  /** False: a phone could not be told. */
+  wakeSecretary(urgent: boolean): Promise<boolean>;
 }
 
 /**
@@ -43,9 +40,13 @@ export class SecretarySignal {
     const { now, notices } = await this.source.coming();
     const marks = notices.filter(({ at }) => at > now).map(({ key, at, manner }) => `${at}:${createHash("sha256").update(`${manner} ${key}`).digest("hex").slice(0, 12)}`);
     const time = (mark: string) => Number(mark.slice(0, mark.indexOf(":")));
-    const before = new Set((await this.source.swapSignalled(marks)).filter((mark) => time(mark) > now));
+    const last = await this.source.swapSignalled(marks), before = new Set(last.filter((mark) => time(mark) > now));
     const added = marks.filter((mark) => !before.has(mark));
     if (!added.length && before.size === marks.length) return;
-    await this.target.wakeSecretary(added.some((mark) => time(mark) - now <= soonMs));
+    // A new time needs an alarm set, and Google gives no limit to how late a normal message reaches a sleeping phone.
+    // What was cancelled, or is given in another way, is asked again when it rings: it can wait.
+    const times = new Set([...before].map(time));
+    // Not told: the next write tries again.
+    if (!await this.target.wakeSecretary(added.some((mark) => !times.has(time(mark))))) await this.source.swapSignalled(last);
   }
 }

@@ -82,9 +82,9 @@ test("the wake is data only, high priority, 30 s, with no content; the access to
   assert.equal(send.url, "https://fcm.googleapis.com/v1/projects/void-teste-123/messages:send");
   assert.equal(send.auth, "Bearer ya29.acesso-1");
   assert.deepEqual(JSON.parse(send.body), { message: { token: fcmToken, data: { wake: "1" }, android: { priority: "HIGH", ttl: "30s" } } });
-  // The secretary's: still no content. Urgent only when the phone is about to show something; kept for a day, one at a time.
-  for (const [soon, priority] of [[false, "NORMAL"], [true, "HIGH"]] as const) {
-    await fcm.wake(fcmToken, { soon });
+  // The secretary's: still no content. Urgent only when there is a new alarm to set; kept for a day, one at a time.
+  for (const [urgent, priority] of [[false, "NORMAL"], [true, "HIGH"]] as const) {
+    await fcm.wake(fcmToken, { urgent });
     assert.deepEqual(JSON.parse(google.calls.at(-1)!.body), { message: { token: fcmToken, data: { wake: "secretary" }, android: { priority, ttl: "86400s", collapse_key: "secretary" } } });
   }
   const grant = new URLSearchParams(google.calls[0]!.body);
