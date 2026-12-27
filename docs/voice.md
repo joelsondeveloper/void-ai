@@ -174,8 +174,8 @@ VAD neural, eco `all`, barge-in estrito, Smart Turn, trilha do VOID e calibraç�
 Uma flag nova, desligada por padrão: **Voz do dono: cadastro e nota de cada frase, sem bloquear** (`vozDoDono`). Texto da
 tela, frases e plano aprovados em [voice-owner-consent.md](voice-owner-consent.md).
 
-- **Consentimento antes de tudo.** Com a flag ligada, o painel "Voz do dono" aparece em Configurações › Voz e no
-  `?debug=voz`. Nada é baixado nem gravado antes de **Concordo e quero cadastrar** (teste de navegador confere).
+- **Consentimento antes de tudo.** Desde a 0.4.57 a seção "Voz do dono" está sempre em Configurações › Voz (e no
+  `?debug=voz`), com a flag desligada; ela liga quando uma voz é cadastrada ou recebida. Nada é baixado nem gravado antes de **Concordo e quero cadastrar** (teste de navegador confere).
 - **Cadastro guiado de 8 frases** (`web/app/owner-voice.tsx`, lógica em `src/web/owner-enrolment.ts`). São seis de perto,
   uma delas mais baixinho ("como se fosse tarde da noite"), e duas de onde você costuma falar. Entre elas, comandos
   seus: "abre o YouTube no celular", "toca Djavan no Spotify".
@@ -211,8 +211,8 @@ Segundo interruptor da voz do dono (`filtroDono`; precisa de `vozDoDono` e do ca
 
 - **Trechos:** a fala é cortada a cada 2 s, ou em 0,7 s de silêncio, e o CAM++ compara cada trecho com a sua impressão (`dono.trecho`). Menos de 1 s de fala não é julgado: a sua própria voz dá nota baixa em pedaços curtos.
 - **Notas:** 0,50 ou mais é você; abaixo de 0,40 é outra pessoa; entre os dois é dúvida, e nada é descartado. No teste do dono (26/12/2026): dono 0,66 a 0,83, outra pessoa 0,24; no de 24/12, dono 0,48 a 0,81 e TV 0,15 a 0,29.
-- **Palavras:** o reconhecedor não dá a hora de cada palavra; vale a hora em que ela apareceu, com folga de 0,3 a 1,2 s. Uma palavra sai só quando toda a folga cai em trecho de outra pessoa (`dono.descartado`). Fala fraca demais para julgar, entre dois trechos de outra pessoa a até 4 s um do outro, também é dela (0.4.57).
-- **Frase só de outros (0.4.57):** com dois ou mais trechos de outra pessoa e nenhum seu ou em dúvida, nada é enviado. Um "sim" seu, curto demais para julgar, dito no meio dela se perde.
+- **Palavras:** o reconhecedor não dá a hora de cada palavra; vale a hora em que ela apareceu, com folga de 0,3 a 1,2 s. Uma palavra sai só quando toda a folga cai em trecho de outra pessoa (`dono.descartado`). Fala fraca demais para julgar, entre dois trechos de outra pessoa a até 4 s um do outro, também é dela (0.4.58).
+- **Frase só de outros (0.4.58):** com dois ou mais trechos de outra pessoa e nenhum seu ou em dúvida, nada é enviado. Um "sim" seu, curto demais para julgar, dito no meio dela se perde.
 - **Fim da frase:** a voz de outra pessoa não começa a sua frase nem a segura aberta. A mensagem espera no máximo 1,5 s pela última nota, e só quando ainda não há certeza.
 - **Se falhar** (modelo, memória, demora): a mensagem vai inteira.
 - **Limites:** duas vozes ao mesmo tempo ficam no mesmo trecho e não são separadas; perto da troca de voz podem sobrar uma ou duas palavras; outra pessoa ainda pode dizer "void" ou interromper a fala. Não é senha.
@@ -222,7 +222,7 @@ Segundo interruptor da voz do dono (`filtroDono`; precisa de `vozDoDono` e do ca
 Opcional e desligada até você concordar, na tela **Voz do dono**, com um consentimento próprio. O desenho e os limites estão no adendo de [research/voice-owner.md](research/voice-owner.md); o texto, em [voice-owner-consent.md](voice-owner-consent.md).
 
 - **Ligar:** no aparelho com a voz cadastrada, **Usar em todos os meus aparelhos**. Depois **Adicionar aparelho** mostra um código de 16 letras e números, que vale 10 minutos e uma vez.
-- **No aparelho novo:** entre na conta, ligue a flag **Voz do dono** no `?debug=voz`, toque em **Usar a voz da minha conta** e digite o código.
+- **No aparelho novo:** entre na conta, abra **Configurações › Voz › Voz do dono**, toque em **Usar a voz da minha conta** e digite o código.
 - **O servidor não lê nada.** O aparelho cifra a média da impressão com AES-GCM antes de enviar, e o código só existe nas duas telas (`src/web/owner-sync.ts`). O banco guarda o pacote, a versão do modelo, os aparelhos e a data do consentimento (`src/web/owner-vault.ts`, tabelas `voice_print*`). As rotas `/api/voice-print` exigem a sessão.
 - **Apagar minha voz** apaga aqui e no servidor na hora. Cada outro aparelho apaga ao abrir o VOID com internet, mesmo com a flag desligada, e a tela lista quem ainda não confirmou. Sem internet, o pedido fica guardado e é repetido.
 - **Parar de sincronizar** apaga só o pacote do servidor.
@@ -409,7 +409,7 @@ Vale quando o ponteiro principal é o dedo (`(pointer: coarse)`) **e** o motor �
 ### Barge-in (interromper o Void falando)
 
 - Só no modo mãos livres. `VOID_BARGE_IN=on|off`, padrão **on**.
-- Enquanto o Void fala, o microfone fica aberto com `echoCancellation`, `noiseSuppression` e `autoGainControl`. Com `bargeAberto` (ligada por padrão, 0.4.55), o reconhecimento também já roda, inclusive sobre a voz do sistema (0.4.57), que não pode ser abaixada no meio da frase: nada do que ele ouve é usado até o duck, e as palavras de antes do duck são do VOID e saem da mensagem. Sem a flag, só o detector de volume roda, até haver som.
+- Enquanto o Void fala, o microfone fica aberto com `echoCancellation`, `noiseSuppression` e `autoGainControl`. Com `bargeAberto` (ligada por padrão, 0.4.55), o reconhecimento também já roda, inclusive sobre a voz do sistema (0.4.58), que não pode ser abaixada no meio da frase: nada do que ele ouve é usado até o duck, e as palavras de antes do duck são do VOID e saem da mensagem. Sem a flag, só o detector de volume roda, até haver som.
 - Janela de proteção: os primeiros **700 ms** depois que o áudio começa a sair são ignorados (cauda do alto-falante). Depois, há três estados:
   - **duck**: som acima de `max(limiar × 2, 0,025)` por **280 ms** seguidos não para nada. A voz cai para **0,3** do volume (o `<audio>` da ElevenLabs na hora; a voz do sistema a partir da próxima frase, porque o navegador não muda o volume de uma frase já tocando) e o reconhecimento começa sobre a mesma captura.
   - **commit**: sai um texto que passaria pelo envio normal (palavras reais, não só hesitação, não só a palavra de ativação) e que **não é eco**: comparado sem acento e sem caixa, por palavras, com a parte que o Void fala agora e a anterior; 60% ou mais das palavras ouvidas ali é eco. Aí a voz para ("interrompida", com **Reproduzir**) e o que foi dito vira a próxima mensagem, sem precisar de "Void".
@@ -435,7 +435,7 @@ Vale quando o ponteiro principal é o dedo (`(pointer: coarse)`) **e** o motor �
 
 ### Depuração sem cabo: `?debug=voz` (Fase 0 da migração)
 
-Abra o VOID com `?debug=voz` no fim do endereço (`https://void-ai-roan.vercel.app/?debug=voz`). Um painel aparece por cima da página, nos dois modos, com:
+Em **Configurações › Avançado › Diagnóstico da escuta**, toque em **Abrir o diagnóstico da voz**: abre e fecha sem recarregar, na web e nos dois apps. Ou abra o VOID com `?debug=voz` no fim do endereço (`https://void-ai-roan.vercel.app/?debug=voz`). Um painel aparece por cima da página, nos dois modos, com:
 
 - **Parciais em uma linha:** os `rec.resultado final=false` de uma frase dividem uma linha, com o último texto, `parciais` (quantos) e `duranteMs`. A hora da linha é a do primeiro. O final tem linha própria; frase sem ele é uma que ficou só com o parcial.
 - **Eventos** em memória (os últimos 400; a tela mostra 80), do mais novo para o mais antigo: `mic.pedido`, `mic.aberto`, `mic.mudo`, `mic.fechado` (o `getUserMedia` do VOID); `rec.inicio`, `rec.onstart`, `rec.audiostart`, `rec.speechstart`, `rec.resultado` (com confiança), `rec.erro` (inclui `no-speech`), `rec.fim` (duração, resultados e o pico do microfone do VOID na mesma sessão), `rec.reinicio`, `rec.abortado`; `turno.fim` (por pausa ou teto), `turno.enviado`, `tts.audio` (tempo entre o envio e o primeiro som).

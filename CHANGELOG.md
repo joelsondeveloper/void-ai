@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.57 — Voz: interromper também a voz do sistema, e respostas honestas do PC (2026-12-26)
+## 0.4.58 — Voz: interromper também a voz do sistema, e respostas honestas do PC (2026-12-26)
 
 Do teste do dono com a 0.4.55.
 
@@ -9,6 +9,14 @@ Do teste do dono com a 0.4.55.
 - **Ações no PC:** se o PC recebeu o pedido e ainda não respondeu, o VOID diz "Mandei abrir…, mas ainda não tive a confirmação", e não que deu errado. Ele espera até 14 s, em vez de 8, quando o PC já começou.
 - **Dois VOIDs abertos:** o mesmo pedido, ouvido por duas conversas em até 5 s, roda uma vez só.
 - **Log:** `tts.audio` diz qual voz falou e por que não foi a ElevenLabs.
+
+## 0.4.57 — "Voz do dono" e o diagnóstico da voz à vista (2026-12-26)
+
+- **"Voz do dono" aparece sempre** em Configurações › Voz, na web e nos dois apps. Continua desligada: ver a seção não baixa, não grava e não envia nada antes do "Concordo". Ela liga quando você cadastra a voz.
+- **No celular**, a seção explica por que não funciona nele e, se houver uma voz na sua conta, deixa apagá-la da conta e de todos os aparelhos.
+- **Depois de apagar**, a seção continua no lugar, com a confirmação.
+- **Diagnóstico da voz por um botão**, em Avançado › Diagnóstico da escuta. Abre e fecha sem recarregar a página nem perder a conversa.
+- **Sair no meio do cadastro da voz fecha o microfone.** Antes, sair enquanto o modelo baixava, ou uma falha nesse download, deixava o microfone aberto e a escuta parada até recarregar a página.
 
 ## 0.4.56 — Secretário: lembretes, tarefas e horários, no servidor (2026-12-26)
 

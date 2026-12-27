@@ -82,13 +82,13 @@ export const features: Record<string, Feature> = {
   "voz-pacote": { area: "Voz: ouvir", name: "Instalar o reconhecimento pt-BR", web: { file: console_, has: "Instalar reconhecimento pt-BR" }, pc: has("configuracoes-Voz"), android: has("Painel · Voz") },
 
   // ---------- voz do dono ----------
-  "dono-visivel": { area: "Voz do dono", name: "Encontrar \"Voz do dono\" em Configurações › Voz", web: { file: console_, has: "const ownerVoice = voiceFlags.vozDoDono ?" },
-    pc: lacks("só aparece depois de ligada em ?debug=voz, e a escolha é de cada aparelho. A web tem o mesmo problema"), android: lacks("o mesmo, e no celular deve mostrar o aviso e o que dá para fazer com a conta") },
+  "dono-visivel": { area: "Voz do dono", name: "Encontrar \"Voz do dono\" em Configurações › Voz", web: { file: console_, has: "const ownerVoice = <OwnerVoice" },
+    pc: has("voz-do-dono"), android: has("the app shows the owner's voice section, with the same explanation as the web on a phone") },
   "dono-cadastro": { area: "Voz do dono", name: "Consentimento, cadastro de 8 frases, cadastrar de novo", web: { file: owner, has: "Concordo e quero cadastrar" }, pc: has("voz-do-dono"),
     android: lacks("Fase D do Android: " + noAudio) },
   "dono-nota": { area: "Voz do dono", name: "Nota de cada frase (só observa, não bloqueia)", web: { file: input, has: "observingOwner" }, pc: has(), android: lacks("Fase D do Android") },
   "dono-filtro": { area: "Voz do dono", name: "Ignorar outras vozes (desligado por padrão)", web: { file: owner, has: 'label="Ignorar outras vozes"' }, controls: ["Ignorar outras vozes"],
-    pc: has(), android: lacks("Fase D do Android") },
+    pc: has("voz-interruptores"), android: lacks("Fase D do Android") },
   "dono-sincronizar": { area: "Voz do dono", name: "Sincronizar entre aparelhos por código, e parar", web: { file: sync, has: "Concordo e quero sincronizar" }, controls: ["Código do outro aparelho"], pc: has("voz-do-dono"),
     android: lacks("receber a voz só faz sentido com a Fase D") },
   "dono-apagar": { area: "Voz do dono", name: "Apagar minha voz: deste aparelho, da conta e de todos", web: { file: sync, has: "Apagar da conta e de todos" }, pc: has(), android: has() },
@@ -99,8 +99,8 @@ export const features: Record<string, Feature> = {
   "fala-aviso": { area: "Voz: falar", name: "Dizer por que uma resposta não tocou, e tocar de novo", web: { file: console_, has: 'className="voice-skip"' }, pc: has(), android: has() },
 
   // ---------- diagnóstico ----------
-  "debug-abrir": { area: "Diagnóstico", name: "Abrir o ?debug=voz", web: { file: console_, has: "abra o endereço com <code>?debug=voz</code>" }, pc: differs("só pelo menu da bandeja → Diagnóstico da voz; falta um botão em Avançado"),
-    android: differs("só pelo Void Link → Aparelho e diagnóstico; falta um botão em Avançado") },
+  "debug-abrir": { area: "Diagnóstico", name: "Abrir e fechar o diagnóstico da voz (?debug=voz) por um botão em Avançado, sem perder a conversa", web: { file: console_, has: "Abrir o diagnóstico da voz" }, pc: has("diagnostico"),
+    android: has("the voice diagnosis of the web opens in the app with the same controls") },
   "debug-painel": { area: "Diagnóstico", name: "Eventos, testes A, B e C, flags, métricas, calibração e Copiar tudo", web: { file: debug, has: "Copiar tudo" }, pc: has("diagnostico"),
     android: has("the voice diagnosis of the web opens in the app with the same controls") },
   "debug-wake": { area: "Diagnóstico", name: "Wake word acústica, só observando", web: { file: flags, has: "wakeAcustico:" }, pc: has("diagnostico"), android: differs("sem efeito na página; a do app chega na Fase E") },
