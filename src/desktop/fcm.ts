@@ -44,10 +44,13 @@ export function serviceJwt(account: FcmAccount, nowMs: number): string {
 /** sent: FCM took it. gone: the token is dead (app uninstalled or token rotated); forget it. */
 export type WakeResult = "sent" | "gone" | "failed" | "unconfigured";
 
+/** `urgent`: there is a new alarm to set, and a sleeping phone must know in time. */
+export interface SecretaryWake { urgent: boolean }
+
 export interface Fcm {
   readonly configured: boolean;
-  /** Never throws. */
-  wake(token: string): Promise<WakeResult>;
+  /** Never throws. Without `secretary` it is an action waiting; with it, the coming notices changed. */
+  wake(token: string, secretary?: SecretaryWake): Promise<WakeResult>;
 }
 
 export function createFcm(value: string | undefined, fetcher: typeof fetch = fetch, now: () => number = Date.now): Fcm {
@@ -76,29 +79,35 @@ export function createFcm(value: string | undefined, fetcher: typeof fetch = fet
     return access.token;
   }
 
-  async function send(token: string, bearer: string): Promise<Response> {
+  async function send(token: string, bearer: string, secretary?: SecretaryWake): Promise<Response> {
+    // The change of the list shows nothing on the phone, and Google lowers the priority of apps whose urgent messages
+    // show nothing, which would also delay the actions. So it is urgent only when the phone has a new alarm to set.
+    // https://firebase.google.com/docs/cloud-messaging/android-message-priority
+    const message = secretary
+      ? { data: { wake: "secretary" }, android: { priority: secretary.urgent ? "HIGH" : "NORMAL", ttl: "86400s", collapse_key: "secretary" } }
+      : { data: { wake: "1" }, android: { priority: "HIGH", ttl: "30s" } };
     return fetcher(`https://fcm.googleapis.com/v1/projects/${account!.projectId}/messages:send`, {
       method: "POST",
       headers: { Authorization: "Bearer " + bearer, "Content-Type": "application/json" },
       // No notification and no content: only "wake". The action itself never leaves the VOID's API.
-      body: JSON.stringify({ message: { token, data: { wake: "1" }, android: { priority: "HIGH", ttl: "30s" } } }),
+      body: JSON.stringify({ message: { token, ...message } }),
       signal: AbortSignal.timeout(5_000),
     });
   }
 
   return {
     configured: !!account,
-    async wake(token) {
+    async wake(token, secretary) {
       if (!account) return "unconfigured";
       if (!fcmTokenPattern.test(token)) return "gone";
       try {
         let bearer = await accessToken(false);
         if (!bearer) return "failed";
-        let response = await send(token, bearer);
+        let response = await send(token, bearer, secretary);
         if (response.status === 401) {
           bearer = await accessToken(true);
           if (!bearer) return "failed";
-          response = await send(token, bearer);
+          response = await send(token, bearer, secretary);
         }
         if (response.ok) return "sent";
         const code = await errorCode(response);
