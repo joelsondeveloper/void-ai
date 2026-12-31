@@ -431,7 +431,10 @@ export class SecretaryStore {
     return this.write(async (tx) => {
       const items = (await tx.all(`${joined} WHERE d.${column} = ? AND d.status IN ('spoken', 'missed')`, [value as SqlValue])).map(notice);
       for (const item of items) {
-        await tx.run("UPDATE secretary_deliveries SET status = 'answered', answer = ?, answered_at = ? WHERE key = ?", [answer, now, item.key]);
+        // An important one rang several times for the same occurrence: the answer is for all of them, and counts once.
+        const { changes } = await tx.run("UPDATE secretary_deliveries SET status = 'answered', answer = ?, answered_at = ? WHERE subject_id = ? AND occurrence = ? AND status IN ('spoken', 'missed')",
+          [answer, now, item.reminderId, item.occurrence]);
+        if (!changes) continue;
         await tx.run("UPDATE secretary_deliveries SET status = 'cancelled' WHERE subject_id = ? AND occurrence = ? AND status IN ('pending', 'claimed')", [item.reminderId, item.occurrence]);
         if (answer === "snoozed" && at !== undefined) await this.enqueue(tx, item.reminderId, item.occurrence, at, await this.nextAttempt(tx, item.reminderId, item.occurrence));
         else if (!await tx.get("SELECT key FROM secretary_deliveries WHERE subject_id = ? AND status IN ('pending', 'claimed') LIMIT 1", [item.reminderId])) {
