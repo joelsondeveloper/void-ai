@@ -1,6 +1,6 @@
 # Secretário nos aparelhos: contrato da Fase 4A
 
-O que o app do PC e o do Android precisam fazer para um lembrete tocar com o VOID fechado, uma vez só. O servidor e o app do PC já têm tudo daqui (0.4.61); o do Android, ainda não. A especificação é [research/secretary.md](research/secretary.md).
+O que o app do PC e o do Android precisam fazer para um lembrete tocar com o VOID fechado, uma vez só. O servidor e o app do PC já têm tudo daqui (0.4.62); o do Android, ainda não. A especificação é [research/secretary.md](research/secretary.md).
 
 ## Como o aparelho se apresenta
 
@@ -58,7 +58,7 @@ Tocar na tela, digitar ou falar com o VOID é uso; receber o sinal ou sincroniza
 
 ## Na hora, com internet
 
-1. `claim`. **Se vier `null`, não mostrar nada**: outro aparelho pegou, foi cancelado, ou este PC está bloqueado. Sincronizar de novo depois de 50 s. No PC bloqueado, a espera dobra a cada `null`, até uma hora, e recomeça ao desbloquear: um lembrete não dado espera sem prazo, e cada tentativa acorda o banco.
+1. `claim`. **Se vier `null`, não mostrar nada**: outro aparelho pegou, foi cancelado, ou este PC está bloqueado. Sincronizar de novo depois de 50 s (PC bloqueado: ver abaixo).
 2. Mostrar a notificação, com o `text` do `claim`.
 3. `start` só depois de ela aparecer. Se ela falhar, não chamar `start`: em 45 s o aviso volta a ficar livre para outro. Se `start` vier `null`, retirar a notificação. Se `start` falhar por falta de rede, guardar `told` e enviar depois.
 4. Quem vai **falar em voz alta** faz `start` antes do som, como a página, e fica quieto se vier `null`.
@@ -92,6 +92,8 @@ Com `more` verdadeiro, repetir desde o passo 1.
 | PC bloqueado, com celular que toca | só o celular. Ao ser desbloqueado, o PC faz `sync` e `claim` na hora, sem esperar o próximo ciclo, e pega o que sobrou |
 
 O PC bloqueado não assume depois de um prazo: falaria para uma casa vazia, e o aviso contaria como dado. Um celular que estava desligado avisa, atrasado, assim que voltar.
+
+**Bloqueado e com `claim` nulo, o PC não repete a cada 50 s:** o aviso pode ficar dias à espera do celular, e cada tentativa acorda o banco. A espera dobra a cada `null`, até uma hora, e recomeça ao desbloquear. Ao desbloquear, `sync` e `claim` na hora: um lembrete que ninguém deu aparece ali como "Não avisado na hora" (condição do dono, 26/12/2026). Vale também para a página do app do PC.
 
 A página do PC sabe do bloqueio pelo app (`voidDesktop.locked`) e manda `locked` no `claim` dela (`/api/secretary/claim` aceita o mesmo campo).
 

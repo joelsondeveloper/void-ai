@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.61 — Lembretes no PC com a página fechada (2026-12-30)
+## 0.4.62 — Lembretes no PC com a página fechada (2026-12-30)
 
 Parte do PC da Fase 4A ([contrato](docs/secretary-devices.md)). Vale para o app instalado e **pareado** (ícone da bandeja › Ver status).
 
@@ -10,6 +10,11 @@ Parte do PC da Fase 4A ([contrato](docs/secretary-devices.md)). Vale para o app 
 - **PC bloqueado:** com um celular que toca, só ele avisa, e o PC mostra o que sobrar quando você desbloquear. Sem celular, aparece "Lembrete do VOID", sem o texto. Em Painel › Secretário, "Mostrar o texto na tela bloqueada" muda isso neste PC.
 - **Sem internet,** a notificação aparece sem som. Quando a internet volta, o VOID fica sabendo do aviso e da sua resposta, e ninguém repete.
 - O texto dos próximos lembretes fica guardado no PC junto do pareamento e sai com ele.
+
+## 0.4.61 — Secretário: o lembrete que ninguém conseguiu dar (2026-12-30)
+
+- **Sem prazo:** um lembrete que nenhum aparelho conseguiu dar espera o primeiro que puder avisar, mesmo dias depois, e é dado uma vez só. Antes, passadas 24 h, ele só aparecia no Painel.
+- **Frase clara:** "Não avisado na hora: pagar o boleto, sábado, às 15h. Já faz 2 dias." O cartão silencioso diz "Ainda não avisado".
 
 ## 0.4.60 — Secretário: o servidor pronto para os aparelhos (2026-12-26)
 
