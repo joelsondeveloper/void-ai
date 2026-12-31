@@ -76,11 +76,18 @@ Com `more` verdadeiro, repetir desde o passo 1.
 2. Guardar `told`, com as chaves e a hora em que apareceu, e a resposta, com a hora do toque em `at`.
 3. Quando a internet voltar, enviar nesta ordem: `told`, `answer`, `sync`. Repetir o envio não faz mal. Se várias vezes do mesmo lembrete tocaram, enviar da mais antiga para a mais nova.
 
-**Várias vezes vencidas do mesmo lembrete** (o aparelho ficou desligado): tocar só a mais recente, e só ela vai no `told`. As anteriores são descartadas em silêncio, e o servidor as marca como puladas, como ele mesmo faz com internet. O lembrete é a segunda parte da chave: `lembrete:<id>:<ocorrência>:<tentativa>`.
+**Várias vezes vencidas do mesmo lembrete** (o aparelho ficou desligado): tocar só a mais recente, e só ela vai no `told`. As anteriores são descartadas em silêncio, e o servidor as marca como puladas, como ele mesmo faz com internet. O lembrete é a segunda parte da chave (ver "A chave").
 
 **No PC**, sem internet, a notificação aparece sem som.
 
 `told` só muda o que ninguém deu ainda. Sem ele, "Feito" num aviso pendente não teria efeito e o lembrete tocaria de novo.
+
+## A chave, e "Adiar" sem internet
+
+A chave é `lembrete:<id>:<ocorrência>:<tentativa>`. "Adiar" cria a mesma ocorrência com a tentativa seguinte, e o retorno de um lembrete importante também. O app do Android depende disso; mudar o formato exige mudar o app:
+
+- "Adiar" sem internet arma no celular um aviso próprio, com a chave respondida e um `+` no fim, que nunca vai ao servidor. Quando a internet volta, depois do `answer`, o app acha no `sync` a mesma ocorrência com a tentativa maior e usa a chave dela.
+- De cada lembrete fica uma notificação só, a do último toque. De um importante, a resposta vai para as chaves de todos os toques da mesma ocorrência, da mais antiga para a mais nova. Outra ocorrência é outra tarefa: fica sem resposta no Painel.
 
 ## Quem avisa em cada aparelho
 

@@ -10,6 +10,8 @@ import com.google.firebase.messaging.RemoteMessage
 class VoidMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         if (message.data["wake"] == "1") Link(this).drain()
+        // The reminders to come changed. The Link's pause is for actions, not for these.
+        if (message.data["wake"] == "secretary") Reminders(this).sync()
     }
 
     @Deprecated("Firebase moves to onRegistered and installation IDs; both are supported during the transition.")

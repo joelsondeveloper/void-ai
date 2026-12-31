@@ -20,6 +20,12 @@
         <item name="android:background">@drawable/splash</item>
     </style>
 
+    <!-- A reminder opened from its notification: only the dialog. -->
+    <style name="AppTheme.Reminder" parent="android:Theme.DeviceDefault.Dialog">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+
     <!-- The talk panel: over the app that is on the screen. -->
     <style name="AppTheme.Panel" parent="Theme.AppCompat.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>

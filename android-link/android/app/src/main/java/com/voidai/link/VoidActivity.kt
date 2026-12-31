@@ -222,14 +222,17 @@ class VoidActivity : ComponentActivity() {
         }
     }
 
-    override fun onStart() { super.onStart(); BubbleService.cover(1); ListenService.hold(this) }
+    override fun onStart() { super.onStart(); inFront = true; BubbleService.cover(1); ListenService.hold(this) }
 
     /** Out of sight the microphone is always closed, whatever the page does. */
-    override fun onStop() { super.onStop(); BubbleService.cover(-1); bridge.hush("aborted"); ListenService.free(this) }
+    override fun onStop() { super.onStop(); inFront = false; BubbleService.cover(-1); bridge.hush("aborted"); ListenService.free(this) }
 
     companion object {
         const val VOICE_DIAGNOSIS = "com.voidai.link.VOICE_DIAGNOSIS"
         private var live: VoidActivity? = null
+        /** On the screen: its page gives the reminders by itself. */
+        @Volatile var inFront = false
+            private set
 
         /** Another screen of the app needs the microphone: "audio-capture" stops the page, "aborted" would make it try again. */
         fun hush() { live?.bridge?.hush("audio-capture") }

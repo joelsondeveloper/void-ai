@@ -92,6 +92,15 @@ class LinkState(context: Context) {
     fun meter(): BatteryMeter = batteryMeter(prefs.getString("battery", null))
     fun save(meter: BatteryMeter?) { prefs.edit().putString("battery", meter?.toJson()).apply() }
 
+    /** The coming reminders and what is still to be told to the VOID (Secretary.kt). Kept with the pairing, gone with it. */
+    var reminders: String?
+        get() = prefs.getString("reminders", null)
+        set(value) { prefs.edit().putString("reminders", value).commit() }
+    /** "Mostrar o texto do lembrete na tela bloqueada". */
+    var remindersOpen: Boolean
+        get() = prefs.getBoolean("reminders_open", false)
+        set(value) { prefs.edit().putBoolean("reminders_open", value).apply() }
+
     /** The conversation last open in the VOID's screen. */
     var webSession: String?
         get() = prefs.getString("web_session", null)
