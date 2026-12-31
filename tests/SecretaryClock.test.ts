@@ -102,7 +102,7 @@ test("a page that cannot be heard does not take the notice: it shows a silent ca
   muda.state.able = true;
   muda.clock.nudge();
   await advance(0);
-  assert.match(spoken[0]!, /^muda: Você tinha um lembrete às 10h30: sair\. Já faz 12 horas/);
+  assert.match(spoken[0]!, /^muda: Não avisado na hora: sair, às 10h30\. Já faz 12 horas/);
 });
 
 test("Feito on a silent card answers without a sound; one said elsewhere makes the card leave", async (t) => {

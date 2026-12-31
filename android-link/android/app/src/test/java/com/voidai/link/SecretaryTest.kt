@@ -309,16 +309,16 @@ class SecretaryTest {
         assertEquals(listOf(false, true), world.rang.map { it.quiet })
     }
 
-    @Test fun theLateOnesRingWhenThePhoneIsBackButNotFromDaysAgo() {
+    @Test fun theLateOnesRingWhenThePhoneIsBackHoweverLateAndSaySo() {
         val world = World()
-        world.remind(1, "velho", start + ahead + minute)
-        world.remind(2, "recente", start + ahead + 30 * 60 * minute)
+        world.remind(1, "pagar", start + ahead + minute)
+        world.remind(2, "sair", start + ahead + 32 * 60 * minute)
         world.phone.sync()
         world.online = false
         world.clock = start + 32 * 60 * minute
         world.phone.rearm()
         world.until(world.clock)
-        assertEquals(listOf("Lembrete: recente."), world.rang.map { it.text })
+        assertEquals(listOf("Não avisado na hora: pagar.", "Lembrete: sair."), world.rang.map { it.text })
     }
 
     @Test fun aRemovedPhoneStaysSilentAPreviewArmsNothingAndAnOlderServerIsNotAskedAgain() {

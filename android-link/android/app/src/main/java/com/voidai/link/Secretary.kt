@@ -163,12 +163,12 @@ class Secretary(private val device: Device) {
         if (refresh(kept) != Reply.Gone) kept.arm()
     }
 
-    /** Without internet: every notice that is due, with the words kept from the last sync. */
+    /** Without internet: every notice that is due, however late, with the words kept from the last sync. */
     private fun alone(kept: Kept) {
         for (notice in kept.due()) {
-            // The server counts it as missed by then, and keeps it in its list.
-            if (kept.now - notice.at > DAY) { kept.given[notice.key] = kept.now; continue }
-            val card = Card(notice.key, listOf(notice.key to notice.text), "Lembrete: ${notice.text.trimEnd('.')}.", notice.quiet)
+            // As the server says it: one that was snoozed or insisted on was given before.
+            val never = kept.now - notice.at > LATE && !notice.key.endsWith("+") && attempt(notice.key) == 0
+            val card = Card(notice.key, listOf(notice.key to notice.text), "${if (never) "Não avisado na hora" else "Lembrete"}: ${notice.text.trimEnd('.')}.", notice.quiet)
             if (!device.show(card)) { kept.askLater(); break }
             kept.gave(card)
             told(kept, listOf(notice.key))
@@ -261,6 +261,8 @@ class Secretary(private val device: Device) {
         const val SNOOZE = 10 * 60_000L
         /** After another device's turn, which lasts 45 s. */
         const val RETRY = 50_000L
+        /** Later than this, the notice says so. */
+        const val LATE = 2 * 60_000L
         const val HOUR = 3_600_000L
         const val DAY = 24 * HOUR
         private const val KEEP = 4 * DAY

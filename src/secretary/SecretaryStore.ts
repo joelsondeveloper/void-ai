@@ -8,7 +8,7 @@ import { dayMs, defaultZone, type Day, hourMs, minuteMs, nextOccurrence, type Ru
  * Reminders, tasks, hours and notices of the secretary, on SQLite or Postgres (migrations/postgres/014_secretary.sql).
  * A notice (delivery) is spoken once: devices know the next ones and, when the time comes, claim them here.
  *
- *   pending → claimed (45 s) → spoken → answered          also: skipped, missed (24 h late), cancelled
+ *   pending → claimed (45 s) → spoken → answered          also: skipped, cancelled ("missed" until 0.4.60)
  *
  * "spoken" is written before the sound. A device that dies in between leaves a silent notice, never a repeated one.
  */
@@ -16,8 +16,6 @@ export const secretaryLimits = {
   leaseMs: 45_000,
   /** Later than this, the notice says how much time has passed. */
   lateMs: 2 * minuteMs,
-  /** Later than this it is no longer spoken: it stays in the list of what was missed. */
-  missedMs: dayMs,
   /** What a device learns in advance. */
   horizonMs: 2 * dayMs,
   /** An important reminder without an answer comes back this often, this many times. */
@@ -204,9 +202,9 @@ export class SecretaryStore {
     return (await this.db.all(`${joined} WHERE d.status IN ('pending', 'claimed') AND d.due_at <= ? ORDER BY d.due_at, d.key`, [until])).map(notice);
   }
 
-  /** Said or missed, and still without an answer: what the list shows as open. */
+  /** Said or missed, and still without an answer: what the list shows as open, for a week since it was said. */
   async unanswered(): Promise<Notice[]> {
-    return (await this.db.all(`${joined} WHERE d.status IN ('spoken', 'missed') AND d.due_at > ? ORDER BY d.due_at DESC LIMIT 50`, [this.now() - 7 * dayMs])).map(notice);
+    return (await this.db.all(`${joined} WHERE d.status IN ('spoken', 'missed') AND coalesce(d.spoken_at, d.due_at) > ? ORDER BY d.due_at DESC LIMIT 50`, [this.now() - 7 * dayMs])).map(notice);
   }
 
   cancelReminders(ids: readonly string[]): Promise<number> {
@@ -245,33 +243,26 @@ export class SecretaryStore {
 
   // --- Notices: claim, speak, answer ---------------------------------------------------------------------------------
 
-  /** Anything late enough to need `settle`: read first, so that a quiet sync writes nothing. */
-  private async stale(now: number): Promise<boolean> {
-    return !!await this.db.get(`${joined} WHERE d.due_at <= ? AND ${free.replaceAll("status", "d.status").replaceAll("lease_until", "d.lease_until")}
-      AND (r.rule IS NOT NULL OR d.due_at <= ?) LIMIT 1`, [now, now, now - secretaryLimits.missedMs]);
+  /** The recurring notices nobody gave whose next time has passed too, with the last of those times. */
+  private async overtaken(db: Queryable, now: number, schedule: Schedule): Promise<{ item: Notice; last: number }[]> {
+    const rows = await db.all(`${joined} WHERE d.due_at <= ? AND ${free.replaceAll("status", "d.status").replaceAll("lease_until", "d.lease_until")} AND r.rule IS NOT NULL`, [now, now]);
+    return rows.flatMap((row) => {
+      const item = notice(row), rule = json<Rule | null>(row.rule, null);
+      let last = 0, at: number | undefined = item.dueAt;
+      for (let guard = 0; rule && guard < 5_000; guard++) {
+        at = this.following(rule, at, schedule);
+        if (at === undefined || at > now) break;
+        last = at;
+      }
+      return last ? [{ item, last }] : [];
+    });
   }
 
-  /** Of a recurring reminder missed several times only the last one counts; a day late, a notice is no longer spoken. */
+  /** Of a recurring reminder missed several times only the last one counts. What nobody gave waits for the first device, however late. */
   private async settle(tx: Queryable, now: number, schedule: Schedule): Promise<void> {
-    const rows = await tx.all(`${joined} WHERE d.due_at <= ? AND ${free.replaceAll("status", "d.status").replaceAll("lease_until", "d.lease_until")}`, [now, now]);
-    for (const row of rows) {
-      const late = notice(row), rule = json<Rule | null>(row.rule, null);
-      let last = 0;
-      if (rule) {
-        let at: number | undefined = late.dueAt;
-        for (let guard = 0; guard < 5_000; guard++) {
-          at = this.following(rule, at, schedule);
-          if (at === undefined || at > now) break;
-          last = at;
-        }
-      }
-      const missed = (last || late.dueAt) <= now - secretaryLimits.missedMs;
-      if (last) {
-        await tx.run("UPDATE secretary_deliveries SET status = 'skipped' WHERE key = ?", [late.key]);
-        await this.enqueue(tx, late.reminderId, last, last);
-        if (missed) await tx.run("UPDATE secretary_deliveries SET status = 'missed' WHERE key = ? AND status = 'pending'", [`lembrete:${late.reminderId}:${last}:0`]);
-      } else if (missed) await tx.run("UPDATE secretary_deliveries SET status = 'missed' WHERE key = ?", [late.key]);
-      if (missed && rule) await this.scheduleNext(tx, late.reminderId, rule, now, schedule);
+    for (const { item, last } of await this.overtaken(tx, now, schedule)) {
+      await tx.run("UPDATE secretary_deliveries SET status = 'skipped' WHERE key = ?", [item.key]);
+      await this.enqueue(tx, item.reminderId, last, last);
     }
   }
 
@@ -288,7 +279,8 @@ export class SecretaryStore {
   async sync(): Promise<Notice[]> {
     const now = this.now();
     if (this.readOnly) return [];
-    if (await this.stale(now)) await this.write(async (tx) => this.settle(tx, now, await this.readSchedule(tx)));
+    // Read first: a sync that changes nothing must not write, nor raise the revision that makes devices ask again.
+    if ((await this.overtaken(this.db, now, await this.readSchedule(this.db))).length) await this.write(async (tx) => this.settle(tx, now, await this.readSchedule(tx)));
     return this.upcoming(now + secretaryLimits.horizonMs);
   }
 
