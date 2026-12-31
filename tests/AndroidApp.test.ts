@@ -191,3 +191,21 @@ test("the VOID as the default assistant: only the system connects, no microphone
   assert.match(code, /if \(locked\) UnlockActivity::class\.java else ListenActivity::class\.java/);
   assert.doesNotMatch(readFileSync(root + "java/com/voidai/link/ListenActivity.kt", "utf8"), /setShowWhenLocked/);
 });
+
+test("the secretary's reminders: the contract's words, nothing in the log, no text on the lock screen, and apart from the pause", () => {
+  const root = "android-link/android/app/src/main/";
+  const kotlin = (name: string) => readFileSync(root + "java/com/voidai/link/" + name, "utf8");
+  const manifest = readFileSync(root + "AndroidManifest.xml", "utf8");
+  assert.match(kotlin("Link.kt"), /if \(able\) put\("secretary", 1\)/, "the VOID counts on this phone only when a reminder would appear");
+  assert.equal(kotlin("Link.kt").match(/post\("hello"/g)?.length, 1, "every hello says it");
+  assert.match(kotlin("VoidMessagingService.kt"), /\["wake"\] == "secretary"\) Reminders\(this\)\.sync\(\)/);
+  for (const name of ["Secretary.kt", "Reminders.kt"]) assert.doesNotMatch(kotlin(name), /Log\.|println|paused/, name);
+  // Off by default; without it, what comes with the phone locked has no text, and what came before does not show there.
+  assert.match(kotlin("LinkState.kt"), /getBoolean\("reminders_open", false\)/);
+  assert.match(kotlin("Reminders.kt"), /setContentText\(if \(blind\) "Toque para ver\." else card\.text\)/);
+  assert.match(kotlin("Reminders.kt"), /if \(open \|\| blind\) NotificationCompat\.VISIBILITY_PUBLIC else NotificationCompat\.VISIBILITY_SECRET/);
+  assert.match(kotlin("Reminders.kt"), /setAlarmClock\(/);
+  assert.match(manifest, /USE_EXACT_ALARM" \/>/);
+  for (const name of ["ReminderReceiver", "ReminderJob", "ReminderActivity"]) assert.match(manifest, new RegExp(`name="\\.${name}"\\s+android:exported="false"`), name);
+  for (const event of ["BOOT_COMPLETED", "MY_PACKAGE_REPLACED"]) assert.equal(manifest.match(new RegExp("action\\." + event, "g"))?.length, 2, event);
+});

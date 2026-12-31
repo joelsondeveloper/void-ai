@@ -40,8 +40,14 @@ class VoidLinkPlugin : Plugin() {
         return JSObject().put("paired", state.paired).put("server", state.server).put("deviceName", state.deviceName)
             .put("model", Build.MODEL ?: "Celular").put("paused", state.paused).put("pushReady", state.fcmSentAt > 0)
             .put("overlay", Settings.canDrawOverlays(context)).put("bubble", state.bubble).put("captions", state.captions).put("direct", state.direct)
+            .put("reminders", reminders()).put("remindersOpen", state.remindersOpen)
             .put("assistant", AssistantService.chosen(context)).put("listen", listening(state))
             .put("notifications", NotificationManagerCompat.from(context).areNotificationsEnabled()).put("history", history)
+    }
+
+    private fun reminders(): JSObject = Reminders(context).run {
+        val (count, next, syncedAt) = summary()
+        JSObject().put("count", count).put("next", next).put("syncedAt", syncedAt).put("exact", exact).put("able", able())
     }
 
     private fun listening(state: LinkState): JSObject {
@@ -201,6 +207,7 @@ class VoidLinkPlugin : Plugin() {
         activity.runOnUiThread { Around.start(context) }
         link.hello()
         link.sendFirebaseToken()
+        Reminders(context).run { rearm(); sync() }
         JSObject().put("ran", link.drain())
     }
 
@@ -225,6 +232,7 @@ class VoidLinkPlugin : Plugin() {
         when (call.getString("name")) {
             "captions" -> link.state.captions = on
             "direct" -> link.state.direct = on
+            "remindersOpen" -> link.state.remindersOpen = on
             else -> return call.reject("name")
         }
         call.resolve(status())

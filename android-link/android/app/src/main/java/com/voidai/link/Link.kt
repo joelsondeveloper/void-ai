@@ -28,6 +28,8 @@ class Link(context: Context) {
         if (!token.startsWith("vdl_")) return false to "O VOID respondeu sem o token do aparelho."
         state.save(server, reply.body.optString("name", name), token)
         if (fcm != null) state.fcmSentAt = System.currentTimeMillis()
+        hello()
+        Reminders(app).run { rearm(); sync() }
         return true to if (fcm != null) "Pareado. O VOID já pode abrir coisas neste celular." else
             "Pareado, mas o Firebase não deu o token de aviso ainda. Abra o app de novo com internet."
     }
@@ -50,25 +52,28 @@ class Link(context: Context) {
         } ?: false
     }
 
-    /** Tells the server what this app can do now: an app updated with new actions declares them on its next open. */
+    /**
+     * Tells the server what this app can do now: an app updated with new actions declares them on its next open.
+     * "secretary" says that a reminder really appears here (docs/secretary-devices.md); without it, the PC keeps its turn.
+     */
     fun hello() {
         if (!state.paired) return
+        val able = Reminders(app).able()
         guarded { api -> api.post("hello", JSONObject().put("mode", "push").put("paused", state.paused)
-            .put("capabilities", org.json.JSONArray(Catalog.capabilities))) }
+            .put("capabilities", org.json.JSONArray(Catalog.capabilities)).apply { if (able) put("secretary", 1) }) }
     }
 
     /** Forgets the pairing here and at the VOID. Without internet only here: pairing again replaces the old record there. */
     fun forget() {
         if (state.paired) guarded { api -> api.post("forget", JSONObject()) }
-        state.forget()
+        drop()
     }
 
     fun setPaused(paused: Boolean) {
         state.paused = paused
         // "hello" tells the server about the pause and takes nothing from the queue; while paused, the VOID answers
         // "o Link está pausado" instead of queueing.
-        guarded { api -> api.post("hello", JSONObject().put("mode", "push").put("paused", paused)
-            .put("capabilities", org.json.JSONArray(Catalog.capabilities))) }
+        hello()
         if (!paused) drain()
     }
 
@@ -92,12 +97,14 @@ class Link(context: Context) {
         return ran
     }
 
+    private fun drop() { state.forget(); Reminders(app).clear() }
+
     /** Runs a request with the device token. A revoked device forgets its pairing and the app shows the QR again. */
     private fun <T> guarded(block: (LinkApi) -> T): T? {
         val server = state.server ?: return null
-        val token = state.token() ?: run { state.forget(); return null }
+        val token = state.token() ?: run { drop(); return null }
         return try { block(LinkApi(server, token)) }
-        catch (_: LinkApi.Revoked) { state.forget(); null }
+        catch (_: LinkApi.Revoked) { drop(); null }
         catch (_: Exception) { null }
     }
 

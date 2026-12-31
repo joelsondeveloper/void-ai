@@ -128,7 +128,7 @@ export const features: Record<string, Feature> = {
   // ---------- secretário ----------
   "secretario-frases": { area: "Secretário", name: "Lembretes, tarefas e horários por texto ou voz", web: { file: "src/web/runtime.ts", has: "secretary.command(turn)" }, pc: has(), android: has() },
   "secretario-aviso": { area: "Secretário", name: "Aviso na hora, falado por um aparelho só, com Feito, Adiar e Dispensar", web: { file: "web/app/secretary-card.tsx", has: "Adiar 10 min" },
-    pc: differs("com o app aberto ou na bandeja; notificação do Windows na Fase 4A"), android: differs("só com o app aberto; alarme e notificação na Fase 4A") },
+    pc: differs("com o app aberto ou na bandeja; notificação do Windows na Fase 4A"), android: differs("com o app fechado, notificação que toca e vibra, sem voz; aberto, fala como a web") },
   "secretario-painel": { area: "Secretário", name: "Secretário: não perturbe, próximos lembretes, sem resposta, tarefas e horários", web: { file: "web/app/secretary-panel.tsx", has: "Próximos lembretes" },
     controls: ["Não perturbe"], pc: has("configuracoes-Secretário"), android: has("Painel · Secretário") },
 

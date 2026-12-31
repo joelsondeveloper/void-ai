@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.64 — Android: o lembrete toca com o app fechado (2026-12-30)
+
+Fase 4A de [docs/research/secretary.md](docs/research/secretary.md), a parte do celular. Precisa do APK novo.
+
+- **Na hora, com a tela apagada e o app fechado:** notificação com som e vibração. No trabalho e no trajeto, só vibra. O alarme volta depois de reiniciar o celular e desbloqueá-lo uma vez.
+- **"Feito" e "Adiar 10 min" na notificação.** Tocar nela abre o lembrete, com "Dispensar". Respondido em outro aparelho, ela some na sincronização seguinte.
+- **Uma vez só:** com internet, o celular pergunta ao VOID quem avisa. Se outro aparelho pegou ou você cancelou, não aparece nada.
+- **Sem internet,** toca com o texto guardado, e "Adiar" também funciona. Quando ela volta, o celular conta ao VOID o que já tocou, e o lembrete não se repete.
+- **Tela bloqueada:** só "Lembrete do VOID", sem o texto. "Mostrar o texto do lembrete na tela bloqueada", no app, muda isso.
+- **Pausar o Link não pausa lembretes.** Sem a permissão de notificações, o VOID sabe que não pode contar com este celular.
+- **Um relógio pequeno na barra de status** enquanto há lembrete nas próximas 48 h: é o alarme que o Android promete tocar na hora.
+
 ## 0.4.59 — Secretário: o VOID avisa na hora, uma vez só (2026-12-26)
 
 Fase 1B de [docs/research/secretary.md](docs/research/secretary.md). **Só toca com o VOID aberto em algum aparelho.** Com o celular bloqueado, o alarme chega na Fase 4A.

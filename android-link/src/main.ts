@@ -16,9 +16,10 @@ interface Listen extends Rules {
   on: boolean; running: boolean; stopped?: string; microphone: boolean; unrestricted: boolean; homeWifi?: string; taught: string[];
   battery: { name: string; hours: number; milliAmps: number }[];
 }
+interface Reminders { count: number; next?: number; syncedAt: number; exact: boolean; able: boolean }
 interface Status {
   paired: boolean; server?: string; deviceName?: string; model: string; paused: boolean; pushReady: boolean;
-  overlay: boolean; bubble: boolean; captions: boolean; direct: boolean; assistant: boolean; listen: Listen; notifications: boolean; history: HistoryItem[];
+  overlay: boolean; bubble: boolean; captions: boolean; direct: boolean; assistant: boolean; listen: Listen; reminders: Reminders; remindersOpen: boolean; notifications: boolean; history: HistoryItem[];
 }
 interface Heard { text: string; woke: boolean; teachable: boolean }
 interface VoidLinkPlugin {
@@ -30,7 +31,7 @@ interface VoidLinkPlugin {
   openVoid(options?: { voiceDiagnosis: boolean }): Promise<void>;
   talk(): Promise<void>;
   setBubble(options: { on: boolean }): Promise<Status>;
-  setOption(options: { name: "captions" | "direct"; on: boolean }): Promise<Status>;
+  setOption(options: { name: "captions" | "direct" | "remindersOpen"; on: boolean }): Promise<Status>;
   setListen(options: { on: boolean }): Promise<Status>;
   setListenRules(options: Partial<Rules>): Promise<Status>;
   setHome(): Promise<Status>;
@@ -174,6 +175,14 @@ function trial(listen: Listen) {
 
 const wrong = (error: unknown) => say(error instanceof Error ? error.message : String(error), "error");
 
+/** What the reminders of the secretary have armed on this phone. */
+function armed({ count, next, syncedAt, exact, able }: Reminders) {
+  if (!able) return "desligados: permita as notificações do VOID";
+  if (!syncedAt) return "ainda não sincronizados";
+  const time = next === undefined ? "" : `, próximo ${new Date(next).toLocaleString("pt-BR", { weekday: "short", hour: "2-digit", minute: "2-digit" })}`;
+  return `${count === 1 ? "1 armado" : `${count} armados`}${time} · atualizado ${ago(syncedAt)}${exact ? "" : " · sem alarme exato, podem atrasar"}`;
+}
+
 /** What is seldom needed stays folded, and stays as it was when the screen is drawn again. */
 const unfolded = new Set<string>();
 function folded(title: string, ...children: (Node | string)[]) {
@@ -191,8 +200,8 @@ async function render() {
       element("p", { textContent: "Permita exibir sobre outros apps: a bolinha precisa disso, e o VOID também, para abrir apps com este fechado." }),
       element("button", { textContent: "Permitir", onclick: () => void VoidLink.openOverlaySettings() }))]),
     ...(status.notifications ? [] : [element("div", { className: "missing" },
-      element("p", { textContent: "Permita as notificações: elas mostram o que o VOID não pôde abrir sozinho." }),
-      element("button", { textContent: "Permitir", onclick: async () => { await VoidLink.requestNotifications(); await render(); } }))]),
+      element("p", { textContent: "Permita as notificações: os lembretes chegam por elas, e também o que o VOID não pôde abrir sozinho." }),
+      element("button", { textContent: "Permitir", onclick: async () => { await VoidLink.requestNotifications(); await VoidLink.checkNow(); await render(); } }))]),
   ];
   const history = status.history.length
     ? element("ul", { className: "history" }, ...status.history.map((item) =>
@@ -225,6 +234,8 @@ async function render() {
         () => VoidLink.setOption({ name: "captions", on: !status.captions })),
       toggle("Abrir direto no VOID", "O ícone do app abre o VOID. Voltar traz esta tela.", status.direct,
         () => VoidLink.setOption({ name: "direct", on: !status.direct })),
+      toggle("Mostrar o texto do lembrete na tela bloqueada", status.remindersOpen ? "Qualquer pessoa com o celular na mão pode ler." : "Bloqueado, aparece só \"Lembrete do VOID\".",
+        status.remindersOpen, () => VoidLink.setOption({ name: "remindersOpen", on: !status.remindersOpen })),
       toggle("Receber ações do VOID", status.paused ? "Pausado: nada roda neste celular." : "O VOID pode abrir apps, tocar música e o resto do catálogo quando você pedir.",
         !status.paused, () => VoidLink.setPaused({ paused: !status.paused }))),
     ...(status.listen.on ? [folded("Escuta do \"void\"", ...listening(status))] : []),
@@ -238,6 +249,7 @@ async function render() {
       element("dl", {},
         row("Aparelho", status.deviceName ?? "—"),
         row("VOID", status.server?.replace(/^https:\/\//, "") ?? "—"),
+        row("Lembretes", armed(status.reminders)),
         row("Aviso do Firebase", status.pushReady ? "registrado" : "ainda não registrado")),
       element("p", { className: "hint", textContent: "Sem bolinha: o ícone \"Falar com o VOID\" abre direto a escuta. Dá para pôr no Painel Edge." }),
       element("button", { textContent: "Diagnóstico da voz", onclick: () => void VoidLink.openVoid({ voiceDiagnosis: true }) }),
