@@ -332,9 +332,10 @@ export class PcNotices {
 
   /** Someone else has it, or this PC may not: later, and each time later, so that a forgotten PC asks little. */
   private lost(due: Notice[]) {
-    for (const { key } of due) {
-      const times = this.refused.get(key)?.times ?? 0;
-      this.refused.set(key, { until: this.now() + Math.min(noticeTimes.lostMs * 2 ** times, noticeTimes.longestMs), times: times + 1 });
+    // One request asks for everything that is due: the ones still waiting were refused with it, and start their wait over.
+    for (const { key } of this.due()) {
+      const times = (this.refused.get(key)?.times ?? 0) + (due.some((notice) => notice.key === key) ? 1 : 0);
+      this.refused.set(key, { until: this.now() + Math.min(noticeTimes.lostMs * 2 ** Math.max(0, times - 1), noticeTimes.longestMs), times });
     }
   }
 

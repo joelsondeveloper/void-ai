@@ -152,7 +152,11 @@ test("locked, a phone that rings has it alone; the PC takes what is left when so
   const { claim } = await phone<{ claim: { token: string } }>("claim");
   await phone("start", { token: claim.token });
   await advance(2 * 60 * minute);
-  assert.ok(state.calls.length < 20, "a forgotten PC asks less and less: " + state.calls.length);
+  // Each reminder starts its own wait (50 s, 100 s… 1 h), and each try is a claim and a sync.
+  assert.ok(state.calls.length < 25, "a forgotten PC asks less and less: " + state.calls.length);
+  const before = state.calls.length;
+  await advance(10 * 60 * minute);
+  assert.ok(state.calls.length - before <= 22, "then once an hour: " + (state.calls.length - before));
   assert.equal(state.shown.length, 0);
   notices.setDesk(here);
   await settle();
