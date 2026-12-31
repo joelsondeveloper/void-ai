@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.62 — Secretário: lembretes que se repetem, também sem internet (2026-12-30)
+
+- **O celular e o PC pareados** passam a receber todas as repetições das próximas 48 h, não só a próxima. Sem internet por mais de uma, elas continuam tocando. Vale quando os apps com lembretes chegarem.
+- **Nenhuma vez se perde:** se o aparelho só conta depois que tocou a de ontem, a de hoje, que ninguém deu, ainda é avisada.
+
 ## 0.4.61 — Secretário: o lembrete que ninguém conseguiu dar (2026-12-30)
 
 - **Sem prazo:** um lembrete que nenhum aparelho conseguiu dar espera o primeiro que puder avisar, mesmo dias depois, e é dado uma vez só. Antes, passadas 24 h, ele só aparecia no Painel.

@@ -78,7 +78,7 @@ test("given without internet: told once or twice it is the same, it never rings 
   await phone.ask("answer", { key: keys[0], answer: "snoozed", minutes: 10, at: at(15, 1) });
   await phone.ask("answer", { key: keys[1], answer: "done", at: at(15, 1) });
   const coming = (await phone.ask<SyncReply>("sync")).notices.map(({ at: when }) => when);
-  assert.deepEqual(coming, [at(15, 11), at(15, 0, "2026-12-27")], "ten minutes after the press, and tomorrow's water");
+  assert.deepEqual(coming, [at(15, 11), at(15, 0, "2026-12-27"), at(15, 0, "2026-12-28")], "ten minutes after the press, and the water of the next 48 h");
   // Another device was faster: what the phone says about it changes nothing.
   clock.now = at(15, 11);
   const { claim } = await pc.ask<Claim>("claim");
@@ -120,6 +120,43 @@ test("a locked computer takes nothing while a phone rings by itself, and does wh
   clock.now = at(16);
   await runtime.desktop.store.revoke(phone.deviceId);
   assert.ok((await pc.ask<Claim>("claim", { locked: true })).claim);
+});
+
+test("repeats: a phone learns every time of the next 48 h, a page only the next one, and no internet for two of them loses nothing", async (t) => {
+  const { clock, pair, say, runtime } = host(t);
+  const phone = await pair("android"), pc = await pair("windows");
+  await say("me lembra todo dia às 15h de beber água");
+  const list = async () => (await phone.ask<SyncReply>("sync")).notices;
+  const kept = await list(), days = ["2026-12-26", "2026-12-27", "2026-12-28"];
+  assert.deepEqual(kept.map(({ at: when }) => when), [at(15), at(15, 0, days[1])]);
+  assert.equal((await runtime.secretary.sync()).notices.length, 1);
+  // Not due: asking early gives nothing.
+  assert.deepEqual(await phone.ask("told", { keys: [kept[1]!.key], at: at(10) }), { ok: true, changed: 0 });
+  // Both rang without internet, the second one was put off, and the phone says it all in order.
+  clock.now = at(15, 5, days[1]);
+  assert.deepEqual(await phone.ask("told", { keys: [kept[0]!.key], at: at(15) }), { ok: true, changed: 1 });
+  assert.deepEqual(await phone.ask("answer", { key: kept[0]!.key, answer: "done", at: at(15, 1) }), { ok: true });
+  assert.deepEqual(await phone.ask("told", { keys: [kept[1]!.key], at: at(15, 0, days[1]) }), { ok: true, changed: 1 });
+  assert.deepEqual(await phone.ask("answer", { key: kept[1]!.key, answer: "snoozed", minutes: 10, at: at(15, 2, days[1]) }), { ok: true });
+  assert.equal((await pc.ask<Claim>("claim")).claim, null);
+  assert.deepEqual((await list()).map(({ at: when }) => when), [at(15, 12, days[1]), at(15, 0, days[2]), at(15, 0, "2026-12-29")]);
+  // Cancelled at home while the phone, away, still rang it.
+  const [, next] = await list();
+  await say("cancela o lembrete da água");
+  await say("sim");
+  clock.now = at(15, 1, days[2]);
+  assert.deepEqual(await phone.ask("told", { keys: [next!.key], at: clock.now }), { ok: true, changed: 0 });
+  assert.deepEqual(await list(), []);
+});
+
+test("repeats held until the end of the night ring once", async (t) => {
+  const { pair, say } = host(t);
+  const phone = await pair("android");
+  await say("eu durmo das 23h às 8h");
+  await say("me lembra a cada 4 horas de virar o colchão");
+  const times = (await phone.ask<SyncReply>("sync")).notices.map(({ at: when }) => when);
+  assert.ok(times.length > 5, `${times.length}`);
+  assert.equal(new Set(times).size, times.length);
 });
 
 test("PC locked and phone off: nobody gives it, and the first one back says so, days later too, and once", async (t) => {

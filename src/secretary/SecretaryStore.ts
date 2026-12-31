@@ -20,7 +20,7 @@ export const secretaryLimits = {
   horizonMs: 2 * dayMs,
   /** An important reminder without an answer comes back this often, this many times. */
   insistMs: 10 * minuteMs, insistTimes: 3,
-  reminders: 200, tasks: 200, textChars: 200, claimed: 20,
+  reminders: 200, tasks: 200, textChars: 200, claimed: 20, repeats: 200,
   keepMs: 90 * dayMs,
 } as const;
 
@@ -187,10 +187,12 @@ export class SecretaryStore {
   }
 
   /** Puts a notice on the list. The key makes a second one for the same occurrence and attempt impossible. */
-  private async enqueue(tx: Queryable, id: string, occurrence: number, dueAt: number, attempt = 0, tries = 0) {
-    await tx.run(`INSERT INTO secretary_deliveries (key, kind, subject_id, occurrence, attempt, tries, due_at, status, created_at)
+  /** False: it was already there. */
+  private async enqueue(tx: Queryable, id: string, occurrence: number, dueAt: number, attempt = 0, tries = 0): Promise<boolean> {
+    const { changes } = await tx.run(`INSERT INTO secretary_deliveries (key, kind, subject_id, occurrence, attempt, tries, due_at, status, created_at)
       VALUES (?, 'reminder', ?, ?, ?, ?, ?, 'pending', ?) ON CONFLICT (key) DO NOTHING`,
       [`lembrete:${id}:${occurrence}:${attempt}`, id, occurrence, attempt, tries, dueAt, this.now()]);
+    return changes > 0;
   }
 
   async reminders(): Promise<Reminder[]> {
@@ -247,15 +249,43 @@ export class SecretaryStore {
   private async overtaken(db: Queryable, now: number, schedule: Schedule): Promise<{ item: Notice; last: number }[]> {
     const rows = await db.all(`${joined} WHERE d.due_at <= ? AND ${free.replaceAll("status", "d.status").replaceAll("lease_until", "d.lease_until")} AND r.rule IS NOT NULL`, [now, now]);
     return rows.flatMap((row) => {
-      const item = notice(row), rule = json<Rule | null>(row.rule, null);
-      let last = 0, at: number | undefined = item.dueAt;
-      for (let guard = 0; rule && guard < 5_000; guard++) {
-        at = this.following(rule, at, schedule);
-        if (at === undefined || at > now) break;
-        last = at;
-      }
+      const item = notice(row), last = this.lastTime(json<Rule | null>(row.rule, null), item.dueAt, now, schedule);
       return last ? [{ item, last }] : [];
     });
+  }
+
+  /** The last time of a rule after one instant and up to another, or 0. */
+  private lastTime(rule: Rule | null, after: number, until: number, schedule: Schedule): number {
+    let last = 0, at: number | undefined = after;
+    for (let guard = 0; rule && guard < 5_000; guard++) {
+      at = this.following(rule, at, schedule);
+      if (at === undefined || at > until) break;
+      last = at;
+    }
+    return last;
+  }
+
+  /**
+   * The times of the recurring reminders after the one that waits in the table, which only gets the next when this one is
+   * given. A device keeps them to ring without internet for more than one of them. A plain read; the keys are the ones
+   * the table will use.
+   */
+  async repeats(until: number): Promise<Notice[]> {
+    const now = this.now(), latest = new Map<string, Row>();
+    if (this.readOnly) return [];
+    for (const row of await this.db.all(`${joined} WHERE d.status IN ('pending', 'claimed') AND r.rule IS NOT NULL ORDER BY d.occurrence`)) latest.set(String(row.subject_id), row);
+    if (!latest.size) return [];
+    const schedule = await this.readSchedule(this.db), found: Notice[] = [];
+    for (const row of latest.values()) {
+      const item = notice(row), rule = json<Rule | null>(row.rule, null);
+      let at: number | undefined = Math.max(now, item.occurrence);
+      while (rule && found.length < 10 * secretaryLimits.repeats) {
+        at = this.following(rule, at, schedule);
+        if (at === undefined || at > until) break;
+        found.push({ ...item, key: `lembrete:${item.reminderId}:${at}:0`, occurrence: at, dueAt: at, attempt: 0, tries: 0, status: "pending", spokenAt: null });
+      }
+    }
+    return found.sort((a, b) => a.dueAt - b.dueAt).slice(0, secretaryLimits.repeats);
   }
 
   /** Of a recurring reminder missed several times only the last one counts. What nobody gave waits for the first device, however late. */
@@ -338,7 +368,11 @@ export class SecretaryStore {
 
   /** The next time of a recurring reminder, and the return of an important one. */
   private async afterSpoken(tx: Queryable, item: Notice, rule: Rule | null, now: number, schedule: Schedule) {
+    // Said to have been given long ago, without internet: a later time nobody gave is not lost, and it alone counts.
+    const last = this.lastTime(rule, item.dueAt, now, schedule);
+    if (last && await this.enqueue(tx, item.reminderId, last, last)) return;
     if (rule) await this.scheduleNext(tx, item.reminderId, rule, Math.max(now, item.occurrence), schedule);
+    if (last) return;
     if (item.important && item.tries < secretaryLimits.insistTimes) {
       await this.enqueue(tx, item.reminderId, item.occurrence, now + secretaryLimits.insistMs, item.attempt + 1, item.tries + 1);
     }
@@ -351,8 +385,9 @@ export class SecretaryStore {
   told(keys: readonly string[], at: number, deviceId: string): Promise<number> {
     const now = this.now();
     return this.write(async (tx) => {
+      await this.enqueueRepeats(tx, keys, now + minuteMs);
       const rows = await tx.all(`${joined} WHERE d.key IN (${marks(keys)}) AND d.due_at <= ?
-        AND (d.status IN ('pending', 'missed') OR (d.status = 'claimed' AND (d.lease_until <= ? OR d.device_id = ?)))`, [...keys, now + minuteMs, now, deviceId]);
+        AND (d.status IN ('pending', 'missed') OR (d.status = 'claimed' AND (d.lease_until <= ? OR d.device_id = ?))) ORDER BY d.due_at`, [...keys, now + minuteMs, now, deviceId]);
       const schedule = rows.length ? await this.readSchedule(tx) : undefined, token = randomBytes(18).toString("base64url");
       for (const row of rows) {
         const item = notice(row);
@@ -362,6 +397,16 @@ export class SecretaryStore {
       }
       return rows.length;
     });
+  }
+
+  /** The ones of `repeats` a device gave before the table had them. Of a reminder cancelled meanwhile, nothing is kept. */
+  private async enqueueRepeats(tx: Queryable, keys: readonly string[], until: number) {
+    for (const key of keys) {
+      const [, id, at, attempt] = key.split(":"), occurrence = Number(at);
+      if (!id || attempt !== "0" || !(occurrence <= until)) continue;
+      const row = await tx.get("SELECT created_at FROM secretary_reminders WHERE id = ? AND status = 'active' AND rule IS NOT NULL", [id]);
+      if (row && occurrence > Number(row.created_at)) await this.enqueue(tx, id, occurrence, occurrence);
+    }
   }
 
   /** What a device started a moment ago, for its audio. An old token, or another device's, has nothing to say. */

@@ -40,6 +40,8 @@ Um aviso falado ou respondido em outro aparelho não gera sinal. Quem mostra uma
 | `answer` | `key`, `answer`: `done`, `snoozed` ou `ignored`; `minutes` (padrão 10); `at` | `{ ok }`; falso se já tinha sido respondido |
 | `told` | `keys` (até 20), `at` | `{ ok, changed }` |
 
+**Lembrete que se repete:** o `sync` do aparelho traz todas as vezes das próximas 48 h, cada uma com a sua chave, até 200 avisos. Assim ele toca mais de uma vez seguida sem internet. A página recebe só a próxima, porque não fala sem o servidor. Vezes seguradas até o mesmo momento (o fim do sono) vêm como uma só, a última.
+
 Horas em milissegundos, sempre na hora do servidor: o aparelho guarda `now − relógio dele` e corrige. `enabled` falso é uma prévia: não armar nada.
 
 `manner`: `speak` toca; `notify` é notificação com vibração, sem som (trabalho e trajeto).
@@ -72,7 +74,7 @@ Com `more` verdadeiro, repetir desde o passo 1.
 
 1. Mostrar a notificação com "Lembrete: " e o `text` guardado do último `sync`. **O celular toca e vibra, sem voz** (decisão do dono, 26/12/2026: melhor um toque repetido em outro aparelho do que um lembrete perdido). Se `manner` for `notify`, só vibra, como no trabalho com internet.
 2. Guardar `told`, com as chaves e a hora em que apareceu, e a resposta, com a hora do toque em `at`.
-3. Quando a internet voltar, enviar nesta ordem: `told`, `answer`, `sync`. Repetir o envio não faz mal.
+3. Quando a internet voltar, enviar nesta ordem: `told`, `answer`, `sync`. Repetir o envio não faz mal. Se várias vezes do mesmo lembrete tocaram, enviar da mais antiga para a mais nova.
 
 **No PC**, sem internet, a notificação aparece sem som.
 

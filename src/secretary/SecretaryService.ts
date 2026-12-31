@@ -562,12 +562,23 @@ export class SecretaryService {
 
   // --- Devices ---------------------------------------------------------------------------------------------------------------
 
-  async sync(): Promise<SyncReply> {
+  /** `repeats`: for a paired device, which rings without internet, also the other times of the recurring ones. */
+  async sync(repeats = false): Promise<SyncReply> {
     // The revision first: a change in the middle is asked for again.
     const now = this.now(), revision = await this.store.revision(), notices = await this.store.sync();
     return { enabled: !this.store.readOnly, now, revision,
       open: this.store.readOnly ? [] : (await this.store.unanswered()).filter(({ status }) => status === "spoken").map(({ key }) => key),
-      notices: await this.timed(notices, now) };
+      notices: repeats ? await this.withRepeats(notices, now) : await this.timed(notices, now) };
+  }
+
+  /** Times held until the same moment (the end of the night) ring as one, the last: so does `claim`. */
+  private async withRepeats(notices: Notice[], now: number): Promise<SyncReply["notices"]> {
+    const known = new Set(notices.map(({ key }) => key));
+    const more = (await this.store.repeats(now + secretaryLimits.horizonMs)).filter(({ key }) => !known.has(key));
+    const timed = await this.timed([...notices, ...more], now), last = new Map<string, string>();
+    const slot = ({ key, at }: { key: string; at: number }) => `${key.split(":")[1]} ${at}`;
+    for (const one of timed) last.set(slot(one), one.key);
+    return timed.filter((one) => last.get(slot(one)) === one.key).sort((a, b) => a.at - b.at);
   }
 
   /** When and how each one is to be given, by the user's hours. */
@@ -582,7 +593,7 @@ export class SecretaryService {
   /** For the signal to the devices (src/secretary/signal.ts): a plain read. */
   async coming(): Promise<{ now: number; notices: SyncReply["notices"] }> {
     const now = this.now();
-    return { now, notices: await this.timed(await this.store.upcoming(now + secretaryLimits.horizonMs), now) };
+    return { now, notices: await this.withRepeats(await this.store.upcoming(now + secretaryLimits.horizonMs), now) };
   }
 
   /**
