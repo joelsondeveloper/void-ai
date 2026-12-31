@@ -12,6 +12,16 @@ Fase 4A de [docs/research/secretary.md](docs/research/secretary.md), a parte do 
 - **Pausar o Link não pausa lembretes.** Sem a permissão de notificações, o VOID sabe que não pode contar com este celular.
 - **Um relógio pequeno na barra de status** enquanto há lembrete nas próximas 48 h: é o alarme que o Android promete tocar na hora.
 
+## 0.4.60 — Secretário: o servidor pronto para os aparelhos (2026-12-26)
+
+Parte do servidor da Fase 4A ([contrato](docs/secretary-devices.md)). **Nada muda ainda para você:** o lembrete com o VOID fechado chega com as próximas versões do app do Android e do PC.
+
+- **O celular e o PC pareados** passam a poder saber dos próximos lembretes, reivindicar, avisar e responder, com o próprio token. Ele não lê tarefas nem horários e não cria nada.
+- **Sinal sem conteúdo** quando a lista muda, urgente só se houver um horário novo.
+- **Sem internet na hora:** o aparelho avisa e depois conta ao servidor, para o lembrete não se repetir.
+- **PC com a tela bloqueada** cede a vez ao celular que toca.
+- **"Eu aviso se o VOID estiver aberto"** some da resposta quando houver um celular pareado que toque sozinho.
+
 ## 0.4.59 — Secretário: o VOID avisa na hora, uma vez só (2026-12-26)
 
 Fase 1B de [docs/research/secretary.md](docs/research/secretary.md). **Só toca com o VOID aberto em algum aparelho.** Com o celular bloqueado, o alarme chega na Fase 4A.

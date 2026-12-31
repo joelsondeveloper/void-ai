@@ -208,6 +208,18 @@ for (const backend of ["sqlite", "postgres"] as const) {
     assert.deepEqual(await next(), [], "answered: nothing else comes");
   });
 
+  check("told: two devices without internet give the same important notice; it is said once and insists once", async ({ clock, instance, service, say, next }) => {
+    await say("me lembra de tomar o antibiótico às 15h, é importante");
+    const [key] = (await service.store.upcoming()).map((notice) => notice.key);
+    clock.now = at("2026-12-26", 15, 3);
+    const other = instance().service;
+    const changed = await Promise.all([service.store.told([key!], at("2026-12-26", 15), "link-a"), other.store.told([key!], at("2026-12-26", 15), "link-b")]);
+    assert.deepEqual(changed.sort(), [0, 1]);
+    assert.deepEqual(await next(), ["2026-12-26 15:13 tomar o antibiótico"]);
+    assert.equal(await say("feito"), "Certo, feito.");
+    assert.deepEqual(await next(), []);
+  });
+
   check("adia: the last notice, with whatever was said together with it", async ({ clock, service, say, speak, next }) => {
     assert.equal(await say("adia 15 minutos"), "Não há aviso recente para adiar.");
     await say("me lembra de sair às 15h");

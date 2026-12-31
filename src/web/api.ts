@@ -929,10 +929,12 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     }
     if (operation === "next") {
       // A paused Link takes nothing: the action stays queued and expires.
-      if (linkPaused) return json(200, { action: null });
+      // The revision tells a Link that polls when to ask for the coming notices, paused or not.
+      const notices = device.secretary ? { secretary: await runtime.secretary.store.revision() } : {};
+      if (linkPaused) return json(200, { action: null, ...notices });
       const next = await store.claimNext(device.id);
-      if (!next) return json(200, { action: null });
-      return json(200, { action: { id: next.id, name: next.name, params: next.params, risk: next.risk,
+      if (!next) return json(200, { action: null, ...notices });
+      return json(200, { ...notices, action: { id: next.id, name: next.name, params: next.params, risk: next.risk,
         expiresInMs: Math.max(0, next.expiresAt - Date.now()) } });
     }
     if (operation === "result") {
@@ -941,6 +943,11 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       const done = await store.action(actionId);
       if (!await store.finish(device.id, actionId, ok, detail, !!actionSpec(done?.name)?.privateResult)) missing();
       return json(200, { ok: true });
+    }
+    if (operation === "secretary") {
+      const { op } = data;
+      if (op !== "sync" && op !== "claim" && op !== "start" && op !== "answer" && op !== "told") invalid();
+      return noticeRoute(op, data, `link-${device.id}`, ["op", "mode", "paused"]);
     }
     if (operation === "fcm") {
       // The Android app's Firebase token, at pairing and whenever Firebase renews it. Never logged.
@@ -962,6 +969,9 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       if (Array.isArray(declared) && declared.length <= allowed.length && declared.every((item) => allowed.includes(item))) {
         await store.setCapabilities(device.id, [...new Set(declared as string[])]);
       }
+      // Its own field: the capabilities are actions. An app that does not say it gives no notices.
+      const secretary = data.secretary === 1;
+      if (secretary !== device.secretary) await store.setSecretary(device.id, secretary);
       // Duplicates of before 0.4.21 go away when the app is opened.
       if (device.platform === "android") await runtime.desktop.replaceOld(device.id);
       return json(200, { deviceId: device.id, name: device.name, paused: device.paused, push: push.configured });
@@ -982,7 +992,6 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     if (part === "speech") return noticeSpeech(request);
     const data = await body(request, 1024);
     const only = (...keys: string[]) => { if (Object.keys(data).some((key) => !keys.includes(key))) invalid(); };
-    const deviceId = () => noticeDevice(data.device);
     const writable = () => { if (secretary.store.readOnly) conflict("Uma prévia não grava lembretes."); };
     const itemId = () => typeof data.id === "string" && uuid.test(data.id) ? data.id : invalid();
     if (part === "reminders") {
@@ -1006,30 +1015,49 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
       writable();
       return json(200, { text: await secretary.quiet(data.on) });
     }
-    if (part === "sync") {
+    const op = part as "sync" | "claim" | "start" | "answer";
+    return noticeRoute(op, data, op === "claim" || op === "start" ? noticeDevice(data.device) : "", op === "claim" || op === "start" ? ["device"] : []);
+  }
+
+  /** The coming notices and who gives each: the same for a page and for a paired device, which may also have given one offline. */
+  async function noticeRoute(op: "sync" | "claim" | "start" | "answer" | "told", data: Record<string, unknown>, deviceId: string, also: string[]): Promise<Response> {
+    const { secretary } = runtime;
+    const only = (...keys: string[]) => { if (Object.keys(data).some((key) => !keys.includes(key) && !also.includes(key))) invalid(); };
+    const writable = () => { if (secretary.store.readOnly) conflict("Uma prévia não grava lembretes."); };
+    const moment = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : invalid();
+    if (op === "sync") {
       only();
       return json(200, await secretary.sync());
     }
-    if (part === "claim") {
-      only("device", "can");
-      const { can = ["speak", "notify"] } = data;
-      if (!Array.isArray(can) || !can.length || can.length > 2 || !can.every((manner) => manner === "speak" || manner === "notify")) invalid();
-      return json(200, { claim: await secretary.claim(deviceId(), can as Array<"speak" | "notify">) ?? null });
+    if (op === "claim") {
+      only("can", "locked");
+      const { can = ["speak", "notify"], locked = false } = data;
+      if (!Array.isArray(can) || !can.length || can.length > 2 || !can.every((manner) => manner === "speak" || manner === "notify") || typeof locked !== "boolean") invalid();
+      return json(200, { claim: await secretary.claim(deviceId, can as Array<"speak" | "notify">, locked) ?? null });
     }
-    if (part === "start") {
-      only("device", "token");
+    if (op === "start") {
+      only("token");
       const token = noticeToken(data.token);
       if (secretary.store.readOnly) return json(200, { speak: null });
-      return json(200, { speak: await secretary.start(token, deviceId()) ?? null });
+      return json(200, { speak: await secretary.start(token, deviceId) ?? null });
     }
-    only("key", "answer", "minutes");
+    if (op === "told") {
+      only("keys", "at");
+      const { keys } = data, at = moment(data.at);
+      if (!Array.isArray(keys) || !keys.length || keys.length > 20 || !keys.every((key) => typeof key === "string" && noticeKey.test(key))) invalid();
+      writable();
+      return json(200, { ok: true, changed: await secretary.store.told(keys as string[], at, deviceId) });
+    }
+    only("key", "answer", "minutes", "at");
     const { key, answer, minutes = 10 } = data;
-    if (typeof key !== "string" || !/^lembrete:[0-9a-f-]{36}:\d{1,16}:\d{1,6}$/.test(key) || (answer !== "done" && answer !== "snoozed" && answer !== "ignored") ||
+    if (typeof key !== "string" || !noticeKey.test(key) || (answer !== "done" && answer !== "snoozed" && answer !== "ignored") ||
         !Number.isSafeInteger(minutes) || (minutes as number) < 1 || (minutes as number) > 7 * 1440) invalid();
+    const at = data.at === undefined ? undefined : moment(data.at);
     writable();
-    return json(200, { ok: await secretary.answer(key, answer, minutes as number) > 0 });
+    return json(200, { ok: await secretary.answer(key, answer, minutes as number, at) > 0 });
   }
 
+  const noticeKey = /^lembrete:[0-9a-f-]{36}:\d{1,16}:\d{1,6}$/;
   const noticeDevice = (value: unknown) => typeof value === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(value) ? value : invalid();
   const noticeToken = (value: unknown) => typeof value === "string" && /^[A-Za-z0-9_-]{24}$/.test(value) ? value : invalid();
 
