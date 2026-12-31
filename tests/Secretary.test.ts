@@ -278,7 +278,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
     // "Feito" on the last ring.
     const second = await rings("2026-12-27");
     assert.equal(second.length, 3);
-    assert.equal(await service.answer(second[2]!, "done"), 1);
+    assert.equal(await service.answer(second[2]!, "done", 10), 1);
     assert.deepEqual([await open(), await panel(), await next()], [left, left, ["2026-12-28 15:00 tomar o remédio"]]);
     // "Adiar" for every ring, oldest first, as the phone does: one return, ten minutes after the press.
     const third = await rings("2026-12-28"), pressed = clock.now;
