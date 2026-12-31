@@ -149,14 +149,26 @@ test("repeats: a phone learns every time of the next 48 h, a page only the next 
   assert.deepEqual(await list(), []);
 });
 
-test("repeats held until the end of the night ring once", async (t) => {
-  const { pair, say } = host(t);
+test("repeats held by não perturbe ring once, as the last of them; and their signal is not urgent", async (t) => {
+  const { clock, pair, say, phones, runtime } = host(t);
   const phone = await pair("android");
-  await say("eu durmo das 23h às 8h");
-  await say("me lembra a cada 4 horas de virar o colchão");
-  const times = (await phone.ask<SyncReply>("sync")).notices.map(({ at: when }) => when);
-  assert.ok(times.length > 5, `${times.length}`);
-  assert.equal(new Set(times).size, times.length);
+  await say("me lembra a cada 1 hora de beber água");
+  assert.deepEqual(phones.at(-1), { urgent: true });
+  const plain = (await phone.ask<SyncReply>("sync")).notices, sent = phones.length;
+  // Given once, the list gains a time 48 h away: the phone is told, without hurry.
+  clock.now = plain[0]!.at;
+  const { claim } = await phone.ask<Claim>("claim");
+  await phone.ask("start", { token: claim!.token });
+  await runtime.flush();
+  assert.deepEqual(phones.slice(sent), [{ urgent: false }]);
+  await say("não perturbe até as 15h");
+  const held = (await phone.ask<SyncReply>("sync")).notices.filter(({ at: when }) => when <= at(15));
+  assert.deepEqual(held.map(({ at: when }) => when), [at(15)]);
+  assert.ok(plain.filter(({ at: when }) => when > clock.now && when <= at(15)).length > 3);
+  // Rung without internet: nothing is left of the ones before.
+  clock.now = at(15, 1);
+  assert.deepEqual(await phone.ask("told", { keys: [held[0]!.key], at: at(15) }), { ok: true, changed: 1 });
+  assert.equal((await phone.ask<Claim>("claim")).claim, null);
 });
 
 test("PC locked and phone off: nobody gives it, and the first one back says so, days later too, and once", async (t) => {

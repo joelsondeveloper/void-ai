@@ -571,7 +571,7 @@ export class SecretaryService {
       notices: repeats ? await this.withRepeats(notices, now) : await this.timed(notices, now) };
   }
 
-  /** Times held until the same moment (the end of the night) ring as one, the last: so does `claim`. */
+  /** Times held until the same moment (the end of "não perturbe") ring as one, the last: so does `claim`. */
   private async withRepeats(notices: Notice[], now: number): Promise<SyncReply["notices"]> {
     const known = new Set(notices.map(({ key }) => key));
     const more = (await this.store.repeats(now + secretaryLimits.horizonMs)).filter(({ key }) => !known.has(key));
