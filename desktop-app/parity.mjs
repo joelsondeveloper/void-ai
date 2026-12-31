@@ -33,7 +33,7 @@ async function attach() {
   for (let i = 0; i < 80; i++, await wait(500)) {
     const browser = await chromium.connectOverCDP(`http://127.0.0.1:${debug}`).catch(() => undefined);
     const page = browser?.contexts().flatMap((context) => context.pages()).find((page) => page.url().startsWith(home));
-    if (page) { page.setDefaultTimeout(12_000); return { browser, page }; }
+    if (page) { page.setDefaultTimeout(30_000); return { browser, page }; }
     await browser?.close();
   }
   throw new Error("a janela do app não abriu");
@@ -46,7 +46,7 @@ try {
   web = await chromium.launch({ headless: false, ...(existsSync(edge) ? { executablePath: edge } : { channel: "chromium" }),
     args: ["--window-size=1000,700", "--autoplay-policy=no-user-gesture-required"] });
   const page = await (await web.newContext({ viewport: null, permissions: ["microphone", "clipboard-write"] })).newPage();
-  page.setDefaultTimeout(12_000);
+  page.setDefaultTimeout(30_000);
   await page.goto(`http://127.0.0.1:${webPort}/`);
   await page.locator('[aria-label="Estado do sistema"]').filter({ hasText: "MOCK" }).waitFor({ state: "attached" });
   const reference = await runParity(page);

@@ -350,6 +350,25 @@ test("without internet, a reminder that repeats and is overdue many times is sai
   assert.equal(state.shown.at(-1)?.text, "Lembrete: beber água.", "its next time still comes");
 });
 
+test("a daily reminder missed twice without internet rings once, and VOID takes the first time as skipped", async (t) => {
+  const { pc, say, advance, settle } = world(t);
+  await say("me lembra todo dia às 10h05 de beber água");
+  const { notices, state, send } = await pc({ locked: true });
+  state.online = false;
+  await advance(30 * 60 * minute);
+  notices.setDesk(here);
+  await settle();
+  assert.deepEqual(state.shown.map(({ text }) => text), ["Não avisado na hora: beber água."]);
+  state.online = true;
+  notices.online();
+  await settle();
+  assert.equal(state.bodies.filter(({ op }) => op === "told").length > 0, true);
+  assert.equal((await send<{ claim: unknown }>("claim")).claim, null);
+  assert.equal((await send<{ open: string[] }>("sync")).open.length, 1);
+  await advance(18 * 60 * minute + 6 * minute);
+  assert.equal(state.shown.length, 2, "and the next day it comes again");
+});
+
 test("locked and without internet nobody would see it: it waits for the person", async (t) => {
   const { pc, say, advance, settle } = world(t);
   await say("me lembra de sair às 10h05");

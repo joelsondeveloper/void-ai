@@ -37,6 +37,7 @@ async function controlPanel(page, tab) {
   await panelButton(page, "Configurações").click();
   const panel = page.getByRole("dialog", { name: "Painel de controle" });
   await panel.getByRole("tab", { name: tab, exact: true }).click();
+  if (tab === "Voz") await panel.locator(".owner-voice button").first().waitFor();
   if (tab === "Uso") await panel.getByRole("article", { name: "OpenRouter" }).waitFor();
   if (tab === "Memória") await panel.getByText("A memória está vazia.").waitFor();
   if (tab === "Avançado") for (const summary of await panel.locator("summary").all()) await summary.click();
@@ -281,7 +282,8 @@ export function differences(web, app, declared = {}) {
   for (const { id, what } of parity) {
     if (!web[id]?.ok) { lines.push(`${id}: o roteiro quebrou na própria web: ${web[id]?.value}`); continue; }
     if (!app[id]?.ok) { lines.push(`${id} (${what}): falhou no app: ${app[id]?.value}`); continue; }
-    const [a, b] = [web[id].value, app[id].value].map((value) => JSON.stringify(value, null, 1).split("\n"));
+    // Without the comma between items: the last one of the web may not be the last one of the app.
+    const [a, b] = [web[id].value, app[id].value].map((value) => JSON.stringify(value, null, 1).split("\n").map((line) => line.replace(/,$/, "")));
     const missing = a.filter((line) => !b.includes(line)), extra = b.filter((line) => !a.includes(line));
     const accepted = (line) => (declared[id] ?? []).some(({ line: pattern }) => pattern.test(line));
     for (const line of missing.filter((line) => !accepted(line))) lines.push(`${id} (${what}): só na web: ${line.trim()}`);
