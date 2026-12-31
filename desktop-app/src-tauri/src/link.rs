@@ -12,7 +12,7 @@ use std::{
         mpsc, Mutex, MutexGuard,
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::Deserialize;
@@ -41,6 +41,8 @@ pub struct Link {
     import: Mutex<Option<PathBuf>>,
     stdin: Mutex<Option<ChildStdin>>,
     desk: Mutex<Desk>,
+    /// This opening of the app: a Link that starts again finds its notifications still on the screen.
+    run: String,
     /// Its process exists: Windows does not replace the files of a running program.
     running: AtomicBool,
     /// An update is about to replace it: do not start it again.
@@ -84,6 +86,7 @@ impl Link {
             import: Mutex::new(import),
             stdin: Mutex::new(None),
             desk: Mutex::new(Desk::default()),
+            run: format!("{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()),
             running: AtomicBool::new(false),
             leaving: AtomicBool::new(false),
         }
@@ -207,7 +210,7 @@ impl Link {
             let (token, paused) = (lock(&self.token).clone(), lock(&self.view).paused);
             // First, so that VOID knows from the first word whether this PC gives notices.
             self.tell_desk(*lock(&self.desk));
-            self.say(json!({ "type": "start", "server": self.home.origin().ascii_serialization(), "token": token, "paused": paused, "elevated": administrator() }));
+            self.say(json!({ "type": "start", "server": self.home.origin().ascii_serialization(), "token": token, "paused": paused, "elevated": administrator(), "run": self.run }));
             for line in BufReader::new(output).lines() {
                 match serde_json::from_str(&line?) {
                     Ok(message @ (FromLink::Notice { .. } | FromLink::NoticeGone { .. })) => notice(message),

@@ -12,7 +12,8 @@ import { LinkClient, type LinkDeps, LinkError, type LinkTimings, type Mode } fro
  */
 export type FromApp =
   /** elevated: the app runs as administrator, and so would the Link. Unsaid counts as yes. */
-  | { type: "start"; server: string; elevated: boolean; token?: string; paused?: boolean }
+  /** `run`: this opening of the app, the same when only the Link starts again. */
+  | { type: "start"; server: string; elevated: boolean; token?: string; paused?: boolean; run?: string }
   | { type: "pair"; code: string; name: string }
   | { type: "pause"; on: boolean }
   /** Before "start", and whenever one of them changes. Without it, this PC gives no notices. */
@@ -71,6 +72,7 @@ export class EmbeddedLink {
   private last = "";
 
   private notifies = false;
+  private app = "";
   private readonly shown = new Map<string, (ok: boolean) => void>();
   private readonly notices: PcNotices;
 
@@ -86,6 +88,7 @@ export class EmbeddedLink {
         this.deps.send({ type: "notice", id, text, sound });
       }),
       hide: (id) => this.deps.send({ type: "notice-gone", id }),
+      app: () => this.app,
       load: () => {
         const text = this.deps.notices?.load(), line = text?.indexOf("\n") ?? -1;
         return text && text.slice(0, line) === owner() ? text.slice(line + 1) : undefined;
@@ -108,6 +111,7 @@ export class EmbeddedLink {
       this.server = server;
       this.token = typeof message.token === "string" ? message.token : undefined;
       this.paused = message.paused === true;
+      this.app = typeof message.run === "string" ? message.run : "";
       this.refused = !this.deps.simulated && message.elevated !== false;
       this.publish();
       await this.begin();

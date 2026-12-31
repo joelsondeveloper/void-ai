@@ -93,7 +93,7 @@ Com `more` verdadeiro, repetir desde o passo 1.
 
 O PC bloqueado não assume depois de um prazo: falaria para uma casa vazia, e o aviso contaria como dado. Um celular que estava desligado avisa, atrasado, assim que voltar.
 
-**Bloqueado e com `claim` nulo, o PC não repete a cada 50 s:** o aviso pode ficar dias à espera do celular, e cada tentativa acorda o banco. A espera dobra a cada `null`, até uma hora, e recomeça ao desbloquear. Ao desbloquear, `sync` e `claim` na hora: um lembrete que ninguém deu aparece ali como "Não avisado na hora" (condição do dono, 26/12/2026). Vale também para a página do app do PC.
+**Bloqueado e com `claim` nulo, o PC não repete a cada 50 s:** o aviso pode ficar dias à espera do celular, e cada tentativa acorda o banco. A espera é de cada lembrete, dobra a cada `null` até uma hora e recomeça ao desbloquear; um lembrete novo tenta na hora. Ao desbloquear, `sync` e `claim` na hora: um lembrete que ninguém deu aparece ali como "Não avisado na hora" (condição do dono, 26/12/2026). Vale também para a página do app do PC.
 
 A página do PC sabe do bloqueio pelo app (`voidDesktop.locked`) e manda `locked` no `claim` dela (`/api/secretary/claim` aceita o mesmo campo).
 
@@ -101,6 +101,11 @@ A página do PC sabe do bloqueio pelo app (`voidDesktop.locked`) e manda `locked
 
 - O relógio é do Link (`desktop/notices.ts`), que roda com ou sem página. O app (`notice.rs`) só mostra, retira e diz se apareceu, e conta ao Link se o PC está bloqueado, em uso, com página, e se o Windows deixa notificar.
 - Só o app **instalado e pareado** avisa sem a página: o Windows não mostra notificação de um programa que não está no menu Iniciar, e sem par o VOID não sabe quem é o PC. O Link do terminal não avisa.
+- Um importante que insiste, ou a próxima vez de um que se repete, toma o lugar da notificação anterior do mesmo lembrete. Os outros lembretes dela continuam na tela.
+- "Feito" clicado antes de o `start` responder espera por ele. Se o `start` falhar, vão `told` e depois `answer`.
+- Bloquear o PC com um aviso na tela troca o texto por "Lembrete do VOID" em até 2 segundos; desbloquear o devolve.
+- A espera depois de um `claim` nulo é de cada lembrete: um novo tenta na hora.
+- Sem internet, um que ninguém deu e passou de 2 minutos diz "Não avisado na hora". Os adiados e os que insistem, não.
 - Clicar no corpo da notificação abre o VOID, sem responder: o lembrete fica em "Sem resposta".
 - Uma notificação esperando na tela adia a atualização automática do app.
 

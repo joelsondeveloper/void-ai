@@ -183,11 +183,11 @@ impl Notices {
         let _ = ToastNotificationManager::History().and_then(|history| history.RemoveGroupedTagWithId(&HSTRING::from(id), &HSTRING::from(GROUP), &self.app));
     }
 
-    /// The person is back at the PC: what the locked screen did not say is said now, without a sound.
-    pub fn reveal(&self) {
-        let hidden: Vec<(String, String)> = lock(&self.shown).iter().filter(|(_, live)| live.hidden).map(|(id, live)| (id.clone(), live.text.clone())).collect();
-        for (id, text) in hidden {
-            self.show(&id, &text, false, false);
+    /// Locked: what is on the screen stops saying what it is about. Unlocked: it says it, without a sound.
+    pub fn cover(&self, hidden: bool) {
+        let others: Vec<(String, String)> = lock(&self.shown).iter().filter(|(_, live)| live.hidden != hidden).map(|(id, live)| (id.clone(), live.text.clone())).collect();
+        for (id, text) in others {
+            self.show(&id, &text, false, hidden);
         }
     }
 }
@@ -216,6 +216,7 @@ mod tests {
         assert!(!notices.show("1", "x", true, false));
         assert!(!notices.waiting());
         notices.hide("1");
-        notices.reveal();
+        notices.cover(true);
+        notices.cover(false);
     }
 }

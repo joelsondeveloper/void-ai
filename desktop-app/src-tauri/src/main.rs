@@ -293,8 +293,8 @@ fn watch_desk(app: &AppHandle) {
         if let Some(window) = window.as_ref().filter(|_| locked != was || (locked && matches!(beat, 0 | 5 | 10))) {
             tell_page(window, "locked", locked);
         }
-        if was && !locked {
-            state.notices.reveal();
+        if locked != was && !(locked && voice(&app, |voice| voice.settings.lock_text)) {
+            state.notices.cover(locked);
         }
         state.link.desk(Desk { locked, active: !locked && windows::idle() < IN_USE, page: window.is_some(), notifies });
         was = locked;

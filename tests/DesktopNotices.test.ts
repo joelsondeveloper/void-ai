@@ -45,9 +45,9 @@ function world(t: TestContext) {
   };
 
   /** One PC: `file` outlives its process. */
-  const pc = async (desk: Partial<Desk> = {}, file: { text?: string } = {}, ask?: Awaited<ReturnType<typeof pair>>) => {
+  const pc = async (desk: Partial<Desk> = {}, file: { text?: string } = {}, ask?: Awaited<ReturnType<typeof pair>>, run = "app-1") => {
     const send = ask ?? await pair("windows");
-    const state = { online: true, status: 0, lose: "", appears: true, calls: [] as string[], bodies: [] as Record<string, unknown>[],
+    const state = { online: true, status: 0, lose: "", appears: true, during: undefined as undefined | ((op: string) => void), calls: [] as string[], bodies: [] as Record<string, unknown>[],
       toasts: new Map<string, string>(), shown: [] as { id: string; text: string; sound: boolean }[] };
     const notices = new PcNotices({
       call: async (body) => {
@@ -55,6 +55,7 @@ function world(t: TestContext) {
         state.bodies.push(body);
         if (!state.online) throw new TypeError("fetch failed");
         if (state.status) throw new LinkError(state.status, "erro");
+        state.during?.(String(body.op));
         const { op, ...extra } = body;
         const reply = await send(String(op), extra);
         if (state.lose === op) throw new TypeError("the answer was lost");
@@ -62,6 +63,7 @@ function world(t: TestContext) {
       },
       show: async (id, text, sound) => { if (state.appears) { state.shown.push({ id, text, sound }); state.toasts.set(id, text); } return state.appears; },
       hide: (id) => { state.toasts.delete(id); },
+      app: () => run,
       load: () => file.text, save: (text) => { if (text === undefined) delete file.text; else file.text = text; },
       now: () => time.now,
       wait: (run, ms) => { const timer = { at: time.now + ms, run }; timers.add(timer); return () => { timers.delete(timer); }; },
@@ -172,6 +174,100 @@ test("unlocked, what nobody could give comes at once, even with the page open", 
   assert.deepEqual(state.shown.map(({ sound }) => sound), [true]);
 });
 
+test("an idle PC that loses every notice to the phone still gives the next one on time", async (t) => {
+  const { pc, pair, say, advance } = world(t);
+  const phone = await pair("android");
+  for (const hour of [11, 12, 13, 14, 15]) await say(`me lembra de beber água às ${hour}h`);
+  const { notices, state } = await pc({ active: false });
+  for (let hour = 0; hour < 5; hour++) {
+    await advance((hour ? 57 : 60) * minute);
+    const { claim } = await phone<{ claim: { token: string } }>("claim");
+    await phone("start", { token: claim.token });
+    await advance(3 * minute);
+  }
+  assert.equal(state.shown.length, 0);
+  await say("me lembra de sair em 5 minutos");
+  await notices.sync();
+  await advance(5 * minute + 20 * second);
+  assert.match(state.shown.at(-1)?.text ?? "", /^Lembrete: sair/);
+});
+
+test("locked, a new reminder is asked for on time, and the ones refused before still wait", async (t) => {
+  const { pc, pair, say, advance } = world(t);
+  await pair("android");
+  await say("me lembra de sair às 10h05");
+  await say("me lembra de voltar às 12h");
+  const { state } = await pc({ locked: true });
+  await advance(2 * 60 * minute - second);
+  const claims = () => state.calls.filter((op) => op === "claim").length, before = claims();
+  await advance(10 * second);
+  assert.equal(claims(), before + 1);
+});
+
+test("Feito before VOID knows it was given waits for it, also when that fails", async (t) => {
+  const { pc, say, advance, settle } = world(t);
+  await say("me lembra de sair às 10h05");
+  await say("me lembra de voltar às 10h30");
+  const { notices, state, send } = await pc();
+  state.during = (op) => { if (op === "start") notices.answer(state.shown.at(-1)!.id, "done"); };
+  await advance(5 * minute);
+  assert.deepEqual(state.calls.slice(-4), ["claim", "start", "answer", "sync"]);
+  assert.deepEqual((await send<{ open: string[] }>("sync")).open, []);
+  state.lose = "start";
+  await advance(25 * minute);
+  await settle();
+  assert.deepEqual(state.calls.slice(-5), ["claim", "start", "told", "answer", "sync"]);
+  assert.deepEqual((await send<{ open: string[] }>("sync")).open, []);
+});
+
+test("an important one that insists has one notification, and leaves the others of an older one there", async (t) => {
+  const { pc, say, advance } = world(t);
+  await say("me lembra de tomar o remédio às 10h05, é importante");
+  await say("me lembra de sair às 10h05");
+  const { state } = await pc();
+  await advance(95 * minute);
+  assert.ok(state.shown.length > 2, String(state.shown.length));
+  const texts = [...state.toasts.values()];
+  assert.equal(texts.filter((text) => /remédio/.test(text)).length, 1, texts.join(" | "));
+  assert.equal(texts.filter((text) => /sair/.test(text)).length, 1, texts.join(" | "));
+});
+
+test("a Link that starts again answers for the notification still on the screen; another run of the app has none", async (t) => {
+  const { pc, say, advance, settle } = world(t);
+  await say("me lembra de sair às 10h05");
+  await say("me lembra de voltar às 10h30");
+  const file: { text?: string } = {}, first = await pc({}, file);
+  await advance(5 * minute);
+  first.notices.stop();
+  const second = await pc({}, file, first.send);
+  second.notices.answer(first.state.shown[0]!.id, "done");
+  await settle();
+  assert.deepEqual((await first.send<{ open: string[] }>("sync")).open, []);
+  await advance(25 * minute);
+  second.notices.stop();
+  const later = await pc({}, file, first.send, "app-2");
+  later.notices.answer(second.state.shown[0]!.id, "done");
+  await settle();
+  assert.equal((await first.send<{ open: string[] }>("sync")).open.length, 1);
+});
+
+test("without internet, one that nobody gave says it is late; a snoozed one does not", async (t) => {
+  const { pc, say, advance, settle } = world(t);
+  await say("me lembra de sair às 10h05");
+  await say("me lembra de voltar às 10h20");
+  const { notices, state } = await pc();
+  await advance(5 * minute);
+  notices.answer(state.shown[0]!.id, "snoozed");
+  await settle();
+  await advance(second);
+  notices.setDesk({ ...here, locked: true });
+  state.online = false;
+  await advance(30 * minute);
+  notices.setDesk(here);
+  await settle();
+  assert.equal(state.shown.at(-1)?.text, "Lembretes: sair; voltar, não avisado na hora.");
+});
+
 test("locked and with no phone that rings, it is given all the same", async (t) => {
   const { pc, say, advance } = world(t);
   await say("me lembra de sair às 10h05");
@@ -238,11 +334,11 @@ test("without internet, a reminder that repeats and is overdue many times is sai
   await advance(4 * 60 * minute);
   notices.setDesk(here);
   await settle();
-  assert.deepEqual(state.shown.map(({ text }) => text), ["Lembretes: beber água; sair."]);
+  assert.deepEqual(state.shown.map(({ text }) => text), ["Não avisados na hora: sair; beber água."]);
   state.online = true;
   notices.online();
   await settle();
-  assert.deepEqual(told, [key("agua", 3), key("sair", 2)]);
+  assert.deepEqual([...told].sort(), [key("agua", 3), key("sair", 2)]);
   await advance(4 * 60 * minute);
   assert.equal(state.shown.length, 1);
   state.online = false;
