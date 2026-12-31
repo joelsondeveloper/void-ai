@@ -306,6 +306,32 @@ class SecretaryTest {
         assertEquals(listOf("answered", "answered", "spoken"), world.list.map { it.status })
     }
 
+    @Test fun severalMissedTimesOfTheSameReminderRingOnceAndOnlyTheLastIsTold() {
+        val world = World()
+        val times = (1..6).map { world.remind(1, "beber água", start + ahead + it * 60 * minute) }
+        val next = world.remind(1, "beber água", start + ahead + 7 * 60 * minute)
+        world.phone.sync()
+        // Off for more than six hours, and on again without internet.
+        world.clock = start + 6 * 60 * minute + 30 * minute
+        world.online = false
+        world.phone.rearm()
+        world.until(world.clock)
+        assertEquals(listOf("Não avisado na hora: beber água."), world.rang.map { it.text })
+        assertEquals(times.last().key, world.rang.single().id)
+        world.until(start + 7 * 60 * minute + minute)
+        assertEquals("the next time replaces it on the screen", setOf(next.key), world.shown)
+        world.phone.answer(next.key, Secretary.DONE)
+        // The VOID skips by itself what a later one overtook.
+        times.dropLast(1).forEach { it.status = "skipped" }
+        world.online = true
+        world.asked.clear()
+        world.phone.sync()
+        assertEquals(listOf("told", "told", "answer", "sync"), world.asked)
+        assertEquals("the one before stays without an answer", "spoken" to "answered", times.last().status to next.status)
+        world.until(start + 48 * 60 * minute)
+        assertEquals(2, world.rang.size)
+    }
+
     @Test fun weeksWithoutInternetDoNotMakeItRingAgain() {
         val world = World()
         world.remind(1, "sair", start + ahead + minute)

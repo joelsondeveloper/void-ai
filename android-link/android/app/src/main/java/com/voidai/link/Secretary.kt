@@ -99,11 +99,14 @@ class Secretary(private val device: Device) {
         }
 
         fun gave(card: Card) {
-            // Each ring of an important reminder has its own key: only the last one stays on the screen.
-            val same = card.items.mapTo(mutableSetOf()) { (key) -> occurrence(key) }
-            val replaced = cards.filter { old -> old.id != card.id && old.items.all { (key) -> occurrence(key) in same } }
+            // Of each reminder only the last ring stays on the screen. The answer is also for the earlier rings of the same
+            // time; another time is a thing of its own, and stays without an answer in the VOID's list.
+            val reminders = card.items.mapTo(mutableSetOf()) { (key) -> reminder(key) }
+            val times = card.items.mapTo(mutableSetOf()) { (key) -> occurrence(key) }
+            val replaced = cards.filter { old -> old.id != card.id && old.items.all { (key) -> reminder(key) in reminders } }
             replaced.forEach { device.hide(it.id) }
-            cards = (cards - replaced.toSet()).filter { it.id != card.id }.plus(card.copy(older = replaced.flatMap { old -> old.older + old.items.map { it.first } })).takeLast(20)
+            val older = replaced.flatMap { old -> old.older + old.items.map { it.first } }.filter { occurrence(it) in times }
+            cards = (cards - replaced.toSet()).filter { it.id != card.id }.plus(card.copy(older = older)).takeLast(20)
             for ((key) in card.items) {
                 given[key] = now
                 // The same one under the name this phone gave it.
@@ -198,7 +201,11 @@ class Secretary(private val device: Device) {
 
     /** Without internet: every notice that is due, however late, with the words kept from the last sync. */
     private fun alone(kept: Kept) {
-        for (notice in kept.due()) {
+        // Of several times of the same reminder, only the last: the VOID skips the others too, so they are not told.
+        val last = kept.due().groupBy { reminder(it.key) }.values.map { times ->
+            times.maxBy { it.at }.also { last -> (times - last).forEach { kept.given[it.key] = kept.now } }
+        }
+        for (notice in last) {
             // As the server says it: one that was snoozed or insisted on was given before.
             val never = kept.now - notice.at > LATE && !notice.key.endsWith("+") && attempt(notice.key) == 0
             val card = Card(notice.key, listOf(notice.key to notice.text), "${if (never) "Não avisado na hora" else "Lembrete"}: ${notice.text.trimEnd('.')}.", notice.quiet)
@@ -283,6 +290,7 @@ class Secretary(private val device: Device) {
         return reply
     }
 
+    private fun reminder(key: String) = key.split(':').getOrElse(1) { key }
     /** lembrete:<id>:<occurrence>, without the attempt. */
     private fun occurrence(key: String) = key.substringBeforeLast(':')
     private fun attempt(key: String) = key.substringAfterLast(':').toIntOrNull() ?: 0

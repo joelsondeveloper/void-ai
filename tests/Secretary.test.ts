@@ -243,6 +243,25 @@ for (const backend of ["sqlite", "postgres"] as const) {
     assert.deepEqual(await next(), []);
   });
 
+  check("told: a recurring one given without internet, now or before the table had it, and the time nobody gave is still said", async ({ clock, instance, service, say, speak, next }) => {
+    await say("me lembra todo dia às 15h de beber água");
+    const [first, second] = (await service.sync(true)).notices.map(({ key }) => key);
+    // The phone gave today's, and says so a day later: tomorrow's, which nobody gave, is not skipped.
+    clock.now = at("2026-12-27", 15, 20);
+    assert.equal(await service.store.told([first!], at("2026-12-26", 15), "link-a"), 1);
+    assert.equal(await speak("aparelho-1"), "Não avisado na hora: beber água, às 15h. Já faz 20 minutos.");
+    assert.equal(await service.store.told([second!], at("2026-12-27", 15), "link-a"), 0);
+    assert.deepEqual(await next(), ["2026-12-28 15:00 beber água"]);
+    // Two in a row, by two devices at once: each counts once, and the next one is waiting.
+    const keys = (await service.sync(true)).notices.map(({ key }) => key);
+    clock.now = at("2026-12-29", 15, 3);
+    const other = instance().service;
+    const changed = await Promise.all([service, other].map((one, index) => one.store.told(keys, at("2026-12-29", 15), `link-${index}`)));
+    assert.deepEqual([keys.length, changed.sort()], [2, [0, 2]]);
+    assert.equal(await speak("aparelho-1"), undefined);
+    assert.deepEqual(await next(), ["2026-12-30 15:00 beber água"]);
+  });
+
   check("adia: the last notice, with whatever was said together with it", async ({ clock, service, say, speak, next }) => {
     assert.equal(await say("adia 15 minutos"), "Não há aviso recente para adiar.");
     await say("me lembra de sair às 15h");
