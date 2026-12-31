@@ -51,6 +51,9 @@ export const noticeTimes = {
   settleMs: 60_000,
 } as const;
 
+/** Which reminder a key is a time of: lembrete:<id>:<occurrence>:<attempt>. Any other key stands alone. */
+const reminderOf = (key: string) => /^lembrete:([^:]+):/.exec(key)?.[1] ?? key;
+
 const blank = (): Kept => ({ offset: 0, revision: -1, syncedAt: 0, notices: [], owed: [] });
 
 export class PcNotices {
@@ -265,10 +268,14 @@ export class PcNotices {
     if (this.desk.locked) { this.lost(); return; }
     const calm = this.calmUntil - this.clock();
     if (calm > 0) { this.notBefore = this.now() + calm; return; }
-    const some = due.slice(0, 20), keys = some.map(({ key }) => key), texts = some.map(({ text }) => text);
+    // The PC was off for hours: of a reminder that repeats, only its last time is said. VOID skips the earlier ones.
+    const last = new Map<string, Notice>();
+    for (const notice of [...due].sort((a, b) => a.at - b.at)) last.set(reminderOf(notice.key), notice);
+    const some = [...last.values()].slice(0, 20), keys = some.map(({ key }) => key), texts = some.map(({ text }) => text);
     const id = await this.toast(texts.length === 1 ? `Lembrete: ${texts[0]}.` : `Lembretes: ${texts.join("; ")}.`, keys, false);
     if (!id) { this.lost(); return; }
-    this.finish(keys);
+    const said = new Set(keys.map(reminderOf));
+    this.finish(due.map(({ key }) => key).filter((key) => said.has(reminderOf(key))));
     this.owe({ op: "told", keys, at: this.now() });
   }
 

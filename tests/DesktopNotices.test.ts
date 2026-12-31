@@ -223,6 +223,33 @@ test("a VOID in trouble counts as no internet, an answer lost on the way does no
   assert.equal((await send<{ open: string[] }>("sync")).open.length, 3, "VOID knows all three were given");
 });
 
+test("without internet, a reminder that repeats and is overdue many times is said once, and only its last time is told", async (t) => {
+  const { pc, advance, settle, time } = world(t);
+  const key = (id: string, occurrence: number) => `lembrete:${id}:${occurrence}:0`;
+  const coming = [1, 2, 3, 9].map((hour) => ({ key: key("agua", hour), text: "beber água", at: time.now + hour * 60 * minute, manner: "speak", important: false }));
+  coming.push({ key: key("sair", 2), text: "sair", at: time.now + 2 * 60 * minute, manner: "speak", important: false });
+  const told: unknown[] = [];
+  const ask = async <T>(op: string, extra: object = {}) => {
+    if (op === "told") told.push(...(extra as { keys: string[] }).keys);
+    return (op === "sync" ? { enabled: true, now: time.now, revision: 1, open: [], notices: told.length ? coming.slice(3, 4) : coming } : { ok: true }) as T;
+  };
+  const { notices, state } = await pc({ notifies: true, locked: true }, {}, ask);
+  state.online = false;
+  await advance(4 * 60 * minute);
+  notices.setDesk(here);
+  await settle();
+  assert.deepEqual(state.shown.map(({ text }) => text), ["Lembretes: beber água; sair."]);
+  state.online = true;
+  notices.online();
+  await settle();
+  assert.deepEqual(told, [key("agua", 3), key("sair", 2)]);
+  await advance(4 * 60 * minute);
+  assert.equal(state.shown.length, 1);
+  state.online = false;
+  await advance(60 * minute);
+  assert.equal(state.shown.at(-1)?.text, "Lembrete: beber água.", "its next time still comes");
+});
+
 test("locked and without internet nobody would see it: it waits for the person", async (t) => {
   const { pc, say, advance, settle } = world(t);
   await say("me lembra de sair às 10h05");
