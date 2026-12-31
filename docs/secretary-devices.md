@@ -1,6 +1,6 @@
 # Secretário nos aparelhos: contrato da Fase 4A
 
-O que o app do PC e o do Android precisam fazer para um lembrete tocar com o VOID fechado, uma vez só. O servidor e o app do PC já têm tudo daqui (0.4.63); o do Android, ainda não. A especificação é [research/secretary.md](research/secretary.md).
+O que o app do PC e o do Android precisam fazer para um lembrete tocar com o VOID fechado, uma vez só. O servidor e o app do PC já têm tudo daqui (0.4.64); o do Android, ainda não. A especificação é [research/secretary.md](research/secretary.md).
 
 ## Como o aparelho se apresenta
 
@@ -64,7 +64,7 @@ Tocar na tela, digitar ou falar com o VOID é uso; receber o sinal ou sincroniza
 2. Mostrar a notificação, com o `text` do `claim`.
 3. `start` só depois de ela aparecer. Se ela falhar, não chamar `start`: em 45 s o aviso volta a ficar livre para outro. Se `start` vier `null`, retirar a notificação. Se `start` falhar por falta de rede, guardar `told` e enviar depois.
 4. Quem vai **falar em voz alta** faz `start` antes do som, como a página, e fica quieto se vier `null`.
-5. "Feito" e "Adiar 10 min" mandam `answer` para cada chave.
+5. "Feito" e "Adiar 10 min" mandam `answer` para cada chave. Um lembrete importante toca várias vezes pela mesma ocorrência: a primeira resposta vale para todas, e as seguintes devolvem `ok` falso, sem efeito.
 
 Esperar o `claim` por até 8 s. Sem resposta, ou com erro do servidor (5xx), seguir o caminho sem internet: se o servidor tinha concedido, o `told` deste aparelho vale assim mesmo. Com 401, o aparelho foi removido: não mostrar nada.
 

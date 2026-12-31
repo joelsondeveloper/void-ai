@@ -262,6 +262,37 @@ for (const backend of ["sqlite", "postgres"] as const) {
     assert.deepEqual(await next(), ["2026-12-30 15:00 beber água"]);
   });
 
+  check("important and recurring: one answer is for every ring of that time, and for no other time", async ({ clock, service, say, speak, next }) => {
+    await say("me lembra todo dia às 15h de tomar o remédio, é importante");
+    const rings = async (day: string) => {
+      for (const m of [0, 10, 20]) { clock.now = at(day, 15, m); assert.ok(await speak("aparelho-1"), `${day} 15:${m}`); }
+      return (await service.sync()).open.filter((key) => key.split(":")[2] === String(at(day, 15))).sort();
+    };
+    const open = async () => (await service.sync()).open.length;
+    const panel = async () => (await service.overview()).unanswered.length;
+    // Nobody answered the first day: it stays, whatever is said of the next ones.
+    assert.equal((await rings("2026-12-26")).length, 3);
+    clock.now = at("2026-12-26", 16);
+    await speak("aparelho-1");
+    const left = await open();
+    // "Feito" on the last ring.
+    const second = await rings("2026-12-27");
+    assert.equal(second.length, 3);
+    assert.equal(await service.answer(second[2]!, "done", 10), 1);
+    assert.deepEqual([await open(), await panel(), await next()], [left, left, ["2026-12-28 15:00 tomar o remédio"]]);
+    // "Adiar" for every ring, oldest first, as the phone does: one return, ten minutes after the press.
+    const third = await rings("2026-12-28"), pressed = clock.now;
+    const taken: number[] = [];
+    for (const key of third) taken.push(await service.answer(key, "snoozed", 10, pressed));
+    assert.deepEqual(taken, [1, 0, 0]);
+    assert.deepEqual([await open(), await next()], [left, ["2026-12-28 15:30 tomar o remédio", "2026-12-29 15:00 tomar o remédio"]]);
+    clock.now = at("2026-12-28", 15, 30);
+    assert.ok(await speak("aparelho-1"));
+    // By voice, too.
+    await say("feito");
+    assert.deepEqual([await open(), await next()], [left, ["2026-12-29 15:00 tomar o remédio"]]);
+  });
+
   check("adia: the last notice, with whatever was said together with it", async ({ clock, service, say, speak, next }) => {
     assert.equal(await say("adia 15 minutos"), "Não há aviso recente para adiar.");
     await say("me lembra de sair às 15h");

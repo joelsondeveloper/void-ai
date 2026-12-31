@@ -236,6 +236,24 @@ test("an important one that insists has one notification, and leaves the others 
   assert.equal(texts.filter((text) => /sair/.test(text)).length, 1, texts.join(" | "));
 });
 
+test("Feito for an important one answered meanwhile on the phone is not sent again, and nothing stays unanswered", async (t) => {
+  const { pc, pair, say, advance, settle } = world(t);
+  await say("me lembra de tomar o remédio às 10h05, é importante");
+  const { notices, state, send } = await pc();
+  const phone = await pair("android");
+  await advance(5 * minute);
+  const [first] = (await send<{ open: string[] }>("sync")).open;
+  await advance(11 * minute);
+  assert.equal(state.shown.length, 2);
+  await phone("answer", { key: first, answer: "done" });
+  notices.answer(state.shown[1]!.id, "done");
+  await settle();
+  await advance(60 * minute);
+  assert.equal(state.calls.filter((op) => op === "answer").length, 1);
+  assert.equal(state.shown.length, 2);
+  assert.deepEqual((await send<{ open: string[] }>("sync")).open, []);
+});
+
 test("a Link that starts again answers for the notification still on the screen; another run of the app has none", async (t) => {
   const { pc, say, advance, settle } = world(t);
   await say("me lembra de sair às 10h05");

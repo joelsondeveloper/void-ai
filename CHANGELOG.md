@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.63 — Lembretes no PC com a página fechada (2026-12-30)
+## 0.4.64 — Lembretes no PC com a página fechada (2026-12-31)
 
 Parte do PC da Fase 4A ([contrato](docs/secretary-devices.md)). Vale para o app instalado e **pareado** (ícone da bandeja › Ver status).
 
@@ -10,6 +10,10 @@ Parte do PC da Fase 4A ([contrato](docs/secretary-devices.md)). Vale para o app 
 - **PC bloqueado:** com um celular que toca, só ele avisa, e o PC mostra o que sobrar quando você desbloquear. Sem celular, aparece "Lembrete do VOID", sem o texto. Em Painel › Secretário, "Mostrar o texto na tela bloqueada" muda isso neste PC.
 - **Sem internet,** a notificação aparece sem som. Quando a internet volta, o VOID fica sabendo do aviso e da sua resposta, e ninguém repete.
 - O texto dos próximos lembretes fica guardado no PC junto do pareamento e sai com ele.
+
+## 0.4.63 — Secretário: um "Feito" vale para todos os toques (2026-12-31)
+
+- **Lembrete importante que se repete:** ele toca até quatro vezes enquanto você não responde. Um "Feito", "Adiar" ou "Dispensar" agora encerra todos os toques daquela vez; antes, os anteriores ficavam em "Sem resposta". Outros dias sem resposta continuam lá.
 
 ## 0.4.62 — Secretário: lembretes que se repetem, também sem internet (2026-12-30)
 
