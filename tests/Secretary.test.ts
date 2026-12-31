@@ -181,6 +181,15 @@ for (const backend of ["sqlite", "postgres"] as const) {
     await say("adia 10 minutos");
     clock.now = at("2026-12-31", 10, 30);
     assert.equal(await speak("aparelho-1"), "Você tinha um lembrete às 10h: sair. Já faz 30 minutos.");
+    await say("feito");
+    // Given more than a week late, it still waits for "Feito" on the card and in the panel.
+    await say("me lembra de ligar pro contador às 11h");
+    clock.now = at("2027-01-10", 15);
+    assert.match((await speak("aparelho-1"))!, /^Não avisado na hora: ligar pro contador, .*Já faz 10 dias\.$/);
+    assert.equal((await service.sync()).open.length, 1);
+    assert.deepEqual((await service.overview()).unanswered.map(({ text: said }) => said), ["ligar pro contador"]);
+    clock.now = at("2027-01-18", 15);
+    assert.deepEqual((await service.sync()).open, []);
   });
 
   check("a recurring reminder: only the last one missed counts, and the next one is already waiting", async ({ clock, service, say, speak, next }) => {
@@ -194,6 +203,12 @@ for (const backend of ["sqlite", "postgres"] as const) {
     clock.now = at("2027-01-04", 12);
     assert.match((await speak("aparelho-1"))!, /mandar o relatório/);
     assert.ok((await next()).includes("2027-01-08 09:00 mandar o relatório"));
+    // Overdue and not given: only the sync that changes something raises the revision.
+    clock.now = at("2027-01-07", 12);
+    await service.sync();
+    const revisions: number[] = [];
+    for (let time = 0; time < 3; time++) revisions.push((await service.sync()).revision);
+    assert.equal(new Set(revisions).size, 1, revisions.join());
   });
 
   check("important: comes back every ten minutes, three times, until there is an answer", async ({ clock, say, speak, next }) => {
