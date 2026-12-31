@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.63 — Secretário: um "Feito" vale para todos os toques (2026-12-31)
+
+- **Lembrete importante que se repete:** ele toca até quatro vezes enquanto você não responde. Um "Feito", "Adiar" ou "Dispensar" agora encerra todos os toques daquela vez; antes, os anteriores ficavam em "Sem resposta". Outros dias sem resposta continuam lá.
+
 ## 0.4.62 — Secretário: lembretes que se repetem, também sem internet (2026-12-30)
 
 - **O celular e o PC pareados** passam a receber todas as repetições das próximas 48 h, não só a próxima. Sem internet por mais de uma, elas continuam tocando. Vale quando os apps com lembretes chegarem.
