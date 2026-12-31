@@ -295,13 +295,13 @@ test("every day it asks again, which brings what was more than 48 h away", async
   assert.ok(state.calls.filter((op) => op === "sync").length <= 8, "and little else");
 });
 
-test("notifications off: it claims nothing; unpaired: nothing of the person stays on the PC", async (t) => {
+test("notifications off: it asks and keeps nothing; unpaired: nothing of the person stays on the PC", async (t) => {
   const { pc, say, advance } = world(t);
   await say("me lembra de sair às 10h05");
   await say("me lembra de voltar às 10h30");
   const { notices, state, file } = await pc({ notifies: false });
   await advance(10 * minute);
-  assert.ok(!state.calls.includes("claim"));
+  assert.deepEqual(state.calls, [], "and does not even ask for the list");
   notices.setDesk(here);
   await advance(second);
   assert.equal(state.shown.length, 1);

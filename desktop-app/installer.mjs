@@ -100,7 +100,8 @@ try {
   await until("pareado, o VOID sabe que este PC dá avisos", () => secretary.gives, 45_000);
   await until("o Windows mostrou a notificação do lembrete", () => secretary.asked.includes("start"), 60_000);
   secretary.on = false;
-  await page("window.close(); true", status).catch(() => {});
+  script("close-window.ps1", String(app.pid), "Status");
+  await until("a janela de status fechou", async () => await page("true", status) === undefined);
   await report({ type: "bubble", on: false });
   await report({ type: "core", mode: "sleep", level: 0 });
   await until("procura uma versão nova", () => seen.looks === 1);

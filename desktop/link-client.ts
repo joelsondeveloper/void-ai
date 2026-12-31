@@ -91,9 +91,11 @@ export class LinkClient {
       headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ ...(this.mode ? { mode: this.mode } : {}), paused: this.paused, ...extra }),
       signal: AbortSignal.timeout(timeoutMs),
-    }).catch((error) => { this.deps.onReach?.(false); throw error; });
+    }).catch((error) => { if (operation !== "secretary") this.deps.onReach?.(false); throw error; });
     // 503 to "token" is VOID saying it has no push, not VOID being away: a paused Link asks nothing else that would correct it.
-    this.deps.onReach?.(response.status < 500 || (operation === "token" && response.status === 503));
+    // The same for the notices, which are apart from the Link: failing, they say nothing about it.
+    const reached = response.status < 500 || (operation === "token" && response.status === 503);
+    if (reached || operation !== "secretary") this.deps.onReach?.(reached);
     const data = await response.json().catch(() => ({})) as Record<string, unknown>;
     if (!response.ok) {
       const error = data.error as { message?: string } | undefined;

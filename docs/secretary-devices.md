@@ -58,7 +58,7 @@ Tocar na tela, digitar ou falar com o VOID é uso; receber o sinal ou sincroniza
 
 ## Na hora, com internet
 
-1. `claim`. **Se vier `null`, não mostrar nada**: outro aparelho pegou, foi cancelado, ou este PC está bloqueado. Sincronizar de novo depois de 50 s.
+1. `claim`. **Se vier `null`, não mostrar nada**: outro aparelho pegou, foi cancelado, ou este PC está bloqueado. Sincronizar de novo depois de 50 s. No PC bloqueado, a espera dobra a cada `null`, até uma hora, e recomeça ao desbloquear: um lembrete não dado espera sem prazo, e cada tentativa acorda o banco.
 2. Mostrar a notificação, com o `text` do `claim`.
 3. `start` só depois de ela aparecer. Se ela falhar, não chamar `start`: em 45 s o aviso volta a ficar livre para outro. Se `start` vier `null`, retirar a notificação. Se `start` falhar por falta de rede, guardar `told` e enviar depois.
 4. Quem vai **falar em voz alta** faz `start` antes do som, como a página, e fica quieto se vier `null`.

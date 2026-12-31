@@ -13,7 +13,7 @@ import { tempDirectory } from "./support/sqliteTemp.js";
 function server() {
   const world = { token: "vdl_good", down: false, queue: [] as { name: string; params: unknown }[], results: [] as unknown[], hellos: [] as boolean[],
     /** Which hellos said that this PC gives notices, and the notice that is due. */
-    gives: [] as boolean[], due: undefined as string | undefined, asked: [] as Record<string, unknown>[], revision: 1 };
+    gives: [] as boolean[], due: undefined as string | undefined, asked: [] as Record<string, unknown>[], revision: 1, broken: false };
   const answer = (path: string, token: string | undefined, body: Record<string, unknown>): [number, unknown] => {
     if (path.endsWith("/pair")) return body.code === "123456" ? [200, { token: world.token, deviceId: "d", name: body.name }]
       : [401, { error: { message: "Código inválido ou vencido." } }];
@@ -23,6 +23,7 @@ function server() {
     if (path.endsWith("/result")) { world.results.push(body); return [200, { ok: true }]; }
     if (path.endsWith("/secretary")) {
       world.asked.push(body);
+      if (world.broken) return [503, {}];
       const now = Date.now();
       if (body.op === "sync") return [200, { enabled: true, now, revision: world.revision, open: ["k"], notices: world.due ? [{ key: "k", text: world.due, at: now - 1, manner: "speak", important: false }] : [] }];
       if (body.op === "claim") return [200, { claim: world.due ? { token: "t", manner: "speak", text: `Lembrete: ${world.due}.`, keys: ["k"], more: false, leaseMs: 45_000 } : null }];
@@ -149,6 +150,18 @@ test("a paused Link still gives the notices: the app shows them, and its buttons
   assert.equal(world.gives.at(-1), true);
   world.token = "vdl_other";
   await until("unpaired", () => sent.some((message) => message.type === "state" && message.state === "unpaired"));
+});
+
+test("a paused Link does not say it is offline because only the notices failed", async (t) => {
+  const { world, sent, link, until, say } = embedded();
+  t.after(() => link.stop());
+  world.broken = true;
+  await say({ type: "desk", locked: false, active: true, page: false, notifies: true });
+  await say({ type: "start", elevated: false, server: "https://void.example", token: "vdl_good", paused: true });
+  await until("the failed sync", () => world.asked.length > 0);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const states = sent.flatMap((message) => message.type === "state" ? [message.state] : []);
+  assert.deepEqual([states.at(-1), states.includes("offline")], ["online", false]);
 });
 
 test("before an update the Link finishes the running action, takes no other, and ends", async (t) => {

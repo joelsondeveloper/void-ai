@@ -117,7 +117,10 @@ export class PcNotices {
       // Someone is here again: what the lock held back goes now, after a look at what changed meanwhile.
       this.retryNow();
       void this.sync();
-    } else if (!before.notifies && desk.notifies) this.retryNow();
+    } else if (!before.notifies && desk.notifies) {
+      this.retryNow();
+      void this.sync();
+    }
     this.arm();
   }
 
@@ -128,7 +131,8 @@ export class PcNotices {
 
   /** Sends what is owed and reads what is coming. False: no answer. Asked again meanwhile, it runs once more. */
   sync(): Promise<boolean> {
-    if (!this.running) return Promise.resolve(false);
+    // A PC that cannot show them keeps none of the texts, and asks nothing.
+    if (!this.running || (!this.desk.notifies && !this.kept.owed.length)) return Promise.resolve(false);
     if (this.syncing) { this.again = true; return this.syncing; }
     const run = async () => {
       let done = false;
@@ -187,7 +191,7 @@ export class PcNotices {
 
   /** The one timer: the next notice, the wait of the one that is due, or the daily sync. Also after the PC slept. */
   arm() {
-    if (!this.running || this.working || this.syncing) return;
+    if (!this.running || !this.desk.notifies || this.working || this.syncing) return;
     const now = this.now(), stale = this.clock() - this.kept.syncedAt;
     const daily = this.connected ? noticeTimes.dailyMs - stale : noticeTimes.longestMs;
     if (this.connected && (stale < 0 || daily <= 0)) {
@@ -197,7 +201,7 @@ export class PcNotices {
       return;
     }
     const due = this.due();
-    if (!due.length || !this.desk.notifies) {
+    if (!due.length) {
       this.graceUntil = undefined;
       const coming = this.kept.notices.filter(({ at }) => at > now).map(({ at }) => at - now);
       this.sleep(Math.min(daily, ...coming));
