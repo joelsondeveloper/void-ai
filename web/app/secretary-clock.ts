@@ -31,6 +31,8 @@ export interface ClockDeps {
   /** False: it did not appear. */
   notify(text: string): Promise<boolean>;
   show(card: NoticeCard | undefined): void;
+  /** The computer is locked: a phone that rings goes first. */
+  locked?(): boolean;
   now?: () => number;
   /** Returns what cancels it. */
   wait?: (run: () => void, ms: number) => () => void;
@@ -141,6 +143,14 @@ export class SecretaryClock {
     if (!this.closed && !this.working && this.ready && this.now() >= this.notBefore && this.able(this.due())) void this.attempt();
   }
 
+  /** Someone is back at the computer: what the lock held back goes now. */
+  unlocked() {
+    if (this.closed) return;
+    this.notBefore = 0;
+    this.retries = 0;
+    void this.sync();
+  }
+
   private ways(): Way[] { return [...this.deps.canSpeak() ? ["speak"] as const : [], ...this.deps.canNotify() ? ["notify"] as const : []]; }
 
   /** This page can give at least one of them the way it is due. */
@@ -180,7 +190,7 @@ export class SecretaryClock {
     this.waiting = false;
     let keys: string[] = [];
     try {
-      const { claim } = await this.deps.post<Claimed>("claim", { device: this.deps.device, can });
+      const { claim } = await this.deps.post<Claimed>("claim", { device: this.deps.device, can, ...(this.deps.locked?.() ? { locked: true } : {}) });
       if (claim?.manner === "notify" && why === "due" && !await this.deps.notify(claim.text)) {
         if (this.closed) return [];
         this.offer(due);
@@ -191,7 +201,9 @@ export class SecretaryClock {
       }
       const speak = claim && await this.start(claim.token);
       if (this.closed) return [];
-      this.retries = 0;
+      // Locked, it may be the phone's for as long as nobody comes back: asked for less and less.
+      const refused = !claim && !!this.deps.locked?.();
+      if (!refused) this.retries = 0;
       if (claim && speak) {
         keys = speak.keys;
         this.show({ keys, text: speak.text, silent: false });
@@ -199,7 +211,7 @@ export class SecretaryClock {
         this.notices = this.notices.filter(({ key }) => !keys.includes(key));
       } else {
         if (this.card?.silent) this.show(undefined);
-        this.notBefore = this.now() + clockTimes.lostMs;
+        this.notBefore = this.now() + Math.max(clockTimes.lostMs, refused ? this.retry() : 0);
       }
       this.ready = false;
       this.working = false;

@@ -1,0 +1,300 @@
+/** The PC app's notices against the real routes and database: simulated time, no window, no Windows notification. */
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { LinkError } from "../desktop/link-client.js";
+import { type Desk, noticeTimes, PcNotices } from "../desktop/notices.js";
+import { defaultZone as zone, instant } from "../src/secretary/time.js";
+import { createWebHandler } from "../src/web/api.js";
+import { createWebRuntime } from "../src/web/runtime.js";
+import { tempDirectory } from "./support/sqliteTemp.js";
+
+const second = 1_000, minute = 60 * second, site = "void.example";
+const at = (h: number, m = 0, day = "2026-12-26") => instant(day, h * 60 + m, zone);
+const here: Desk = { locked: false, active: true, page: false, notifies: true };
+
+function world(t: TestContext) {
+  const time = { now: at(10) }, timers = new Set<{ at: number; run: () => void }>();
+  const runtime = createWebRuntime({ filename: join(tempDirectory("void-pc-notices-"), "web.sqlite"), mockDelay: 0, periodicPurge: false, spotify: null,
+    secretary: { now: () => time.now }, push: { configured: true, token: () => undefined, wake: async () => true }, fcm: { configured: true, wake: async () => "sent" } });
+  t.after(() => runtime.close());
+  const handler = createWebHandler(runtime, { hosted: true });
+  const post = (op: string, token: string | undefined, payload: object) => handler(new Request(`https://${site}/api/desktop/link/${op}`, { method: "POST",
+    headers: { host: site, "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {}) }, body: JSON.stringify(payload) }));
+  const pair = async (platform: "android" | "windows") => {
+    const { code } = await runtime.desktop.store.createPairingCode();
+    const { token } = await (await post("pair", undefined, { code, name: platform, platform, capabilities: ["web"],
+      ...(platform === "android" ? { fcmToken: "fcm-token:" + "a".repeat(60) } : {}) })).json() as { token: string };
+    await post("hello", token, { capabilities: ["web"], secretary: 1 });
+    return async <T = Record<string, unknown>>(op: string, extra: object = {}) => await (await post("secretary", token, { op, ...extra })).json() as T;
+  };
+  const settle = async () => { for (let turn = 0; turn < 60; turn++) await setImmediate(); };
+  const advance = async (ms: number) => {
+    const until = time.now + ms;
+    await settle();
+    for (;;) {
+      const next = [...timers].filter((timer) => timer.at <= until).sort((a, b) => a.at - b.at)[0];
+      if (!next) break;
+      timers.delete(next);
+      time.now = Math.max(time.now, next.at);
+      next.run();
+      await settle();
+    }
+    time.now = until;
+  };
+
+  /** One PC: `file` outlives its process. */
+  const pc = async (desk: Partial<Desk> = {}, file: { text?: string } = {}, ask?: Awaited<ReturnType<typeof pair>>) => {
+    const send = ask ?? await pair("windows");
+    const state = { online: true, status: 0, lose: "", appears: true, calls: [] as string[], bodies: [] as Record<string, unknown>[],
+      toasts: new Map<string, string>(), shown: [] as { id: string; text: string; sound: boolean }[] };
+    const notices = new PcNotices({
+      call: async (body) => {
+        state.calls.push(String(body.op));
+        state.bodies.push(body);
+        if (!state.online) throw new TypeError("fetch failed");
+        if (state.status) throw new LinkError(state.status, "erro");
+        const { op, ...extra } = body;
+        const reply = await send(String(op), extra);
+        if (state.lose === op) throw new TypeError("the answer was lost");
+        return reply;
+      },
+      show: async (id, text, sound) => { if (state.appears) { state.shown.push({ id, text, sound }); state.toasts.set(id, text); } return state.appears; },
+      hide: (id) => { state.toasts.delete(id); },
+      load: () => file.text, save: (text) => { if (text === undefined) delete file.text; else file.text = text; },
+      now: () => time.now,
+      wait: (run, ms) => { const timer = { at: time.now + ms, run }; timers.add(timer); return () => { timers.delete(timer); }; },
+    });
+    t.after(() => notices.stop());
+    notices.setDesk({ ...here, ...desk });
+    notices.start();
+    notices.online();
+    await settle();
+    return { notices, state, file, send, texts: () => state.shown.map(({ text }) => text) };
+  };
+  const say = async (message: string) => { const reply = await runtime.secretary.command({ sessionId: "s", message }) ?? ""; await runtime.flush(); return reply; };
+  return { time, pair, pc, say, advance, settle, runtime };
+}
+
+test("with VOID closed the PC notifies on time, once, and the button answers it", async (t) => {
+  const { pc, say, advance, settle, pair } = world(t);
+  const phone = await pair("android");
+  await say("me lembra de tomar o remédio às 15h");
+  const { notices, state, send } = await pc();
+  await advance(5 * 60 * minute - second);
+  assert.equal(state.shown.length, 0);
+  assert.deepEqual(state.calls, ["sync"], "idle, it asks nothing");
+  await advance(second);
+  assert.deepEqual(state.shown.map(({ text, sound }) => [text, sound]), [["Lembrete: tomar o remédio.", true]]);
+  assert.equal((await phone<{ claim: unknown }>("claim")).claim, null);
+  assert.equal((await send<{ open: string[] }>("sync")).open.length, 1);
+  notices.answer(state.shown[0]!.id, "done");
+  await settle();
+  assert.deepEqual((await send<{ open: string[] }>("sync")).open, []);
+  await advance(60 * minute);
+  assert.equal(state.shown.length, 1);
+});
+
+test("snoozed, it comes back in 10 minutes; closed without an answer, it stays among the open ones", async (t) => {
+  const { pc, say, advance, settle } = world(t);
+  await say("me lembra de sair às 10h05");
+  const { notices, state, send } = await pc();
+  await advance(5 * minute);
+  notices.answer(state.shown[0]!.id, "snoozed");
+  await settle();
+  await advance(10 * minute);
+  assert.equal(state.shown.length, 2);
+  notices.closed(state.shown[1]!.id);
+  await settle();
+  assert.equal((await send<{ open: string[] }>("sync")).open.length, 1);
+});
+
+test("the device in use goes first: an idle PC waits 8 s, and someone touching it ends the wait", async (t) => {
+  const { pc, say, advance, settle } = world(t);
+  await say("me lembra de sair às 10h05");
+  const { notices, state } = await pc({ active: false });
+  await advance(5 * minute + 7 * second);
+  assert.equal(state.shown.length, 0);
+  notices.setDesk(here);
+  await settle();
+  assert.equal(state.shown.length, 1);
+});
+
+test("with the page open it leaves the voice to the page for 30 s, and then rings", async (t) => {
+  const { pc, say, advance, runtime } = world(t);
+  await say("me lembra de sair às 10h05");
+  await say("me lembra de voltar às 10h10");
+  const { state } = await pc({ page: true });
+  await advance(5 * minute + 29 * second);
+  assert.equal(state.shown.length, 0);
+  assert.deepEqual(state.bodies.filter(({ op }) => op === "claim").map(({ can }) => can), [["notify"]]);
+  await advance(second);
+  assert.deepEqual(state.shown.map(({ sound }) => sound), [true]);
+
+  await advance(4 * minute + 30 * second);
+  const claim = await runtime.secretary.claim("a-pagina-do-app", ["speak"]);
+  await runtime.secretary.start(claim!.token, "a-pagina-do-app");
+  await advance(5 * minute);
+  assert.equal(state.shown.length, 1, "the page spoke this one");
+});
+
+test("locked, a phone that rings has it alone; the PC takes what is left when someone comes back", async (t) => {
+  const { pc, pair, say, advance, settle } = world(t);
+  const phone = await pair("android");
+  await say("me lembra de sair às 10h05");
+  await say("me lembra de voltar às 10h30");
+  const { notices, state } = await pc({ locked: true });
+  await advance(6 * minute);
+  assert.equal(state.shown.length, 0);
+  const { claim } = await phone<{ claim: { token: string } }>("claim");
+  await phone("start", { token: claim.token });
+  await advance(2 * 60 * minute);
+  assert.ok(state.calls.length < 20, "a forgotten PC asks less and less: " + state.calls.length);
+  assert.equal(state.shown.length, 0);
+  notices.setDesk(here);
+  await settle();
+  assert.equal(state.shown.length, 1, "only the one the phone did not give");
+  assert.match(state.shown[0]!.text, /voltar/);
+});
+
+test("locked and with no phone that rings, it is given all the same", async (t) => {
+  const { pc, say, advance } = world(t);
+  await say("me lembra de sair às 10h05");
+  const { state } = await pc({ locked: true, active: false });
+  await advance(5 * minute + 8 * second);
+  assert.equal(state.shown.length, 1);
+});
+
+test("without internet it shows silently, survives a restart, and nobody rings again when it is back", async (t) => {
+  const { pc, pair, say, advance, settle } = world(t);
+  const phone = await pair("android"), file: { text?: string } = {};
+  await say("me lembra de sair às 10h05");
+  const first = await pc({}, file);
+  first.state.online = false;
+  await advance(5 * minute);
+  assert.deepEqual(first.state.shown.map(({ text, sound }) => [text, sound]), [["Lembrete: sair.", false]]);
+  first.notices.answer(first.state.shown[0]!.id, "done");
+  await settle();
+  first.notices.stop();
+
+  const again = await pc({}, file, first.send);
+  assert.deepEqual(again.state.calls.slice(0, 3), ["told", "answer", "sync"]);
+  await advance(60 * minute);
+  assert.equal(again.state.shown.length, 0);
+  assert.equal((await phone<{ claim: unknown }>("claim")).claim, null);
+  assert.deepEqual((await phone<{ open: string[] }>("sync")).open, []);
+});
+
+test("a VOID in trouble counts as no internet, an answer lost on the way does not ring twice", async (t) => {
+  const { pc, say, advance } = world(t);
+  await say("me lembra de sair às 10h05");
+  await say("me lembra de voltar às 10h30");
+  await say("me lembra de comer às 11h");
+  const { notices, state, send } = await pc();
+  state.status = 503;
+  await advance(5 * minute);
+  assert.deepEqual(state.shown.map(({ sound }) => sound), [false]);
+  state.status = 0;
+  notices.revision(-5);
+  state.lose = "start";
+  await advance(25 * minute);
+  assert.equal(state.shown.length, 2);
+  state.lose = "claim";
+  await advance(30 * minute);
+  assert.deepEqual(state.shown.map(({ sound }) => sound), [false, true, false]);
+  state.lose = "";
+  await advance(60 * minute);
+  assert.equal(state.shown.length, 3);
+  assert.equal((await send<{ open: string[] }>("sync")).open.length, 3, "VOID knows all three were given");
+});
+
+test("locked and without internet nobody would see it: it waits for the person", async (t) => {
+  const { pc, say, advance, settle } = world(t);
+  await say("me lembra de sair às 10h05");
+  const { notices, state } = await pc({ locked: true });
+  state.online = false;
+  await advance(30 * minute);
+  assert.equal(state.shown.length, 0);
+  notices.setDesk(here);
+  await settle();
+  assert.equal(state.shown.length, 1);
+});
+
+test("a PC that has just started waits for the network before showing old notices alone", async (t) => {
+  const { pc, say, advance, pair, settle } = world(t);
+  const phone = await pair("android"), file: { text?: string } = {};
+  await say("me lembra de sair às 10h05");
+  const night = await pc({}, file);
+  night.notices.stop();
+  await advance(8 * 60 * minute);
+  const { claim } = await phone<{ claim: { token: string } }>("claim");
+  await phone("start", { token: claim.token });
+
+  const morning = await pc({}, file, night.send);
+  assert.equal(morning.state.shown.length, 0);
+  const offline = await (async () => { const copy = { text: night.file.text! }; const later = await pc({}, copy, night.send); return later; })();
+  assert.equal(offline.state.shown.length, 0);
+  offline.state.online = false;
+  offline.notices.woke();
+  await advance(noticeTimes.settleMs / 2);
+  offline.state.online = true;
+  await advance(5 * minute);
+  await settle();
+  assert.equal(offline.state.shown.length, 0, "the phone had given it");
+});
+
+test("a notification Windows did not show is not counted, and another device may give it", async (t) => {
+  const { pc, pair, say, advance } = world(t);
+  await say("me lembra de sair às 10h05");
+  const { state } = await pc();
+  state.appears = false;
+  await advance(5 * minute + 46 * second);
+  assert.ok(!state.calls.includes("start"));
+  const phone = await pair("android");
+  assert.ok((await phone<{ claim: unknown }>("claim")).claim);
+});
+
+test("cancelled or answered elsewhere, the notification leaves the screen or never comes", async (t) => {
+  const { pc, say, advance, settle, runtime } = world(t);
+  await say("me lembra de sair às 10h05");
+  await say("me lembra de voltar às 10h30");
+  const { notices, state } = await pc();
+  await advance(5 * minute);
+  assert.equal(state.toasts.size, 1);
+  assert.match(await say("feito"), /feito/i);
+  void notices.sync();
+  await settle();
+  assert.equal(state.toasts.size, 0);
+  const { reminders } = await runtime.secretary.overview();
+  await runtime.secretary.store.cancelReminders(reminders.map(({ id }) => id));
+  await advance(60 * minute);
+  assert.equal(state.shown.length, 1, "cancelled without the signal: the claim finds nothing");
+});
+
+test("every day it asks again, which brings what was more than 48 h away", async (t) => {
+  const { pc, say, advance } = world(t);
+  await say("me lembra de pagar a conta dia 30 às 10h");
+  const { state, texts } = await pc();
+  await advance(4 * 24 * 60 * minute);
+  assert.equal(texts().length, 1);
+  assert.ok(state.calls.filter((op) => op === "sync").length <= 8, "and little else");
+});
+
+test("notifications off: it claims nothing; unpaired: nothing of the person stays on the PC", async (t) => {
+  const { pc, say, advance } = world(t);
+  await say("me lembra de sair às 10h05");
+  await say("me lembra de voltar às 10h30");
+  const { notices, state, file } = await pc({ notifies: false });
+  await advance(10 * minute);
+  assert.ok(!state.calls.includes("claim"));
+  notices.setDesk(here);
+  await advance(second);
+  assert.equal(state.shown.length, 1);
+  assert.match(file.text!, /voltar/);
+  notices.forget();
+  assert.equal(file.text, undefined);
+  assert.equal(state.toasts.size, 0);
+  await advance(60 * minute);
+  assert.equal(state.shown.length, 1);
+});

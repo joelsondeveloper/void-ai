@@ -11,16 +11,26 @@ import { tempDirectory } from "./support/sqliteTemp.js";
 
 /** VOID's side of the Link routes, with one device token that can be revoked and a queue. */
 function server() {
-  const world = { token: "vdl_good", down: false, queue: [] as { name: string; params: unknown }[], results: [] as unknown[], hellos: [] as boolean[] };
+  const world = { token: "vdl_good", down: false, queue: [] as { name: string; params: unknown }[], results: [] as unknown[], hellos: [] as boolean[],
+    /** Which hellos said that this PC gives notices, and the notice that is due. */
+    gives: [] as boolean[], due: undefined as string | undefined, asked: [] as Record<string, unknown>[], revision: 1 };
   const answer = (path: string, token: string | undefined, body: Record<string, unknown>): [number, unknown] => {
     if (path.endsWith("/pair")) return body.code === "123456" ? [200, { token: world.token, deviceId: "d", name: body.name }]
       : [401, { error: { message: "Código inválido ou vencido." } }];
     if (token !== "Bearer " + world.token) return [401, { error: { message: "Dispositivo não pareado ou revogado." } }];
-    if (path.endsWith("/hello")) { world.hellos.push(body.paused === true); return [200, { name: "PC da sala" }]; }
+    if (path.endsWith("/hello")) { world.hellos.push(body.paused === true); world.gives.push(body.secretary === 1); return [200, { name: "PC da sala" }]; }
     if (path.endsWith("/token")) return [503, {}];
     if (path.endsWith("/result")) { world.results.push(body); return [200, { ok: true }]; }
+    if (path.endsWith("/secretary")) {
+      world.asked.push(body);
+      const now = Date.now();
+      if (body.op === "sync") return [200, { enabled: true, now, revision: world.revision, open: ["k"], notices: world.due ? [{ key: "k", text: world.due, at: now - 1, manner: "speak", important: false }] : [] }];
+      if (body.op === "claim") return [200, { claim: world.due ? { token: "t", manner: "speak", text: `Lembrete: ${world.due}.`, keys: ["k"], more: false, leaseMs: 45_000 } : null }];
+      if (body.op === "start") { const text = `Lembrete: ${world.due}.`; world.due = undefined; return [200, { speak: { text, keys: ["k"] } }]; }
+      return [200, { ok: true }];
+    }
     const next = body.paused ? undefined : world.queue.shift();
-    return [200, { action: next ? { id: "a", ...next, expiresInMs: 5_000 } : null }];
+    return [200, { action: next ? { id: "a", ...next, expiresInMs: 5_000 } : null, ...(world.gives.at(-1) ? { secretary: world.revision } : {}) }];
   };
   const request = (async (input: URL | string, init?: RequestInit) => {
     if (world.down) throw new TypeError("fetch failed");
@@ -112,6 +122,33 @@ test("a pause survives a restart of the Link", async (t) => {
   await new Promise((resolve) => setTimeout(resolve, 60));
   assert.equal(last()?.state, "online");
   assert.equal(last()?.mode, "poll");
+});
+
+test("a paused Link still gives the notices: the app shows them, and its buttons answer", async (t) => {
+  const { world, sent, link, until, say } = embedded();
+  t.after(() => link.stop());
+  const desk = { type: "desk", locked: false, active: true, page: false, notifies: true };
+  await say(desk);
+  await say({ type: "start", elevated: false, server: "https://void.example", token: "vdl_good", paused: true });
+  await until("the first sync", () => world.asked.some(({ op }) => op === "sync"));
+  assert.deepEqual(world.gives, [true], "VOID knows from the first hello");
+  world.due = "sair";
+  world.revision++;
+  await until("the notice", () => sent.some(({ type }) => type === "notice"));
+  const notice = sent.find((message) => message.type === "notice")!;
+  assert.deepEqual([notice.text, notice.sound], ["Lembrete: sair.", true]);
+  assert.ok(!world.asked.some(({ op }) => op === "start"), "not before Windows showed it");
+  await say({ type: "notice-shown", id: notice.id, ok: true });
+  await until("start", () => world.asked.some(({ op }) => op === "start"));
+  await say({ type: "notice-answer", id: notice.id, answer: "done" });
+  await until("the answer", () => world.asked.some(({ op, answer }) => op === "answer" && answer === "done"));
+
+  await say({ ...desk, notifies: false });
+  assert.equal(world.gives.at(-1), false, "VOID leaves it to the phone at once");
+  await say(desk);
+  assert.equal(world.gives.at(-1), true);
+  world.token = "vdl_other";
+  await until("unpaired", () => sent.some((message) => message.type === "state" && message.state === "unpaired"));
 });
 
 test("before an update the Link finishes the running action, takes no other, and ends", async (t) => {

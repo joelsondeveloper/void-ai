@@ -20,12 +20,29 @@ const good = manifest(newer, newVersion, home + "setup.exe", publicKey);
 const bad = structuredClone(good);
 bad.platforms["windows-x86_64"].signature = readFileSync(wrongSignature, "utf8").trim();
 
+/** VOID's side of the Link for one reminder (docs/secretary-devices.md): `start` only comes after Windows showed the notification. */
+const secretary = { on: false, gives: false, asked: [] };
+async function linked(request, response) {
+  let text = "";
+  for await (const part of request) text += part;
+  const body = JSON.parse(text || "{}"), op = request.url.slice("/api/desktop/link/".length), now = Date.now();
+  if (op === "hello") secretary.gives = body.secretary === 1;
+  if (op === "secretary") secretary.asked.push(body.op);
+  const given = secretary.asked.includes("start"), token = op === "token";
+  const answer = op === "pair" ? { deviceId: "d", name: "PC de teste", token: "vdl_" + "t".repeat(43) }
+    : op !== "secretary" ? { ok: true, name: "PC de teste", action: null }
+    : body.op === "sync" ? { enabled: true, now, revision: 1, open: [], notices: given ? [] : [{ key: "k", text: "teste do instalador", at: now - 1, manner: "speak", important: false }] }
+    : body.op === "claim" ? { claim: { token: "c", manner: "speak", text: "Lembrete: teste do instalador.", keys: ["k"], more: false, leaseMs: 45_000 } }
+    : body.op === "start" ? { speak: { text: "Lembrete: teste do instalador.", keys: ["k"] } } : { ok: true };
+  response.writeHead(token ? 503 : 200, { "Content-Type": "application/json" }).end(JSON.stringify(token ? {} : answer));
+}
 const seen = { pages: 0, looks: 0, downloads: 0 };
 let offered = bad;
 const server = createServer((request, response) => {
   if (request.url === "/latest.json") { seen.looks++; return response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(offered)); }
   if (request.url === "/setup.exe") { seen.downloads++; return response.writeHead(200, { "Content-Type": "application/octet-stream" }).end(readFileSync(newer)); }
   if (request.method === "GET" && request.url === "/") { seen.pages++; return response.writeHead(200, { "Content-Type": "text/html" }).end("<title>fake</title>"); }
+  if (secretary.on && request.url?.startsWith("/api/desktop/link/")) return void linked(request, response);
   response.writeHead(503, { "Content-Type": "application/json" }).end("{}");
 });
 await new Promise((done) => server.listen(47831, "127.0.0.1", done));
@@ -41,10 +58,10 @@ const links = () => running("node", join(folder, "link", "node.exe"));
 const apps = () => running("VOID", exe);
 async function until(what, check, ms = 60_000) {
   for (const end = Date.now() + ms; Date.now() < end; await wait(500)) { const value = await check(); if (value) { console.log("ok ·", what); return value; } }
-  assert.fail(`${what}: ${JSON.stringify({ seen, version: installedVersion(), apps: apps(), links: links() })}`);
+  assert.fail(`${what}: ${JSON.stringify({ seen, secretary, version: installedVersion(), apps: apps(), links: links() })}`);
 }
-async function page(expression) {
-  const found = (await fetch(`http://127.0.0.1:${debug}/json`).then((r) => r.json()).catch(() => [])).find((entry) => entry.type === "page" && entry.url.startsWith(home));
+async function page(expression, where = home) {
+  const found = (await fetch(`http://127.0.0.1:${debug}/json`).then((r) => r.json()).catch(() => [])).find((entry) => entry.type === "page" && entry.url.startsWith(where));
   if (!found) return;
   const socket = new WebSocket(found.webSocketDebuggerUrl);
   await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail; });
@@ -74,6 +91,16 @@ try {
   await until("a página abriu", () => page("document.title === 'fake'"));
   assert.equal(startsWithWindows(), `"${exe}" --tray`);
   await until("o Link roda da pasta instalada", () => links().length === 1);
+  // A reminder with nobody at the PC but the page open: the page has 30 s to speak it, and then Windows shows it.
+  secretary.on = true;
+  spawnSync(exe, ["--status"], { env, timeout: 20_000 });
+  const status = "http://tauri.localhost";
+  await until("a janela de status abriu", () => page("!!window.__TAURI_INTERNALS__", status));
+  await page("window.__TAURI_INTERNALS__.invoke('link_pair', { code: '123456', name: 'PC de teste' }).then(() => true)", status);
+  await until("pareado, o VOID sabe que este PC dá avisos", () => secretary.gives, 45_000);
+  await until("o Windows mostrou a notificação do lembrete", () => secretary.asked.includes("start"), 60_000);
+  secretary.on = false;
+  await page("window.close(); true", status).catch(() => {});
   await report({ type: "bubble", on: false });
   await report({ type: "core", mode: "sleep", level: 0 });
   await until("procura uma versão nova", () => seen.looks === 1);

@@ -1,6 +1,6 @@
 # Secretário nos aparelhos: contrato da Fase 4A
 
-O que o app do PC e o do Android precisam fazer para um lembrete tocar com o VOID fechado, uma vez só. O servidor já tem tudo daqui; os apps, ainda não. A especificação é [research/secretary.md](research/secretary.md).
+O que o app do PC e o do Android precisam fazer para um lembrete tocar com o VOID fechado, uma vez só. O servidor e o app do PC já têm tudo daqui (0.4.61); o do Android, ainda não. A especificação é [research/secretary.md](research/secretary.md).
 
 ## Como o aparelho se apresenta
 
@@ -18,7 +18,7 @@ Não tem conteúdo: diz apenas que a lista dos próximos avisos mudou. O aparelh
 |---|---|
 | Android | Firebase, só dados: `wake: "secretary"`. O das ações continua `wake: "1"` |
 | PC com push | Ably, evento com nome `secretary`. O das ações continua `wake` |
-| PC em consulta | `next` devolve `secretary: <revisão>`, mesmo pausado. Sincronizar só quando o número mudar |
+| PC em consulta | `next` devolve `secretary: <revisão>`, mesmo pausado: o PC pausado continua a chamar `next`, com `paused: true`, e não recebe ação. Bloqueado, não consulta, e sincroniza ao desbloquear. Sincronizar só quando o número mudar |
 
 No Firebase ele vale por um dia. É urgente quando há um horário **novo** nas próximas 48 h, porque o Google não diz quanto uma mensagem normal pode atrasar num celular parado. Cancelamentos e mudanças de turno vão com prioridade normal: o `claim` confere na hora.
 
@@ -74,7 +74,10 @@ Com `more` verdadeiro, repetir desde o passo 1.
 2. Guardar `told`, com as chaves e a hora em que apareceu, e a resposta, com a hora do toque em `at`.
 3. Quando a internet voltar, enviar nesta ordem: `told`, `answer`, `sync`. Repetir o envio não faz mal.
 
-**No PC**, sem internet, a notificação aparece sem som.
+**No PC**, sem internet, a notificação aparece sem som. Com duas exceções:
+
+- **Bloqueado:** não mostra nem guarda `told`. Ninguém veria nem ouviria, e o lembrete contaria como dado. Ele tenta de novo ao desbloquear, começando pelo `claim`.
+- **No primeiro minuto depois de ligar ou acordar:** espera a rede voltar. O que venceu com o PC desligado provavelmente já tocou no celular.
 
 `told` só muda o que ninguém deu ainda. Sem ele, "Feito" num aviso pendente não teria efeito e o lembrete tocaria de novo.
 
@@ -84,13 +87,20 @@ Com `more` verdadeiro, repetir desde o passo 1.
 |---|---|
 | Android, app fechado ou tela bloqueada | o nativo |
 | Android, app aberto | a página e o nativo disputam o `claim`; um ganha |
-| PC, página viva | a página fala; o Link pede `can: ["notify"]` |
+| PC, página viva | a página fala. O Link pede `can: ["notify"]` na hora; se em 30 s o aviso ainda estiver pendente (voz desligada, som bloqueado), pede `["speak", "notify"]` e a notificação toca. Pedir só `notify` para um aviso falado devolve `null` sem ocupar a vez |
 | PC, sem página | o Link pede `can: ["speak", "notify"]` |
 | PC bloqueado, com celular que toca | só o celular. O PC pega o que sobrar quando for desbloqueado |
 
 O PC bloqueado não assume depois de um prazo: falaria para uma casa vazia, e o aviso contaria como dado. Um celular que estava desligado avisa, atrasado, assim que voltar.
 
-A página do PC precisa saber do bloqueio pelo app, para mandar `locked` no `claim` dela (`/api/secretary/claim` aceita o mesmo campo).
+A página do PC sabe do bloqueio pelo app (`voidDesktop.locked`) e manda `locked` no `claim` dela (`/api/secretary/claim` aceita o mesmo campo).
+
+## Como o PC faz
+
+- O relógio é do Link (`desktop/notices.ts`), que roda com ou sem página. O app (`notice.rs`) só mostra, retira e diz se apareceu, e conta ao Link se o PC está bloqueado, em uso, com página, e se o Windows deixa notificar.
+- Só o app **instalado e pareado** avisa sem a página: o Windows não mostra notificação de um programa que não está no menu Iniciar, e sem par o VOID não sabe quem é o PC. O Link do terminal não avisa.
+- Clicar no corpo da notificação abre o VOID, sem responder: o lembrete fica em "Sem resposta".
+- Uma notificação esperando na tela adia a atualização automática do app.
 
 ## Privacidade
 

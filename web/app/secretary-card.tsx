@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { appShell } from "./app-shell";
-import { desktopShell, pageAway } from "./desktop-shell";
+import { desktopEvent, desktopShell, pageAway } from "./desktop-shell";
 import { HudButton } from "./hud";
 import { graceMs, SecretaryClock, type NoticeAnswer, type NoticeCard } from "./secretary-clock";
 import { api } from "./session";
@@ -22,7 +22,7 @@ const mayPlay = () => !!desktopShell() || !!appShell() || navigator.userActivati
 /** It was tried here and did not appear: until the page is opened again, another device tells. */
 let noticeFailed = false;
 
-/** Not in the apps (theirs comes with the alarm, phase 4A), nor on phones, whose browsers only notify from a service worker. */
+/** Not in the apps (theirs is given by the app itself: docs/secretary-devices.md), nor on phones, whose browsers only notify from a service worker. */
 const mayNotify = () => !noticeFailed && !desktopShell() && !appShell() && !/Android|iPhone|iPad/.test(navigator.userAgent) &&
   typeof Notification === "function" && Notification.permission === "granted";
 
@@ -56,7 +56,7 @@ export function useSecretary({ voice, busy, turn, voiceReady }: {
     if (!desktopShell()) used.current = performance.now();
     const device = crypto.randomUUID();
     const current = clock.current = new SecretaryClock({
-      device, post: secretaryPost, busy: () => isBusy(), show: setCard, canNotify: mayNotify, notify: systemNotice,
+      device, post: secretaryPost, busy: () => isBusy(), show: setCard, canNotify: mayNotify, notify: systemNotice, locked: () => desktopShell()?.locked === true,
       grace: () => graceMs(performance.now() - used.current, touchDevice()),
       canSpeak: () => mayPlay() && !!voice.current?.canAnnounce(),
       speak: (token, text) => voice.current?.announce(token, device, text),
@@ -65,9 +65,16 @@ export function useSecretary({ voice, busy, turn, voiceReady }: {
     const touched = () => { used.current = performance.now(); };
     // After the page's own handlers: "Feito" on a silent card answers it, and must not make it speak first.
     const allowed = () => { touched(); current.nudge(); };
+    let locked = desktopShell()?.locked === true;
+    const lock = () => {
+      const now = desktopShell()?.locked === true;
+      if (locked && !now) current.unlocked();
+      locked = now;
+    };
     void current.sync();
     const hourly = setInterval(sync, 3_600_000);
     window.addEventListener("focus", sync);
+    window.addEventListener(desktopEvent, lock);
     window.addEventListener("online", sync);
     document.addEventListener("visibilitychange", sync);
     window.addEventListener("pointerdown", touched, true);
@@ -76,6 +83,7 @@ export function useSecretary({ voice, busy, turn, voiceReady }: {
     return () => {
       clearInterval(hourly);
       window.removeEventListener("focus", sync);
+      window.removeEventListener(desktopEvent, lock);
       window.removeEventListener("online", sync);
       document.removeEventListener("visibilitychange", sync);
       window.removeEventListener("pointerdown", touched, true);

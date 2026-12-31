@@ -24,17 +24,17 @@ function setup(t: TestContext) {
   t.after(() => db.close());
 
   function page(name: string, options: { grace?: number; skew?: number } = {}) {
-    const state = { busy: false, able: true, notifies: true, appears: true, online: true, card: undefined as NoticeCard | undefined, notified: [] as string[], syncs: 0, calls: [] as string[] };
+    const state = { busy: false, locked: false, able: true, notifies: true, appears: true, online: true, card: undefined as NoticeCard | undefined, notified: [] as string[], syncs: 0, calls: [] as string[] };
     const device = `pagina-${name}`;
-    const post = async (part: string, body: { token?: string; key?: string; can?: Array<"speak" | "notify">; answer?: "done"; minutes?: number }): Promise<unknown> => {
+    const post = async (part: string, body: { token?: string; key?: string; can?: Array<"speak" | "notify">; locked?: boolean; answer?: "done"; minutes?: number }): Promise<unknown> => {
       state.calls.push(part);
       if (!state.online) throw new TypeError("offline");
       if (part === "sync") { state.syncs++; return service.sync(); }
-      if (part === "claim") return { claim: await service.claim(device, body.can) ?? null };
+      if (part === "claim") return { claim: await service.claim(device, body.can, body.locked) ?? null };
       if (part === "start") return { speak: await service.start(body.token!, device) ?? null };
       return { ok: await service.answer(body.key!, body.answer!, body.minutes ?? 10) > 0 };
     };
-    const clock = new SecretaryClock({ device, post: post as never, grace: () => options.grace ?? 0, busy: () => state.busy, canSpeak: () => state.able,
+    const clock = new SecretaryClock({ device, post: post as never, grace: () => options.grace ?? 0, busy: () => state.busy, locked: () => state.locked, canSpeak: () => state.able,
       speak: (_token, text) => { spoken.push(`${name}: ${text}`); }, canNotify: () => state.notifies, notify: async (text) => { if (state.appears) state.notified.push(text); else state.notifies = false; return state.appears; }, show: (card) => { state.card = card; },
       now: () => time.now + (options.skew ?? 0),
       wait: (run, ms) => { const timer = { at: time.now + ms, run }; timers.add(timer); return () => { timers.delete(timer); }; } });
@@ -57,7 +57,18 @@ function setup(t: TestContext) {
     time.now = until;
   };
   const say = async (message: string) => { const reply = await service.command({ sessionId: "s", message }) ?? ""; said.push(reply); return reply; };
-  return { time, service, page, advance, spoken, say };
+  /** A phone of the person that rings by itself, as the Android app does. */
+  const phone = async () => {
+    const store = new DesktopStore(db, () => time.now), { code } = await store.createPairingCode();
+    const paired = await store.pair({ code, name: "celular", platform: "android", capabilities: ["web"] });
+    assert.ok("device" in paired);
+    const deviceId = paired.device.id;
+    await store.setFcmToken(deviceId, "fcm-token:" + "a".repeat(60));
+    await store.setSecretary(deviceId, true);
+    assert.equal(await store.phoneRings(), true);
+    return deviceId;
+  };
+  return { time, service, page, phone, advance, spoken, say };
 }
 
 test("three pages know the same reminder: on time, only the one in use speaks, and the card leaves with the answer", async (t) => {
@@ -236,6 +247,27 @@ test("a reminder cancelled on another device is not said", async (t) => {
   assert.match(await say("sim"), /^Cancelado/);
   await advance(40 * minute);
   assert.equal(spoken.length, 0);
+});
+
+test("a page on a locked computer leaves it to a phone that rings, asks less and less, and speaks what is left when someone is back", async (t) => {
+  const { page, phone, service, advance, spoken, say } = setup(t);
+  const rings = await phone();
+  await say("me lembra de sair às 10h30");
+  await say("me lembra de voltar às 10h40");
+  const { clock, state } = page("a");
+  await clock.sync();
+  state.locked = true;
+  await advance(31 * minute);
+  const claim = await service.claim(rings);
+  await service.start(claim!.token, rings);
+  await advance(3 * 60 * minute);
+  assert.deepEqual([spoken.length, state.card], [0, undefined]);
+  assert.ok(state.calls.length < 30, String(state.calls.length));
+  state.locked = false;
+  clock.unlocked();
+  await advance(second);
+  assert.equal(spoken.length, 1);
+  assert.match(spoken[0]!, /voltar/);
 });
 
 test("who waits: the device in use goes first, then the phone, then an idle page", () => {
