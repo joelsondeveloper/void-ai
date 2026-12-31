@@ -1027,7 +1027,7 @@ export function createWebHandler(runtime: WebRuntime, options: WebHandlerOptions
     const moment = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : invalid();
     if (op === "sync") {
       only();
-      return json(200, await secretary.sync());
+      return json(200, await secretary.sync(!!deviceId));
     }
     if (op === "claim") {
       only("can", "locked");

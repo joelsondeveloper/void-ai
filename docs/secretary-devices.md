@@ -20,7 +20,7 @@ Não tem conteúdo: diz apenas que a lista dos próximos avisos mudou. O aparelh
 | PC com push | Ably, evento com nome `secretary`. O das ações continua `wake` |
 | PC em consulta | `next` devolve `secretary: <revisão>`, mesmo pausado. Sincronizar só quando o número mudar |
 
-No Firebase ele vale por um dia. É urgente quando há um horário **novo** nas próximas 48 h, porque o Google não diz quanto uma mensagem normal pode atrasar num celular parado. Cancelamentos e mudanças de turno vão com prioridade normal: o `claim` confere na hora.
+No Firebase ele vale por um dia. É urgente quando há um horário **novo** nas próximas 24 h, porque o Google não diz quanto uma mensagem normal pode atrasar num celular parado. O resto vai com prioridade normal: um horário mais distante, que o `sync` diário também traz, e cancelamentos e mudanças de turno, que o `claim` confere na hora.
 
 O Google [rebaixa mensagens urgentes que não mostram nada](https://firebase.google.com/docs/cloud-messaging/android-message-priority), o que atrasaria também as ações do Link. O app pode medir isso comparando `getPriority()` com `getOriginalPriority()`.
 
@@ -39,6 +39,8 @@ Um aviso falado ou respondido em outro aparelho não gera sinal. Quem mostra uma
 | `start` | `token` | `{ speak: { text, keys } }` ou `{ speak: null }` |
 | `answer` | `key`, `answer`: `done`, `snoozed` ou `ignored`; `minutes` (padrão 10); `at` | `{ ok }`; falso se já tinha sido respondido |
 | `told` | `keys` (até 20), `at` | `{ ok, changed }` |
+
+**Lembrete que se repete:** o `sync` do aparelho traz todas as vezes das próximas 48 h, cada uma com a sua chave, até 200 avisos. Assim ele toca mais de uma vez seguida sem internet. A página recebe só a próxima, porque não fala sem o servidor. Vezes seguradas até o mesmo momento (o fim do "não perturbe") vêm como uma só, a última.
 
 Horas em milissegundos, sempre na hora do servidor: o aparelho guarda `now − relógio dele` e corrige. `enabled` falso é uma prévia: não armar nada.
 
@@ -72,7 +74,9 @@ Com `more` verdadeiro, repetir desde o passo 1.
 
 1. Mostrar a notificação com "Lembrete: " e o `text` guardado do último `sync`. **O celular toca e vibra, sem voz** (decisão do dono, 26/12/2026: melhor um toque repetido em outro aparelho do que um lembrete perdido). Se `manner` for `notify`, só vibra, como no trabalho com internet.
 2. Guardar `told`, com as chaves e a hora em que apareceu, e a resposta, com a hora do toque em `at`.
-3. Quando a internet voltar, enviar nesta ordem: `told`, `answer`, `sync`. Repetir o envio não faz mal.
+3. Quando a internet voltar, enviar nesta ordem: `told`, `answer`, `sync`. Repetir o envio não faz mal. Se várias vezes do mesmo lembrete tocaram, enviar da mais antiga para a mais nova.
+
+**Várias vezes vencidas do mesmo lembrete** (o aparelho ficou desligado): tocar só a mais recente, e só ela vai no `told`. As anteriores são descartadas em silêncio, e o servidor as marca como puladas, como ele mesmo faz com internet. O lembrete é a segunda parte da chave: `lembrete:<id>:<ocorrência>:<tentativa>`.
 
 **No PC**, sem internet, a notificação aparece sem som.
 

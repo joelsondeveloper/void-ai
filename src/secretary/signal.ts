@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { dayMs } from "./time.js";
 
 export interface SignalSource {
   /** What the devices should have scheduled, soonest first. */
@@ -44,9 +45,10 @@ export class SecretarySignal {
     const added = marks.filter((mark) => !before.has(mark));
     if (!added.length && before.size === marks.length) return;
     // A new time needs an alarm set, and Google gives no limit to how late a normal message reaches a sleeping phone.
-    // What was cancelled, or is given in another way, is asked again when it rings: it can wait.
+    // What was cancelled, or is given in another way, is asked again when it rings: it can wait. So can a time more than a
+    // day away, which the daily sync brings: a recurring reminder has a new one at the edge of the 48 h each time it is given.
     const times = new Set([...before].map(time));
     // Not told: the next write tries again.
-    if (!await this.target.wakeSecretary(added.some((mark) => !times.has(time(mark))))) await this.source.swapSignalled(last);
+    if (!await this.target.wakeSecretary(added.some((mark) => time(mark) - now <= dayMs && !times.has(time(mark))))) await this.source.swapSignalled(last);
   }
 }
