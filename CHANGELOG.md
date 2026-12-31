@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.61 — Secretário: o lembrete que ninguém conseguiu dar (2026-12-30)
+
+- **Sem prazo:** um lembrete que nenhum aparelho conseguiu dar espera o primeiro que puder avisar, mesmo dias depois, e é dado uma vez só. Antes, passadas 24 h, ele só aparecia no Painel.
+- **Frase clara:** "Não avisado na hora: pagar o boleto, sábado, às 15h. Já faz 2 dias." O cartão silencioso diz "Ainda não avisado".
+
 ## 0.4.60 — Secretário: o servidor pronto para os aparelhos (2026-12-26)
 
 Parte do servidor da Fase 4A ([contrato](docs/secretary-devices.md)). **Nada muda ainda para você:** o lembrete com o VOID fechado chega com as próximas versões do app do Android e do PC.

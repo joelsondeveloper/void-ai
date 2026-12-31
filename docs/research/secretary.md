@@ -92,9 +92,9 @@ Sem o servidor não há como saber se outro aparelho já falou. O celular **toca
 ### Atrasados
 
 - Até 2 min de atraso: aviso normal.
-- Mais que isso: "Você tinha dentista às 15h, já passou 20 min."
+- Mais que isso, se ninguém avisou: "Não avisado na hora: dentista, às 15h. Já faz 20 minutos." O primeiro aparelho que abrir ou for desbloqueado avisa.
 - Vários atrasados: um só aviso, com todos, reivindicados juntos.
-- Mais de 24 h: vão para pendências, sem fala.
+- **Não há prazo** (decisão de 26/12/2026): um lembrete que ninguém conseguiu dar espera o primeiro aparelho, mesmo dias depois. Antes, passadas 24 h, ele só aparecia no Painel.
 - Recorrente perdido várias vezes: só o último conta.
 - Na primeira abertura do dia, os atrasados entram **dentro** do plano do dia.
 

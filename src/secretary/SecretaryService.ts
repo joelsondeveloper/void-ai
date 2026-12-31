@@ -7,7 +7,7 @@ import { type Claim, type Notice, type Reminder, secretaryLimits, SecretaryReadO
 import { dayTurn, describeSchedule, mannerAt, momentAt, nightAt, overrideUntil, readSchedule, sayDays, saySleep, saySpan, type Schedule,
   type ScheduleChange, shiftOf, sleepProposal, type Span } from "./schedule.js";
 import { type Day, flat, hourMs, joinWords, minuteMs, nextOccurrence, numbersIn, readWhen, type Rule, sayDay, sayDuration, sayMinute, sayRule, sayWeekdays, sayWhen, wallClock, weekday,
-  type When, type WhenContext } from "./time.js";
+  dayMs, type When, type WhenContext } from "./time.js";
 
 /** The open question of a session, shared with the Void Link: "sim" answers the last thing asked, whoever asked it. */
 export interface Questions {
@@ -60,13 +60,18 @@ export function matching<T>(items: readonly T[], name: (item: T) => string, said
 /** The sentence of a notice, always written here: no model, and never a text the page sent. */
 export function announcement(notices: readonly Notice[], now: number, zone: string): string {
   const late = (notice: Notice) => now - notice.dueAt > secretaryLimits.lateMs;
+  // Snoozed or insisted on, it was given before.
+  const never = (notice: Notice) => late(notice) && !notice.attempt && !notice.tries;
+  const since = (ms: number) => ms >= 2 * dayMs ? `${Math.floor(ms / dayMs)} dias` : sayDuration(ms);
   if (notices.length === 1) {
     const [notice] = notices as [Notice], text = toYou(notice.text);
-    if (late(notice)) return `Você tinha um lembrete ${lateWhen(notice.occurrence, now, zone)}: ${text}. Já faz ${sayDuration(now - notice.occurrence)}.`;
+    if (never(notice)) return `Não avisado na hora: ${text}, ${lateWhen(notice.occurrence, now, zone)}. Já faz ${since(now - notice.occurrence)}.`;
+    if (late(notice)) return `Você tinha um lembrete ${lateWhen(notice.occurrence, now, zone)}: ${text}. Já faz ${since(now - notice.occurrence)}.`;
     return notice.tries ? `De novo, porque é importante: ${text}.` : `Lembrete: ${text}.`;
   }
-  const said = notices.map((notice) => `${toYou(notice.text)}${late(notice) ? `, ${lateWhen(notice.occurrence, now, zone)}` : ", agora"}`);
-  return `${notices.some(late) ? "Você tinha" : "Você tem"} ${notices.length} lembretes: ${said.join("; ")}.`;
+  const all = notices.every(never);
+  const said = notices.map((notice) => `${toYou(notice.text)}${!all && never(notice) ? ", não avisado" : ""}${late(notice) ? `, ${lateWhen(notice.occurrence, now, zone)}` : ", agora"}`);
+  return `${notices.some(late) ? "Você tinha" : "Você tem"} ${notices.length} lembretes${all ? " não avisados na hora" : ""}: ${said.join("; ")}.`;
 }
 const lateWhen = (at: number, now: number, zone: string) => {
   const { day, minute } = wallClock(at, zone), today = wallClock(now, zone).day;
