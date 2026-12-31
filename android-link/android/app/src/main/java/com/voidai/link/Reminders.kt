@@ -38,7 +38,7 @@ class Reminders(context: Context) : Secretary.Device {
     private val secretary = Secretary(this)
 
     /** Never on the main thread: all of these may use the network. */
-    fun sync() { if (state.paired) secretary.sync() }
+    fun sync(opened: Boolean = false) { if (state.paired) secretary.sync(opened) }
     fun ring() { if (state.paired) secretary.ring() }
     fun answer(id: String, answer: String) { if (state.paired) secretary.answer(id, answer) else hide(id) }
     fun rearm() { if (state.paired) { secretary.rearm(); daily() } }
@@ -47,7 +47,7 @@ class Reminders(context: Context) : Secretary.Device {
     val exact: Boolean get() = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
 
     /** Whether a reminder would really appear and be felt: only then the VOID may count on this phone. */
-    fun able(): Boolean {
+    override fun able(): Boolean {
         channels()
         return NotificationManagerCompat.from(app).areNotificationsEnabled() &&
             listOf(LOUD, QUIET).all { manager.getNotificationChannel(it)?.importance != NotificationManager.IMPORTANCE_NONE }
@@ -95,7 +95,6 @@ class Reminders(context: Context) : Secretary.Device {
     private fun locked() = app.getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
     override fun show(card: Secretary.Card): Boolean {
-        if (!able()) return false
         manager.notify(card.id, NOTIFICATION, notification(card))
         // It appears a moment after being asked for.
         repeat(20) {
@@ -142,7 +141,7 @@ class Reminders(context: Context) : Secretary.Device {
         else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, ring)
     }
 
-    override fun later() { job(SOON) { setMinimumLatency(1_000) } }
+    override fun later(delay: Long) { job(SOON) { setMinimumLatency(delay) } }
 
     private fun daily() {
         if (app.getSystemService(JobScheduler::class.java).getPendingJob(DAILY) == null) job(DAILY) { setPeriodic(Secretary.DAY) }

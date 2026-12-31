@@ -78,6 +78,15 @@ Com `more` verdadeiro, repetir desde o passo 1.
 
 `told` só muda o que ninguém deu ainda. Sem ele, "Feito" num aviso pendente não teria efeito e o lembrete tocaria de novo.
 
+## A chave, e "Adiar" sem internet
+
+A chave é `lembrete:<id>:<ocorrência>:<tentativa>`. "Adiar" cria a mesma ocorrência com a tentativa seguinte, e o retorno de um lembrete importante também. O app do Android depende disso; mudar o formato exige mudar o app:
+
+- "Adiar" sem internet arma no celular um aviso próprio, com a chave respondida e um `+` no fim, que nunca vai ao servidor. Quando a internet volta, depois do `answer`, o app acha no `sync` a mesma ocorrência com a tentativa maior e usa a chave dela.
+- De um lembrete importante fica uma notificação só, a do último toque. A resposta vai para as chaves de todos os toques, da mais antiga para a mais nova.
+
+Limite: de um lembrete que se repete, o `sync` só traz a próxima vez. Sem internet depois dela, a seguinte não toca até a rede voltar.
+
 ## Quem avisa em cada aparelho
 
 | Situação | Quem |

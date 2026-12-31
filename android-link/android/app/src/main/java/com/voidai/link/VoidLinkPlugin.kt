@@ -207,7 +207,7 @@ class VoidLinkPlugin : Plugin() {
         activity.runOnUiThread { Around.start(context) }
         link.hello()
         link.sendFirebaseToken()
-        Reminders(context).run { rearm(); sync() }
+        Reminders(context).run { rearm(); sync(opened = true) }
         JSObject().put("ran", link.drain())
     }
 

@@ -15,7 +15,8 @@ class SecretaryTest {
     /** The server's clock is 90 s ahead of the phone's. */
     private val ahead = 90_000L
 
-    private inner class Delivery(val key: String, val text: String, var at: Long, val manner: String = "speak", var status: String = "pending", var answer: String? = null)
+    private inner class Delivery(val key: String, val text: String, var at: Long, val manner: String = "speak", var status: String = "pending", var answer: String? = null,
+        val important: Boolean = false, val tries: Int = 0)
 
     private inner class World : Secretary.Device {
         var clock = start
@@ -31,21 +32,23 @@ class SecretaryTest {
         var loses: String? = null
         var says: Secretary.Reply? = null
         var appears = true
+        var able = true
         var armed: Long? = null
-        var laters = 0
+        val laters = mutableListOf<Long>()
         var beforeStart: () -> Unit = {}
         override var saved: String? = null
         val phone get() = Secretary(this)
 
-        fun remind(id: Int, text: String, at: Long, attempt: Int = 0, manner: String = "speak") =
-            Delivery("lembrete:0000000$id-0000-0000-0000-000000000000:$at:$attempt", text, at, manner).also(list::add)
+        fun remind(id: Int, text: String, at: Long, attempt: Int = 0, manner: String = "speak", important: Boolean = false) =
+            Delivery("lembrete:0000000$id-0000-0000-0000-000000000000:$at:$attempt", text, at, manner, important = important).also(list::add)
 
         override fun now() = clock
+        override fun able() = able
         override fun grace() {}
         override fun show(card: Secretary.Card): Boolean { if (appears) { rang += card; shown += card.id }; return appears }
         override fun hide(id: String) { shown -= id }
         override fun arm(at: Long?) { armed = at }
-        override fun later() { laters++ }
+        override fun later(delay: Long) { laters += delay }
 
         override fun post(payload: JSONObject): Secretary.Reply {
             val op = payload.getString("op")
@@ -56,11 +59,17 @@ class SecretaryTest {
             return if (loses == op) Secretary.Reply.Silent else Secretary.Reply.Ok(reply)
         }
 
+        private fun occurrence(item: Delivery) = item.key.substringBeforeLast(':')
+        private fun again(item: Delivery, at: Long, tries: Int) = list.filter { occurrence(it) == occurrence(item) }.maxOf { it.key.substringAfterLast(':').toInt() }
+            .let { last -> list += Delivery("${occurrence(item)}:${last + 1}", item.text, at, item.manner, important = item.important, tries = tries) }
+        /** Given: an important one comes back in ten minutes, three times, as in the server. */
+        private fun spoken(item: Delivery) { item.status = "spoken"; if (item.important && item.tries < 3) again(item, time + 10 * minute, item.tries + 1) }
+
         private fun serve(op: String, data: JSONObject): JSONObject = when (op) {
             "sync" -> JSONObject().put("enabled", enabled).put("now", time).put("revision", 1)
                 .put("open", JSONArray(list.filter { it.status == "spoken" }.map { it.key }))
                 .put("notices", JSONArray(list.filter { it.status == "pending" || it.status == "claimed" }.map {
-                    JSONObject().put("key", it.key).put("text", it.text).put("at", it.at).put("manner", it.manner).put("important", false) }))
+                    JSONObject().put("key", it.key).put("text", it.text).put("at", it.at).put("manner", it.manner).put("important", it.important) }))
             "claim" -> {
                 val due = list.filter { it.status == "pending" && it.at <= time }
                 val mine = due.filter { it.manner == due.first().manner }
@@ -71,24 +80,22 @@ class SecretaryTest {
             "start" -> {
                 beforeStart()
                 val mine = list.filter { it.status == "claimed" }
-                mine.forEach { it.status = "spoken" }
+                mine.forEach(::spoken)
                 JSONObject().put("speak", if (mine.isEmpty()) JSONObject.NULL else JSONObject().put("keys", JSONArray(mine.map { it.key })))
             }
             "told" -> {
                 val keys = data.getJSONArray("keys").let { keys -> (0 until keys.length()).map(keys::getString) }
                 assertTrue(data.getLong("at") <= time)
                 keys.forEach { key -> assertFalse(key, key.endsWith("+")) }
-                list.filter { it.key in keys && it.status in listOf("pending", "claimed") && it.at <= time + minute }.forEach { it.status = "spoken" }
+                list.filter { it.key in keys && it.status in listOf("pending", "claimed") && it.at <= time + minute }.forEach(::spoken)
                 JSONObject().put("ok", true)
             }
             "answer" -> {
                 val item = list.firstOrNull { it.key == data.getString("key") && it.status == "spoken" }
                 item?.status = "answered"
                 item?.answer = data.getString("answer")
-                if (item != null && item.answer == "snoozed") {
-                    val (prefix, attempt) = item.key.substringBeforeLast(':') to item.key.substringAfterLast(':').toInt()
-                    list += Delivery("$prefix:${attempt + 1}", item.text, maxOf(time, data.getLong("at") + 10 * minute), item.manner)
-                }
+                if (item != null) list.filter { occurrence(it) == occurrence(item) && it.status in listOf("pending", "claimed") }.forEach { it.status = "cancelled" }
+                if (item != null && item.answer == "snoozed") again(item, maxOf(time, data.getLong("at") + 10 * minute), 0)
                 JSONObject().put("ok", item != null)
             }
             else -> error(op)
@@ -175,7 +182,7 @@ class SecretaryTest {
         world.until(start + 3 * minute)
         assertEquals(listOf("Lembrete: sair." to false, "Lembrete: beber água." to true), world.rang.map { it.text to it.quiet })
         world.phone.answer(world.rang.first().id, Secretary.DONE)
-        assertTrue(world.laters > 0)
+        assertTrue(world.laters.isNotEmpty())
         assertNull("nothing rings again", world.armed)
         world.online = true
         world.asked.clear()
@@ -229,6 +236,87 @@ class SecretaryTest {
         assertFalse("start" in world.asked)
         assertEquals("claimed", world.list.single().status)
         assertTrue(world.armed!! >= start + minute + 50_000)
+    }
+
+    @Test fun withoutThePermissionItTakesNobodysTurnAndOpeningTheAppAsksAtOnce() {
+        val world = World()
+        world.remind(1, "sair", start + ahead + minute)
+        world.phone.sync()
+        world.able = false
+        world.asked.clear()
+        world.until(start + 6 * 60 * minute)
+        assertFalse("claim" in world.asked)
+        assertTrue(world.armed!! > world.clock)
+        world.able = true
+        world.phone.sync(opened = true)
+        assertEquals(world.clock, world.armed)
+        world.until(world.clock)
+        assertEquals(1, world.rang.size)
+    }
+
+    @Test fun aServerThatKeepsFailingIsAskedEverMoreSeldomUntilItAnswers() {
+        val world = World().apply { online = false }
+        repeat(12) { world.phone.sync() }
+        assertEquals(10_000L, world.laters.first())
+        assertTrue(world.laters.zipWithNext().all { (one, next) -> next == minOf(one * 2, 60 * minute) })
+        assertEquals(60 * minute, world.laters.last())
+        world.online = true
+        world.phone.sync()
+        world.online = false
+        world.phone.sync()
+        assertEquals(10_000L, world.laters.last())
+    }
+
+    @Test fun anImportantOneKeepsOneNotificationAndItsAnswerIsForAllItsRings() {
+        for (online in listOf(true, false)) for (answer in listOf(Secretary.DONE, Secretary.SNOOZED)) {
+            val world = World()
+            world.remind(1, "remédio", start + ahead + minute, important = true)
+            world.remind(2, "sair", start + ahead + minute + 1_000)
+            world.phone.sync()
+            world.until(start + 22 * minute)
+            assertEquals(3, world.rang.count { it.text == "remédio" })
+            assertEquals("one for each reminder", 2, world.shown.size)
+            world.online = online
+            world.phone.answer(world.rang.last().id, answer)
+            world.online = true
+            world.phone.sync()
+            val rings = world.list.filter { it.text == "remédio" }
+            assertTrue(rings.none { it.status == "spoken" })
+            assertEquals(if (answer == Secretary.SNOOZED) 1 else 0, rings.count { it.status == "pending" })
+            assertEquals(1, world.shown.size)
+        }
+    }
+
+    @Test fun twoTimesOfTheSameReminderWithoutInternetOneOfThemSnoozed() {
+        val world = World()
+        val first = world.remind(1, "beber água", start + ahead + minute)
+        val second = world.remind(1, "beber água", start + ahead + 60 * minute)
+        world.phone.sync()
+        world.online = false
+        world.until(start + 2 * minute)
+        world.phone.answer(world.rang.last().id, Secretary.SNOOZED)
+        world.until(start + 61 * minute)
+        assertEquals("its time, ten minutes later, and the next time", 3, world.rang.size)
+        world.phone.answer(world.rang.last().id, Secretary.DONE)
+        world.online = true
+        world.phone.sync()
+        assertEquals("snoozed" to "done", first.answer to second.answer)
+        world.until(start + 180 * minute)
+        assertEquals(3, world.rang.size)
+        assertEquals(listOf("answered", "answered", "spoken"), world.list.map { it.status })
+    }
+
+    @Test fun weeksWithoutInternetDoNotMakeItRingAgain() {
+        val world = World()
+        world.remind(1, "sair", start + ahead + minute)
+        world.phone.sync()
+        world.online = false
+        world.until(start + 2 * minute)
+        world.clock = start + 20 * Secretary.DAY
+        world.phone.sync()
+        world.phone.sync()
+        world.until(world.clock)
+        assertEquals(1, world.rang.size)
     }
 
     @Test fun snoozedOnlineComesBackOnceInTenMinutes() {
@@ -334,6 +422,6 @@ class SecretaryTest {
         assertNull(preview.armed)
         val older = World().apply { says = Secretary.Reply.Refused }
         older.phone.sync()
-        assertEquals(0, older.laters)
+        assertTrue(older.laters.isEmpty())
     }
 }

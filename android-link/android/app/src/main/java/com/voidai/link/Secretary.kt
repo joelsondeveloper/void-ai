@@ -19,13 +19,18 @@ class Secretary(private val device: Device) {
         data object Gone : Reply
     }
 
-    /** `items`: each key with its own words. `text`: the whole sentence. */
-    data class Card(val id: String, val items: List<Pair<String, String>>, val text: String, val quiet: Boolean)
+    /**
+     * `items`: each key with its own words. `text`: the whole sentence. `older`: the earlier rings of the same important
+     * reminder, whose notifications this one replaced; the answer is theirs too.
+     */
+    data class Card(val id: String, val items: List<Pair<String, String>>, val text: String, val quiet: Boolean, val older: List<String> = emptyList())
 
     interface Device {
         var saved: String?
         fun now(): Long
         fun post(payload: JSONObject): Reply
+        /** Whether a notification can appear at all. */
+        fun able(): Boolean
         /** So that a device in use goes first. */
         fun grace()
         /** Whether it really appeared. */
@@ -33,8 +38,8 @@ class Secretary(private val device: Device) {
         fun hide(id: String)
         /** The next alarm, in this phone's clock, or none. */
         fun arm(at: Long?)
-        /** Sync when the internet is back. */
-        fun later()
+        /** Sync when there is internet, and not before `delay`. */
+        fun later(delay: Long)
     }
 
     data class Notice(val key: String, val text: String, val at: Long, val quiet: Boolean)
@@ -46,10 +51,11 @@ class Secretary(private val device: Device) {
         var syncedAt = json.optLong("syncedAt")
         var retryAt = json.optLong("retryAt")
         var misses = json.optInt("misses")
+        var failures = json.optInt("failures")
         var notices = json.list("notices") { Notice(it.getString("key"), it.getString("text"), it.getLong("at"), it.optBoolean("quiet")) }
         var outbox = json.list("outbox") { Said(it.getString("key"), it.getLong("at"), it.optString("answer").ifEmpty { null }) }
         var cards = json.list("cards") { card ->
-            Card(card.getString("id"), card.list("items") { it.getString("key") to it.getString("text") }, card.getString("text"), card.optBoolean("quiet"))
+            Card(card.getString("id"), card.list("items") { it.getString("key") to it.getString("text") }, card.getString("text"), card.optBoolean("quiet"), card.strings("older"))
         }
         /** Given here, and when: a notice rings once on this phone, whatever the server still says. */
         val given = json.times("given")
@@ -60,12 +66,13 @@ class Secretary(private val device: Device) {
 
         fun save() {
             val old = now - KEEP
-            given.values.removeAll { it < old }
+            val live = notices.mapTo(mutableSetOf()) { it.key }.apply { outbox.forEach { add(it.key) } }
+            given.entries.removeAll { (key, at) -> at < old && key !in live }
             names.keys.removeAll { local -> local !in given && notices.none { it.key == local } && outbox.none { it.key.startsWith(local) } }
-            device.saved = JSONObject().put("offset", offset).put("syncedAt", syncedAt).put("retryAt", retryAt).put("misses", misses)
+            device.saved = JSONObject().put("offset", offset).put("syncedAt", syncedAt).put("retryAt", retryAt).put("misses", misses).put("failures", failures)
                 .put("notices", JSONArray(notices.map { JSONObject().put("key", it.key).put("text", it.text).put("at", it.at).put("quiet", it.quiet) }))
                 .put("outbox", JSONArray(outbox.map { JSONObject().put("key", it.key).put("at", it.at).put("answer", it.answer ?: "") }))
-                .put("cards", JSONArray(cards.map { card -> JSONObject().put("id", card.id).put("text", card.text).put("quiet", card.quiet)
+                .put("cards", JSONArray(cards.map { card -> JSONObject().put("id", card.id).put("text", card.text).put("quiet", card.quiet).put("older", JSONArray(card.older))
                     .put("items", JSONArray(card.items.map { (key, text) -> JSONObject().put("key", key).put("text", text) })) }))
                 .put("given", JSONObject(given.toMap())).put("names", JSONObject(names.toMap())).toString()
         }
@@ -85,13 +92,22 @@ class Secretary(private val device: Device) {
             misses++
         }
 
+        /** The VOID did not answer: again when there is internet, ever more seldom until it does. */
+        fun later() {
+            device.later(minOf(LATER shl failures.coerceAtMost(9), HOUR))
+            failures++
+        }
+
         fun gave(card: Card) {
-            cards = (cards.filter { it.id != card.id } + card).takeLast(20)
+            // Each ring of an important reminder has its own key: only the last one stays on the screen.
+            val same = card.items.mapTo(mutableSetOf()) { (key) -> occurrence(key) }
+            val replaced = cards.filter { old -> old.id != card.id && old.items.all { (key) -> occurrence(key) in same } }
+            replaced.forEach { device.hide(it.id) }
+            cards = (cards - replaced.toSet()).filter { it.id != card.id }.plus(card.copy(older = replaced.flatMap { old -> old.older + old.items.map { it.first } })).takeLast(20)
             for ((key) in card.items) {
                 given[key] = now
                 // The same one under the name this phone gave it.
-                val same = key.substringBeforeLast(':')
-                notices.filter { it.key.endsWith("+") && it.at <= now && it.key.substringBeforeLast(':') == same }.forEach { given[it.key] = now }
+                notices.filter { it.key.endsWith("+") && it.at <= now && occurrence(it.key) == occurrence(key) }.forEach { given[it.key] = now }
             }
             misses = 0
             retryAt = 0
@@ -110,13 +126,23 @@ class Secretary(private val device: Device) {
     /** After a restart of the phone or an update of the app, both of which may drop the alarm. No network. */
     fun rearm() = synchronized(lock) { kept().arm() }
 
-    /** Says what happened here without internet, then brings the notices to come. */
-    fun sync() = synchronized(lock) { kept().run { if (refresh(this) != Reply.Gone) arm() } }
+    /**
+     * Says what happened here without internet, then brings the notices to come. `opened`: the user has just opened the
+     * app, and what nobody could give is asked for at once, however long the wait had become.
+     */
+    fun sync(opened: Boolean = false) = synchronized(lock) {
+        kept().run {
+            if (opened) { retryAt = 0; misses = 0 }
+            if (refresh(this) != Reply.Gone) arm()
+        }
+    }
 
     /** The alarm: gives what is due now, once, here or on another device. */
     fun ring(): Unit = synchronized(lock) {
         val kept = kept()
         if (kept.due().isEmpty()) return kept.arm()
+        // It would hold for 45 s what another device can give.
+        if (!device.able()) { kept.askLater(); return kept.arm() }
         device.grace()
         when (flush(kept)) {
             Reply.Gone -> return
@@ -149,11 +175,18 @@ class Secretary(private val device: Device) {
     }
 
     /** "Feito", "Adiar 10 min" or "Dispensar". It counts from the touch, even if the VOID only hears of it later. */
-    fun answer(id: String, answer: String) = synchronized(lock) {
+    fun answer(id: String, answer: String) {
+        // At once, even if a sync is still waiting for the network.
         device.hide(id)
+        synchronized(lock) { answered(id, answer) }
+    }
+
+    private fun answered(id: String, answer: String) {
         val kept = kept()
-        val card = kept.cards.firstOrNull { it.id == id } ?: return@synchronized
+        val card = kept.cards.firstOrNull { it.id == id } ?: return
         kept.cards -= card
+        // The older first: at the VOID, each answer replaces what the one before it left to come.
+        kept.outbox += card.older.map { Said(it, kept.now, answer) }
         for ((key, text) in card.items) {
             kept.outbox += Said(key, kept.now, answer)
             // The server makes the notice that comes back, but may not hear of it in time: until then, this phone's own.
@@ -173,7 +206,7 @@ class Secretary(private val device: Device) {
             kept.gave(card)
             told(kept, listOf(notice.key))
         }
-        device.later()
+        kept.later()
     }
 
     private fun told(kept: Kept, keys: List<String>) {
@@ -189,8 +222,9 @@ class Secretary(private val device: Device) {
     private fun refresh(kept: Kept): Reply {
         val sent = flush(kept)
         val reply = if (sent is Reply.Ok) fetch(kept) else sent
-        if (reply == Reply.Silent) device.later()
-        if (reply !is Reply.Ok) return reply
+        if (reply == Reply.Silent) kept.later()
+        if (reply !is Reply.Ok) { kept.save(); return reply }
+        kept.failures = 0
         // What this phone named by itself is now in the server's list, under its real name.
         kept.notices = kept.notices.filter { !it.key.endsWith("+") }
         val open = reply.body.strings("open").toSet()
@@ -241,8 +275,7 @@ class Secretary(private val device: Device) {
         if (before.endsWith("+")) return null
         val reply = fetch(kept)
         if (reply is Reply.Ok) {
-            val same = before.substringBeforeLast(':') + ":"
-            kept.notices.filter { it.key.startsWith(same) && !it.key.endsWith("+") && attempt(it.key) > attempt(before) }.maxByOrNull { attempt(it.key) }?.let {
+            kept.notices.filter { occurrence(it.key) == occurrence(before) && !it.key.endsWith("+") && attempt(it.key) > attempt(before) }.maxByOrNull { attempt(it.key) }?.let {
                 kept.names[key] = it.key
                 kept.given[key]?.let { at -> kept.given[it.key] = at }
             }
@@ -250,6 +283,8 @@ class Secretary(private val device: Device) {
         return reply
     }
 
+    /** lembrete:<id>:<occurrence>, without the attempt. */
+    private fun occurrence(key: String) = key.substringBeforeLast(':')
     private fun attempt(key: String) = key.substringAfterLast(':').toIntOrNull() ?: 0
 
     companion object {
@@ -261,6 +296,7 @@ class Secretary(private val device: Device) {
         const val SNOOZE = 10 * 60_000L
         /** After another device's turn, which lasts 45 s. */
         const val RETRY = 50_000L
+        const val LATER = 10_000L
         /** Later than this, the notice says so. */
         const val LATE = 2 * 60_000L
         const val HOUR = 3_600_000L
