@@ -68,7 +68,8 @@ export function useSecretary({ voice, busy, turn, voiceReady }: {
     let locked = desktopShell()?.locked === true;
     const lock = () => {
       const now = desktopShell()?.locked === true;
-      if (locked && !now) current.unlocked();
+      // Whoever unlocked it is here: no waiting for another device.
+      if (locked && !now) { used.current = performance.now(); current.unlocked(); }
       locked = now;
     };
     void current.sync();

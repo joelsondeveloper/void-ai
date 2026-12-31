@@ -158,6 +158,20 @@ test("locked, a phone that rings has it alone; the PC takes what is left when so
   assert.match(state.shown[0]!.text, /voltar/);
 });
 
+test("unlocked, what nobody could give comes at once, even with the page open", async (t) => {
+  const { pc, pair, say, advance, settle } = world(t);
+  await pair("android");
+  await say("me lembra de sair às 10h05");
+  const { notices, state } = await pc({ locked: true, active: false, page: true });
+  await advance(3 * 60 * minute);
+  assert.equal(state.shown.length, 0);
+  state.calls.length = 0;
+  notices.setDesk({ ...here, page: true });
+  await settle();
+  assert.deepEqual(state.calls.slice(0, 2), ["sync", "claim"], "without waiting for the next cycle");
+  assert.deepEqual(state.shown.map(({ sound }) => sound), [true]);
+});
+
 test("locked and with no phone that rings, it is given all the same", async (t) => {
   const { pc, say, advance } = world(t);
   await say("me lembra de sair às 10h05");

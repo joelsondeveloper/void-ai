@@ -76,7 +76,7 @@ Com `more` verdadeiro, repetir desde o passo 1.
 
 **No PC**, sem internet, a notificação aparece sem som. Com duas exceções:
 
-- **Bloqueado:** não mostra nem guarda `told`. Ninguém veria nem ouviria, e o lembrete contaria como dado. Ele tenta de novo ao desbloquear, começando pelo `claim`.
+- **Bloqueado:** não mostra nem guarda `told`: ele é só para o que apareceu para alguém ver. Ninguém veria nem ouviria, e o lembrete contaria como dado. Ele tenta de novo ao desbloquear, começando pelo `claim`.
 - **No primeiro minuto depois de ligar ou acordar:** espera a rede voltar. O que venceu com o PC desligado provavelmente já tocou no celular.
 
 `told` só muda o que ninguém deu ainda. Sem ele, "Feito" num aviso pendente não teria efeito e o lembrete tocaria de novo.
@@ -89,7 +89,7 @@ Com `more` verdadeiro, repetir desde o passo 1.
 | Android, app aberto | a página e o nativo disputam o `claim`; um ganha |
 | PC, página viva | a página fala. O Link pede `can: ["notify"]` na hora; se em 30 s o aviso ainda estiver pendente (voz desligada, som bloqueado), pede `["speak", "notify"]` e a notificação toca. Pedir só `notify` para um aviso falado devolve `null` sem ocupar a vez |
 | PC, sem página | o Link pede `can: ["speak", "notify"]` |
-| PC bloqueado, com celular que toca | só o celular. O PC pega o que sobrar quando for desbloqueado |
+| PC bloqueado, com celular que toca | só o celular. Ao ser desbloqueado, o PC faz `sync` e `claim` na hora, sem esperar o próximo ciclo, e pega o que sobrou |
 
 O PC bloqueado não assume depois de um prazo: falaria para uma casa vazia, e o aviso contaria como dado. Um celular que estava desligado avisa, atrasado, assim que voltar.
 
