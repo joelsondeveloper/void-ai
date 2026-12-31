@@ -17,6 +17,7 @@ export function SecretaryPanel({ onChange }: { onChange: () => void }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [permission, setPermission] = useState<string>();
+  const [lockText, setLockText] = useState<boolean>();
 
   async function load() {
     try {
@@ -27,7 +28,8 @@ export function SecretaryPanel({ onChange }: { onChange: () => void }) {
   }
   useEffect(() => {
     void load();
-    // In the apps the system's notification comes with the app itself (phase 4A).
+    // In the apps the system's notification comes with the app itself.
+    setLockText(desktopShell()?.lockText);
     if (typeof Notification === "function" && !desktopShell() && !appShell()) setPermission(Notification.permission);
   }, []);
 
@@ -93,7 +95,12 @@ export function SecretaryPanel({ onChange }: { onChange: () => void }) {
     </HudStack>
     <HudStack as="section" gap={3}>
       <h3 className="hud-label hud-muted">Neste aparelho</h3>
-      <p className="hud-text hud-muted">O aviso toca com o VOID aberto. Com vários abertos, só um fala, de preferência o que você está usando.</p>
+      <p className="hud-text hud-muted">{lockText === undefined
+        ? "O aviso toca com o VOID aberto. Com vários abertos, só um fala, de preferência o que você está usando."
+        : "Com o VOID aberto ou na bandeja, ele fala. Se não puder falar, e também com a página fechada ou o Link pausado, chega uma notificação do Windows com Feito e Adiar. Para isso, este PC precisa estar pareado em Ver status, no ícone da bandeja."}</p>
+      {lockText !== undefined && <HudSwitch label="Mostrar o texto na tela bloqueada" checked={lockText}
+        onChange={(on) => { desktopShell()?.report({ type: "lock-text", on }); setLockText(on); }}
+        description={lockText ? "Com o PC bloqueado, a notificação mostra o lembrete." : "Com o PC bloqueado, aparece só “Lembrete do VOID”."}/>}
       {permission === "default" && <div><HudButton variant="secondary" onClick={() => void Notification.requestPermission().then((answer) => { setPermission(answer); onChange(); })}>Permitir notificações</HudButton></div>}
       {permission === "denied" && <p className="hud-text hud-muted">As notificações estão bloqueadas neste navegador. Durante o trabalho, o aviso aparece só na página.</p>}
     </HudStack>

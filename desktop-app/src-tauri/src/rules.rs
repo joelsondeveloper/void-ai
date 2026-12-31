@@ -64,6 +64,8 @@ pub enum Report {
     Core { mode: Mode, level: f32 },
     /// "Mostrar bolinha flutuante", in the page's settings.
     Bubble { on: bool },
+    /// "Mostrar o texto na tela bloqueada", in the page's settings.
+    LockText { on: bool },
 }
 
 /// Kept between runs.
@@ -84,6 +86,8 @@ pub struct Settings {
     pub mini_at: Option<(i32, i32)>,
     /// "Iniciar com o Windows". Only an installed app does it.
     pub autostart: bool,
+    /// "Mostrar o texto na tela bloqueada": a reminder says what it is about even with Windows locked.
+    pub lock_text: bool,
     /// The version whose installer was started, until the app opens again and sees whether it is the one running.
     pub updating: String,
     /// The version that did not install by itself: only the person's click tries it again.
@@ -93,7 +97,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self { tray: true, link_paused: false, last_failure: String::new(), bubble: true, mini_at: None,
-            autostart: true, updating: String::new(), update_failed: String::new() }
+            autostart: true, lock_text: false, updating: String::new(), update_failed: String::new() }
     }
 }
 
@@ -253,6 +257,7 @@ mod tests {
     fn a_microphone_left_off_by_0_4_26_comes_back() {
         let old: Settings = serde_json::from_str(r#"{"listening":false,"last_failure":""}"#).unwrap();
         assert_eq!(old, Settings::default());
+        assert!(!old.lock_text, "a locked screen says nothing until the person allows it");
     }
 
     #[test]
@@ -294,6 +299,7 @@ mod tests {
         assert!(matches!(report(r#"{"type":"recognition-failed","reason":"network"}"#), Ok(Report::RecognitionFailed { .. })));
         assert!(matches!(report(r#"{"type":"sound","stuck":true}"#), Ok(Report::Sound { stuck: true })));
         assert!(matches!(report(r#"{"type":"bubble","on":false}"#), Ok(Report::Bubble { on: false })));
+        assert!(matches!(report(r#"{"type":"lock-text","on":true}"#), Ok(Report::LockText { on: true })));
         assert!(report(r#"{"type":"run","command":"x"}"#).is_err());
     }
 }

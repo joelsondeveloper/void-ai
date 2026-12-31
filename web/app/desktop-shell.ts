@@ -16,7 +16,9 @@ export type ShellReport =
   /** What VOID is doing and how loud, 0 to 1, for the mini-VOID. No audio and no words. */
   | { type: "core"; mode: CoreMode; level: number }
   /** "Mostrar bolinha flutuante": the app keeps it on this PC, and shows or hides the mini-VOID at once. */
-  | { type: "bubble"; on: boolean };
+  | { type: "bubble"; on: boolean }
+  /** "Mostrar o texto na tela bloqueada", for the reminders on this PC. */
+  | { type: "lock-text"; on: boolean };
 
 export interface DesktopShell {
   /** The tray's switch, not the page's own microphone button. */
@@ -27,6 +29,10 @@ export interface DesktopShell {
   readonly bubble?: boolean;
   /** False while the window is minimized or behind another one. Undefined in an app that does not tell. */
   readonly seen?: boolean;
+  /** Windows is locked. Undefined in an app that does not tell. */
+  readonly locked?: boolean;
+  /** A reminder says what it is about on a locked screen. Undefined in an app that gives no notices by itself. */
+  readonly lockText?: boolean;
   report(report: ShellReport): void;
 }
 

@@ -38,6 +38,19 @@ pub enum FromLink {
     Action { at: u64, ok: bool, text: String },
     Paired { token: String, name: String },
     PairFailed { reason: String },
+    /// A notice of the secretary to show, or to take off the screen.
+    Notice { id: String, text: String, sound: bool },
+    NoticeGone { id: String },
+}
+
+/// What the Link has to know about this PC to give a notice (desktop/notices.ts).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct Desk {
+    pub locked: bool,
+    /// The keyboard or the mouse was used in the last 2 minutes.
+    pub active: bool,
+    pub page: bool,
+    pub notifies: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -92,6 +105,7 @@ impl View {
                 return Some(token);
             }
             FromLink::PairFailed { reason } => self.pairing = reason,
+            FromLink::Notice { .. } | FromLink::NoticeGone { .. } => {}
         }
         None
     }
@@ -216,6 +230,15 @@ mod tests {
         assert!(!serde_json::to_string(&view).unwrap().contains("vdl_"));
         assert_eq!(hear(&mut view, r#"{"type":"pair-failed","reason":"Código inválido."}"#), None);
         assert_eq!(view.pairing, "Código inválido.");
+    }
+
+    #[test]
+    fn reads_the_notices_of_the_link() {
+        let read = |text| serde_json::from_str::<FromLink>(text).unwrap();
+        assert!(matches!(read(r#"{"type":"notice","id":"1-0","text":"Lembrete: sair.","sound":true}"#), FromLink::Notice { sound: true, .. }));
+        assert!(matches!(read(r#"{"type":"notice-gone","id":"1-0"}"#), FromLink::NoticeGone { .. }));
+        let desk = serde_json::to_value(Desk { locked: true, ..Desk::default() }).unwrap();
+        assert_eq!(desk, serde_json::json!({ "locked": true, "active": false, "page": false, "notifies": false }));
     }
 
     #[test]

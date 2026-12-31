@@ -36,6 +36,10 @@ export interface LinkDeps {
   onMode?: (mode: Mode) => void;
   onReach?: (reached: boolean) => void;
   onAction?: (ok: boolean, text: string) => void;
+  /** The secretary: its signal arrived, or VOID said the revision of its list. */
+  onNotices?: (revision?: unknown) => void;
+  /** This PC gives notices: a paused Link goes on asking whether the list changed. */
+  givesNotices?: () => boolean;
 }
 
 export type Mode = "push" | "poll";
@@ -50,6 +54,10 @@ const defaultSleep = (ms: number, signal: AbortSignal) => new Promise<void>((res
   signal.addEventListener("abort", done, { once: true });
   function done() { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); }
 });
+
+function signalName(data: string): unknown {
+  try { return (JSON.parse(data) as { name?: unknown } | null)?.name; } catch { return undefined; }
+}
 
 export class LinkClient {
   /** null until the first connection: the first mode is always printed. */
@@ -77,15 +85,17 @@ export class LinkClient {
     this.deps.log(mode === "push" ? "Modo: push (Ably)." : `Modo: consulta${why ? ` (${why})` : ""}.`);
   }
 
-  async call(operation: string, extra: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  async call(operation: string, extra: Record<string, unknown> = {}, timeoutMs = 20_000): Promise<Record<string, unknown>> {
     const response = await this.deps.fetch(new URL(`/api/desktop/link/${operation}`, this.server), {
       method: "POST",
       headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ ...(this.mode ? { mode: this.mode } : {}), paused: this.paused, ...extra }),
-      signal: AbortSignal.timeout(20_000),
-    }).catch((error) => { this.deps.onReach?.(false); throw error; });
+      signal: AbortSignal.timeout(timeoutMs),
+    }).catch((error) => { if (operation !== "secretary") this.deps.onReach?.(false); throw error; });
     // 503 to "token" is VOID saying it has no push, not VOID being away: a paused Link asks nothing else that would correct it.
-    this.deps.onReach?.(response.status < 500 || (operation === "token" && response.status === 503));
+    // The same for the notices, which are apart from the Link: failing, they say nothing about it.
+    const reached = response.status < 500 || (operation === "token" && response.status === 503);
+    if (reached || operation !== "secretary") this.deps.onReach?.(reached);
     const data = await response.json().catch(() => ({})) as Record<string, unknown>;
     if (!response.ok) {
       const error = data.error as { message?: string } | undefined;
@@ -102,7 +112,8 @@ export class LinkClient {
         do {
           this.again = false;
           for (let round = 0; round < 10 && !this.paused && !this.finishing; round++) {
-            const { action } = await this.call("next") as { action: { id: string; name: string; params: unknown; expiresInMs: number } | null };
+            const { action, secretary } = await this.call("next") as { action: { id: string; name: string; params: unknown; expiresInMs: number } | null; secretary?: number };
+            if (secretary !== undefined) this.deps.onNotices?.(secretary);
             if (!action) break;
             await this.execute(action);
           }
@@ -110,6 +121,13 @@ export class LinkClient {
       } finally { this.draining = undefined; }
     })();
     return this.draining;
+  }
+
+  /** Paused: VOID gives no action to who says so, only the revision of the notices. */
+  private async lookAtNotices() {
+    if (!this.deps.givesNotices?.()) return;
+    const { secretary } = await this.call("next", { paused: true });
+    if (secretary !== undefined) this.deps.onNotices?.(secretary);
   }
 
   /** Takes nothing more from the queue, and ends when the action that is running has answered VOID. */
@@ -157,7 +175,7 @@ export class LinkClient {
     const scheduled = AbortSignal.timeout(this.timings.reconnectMs);
     const local = new AbortController();
     const signal = AbortSignal.any([outer, scheduled, local.signal]);
-    const fetchQueue = (failure: string) => void this.drain().catch((error) => {
+    const fetchQueue = (failure: string) => void (this.paused ? this.lookAtNotices() : this.drain()).catch((error) => {
       if (error instanceof LinkError && error.status === 401) { this.revoked = true; local.abort(); }
       else this.deps.log(failure);
     });
@@ -182,8 +200,9 @@ export class LinkClient {
           if (line.startsWith("event:")) event = line.slice(6).trim();
           else if (line.startsWith("data:")) {
             if (event === "error") return "Ably recusou a conexão";
-            // The channel only ever carries wake signals, with no content: any message means "fetch".
-            fetchQueue("Falha ao buscar ações; tento de novo no próximo sinal.");
+            // The channel only ever carries wake signals, with no content: the name says which list to fetch.
+            if (this.deps.onNotices && signalName(line.slice(5)) === "secretary") this.deps.onNotices();
+            else fetchQueue("Falha ao buscar ações; tento de novo no próximo sinal.");
           } else if (line === "") event = "message";
         }
       }
@@ -206,10 +225,8 @@ export class LinkClient {
         checkedAt = this.now();
       }
       if (state.locked) { await this.sleep(this.timings.lockedCheckMs, signal); continue; }
-      if (!this.paused) {
-        try { await this.drain(); }
-        catch (error) { if (error instanceof LinkError && error.status === 401) throw error; }
-      }
+      try { await (this.paused ? this.lookAtNotices() : this.drain()); }
+      catch (error) { if (error instanceof LinkError && error.status === 401) throw error; }
       await this.sleep(state.idleMs >= this.timings.idleAfterMs ? this.timings.idlePollMs : this.timings.pollMs, signal);
     }
   }

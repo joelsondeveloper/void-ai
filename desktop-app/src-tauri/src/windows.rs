@@ -1,7 +1,7 @@
 //! What the app needs from Windows itself: the Credential Manager, a job that ends the Link with the app, and the list of
 //! programs that start with Windows.
 
-use std::{io, os::windows::io::AsRawHandle, process::Child, ptr, slice};
+use std::{io, mem, os::windows::io::AsRawHandle, process::Child, ptr, slice, time::Duration};
 
 use windows_sys::core::BOOL;
 use windows_sys::Win32::{
@@ -18,6 +18,12 @@ use windows_sys::Win32::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
     },
+    System::RemoteDesktop::{
+        WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW, WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION,
+        WTS_SESSIONSTATE_LOCK,
+    },
+    System::SystemInformation::GetTickCount,
+    UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
     UI::Shell::IsUserAnAdmin,
     UI::WindowsAndMessaging::{
         GetLayeredWindowAttributes, GetWindow, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindow, IsWindowVisible, GWL_EXSTYLE,
@@ -27,6 +33,31 @@ use windows_sys::Win32::{
 };
 
 use crate::mini_core::{hides, part, Area};
+
+/// Whether this person's Windows is locked. Not known counts as not.
+pub fn locked() -> bool {
+    let (mut buffer, mut size) = (ptr::null_mut(), 0u32);
+    // SAFETY: Windows allocates the buffer and says its size; it is read only when it holds the whole struct, and freed once.
+    unsafe {
+        if WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut buffer, &mut size) == 0 {
+            return false;
+        }
+        let known = size as usize >= mem::size_of::<WTSINFOEXW>();
+        let info = known.then(|| ptr::read_unaligned(buffer.cast::<WTSINFOEXW>()));
+        WTSFreeMemory(buffer.cast());
+        info.is_some_and(|info| info.Level == 1 && info.Data.WTSInfoExLevel1.SessionFlags as u32 == WTS_SESSIONSTATE_LOCK)
+    }
+}
+
+/// How long ago the keyboard or the mouse was last used.
+pub fn idle() -> Duration {
+    let mut last = LASTINPUTINFO { cbSize: mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: the struct says its own size.
+    let known = unsafe { GetLastInputInfo(&mut last) } != 0;
+    // SAFETY: only reads the clock, which turns over every 49 days.
+    let now = unsafe { GetTickCount() };
+    if known { Duration::from_millis(now.wrapping_sub(last.dwTime).into()) } else { Duration::MAX }
+}
 
 /// Windows keeps a window of another virtual desktop, or of a suspended app, "visible" but cloaked.
 fn cloaked(window: HWND) -> bool {

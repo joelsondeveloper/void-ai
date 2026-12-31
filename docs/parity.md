@@ -105,13 +105,14 @@ Os testes não usam microfone nem conta de verdade: "tem" não quer dizer que fo
 | Função da web | PC | Android |
 |---|---|---|
 | Lembretes, tarefas e horários por texto ou voz | tem ¹ | tem ¹ |
-| Aviso na hora, falado por um aparelho só, com Feito, Adiar e Dispensar | diferente: com o app aberto ou na bandeja; notificação do Windows na Fase 4A | diferente: só com o app aberto; alarme e notificação na Fase 4A |
+| Aviso na hora, falado por um aparelho só, com Feito, Adiar e Dispensar | diferente: com o VOID aberto ou na bandeja, falado; com a página fechada ou a voz parada, notificação do Windows com Feito e Adiar | diferente: só com o app aberto; alarme e notificação na Fase 4A |
 | Secretário: não perturbe, próximos lembretes, sem resposta, tarefas e horários | tem | tem |
 
 ### Só do app
 
 | Função da web | PC | Android |
 |---|---|---|
+| Lembrete com a tela bloqueada: mostrar ou não o texto | tem | diferente: na Fase 4A, com o alarme do app |
 | Bolinha flutuante | tem ¹ | diferente: ligada na tela do Void Link, com a bolinha nativa |
 
 <!-- fim do inventário -->

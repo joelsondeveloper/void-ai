@@ -12,7 +12,7 @@ use std::{
         mpsc, Mutex, MutexGuard,
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::Deserialize;
@@ -20,7 +20,7 @@ use serde_json::json;
 use tauri::{AppHandle, Url};
 
 use crate::{
-    link_rules::{error_in, restart_after, FromLink, State, View},
+    link_rules::{error_in, restart_after, Desk, FromLink, State, View},
     windows::{administrator, keep_secret, read_secret, Job},
 };
 
@@ -40,6 +40,9 @@ pub struct Link {
     /// A file whose token is in use but not yet in the Credential Manager.
     import: Mutex<Option<PathBuf>>,
     stdin: Mutex<Option<ChildStdin>>,
+    desk: Mutex<Desk>,
+    /// This opening of the app: a Link that starts again finds its notifications still on the screen.
+    run: String,
     /// Its process exists: Windows does not replace the files of a running program.
     running: AtomicBool,
     /// An update is about to replace it: do not start it again.
@@ -82,6 +85,8 @@ impl Link {
             token: Mutex::new(token),
             import: Mutex::new(import),
             stdin: Mutex::new(None),
+            desk: Mutex::new(Desk::default()),
+            run: format!("{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()),
             running: AtomicBool::new(false),
             leaving: AtomicBool::new(false),
         }
@@ -98,6 +103,27 @@ impl Link {
     pub fn pause(&self, on: bool) {
         lock(&self.view).paused = on;
         self.say(json!({ "type": "pause", "on": on }));
+    }
+
+    fn tell_desk(&self, desk: Desk) {
+        let mut message = json!(desk);
+        message["type"] = "desk".into();
+        self.say(message);
+    }
+
+    /// Whoever is at the PC, and what it can show, for the notices.
+    pub fn desk(&self, desk: Desk) {
+        if std::mem::replace(&mut *lock(&self.desk), desk) != desk {
+            self.tell_desk(desk);
+        }
+    }
+
+    pub fn notice_shown(&self, id: &str, ok: bool) {
+        self.say(json!({ "type": "notice-shown", "id": id, "ok": ok }));
+    }
+
+    pub fn notice_answered(&self, id: &str, answer: &str) {
+        self.say(json!({ "type": "notice-answer", "id": id, "answer": answer }));
     }
 
     /// Ends the Link after the action it is running. False if that took too long: call `stay` to go on.
@@ -156,14 +182,14 @@ impl Link {
     }
 
     /// One life of the process, from its start to its end. Says why it ended.
-    fn live(&self, folder: &Path, changed: &dyn Fn()) -> io::Result<String> {
+    fn live(&self, folder: &Path, changed: &dyn Fn(), notice: &dyn Fn(FromLink)) -> io::Result<String> {
         self.running.store(true, SeqCst);
-        let ended = self.process(folder, changed);
+        let ended = self.process(folder, changed, notice);
         self.running.store(false, SeqCst);
         ended
     }
 
-    fn process(&self, folder: &Path, changed: &dyn Fn()) -> io::Result<String> {
+    fn process(&self, folder: &Path, changed: &dyn Fn(), notice: &dyn Fn(FromLink)) -> io::Result<String> {
         let mut child = Command::new(folder.join("node.exe"))
             .arg(folder.join("link.mjs"))
             .env_remove("NODE_OPTIONS")
@@ -182,11 +208,17 @@ impl Link {
         *lock(&self.stdin) = child.stdin.take();
         if let (Ok(_), Some(output)) = (&job, output) {
             let (token, paused) = (lock(&self.token).clone(), lock(&self.view).paused);
-            self.say(json!({ "type": "start", "server": self.home.origin().ascii_serialization(), "token": token, "paused": paused, "elevated": administrator() }));
+            // First, so that VOID knows from the first word whether this PC gives notices.
+            self.tell_desk(*lock(&self.desk));
+            self.say(json!({ "type": "start", "server": self.home.origin().ascii_serialization(), "token": token, "paused": paused, "elevated": administrator(), "run": self.run }));
             for line in BufReader::new(output).lines() {
-                if let Ok(message) = serde_json::from_str(&line?) {
-                    self.hear(message);
-                    changed();
+                match serde_json::from_str(&line?) {
+                    Ok(message @ (FromLink::Notice { .. } | FromLink::NoticeGone { .. })) => notice(message),
+                    Ok(message) => {
+                        self.hear(message);
+                        changed();
+                    }
+                    Err(_) => {}
                 }
             }
         }
@@ -207,7 +239,7 @@ impl Link {
 }
 
 /// Starts the Link and starts it again whenever it ends, for as long as the app runs.
-pub fn keep_running(app: &AppHandle, link: fn(&AppHandle) -> &Link, changed: fn(&AppHandle)) {
+pub fn keep_running(app: &AppHandle, link: fn(&AppHandle) -> &Link, changed: fn(&AppHandle), notice: fn(&AppHandle, FromLink)) {
     let app = app.clone();
     thread::spawn(move || {
         let link = link(&app);
@@ -222,7 +254,7 @@ pub fn keep_running(app: &AppHandle, link: fn(&AppHandle) -> &Link, changed: fn(
                 thread::sleep(Duration::from_millis(200));
             }
             let began = Instant::now();
-            let why = link.live(&folder, &|| changed(&app)).unwrap_or_else(|error| error.to_string());
+            let why = link.live(&folder, &|| changed(&app), &|line| notice(&app, line)).unwrap_or_else(|error| error.to_string());
             failures = if began.elapsed() > Duration::from_secs(60) { 1 } else { failures + 1 };
             link.set(State::Down);
             lock(&link.view).why = why;

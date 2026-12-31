@@ -6,6 +6,7 @@ mod link;
 mod link_rules;
 mod mini;
 mod mini_core;
+mod notice;
 mod rules;
 mod update;
 mod windows;
@@ -15,15 +16,16 @@ use std::{
     net::{TcpStream, ToSocketAddrs},
     path::PathBuf,
     process::Command,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     thread,
     time::Duration,
 };
 
 use link::Link;
-use link_rules::Mark;
+use link_rules::{Desk, FromLink, Mark};
 use mini::{Event, Mini};
 use mini_core::Mode;
+use notice::{Notices, Press};
 use rules::{Closed, Report, Settings, Visit, Voice};
 use tauri::{
     image::Image,
@@ -60,6 +62,7 @@ struct Shell {
     tray: Tray,
     link: Link,
     mini: Mini,
+    notices: Notices,
     update: update::Asked,
 }
 
@@ -205,7 +208,8 @@ fn create(app: &AppHandle, front: bool) -> tauri::Result<WebviewWindow> {
         .replace("__ORIGIN__", &format!("{:?}", home.origin().ascii_serialization()))
         .replace("__LISTENING__", listening)
         .replace("__MINI__", if voice(app, |voice| voice.mini) { "true" } else { "false" })
-        .replace("__BUBBLE__", if voice(app, |voice| voice.settings.bubble) { "true" } else { "false" });
+        .replace("__BUBBLE__", if voice(app, |voice| voice.settings.bubble) { "true" } else { "false" })
+        .replace("__LOCK_TEXT__", if voice(app, |voice| voice.settings.lock_text) { "true" } else { "false" });
     let (navigating, linking) = (app.clone(), app.clone());
     let window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(home.clone()))
         .title("VOID")
@@ -269,6 +273,66 @@ fn watch(window: &WebviewWindow) {
 
 fn tell_page(window: &WebviewWindow, what: &str, on: bool) {
     let _ = window.eval(format!("window.dispatchEvent(new CustomEvent('void:desktop', {{ detail: {{ {what}: {on} }} }}))"));
+}
+
+/// Someone used the PC this recently: a reminder goes to it first.
+const IN_USE: Duration = Duration::from_secs(120);
+
+/// Who is at the PC and what it can show, for the Link and for the page. Looks every 2 seconds.
+fn watch_desk(app: &AppHandle) {
+    let app = app.clone();
+    let (mut beat, mut was, mut notifies) = (0, false, false);
+    let mut look = move || {
+        let state = shell(&app);
+        let locked = windows::locked();
+        if beat == 0 {
+            notifies = state.notices.work();
+        }
+        let window = app.get_webview_window(WINDOW);
+        // Told again while locked: a page that was still loading did not hear it.
+        if let Some(window) = window.as_ref().filter(|_| locked != was || (locked && matches!(beat, 0 | 5 | 10))) {
+            tell_page(window, "locked", locked);
+        }
+        if locked != was && !(locked && voice(&app, |voice| voice.settings.lock_text)) {
+            state.notices.cover(locked);
+        }
+        state.link.desk(Desk { locked, active: !locked && windows::idle() < IN_USE, page: window.is_some(), notifies });
+        was = locked;
+        beat = (beat + 1) % 15;
+    };
+    // Before the Link starts: its first word to VOID already says whether this PC gives notices.
+    look();
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_secs(2));
+        look();
+    });
+}
+
+/// The Link's notices (desktop/notices.ts), shown or taken away.
+fn give_notice(app: &AppHandle, message: FromLink) {
+    let state = shell(app);
+    match message {
+        FromLink::Notice { id, text, sound } => {
+            let hidden = windows::locked() && !voice(app, |voice| voice.settings.lock_text);
+            let shown = state.notices.show(&id, &text, sound, hidden);
+            state.link.notice_shown(&id, shown);
+        }
+        FromLink::NoticeGone { id } => state.notices.hide(&id),
+        _ => {}
+    }
+}
+
+fn notice_pressed(app: &AppHandle, id: &str, press: Press) {
+    let answer = match press {
+        Press::Done => "done",
+        Press::Snoozed => "snoozed",
+        // Neither is an answer: VOID keeps it under "Sem resposta".
+        Press::Open | Press::Closed => "closed",
+    };
+    shell(app).link.notice_answered(id, answer);
+    if press == Press::Open {
+        open(app, true);
+    }
 }
 
 /// The mini-VOID on screen or not, until the app opens again.
@@ -427,6 +491,10 @@ async fn report(app: AppHandle, report: Report) {
             voice(&app, |voice| voice.settings.bubble = on);
             show_mini(&app, on);
         }
+        Report::LockText { on } => {
+            voice(&app, |voice| voice.settings.lock_text = on);
+            publish(&app);
+        }
         // Only the page is told that it is visible; the window stays off the screen.
         Report::Sound { stuck } => {
             if let Some(window) = app.get_webview_window(WINDOW).filter(|window| !window.is_visible().unwrap_or(true)) {
@@ -460,7 +528,7 @@ impl update::Host for Updates {
     }
     fn quiet(&self) -> bool {
         let seen = [WINDOW, STATUS].iter().filter_map(|name| self.0.get_webview_window(name)).any(|window| window.is_visible().unwrap_or(true));
-        voice(&self.0, |voice| voice.quiet(seen))
+        !shell(&self.0).notices.waiting() && voice(&self.0, |voice| voice.quiet(seen))
     }
     fn failed(&self, version: &str) -> bool {
         voice(&self.0, |voice| voice.settings.update_failed == version)
@@ -544,7 +612,9 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
     // Opened by Windows, or again after an update: nobody asked for a window.
     let behind = !settings.updating.is_empty() || std::env::args().any(|arg| arg == TRAY);
     let floating = settings.bubble;
+    let pressed = app.clone();
     app.manage(Shell {
+        notices: Notices::new(&app.config().identifier, installed, Arc::new(move |id, press| notice_pressed(&pressed, id, press))),
         link: Link::new(home.clone(), settings.link_paused),
         home,
         voice: Mutex::new(Voice { settings, edge: false, muted: false, core: Mode::Off, mini: floating }),
@@ -564,7 +634,8 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
     if update::enabled(app) {
         update::keep_updated(app, Updates(app.clone()));
     }
-    link::keep_running(app, |app| &app.state::<Shell>().inner().link, show_state);
+    watch_desk(app);
+    link::keep_running(app, |app| &app.state::<Shell>().inner().link, show_state, give_notice);
     if floating {
         float(app);
     }

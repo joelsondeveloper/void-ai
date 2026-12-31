@@ -59,6 +59,15 @@ export function desktopTests(test, open, assert) {
     assert.deepEqual(await page.evaluate(() => window.shellReports.filter(({ type }) => type === "bubble")), [{ type: "bubble", on: false }]);
     await page.reload();
     assert.equal(await (await choice()).getAttribute("aria-checked"), "false");
+
+    // The reminders on a locked screen: without the text until the person asks for it.
+    const panel = page.getByRole("dialog", { name: "Painel de controle" });
+    await panel.getByRole("tab", { name: "Secretário" }).click();
+    const text = panel.getByRole("switch", { name: "Mostrar o texto na tela bloqueada" });
+    assert.equal(await text.getAttribute("aria-checked"), "false");
+    await text.click();
+    assert.equal(await text.getAttribute("aria-checked"), "true");
+    assert.deepEqual(await page.evaluate(() => [window.voidDesktop.lockText, window.shellReports.filter(({ type }) => type === "lock-text")]), [true, [{ type: "lock-text", on: true }]]);
   });
 
   test("PC app · without the local speech pack, as in WebView2: it opens asleep, void wakes it, dorme puts it back, and the page's button lasts one page", { timeout: 60_000 }, async (t) => {

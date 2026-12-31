@@ -261,7 +261,7 @@ Ajustei três coisas na sua ordem: o **contrato de fontes** vem para a Fase 2 (o
 |---|---|---|
 | **1A. Núcleo no servidor** (feita) | tabelas, reivindicação, regras de data, lembretes, tarefas, horários, não perturbe, "sim" comum | criar, adiar, insistir e listar por texto; testes de concorrência verdes no Postgres |
 | **1B. A página fala** (feita) | sincronização, relógio local, fala por id, cartão na tela, aba "Secretário" no Painel | dois navegadores abertos: um fala, o outro fica quieto |
-| **4A. Aparelhos** (servidor feito; PC e Android em PRs próprias, pelo [contrato](../secretary-devices.md)) | alarme exato no Android, `wake` que sincroniza, notificação com "Feito" e "Adiar", PC na bandeja | celular bloqueado e app fechado: toca na hora, uma vez |
+| **4A. Aparelhos** (servidor e PC feitos; Android em PR própria, pelo [contrato](../secretary-devices.md)) | alarme exato no Android, `wake` que sincroniza, notificação com "Feito" e "Adiar", PC na bandeja | celular bloqueado e app fechado: toca na hora, uma vez |
 | **2. O dia** | contrato de fontes, plano, atualizada, noite, semana, agenda própria, clima, GitHub, feriados | plano uma vez por dia, em um aparelho |
 | **3. Google Agenda** | dois sentidos, recorrentes, conflitos, horário livre, blocos de foco | mudança em um lado aparece no outro, sem duplicar |
 | **4B. Lugares** | geofence e tempo de deslocamento | "quando eu chegar em casa" funciona sem a posição sair do celular |
